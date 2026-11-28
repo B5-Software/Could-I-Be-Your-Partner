@@ -335,6 +335,126 @@ app.on('web-contents-created', (_event, contents) => {
     }
     await until(() => updateEvents.some((state) => state.phase === 'ready'), 'TUI update reminder');
     assert.equal(downloads, 1, 'all clients share one download');
+    const setRisk = await web.webContents.executeJavaScript(`(async () => {
+      const previous = await window.api.backendRequest('quant:request', 'risk.status');
+      return window.api.backendRequest('quant:request', 'risk.configure', { limit: 4, usdLimit: '5000.01', revision: previous.revision });
+    })()`);
+    assert.equal(setRisk.limit, 4);
+    assert.equal(setRisk.usdLimit, '5000.01');
+    const cliRisk = await runtime.api.backendRequest('quant:request', 'risk.status');
+    assert.equal(cliRisk.revision, setRisk.revision);
+    assert.equal(cliRisk.usdLimit, setRisk.usdLimit);
+    assert.equal(
+      await gui.webContents.executeJavaScript(
+        "window.api.backendRequest('quant:request','risk.status').then(s=>s.usd.remaining)",
+      ),
+      '5000.01',
+    );
+    assert.equal(
+      await gui.webContents.executeJavaScript(
+        "window.api.backendRequest('quant:request','risk.status').then(s=>s.limit)",
+      ),
+      4,
+    );
+    const { WalletService } = require('../../src/main/services/wallet');
+    const requestWallet = WalletService.prototype.request;
+    let walletLedger;
+    WalletService.prototype.request = function (...args) {
+      walletLedger = this;
+      return requestWallet.apply(this, args);
+    };
+    try {
+      await runtime.api.backendRequest('wallet:request', 'list');
+    } finally {
+      WalletService.prototype.request = requestWallet;
+    }
+    const heldHash = '0x' + '9'.repeat(64);
+    const checkChain = walletLedger.market.chainStatus.bind(walletLedger.market);
+    let confirmed = false;
+    walletLedger.market.chainStatus = (config, input, options) =>
+      input.hash === heldHash
+        ? {
+            transaction: confirmed
+              ? { confirmation: 'finalized', state: 'finalized', block: '100' }
+              : { state: 'pending-or-unknown' },
+          }
+        : checkChain(config, input, options);
+    await walletLedger.mutate((state) =>
+      state.intents.push({
+        id: 'held-ui-operation',
+        walletId: 'Risk fixture wallet',
+        status: 'submitted',
+        chainId: 8453,
+        network: 'Base',
+        transaction: { data: '0x' },
+        config: { venue: 'base' },
+        hash: heldHash,
+        createdAt: Date.now(),
+      }),
+    );
+    const cliDetails = await runtime.api.backendRequest('quant:request', 'risk.operations', {
+      venue: 'wallet',
+      unpriced: true,
+    });
+    assert.equal(cliDetails.items[0].entries[0].reference, heldHash);
+    const riskWorkspace = await runtime.api.backendRequest('quant:request', 'workspace.create', {
+      name: 'Shared risk workspace',
+      venue: 'coinbase',
+      product: 'ETH-USD',
+      interval: 300,
+    });
+    const quantMarket = main.getAgentRuntime().quantService.market;
+    const realQuote = quantMarket.quote;
+    quantMarket.quote = () => ({
+      price: '2000',
+      time: Math.floor(Date.now() / 1000),
+      observedAt: Date.now(),
+      candles: [],
+      quality: 'fixture',
+    });
+    for (const frontend of [gui, web]) {
+      const content = frontend.webContents;
+      await content.executeJavaScript(
+        `(async () => { window.navigatePage('quant'); await window.CibypQuant.open(); })()`,
+      );
+      await until(
+        () =>
+          content.executeJavaScript(
+            "!!document.querySelector('#page-quant [data-action=trading-risk]')",
+          ),
+        'quant risk entry',
+      );
+      await content.executeJavaScript(
+        "document.querySelector('#page-quant [data-action=trading-risk]').click(); document.querySelector('.quant-risk-operations summary').click();",
+      );
+      await until(
+        () =>
+          content.executeJavaScript(
+            "document.querySelector('[data-risk-rows]')?.textContent.includes('Risk fixture wallet')",
+          ),
+        'shared outstanding detail',
+      );
+    }
+    await capture('quant-risk-operations');
+    confirmed = true;
+    await web.webContents.executeJavaScript(
+      "document.querySelector('[data-risk-reconcile=held-ui-operation]').click()",
+    );
+    await until(
+      () =>
+        web.webContents.executeJavaScript(
+          "document.querySelector('[data-risk-usd=remaining]')?.textContent === '$5000.01' && !document.querySelector('[data-risk-reconcile]')",
+        ),
+      'receipt releases shared budget',
+    );
+    assert.equal((await runtime.api.backendRequest('quant:request', 'risk.operations')).total, 0);
+    for (const frontend of [gui, web]) {
+      await frontend.webContents.executeJavaScript(
+        "document.querySelector('[data-risk-close]').click(); window.navigatePage('chat')",
+      );
+    }
+    await runtime.close(`quant:${riskWorkspace.id}`);
+    quantMarket.quote = realQuote;
     await web.webContents.executeJavaScript(
       "window.navigatePage('settings');window.activateSettingsTab('updates')",
     );
@@ -383,8 +503,48 @@ app.on('web-contents-created', (_event, contents) => {
     await pause(5500);
     await capture('updates-settings');
     const readyState = await runtime.api.updatesStatus();
+    const ownerRuntime = main.getAgentRuntime();
+    const originalWallet = ownerRuntime.walletService;
+    ownerRuntime.walletService = { hasPendingBroadcast: () => true };
+    try {
+      const blocked = await web.webContents.executeJavaScript('window.api.updatesInstall()');
+      assert.equal(blocked.restartIssue, 'UPDATE_TRADING_WALLET_PENDING');
+      const restartLabels = require('../../src/shared/update-restart-labels.json');
+      const messageFor = async (frontend) => {
+        const language = await frontend.webContents.executeJavaScript('window.i18nGetLanguage()');
+        return JSON.stringify(
+          (restartLabels[language.split('-')[0].toLowerCase()] || restartLabels.zh)[
+            blocked.restartIssue
+          ],
+        );
+      };
+      const webMessage = await messageFor(web);
+      const guiMessage = await messageFor(gui);
+      await until(
+        () =>
+          web.webContents.executeJavaScript(
+            `document.querySelector('#updates-check-status').textContent.includes(${webMessage}) && !document.querySelector('#btn-updates-install').hidden`,
+          ),
+        'update settings explain why install is deferred',
+      );
+      await until(
+        () =>
+          gui.webContents.executeJavaScript(
+            `document.querySelector('.app-update-label')?.textContent.includes(${guiMessage})`,
+          ),
+        'GUI update notice shows the shared restart status',
+      );
+      await until(
+        () => updateEvents.some((state) => state.restartIssue === 'UPDATE_TRADING_WALLET_PENDING'),
+        'TUI receives the restart status',
+      );
+    } finally {
+      ownerRuntime.walletService = originalWallet;
+    }
     fixtureUpdater.change({
       ...readyState,
+      restartIssue: undefined,
+      error: '',
       phase: 'downloading',
       downloaded: 512,
       total: 1024,
@@ -764,7 +924,12 @@ app.on('web-contents-created', (_event, contents) => {
     );
     await until(() => runtime.getSession(key)?.busy, 'browser turn');
     await until(() => !runtime.getSession(key)?.busy, 'browser completed');
-    assert.equal(main.getAgentRuntime().sessions.size, 1);
+    const chatKeys = main
+      .getAgentRuntime()
+      .listSessions()
+      .filter(({ profile }) => profile !== 'quant')
+      .map(({ key: sessionKey }) => sessionKey);
+    assert.deepEqual(chatKeys, [key], 'frontends reuse the original chat session');
     assert.ok(calls >= 2);
     const selectedFile = path.join(profile, 'documents', 'selected.txt');
     fs.writeFileSync(selectedFile, 'selected by browser');

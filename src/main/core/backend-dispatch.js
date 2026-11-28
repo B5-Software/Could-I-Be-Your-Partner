@@ -2,7 +2,7 @@
 'use strict';
 
 const { createIpcDispatch } = require('./ipc-dispatch');
-const { existsSync } = require('node:fs');
+const { existsSync, lstatSync } = require('node:fs');
 const { join } = require('node:path');
 
 // The preload is the single capability declaration for every frontend. Never
@@ -77,6 +77,53 @@ function createBackendDispatch({
   const walletDirectory = storageDir && join(storageDir, 'wallet');
   const hasExchangeLedger = () =>
     quantDirectory && existsSync(join(quantDirectory, 'coinbase-orders.json'));
+  let restartReservation;
+  let tradingRisk;
+  const assertNewRisk = (kind, walletOperation, change) => {
+    if (restartReservation) throw Error('TRADING_RESTART_RESERVED');
+    if (kind && storageDir) getTradingRisk().assert(walletOperation, change);
+  };
+  const ledgerExists = (directory, filename) => {
+    try {
+      if (!lstatSync(join(directory, filename)).isFile())
+        throw Error('TRADING_RISK_STATE_UNAVAILABLE');
+      return true;
+    } catch (error) {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    }
+  };
+  const getTradingRisk = () => {
+    if (!quantDirectory) throw Error('TRADING_RISK_STATE_UNAVAILABLE');
+    return (tradingRisk ??= new (require('../services/quant/trading-risk').TradingRisk)(
+      quantDirectory,
+      (file, data) => require('../services/quant').writeAtomic(file, data),
+      (options) => {
+        const wallet =
+          runtime.walletService ||
+          (ledgerExists(walletDirectory, 'state.json') ? getWallet() : null);
+        const exchange =
+          runtime.quantService?.exchangeOrders ||
+          (ledgerExists(quantDirectory, 'coinbase-orders.json') ? getQuant().exchange() : null);
+        const intents = wallet?.pendingTradingIntents() || [];
+        const orders = exchange?.pendingTradingOrderRecords() || [];
+        const walletAmounts = wallet?.pendingTradingAmounts(intents) || new Map();
+        const exchangeAmounts = exchange?.pendingTradingAmounts(orders) || new Map();
+        return {
+          wallets: wallet?.pendingTradingOperations(intents) || new Set(),
+          exchange: orders.length,
+          walletAmounts,
+          exchangeAmounts,
+          ...(options?.operations && {
+            operations: [
+              ...(wallet?.tradingRiskOperations(intents, walletAmounts, options.scope) || []),
+              ...(exchange?.tradingRiskOperations(orders, exchangeAmounts, options.scope) || []),
+            ],
+          }),
+        };
+      },
+    ));
+  };
   // Lazily create ONE owner for every attached frontend, outside chat/workspace cleanup.
   const getQuant = () => {
     if (!runtime.quantService) {
@@ -85,6 +132,9 @@ function createBackendDispatch({
         directory: quantDirectory,
         runtime,
         getWallet: () => getWallet(),
+        assertNewRisk,
+        tradingRiskStatus: () => getTradingRisk().status(),
+        tradingRiskOperations: (input, scope) => getTradingRisk().operations(input, scope),
         publish: (event) => eventBus.publish('agent:session-event', event),
       });
     }
@@ -95,6 +145,8 @@ function createBackendDispatch({
       if (!storageDir) throw new Error('WALLET_STORAGE_UNAVAILABLE');
       runtime.walletService = new (require('../services/wallet').WalletService)({
         directory: walletDirectory,
+        assertNewRisk,
+        needsTradingValuation: () => getTradingRisk().needsWalletValuation(),
         publish: (event) => eventBus.publish('agent:session-event', event),
         onEmergencyHalt: () => {
           runtime.quantService?.exchangeOrders?.emergencyHalt();
@@ -183,9 +235,10 @@ function createBackendDispatch({
   }
   if (
     quantDirectory &&
-    existsSync(
-      require('../services/quant/exchange-order-watch').ExchangeOrderWatch.file(quantDirectory),
-    )
+    (existsSync(join(quantDirectory, 'coinbase-orders.json')) ||
+      existsSync(
+        require('../services/quant/exchange-order-watch').ExchangeOrderWatch.file(quantDirectory),
+      ))
   ) {
     try {
       getQuant().exchange();
@@ -214,7 +267,28 @@ function createBackendDispatch({
       return runtime.firmwareService.request(args[0], args[1]);
     }
     if (method === 'superagent:request') return getSuperAgent().request(args[0], args[1]);
-    if (method === 'quant:request') return getQuant().request(args[0], args[1]);
+    if (method === 'quant:request') {
+      if (args[0] === 'risk.status') return getTradingRisk().status();
+      if (args[0] === 'risk.operations') return getTradingRisk().operations(args[1]);
+      if (args[0] === 'risk.reconcile') {
+        const { venue, id } = args[1] || {};
+        if (
+          !['wallet', 'coinbase'].includes(venue) ||
+          typeof id !== 'string' ||
+          !/^[\w:-]{1,128}$/.test(id)
+        )
+          throw Error('TRADING_RISK_OPERATION_FILTER');
+        const signal = AbortSignal.timeout(15000);
+        return venue === 'wallet'
+          ? getWallet().reconcileTradingOperation(id, signal)
+          : getQuant().exchange().request('riskReconcile', { orderId: id }, { signal });
+      }
+      if (args[0] === 'risk.configure') {
+        assertNewRisk();
+        return getTradingRisk().configure(args[1]);
+      }
+      return getQuant().request(args[0], args[1]);
+    }
     if (method === 'artifacts:list') return runtime.listArtifacts(args[0]);
     if (method === 'history:manage') return runtime.manageHistory(args[0], args[1]);
     if (method === 'entropy:request') {
@@ -222,7 +296,8 @@ function createBackendDispatch({
       const service = runtime.entropyPools;
       if (!service) throw new Error('ENTROPY_UNAVAILABLE');
       if (action === 'status') return service.report(input.id);
-      if (action === 'test') return (await service.use(input.id, 'diagnostics', () => null)).report;
+      if (action === 'activity') return service.activity(input.id);
+      if (action === 'test') return service.test(input.id);
       if (action === 'save') {
         const pools = require('../services/entropy-pool').normalizedPools(input.pools);
         if (!pools.some(({ id }) => id === input.activePoolId) && input.activePoolId)
@@ -305,6 +380,23 @@ function createBackendDispatch({
     if (!methods.has(method) || typeof runtime[method] !== 'function')
       throw new Error('Unknown backend method');
     return runtime[method](...args);
+  };
+  dispatch.reserveTradingRestart = () => {
+    assertNewRisk();
+    const wallet =
+      runtime.walletService ||
+      (walletDirectory && existsSync(join(walletDirectory, 'state.json')) && getWallet());
+    const exchange =
+      runtime.quantService?.exchangeOrders || (hasExchangeLedger() && getQuant().exchange());
+    const execution = runtime.quantService?.liveExecution;
+    if (wallet?.hasPendingBroadcast?.()) throw Error('UPDATE_TRADING_WALLET_PENDING');
+    if (exchange?.hasPendingOrders?.()) throw Error('UPDATE_TRADING_EXCHANGE_PENDING');
+    if (execution?.hasRunningPlans?.()) throw Error('UPDATE_TRADING_PLAN_ACTIVE');
+    const token = Symbol();
+    restartReservation = token;
+    return () => {
+      if (restartReservation === token) restartReservation = undefined;
+    };
   };
   dispatch.remote = require('../services/remote-control').createRemoteControl({
     runtime,

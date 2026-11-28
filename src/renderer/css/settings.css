@@ -1178,10 +1178,6 @@ input[id^="setting-budget-peak-"][type="text"]:focus {
   gap: 10px 16px;
 }
 
-.entropy-pool-toolbar + form {
-  margin-top: 14px;
-}
-
 .entropy-pool-inputs {
   margin-bottom: 12px;
 }
@@ -1230,3 +1226,71 @@ input[id^="setting-budget-peak-"][type="text"]:focus {
 .entropy-pool-sources small {
   color: var(--text-secondary);
 }
+
+.entropy-pool-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 106px), 1fr));
+  gap: 10px;
+  align-items: stretch;
+}
+
+#entropy-pools-settings { container-type: inline-size; }
+.entropy-pool-workspace { margin-top: 14px; }
+#entropy-pools-settings [data-entropy-kind='os'] { --entropy-color: #557bdc; }
+#entropy-pools-settings [data-entropy-kind='drand'] { --entropy-color: #9662d5; }
+#entropy-pools-settings [data-entropy-kind='hardware'] { --entropy-color: #d9743e; }
+#entropy-pools-settings [data-entropy-kind='device'] { --entropy-color: #159c88; }
+
+.entropy-pool-tile {
+  display: grid;
+  justify-items: start;
+  grid-template-rows: 1fr auto auto;
+  gap: 9px;
+  min-height: 115px;
+  padding: 10px;
+  border: 1px solid color-mix(in srgb, var(--entropy-color) 30%, var(--border-color));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--entropy-color) 9%, var(--bg-primary));
+  color: var(--text-primary);
+}
+
+.entropy-pool-tile:has(input:checked) {
+  background: color-mix(in srgb, var(--entropy-color) 18%, var(--bg-primary));
+  border-color: var(--entropy-color);
+}
+
+.entropy-pool-tile i {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--entropy-color) 20%, transparent);
+  color: var(--entropy-color);
+}
+
+.entropy-pool-tile small { color: var(--text-secondary); }
+.entropy-pool-activity { padding-top: 16px; border-top: 1px solid var(--border-color); }
+@container (min-width: 790px) {
+  .entropy-pool-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 20px;
+  }
+  .entropy-pool-workspace > * { min-width: 0; }
+  .entropy-pool-activity {
+    border-top: 0;
+    border-inline-start: 1px solid var(--border-color);
+    padding: 0 0 0 20px;
+  }
+}
+.entropy-pool-activity-header, .entropy-pool-live { display: flex; align-items: center; gap: 10px; }
+.entropy-pool-activity-header { justify-content: space-between; flex-wrap: wrap; }
+.entropy-pool-activity-header h4 { margin: 0; }
+.entropy-pool-activity .entropy-pool-sources { margin: 10px 0; }
+.entropy-pool-activity .entropy-pool-sources li { border-inline-start: 3px solid var(--entropy-color); }
+.entropy-activity-grid { display: grid; gap: 6px; max-height: 232px; overflow: auto; padding: 2px 0; }
+.entropy-activity-grid > div { display: flex; align-items: center; gap: 6px; }
+.entropy-activity-grid time { flex: 0 0 83px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+.entropy-activity-grid [role='img'] { width: 18px; height: 18px; flex: 0 0 auto; border: 1px solid var(--entropy-color); border-radius: 4px; background: var(--entropy-color); }
+.entropy-activity-grid [data-used='false'] { background: color-mix(in srgb, var(--entropy-color) 8%, transparent); }

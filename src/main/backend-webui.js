@@ -13,8 +13,7 @@ class WebControlService {
     if (this.backend) {
       this.backend.config = this.config;
       if (credentialsChanged) {
-        this.backend.sessions.clear();
-        for (const socket of this.backend.clients) socket.close(1008, 'Please sign in again');
+        this.backend.invalidateSessions();
       }
     }
   }

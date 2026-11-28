@@ -12,10 +12,26 @@ const partsDirectory = path.join(root, 'src/renderer/js/app-parts');
 async function buildApp() {
   require('./lib/settings-catalog.cjs').buildSettingsCatalog(root);
   require('./generate-interface-icons.cjs');
+  const widgetWorker = await esbuild.build({
+    entryPoints: [path.join(root, 'src/renderer/core/interactive-worker.ts')],
+    write: false,
+    bundle: true,
+    platform: 'browser',
+    format: 'iife',
+    target: 'chrome120',
+    minify: true,
+    legalComments: 'inline',
+  });
   const files = JSON.parse(
     fs.readFileSync(path.join(root, 'src/renderer/legacy-parts.json'), 'utf8'),
   );
   const header = [
+    'import updateRestartLabels from ' +
+      JSON.stringify(path.join(root, 'src/shared/update-restart-labels.json')) +
+      ';',
+    'import { mountInteractiveWidget } from ' +
+      JSON.stringify(path.join(root, 'src/renderer/core/interactive-widget.ts')) +
+      ';',
     'import { SuperAgentPanel } from ' +
       JSON.stringify(path.join(root, 'src/renderer/core/super-agent.ts')) +
       ';',
@@ -74,6 +90,7 @@ async function buildApp() {
     bundle: true,
     format: 'esm',
     platform: 'browser',
+    define: { CIBYP_WIDGET_WORKER: JSON.stringify(widgetWorker.outputFiles[0].text) },
     target: 'chrome140',
     sourcemap: true,
     sourcesContent: true,

@@ -3726,6 +3726,7 @@ Use the latest relationship dossier and shared memories provided with this reque
         }
         case 'presentInteractive': {
           const spec = INTERACTIVE_CONTENT.validate(args);
+          if ('html' in spec) return { ok: true, presentation: 'interactive-widget', title: spec.title };
           return { ok: true, presentation: 'interactive-table', rowCount: spec.rows.length, title: spec.title };
         }
         case 'presentFile': {

@@ -322,13 +322,29 @@ async function createNodeRuntime({
       ['start', 'download'],
       ['install', 'install'],
     ])
-      bind('updates:' + channel, () => {
+      bind('updates:' + channel, async () => {
         if (!updateAdapter?.[action])
           throw new RemoteError(
             'CAPABILITY_UNAVAILABLE',
             'Updates are not configured for this host',
           );
-        return updateAdapter[action]((value) => publish('updates:state', value));
+        const report = (value) => publish('updates:state', value);
+        if (action !== 'install') return updateAdapter[action](report);
+        if (runtime.listSessions().some((session) => session.busy))
+          return { ok: false, error: 'Stop running tasks before restarting to install' };
+        let release;
+        try {
+          release = dispatch.reserveTradingRestart();
+        } catch (error) {
+          return { ok: false, ...require('../main/services/update-restart').restartDenial(error) };
+        }
+        let result;
+        try {
+          result = await updateAdapter.install(report);
+          return result;
+        } finally {
+          if (!result?.ok) release();
+        }
       });
     bind('runtime:getLocation', () => ({ location: 'host' }));
     bind('app:startup-runtime', () => ({ ok: true, location: 'host' }));

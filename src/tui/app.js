@@ -32,6 +32,7 @@ const { TranscriptSearch } = require('./transcript-search');
 const { WalletBrowser } = require('./wallet');
 const { QuantBrowser } = require('./quant');
 const questionnaireLabels = require('../shared/quant-questionnaire-labels.json');
+const updateRestartLabels = require('../shared/update-restart-labels.json');
 const { SuperAgentBrowser } = require('./super-agent');
 
 const MODES = ['chat', 'babe', 'code'];
@@ -899,7 +900,16 @@ class TuiApp {
     if (modal.kind === 'updateConfirm') {
       if (option.value) {
         const r = await this.runtime.api.updatesInstall();
-        if (!r.ok) throw new Error(r.error);
+        if (!r.ok) {
+          const language = getLanguage().split('-')[0].toLowerCase();
+          const labels = updateRestartLabels[language] || updateRestartLabels.zh;
+          if (!r.restartIssue) throw new Error(r.error);
+          this.state.toast = {
+            text: labels[r.restartIssue] || r.error,
+            type: 'error',
+            expiresAt: this.clock() + 6000,
+          };
+        }
       }
     } else if (modal.kind === 'approval') {
       this.runtime.respond(this.activeKey, option.value);

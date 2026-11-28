@@ -5607,6 +5607,10 @@ async function runAutomationTests() {
       assert.strictEqual(info.tokenCount, 0);
       const noAuth = await fetch(`http://127.0.0.1:${info.port}/trigger/${httpTask.id}`, { method: 'POST', body: '{}' });
       assert.strictEqual(noAuth.status, 200, '无鉴权请求应放行');
+      const unrelatedOrigin = await fetch(`http://127.0.0.1:${info.port}/trigger/${httpTask.id}`, {
+        method: 'POST', headers: { Origin: 'https://unrelated.invalid' }, body: '{}'
+      });
+      assert.strictEqual(unrelatedOrigin.status, 403, '浏览器来源必须匹配监听地址');
       // 配置 token 后：allowNoToken 仍放行无鉴权请求，但无效 Bearer 恒拒绝
       settingsRef.automation.tokens = [{ id: 't1', name: '默认', value: 'sec', scope: 'all', allowParams: true, expiresAt: 0 }];
       await mgr.refreshServer();

@@ -25,6 +25,7 @@ type ShellActions = {
   settings: () => unknown;
   openWorkspace: () => Promise<unknown>;
   chooseChatWorkspace: () => Promise<unknown>;
+  scrollChatToPosition: (container: HTMLElement, top: number) => void;
   models: () => Promise<ModelChoices>;
   selectModel: (id: string) => Promise<unknown>;
   setEffort: (value: string | null) => Promise<unknown>;
@@ -107,6 +108,8 @@ const iconPaths: Record<string, string> = {
   about: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.1"/>',
   folder:
     '<path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/>',
+  workspaceSwitch:
+    '<path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M7 13h10m-3-3 3 3-3 3"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
   command:
     '<path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3Z"/>',
@@ -729,7 +732,14 @@ export class FrontendShell {
         row.innerHTML = `<span class="v2-insp-step-idx">${String(idx + 1).padStart(2, '0')}</span><span class="v2-insp-step-copy"><strong>${esc(headerText || (isReasoning ? 'Reasoning' : 'Tool'))}</strong>${statusText ? `<small>${esc(statusText)}</small>` : ''}</span>`;
         row.addEventListener('click', () => {
           node.classList.remove('collapsed');
-          node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          if (chatMessages) {
+            const bounds = node.getBoundingClientRect();
+            const offset = bounds.top - chatMessages.getBoundingClientRect().top;
+            this.actions.scrollChatToPosition(
+              chatMessages,
+              chatMessages.scrollTop + offset + (bounds.height - chatMessages.clientHeight) / 2,
+            );
+          }
           node.classList.add('v2-step-highlight');
           setTimeout(() => node.classList.remove('v2-step-highlight'), 1200);
         });
@@ -1023,6 +1033,7 @@ export class FrontendShell {
       'btn-show-downloads': 'download',
       'btn-chat-show-terminals': 'terminal',
       'btn-open-workspace': 'folder',
+      'btn-choose-chat-workspace': 'workspaceSwitch',
       'btn-new-chat': 'plus',
       'btn-clear-chat': 'trash',
       'btn-babe-attach-file': 'attach',

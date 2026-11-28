@@ -230,7 +230,16 @@ class ChatGPTAccounts {
         stage: 'waiting',
         controller: new AbortController(),
       };
-      const server = http.createServer((req, res) => this.callback(req, res, pending));
+      const server = http.createServer(
+        {
+          headersTimeout: 10000,
+          requestTimeout: 15000,
+          keepAliveTimeout: 1000,
+          connectionsCheckingInterval: 5000,
+        },
+        (req, res) => this.callback(req, res, pending),
+      );
+      server.maxConnections = 8;
       pending.server = server;
       const listen = (port) =>
         new Promise((resolve, reject) => {

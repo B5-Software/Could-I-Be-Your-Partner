@@ -1,13 +1,22 @@
   const pendingInteractiveData = new WeakMap();
-  const rememberInteractiveData = (card, args) => {
-    if (!Array.isArray(args?.columns) || !Array.isArray(args?.rows)) return;
+  const rememberInteractiveData = (card, toolName, args) => {
+    if (toolName !== 'presentInteractive') return;
     try { pendingInteractiveData.set(card, InteractiveContent.validate(args)); } catch { /* invalid tool input */ }
   };
 
   function renderInteractiveResult(card, result) {
     const spec = pendingInteractiveData.get(card);
     pendingInteractiveData.delete(card);
-    if (!spec || result?.ok !== true || result.presentation !== 'interactive-table') return;
+    if (!spec || result?.ok !== true) return;
+    if (result.presentation === 'interactive-widget' && 'html' in spec) {
+      const panel = mountInteractiveWidget(card, spec, {
+        interactive: t('ui.interactive.widget', '交互内容'),
+        failed: t('ui.interactive.failed', '交互内容超出沙箱资源限制，或脚本执行失败。'),
+      });
+      scrollElementIntoView(panel);
+      return;
+    }
+    if (result.presentation !== 'interactive-table' || !('rows' in spec)) return;
     const shell = document.createElement('article');
     shell.className = 'interactive-content';
     const root = shell.attachShadow({ mode: 'open' });

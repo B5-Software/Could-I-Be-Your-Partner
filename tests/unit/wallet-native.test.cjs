@@ -539,6 +539,75 @@ test('default live execution waits for dedicated approval; generic auto-approve 
   assert.equal(repeat.id, pending.id);
   assert.equal(calls.filter((c) => c.method === 'eth_sendRawTransaction').length, 1);
 });
+test('an update reservation between wallet claim and commit prevents a new signature', async (t) => {
+  const { service, input, calls } = await fixture(t);
+  const pending = await service.transact({ venue: 'base' }, input, {
+    actor: 'agent',
+    returnPending: true,
+  });
+  await service.decide(pending.id, true, pending.digest);
+  let reserved = false;
+  service.assertNewRisk = () => {
+    if (reserved) throw Error('TRADING_RESTART_RESERVED');
+    queueMicrotask(() => {
+      reserved = true;
+    });
+  };
+  assert.equal(service.hasPendingBroadcast(), false);
+  await assert.rejects(service.broadcast(pending.id), /TRADING_RESTART_RESERVED/);
+  assert.equal(service.state.intents.find((intent) => intent.id === pending.id).status, 'approved');
+  assert.equal(calls.filter((c) => c.method === 'eth_sendRawTransaction').length, 0);
+  service.assertNewRisk = () => {};
+  const sent = await service.broadcast(pending.id);
+  assert.equal(sent.status, 'submitted');
+  assert.equal(service.hasPendingBroadcast(), true);
+});
+test('Coinbase can occupy the shared slot before wallet signing and verified closure frees it', async (t) => {
+  const { service, input, calls, directory } = await fixture(t);
+  const { TradingRisk } = require('../../src/main/services/quant/trading-risk');
+  const { writeAtomic } = require('../../src/main/services/quant');
+  let exchange = 1;
+  const usage = () => ({ wallets: service.pendingTradingOperations(), exchange });
+  const risk = new TradingRisk(path.join(directory, 'quant'), writeAtomic, usage);
+  risk.configure({ limit: 1, revision: 0 });
+  service.assertNewRisk = (kind, key) => {
+    if (kind) risk.assert(key);
+  };
+  const pending = await service.transact({ venue: 'base' }, input, {
+    actor: 'agent',
+    returnPending: true,
+  });
+  await service.decide(pending.id, true, pending.digest);
+  await assert.rejects(service.broadcast(pending.id), /TRADING_RISK_LIMIT/);
+  assert.ok(!calls.some(({ method }) => method === 'eth_sendRawTransaction'));
+  exchange = 0;
+  const submitted = await service.broadcast(pending.id);
+  assert.equal(submitted.status, 'submitted');
+  assert.equal(calls.filter(({ method }) => method === 'eth_sendRawTransaction').length, 1);
+  assert.equal(risk.status().remaining, 0);
+  const restarted = new TradingRisk(path.join(directory, 'quant'), writeAtomic, usage);
+  assert.throws(() => restarted.assert(), /TRADING_RISK_LIMIT/);
+  await service.mutate((state) => {
+    state.intents[0].status = 'finalized';
+    const scope = { walletId: pending.walletId, chainId: 8453, workflowDigest: 'a'.repeat(64) };
+    state.intents.push(
+      { ...scope, id: 'approval', commandId: 'workflow:approve', status: 'included' },
+      { ...scope, id: 'swap', commandId: 'workflow:swap', status: 'signing-unknown' },
+      {
+        ...scope,
+        id: 'reverted',
+        commandId: 'other',
+        status: 'reverted',
+        confirmation: 'included',
+      },
+    );
+  });
+  assert.equal(
+    restarted.status().wallets,
+    2,
+    'The swap legs share a slot. A nonfinal revert counts.',
+  );
+});
 test('autonomous scope requires two explicit confirmations, is wallet/network scoped and is revocable', async (t) => {
   const { service, wallet, input, calls } = await fixture(t);
   await assert.rejects(

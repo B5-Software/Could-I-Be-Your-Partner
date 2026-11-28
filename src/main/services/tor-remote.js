@@ -106,7 +106,7 @@ class TorRemote {
       'Log notice stdout',
       'DataDirectory ' + quoted(path.join(this.directory, 'data')),
       ...(privacy
-        ? ['ClientOnly 1']
+        ? ['ClientOnly 1', 'ClientRejectInternalAddresses 1', 'ClientDNSRejectInternalAddresses 1']
         : [
             'HiddenServiceDir ' + quoted(path.join(this.directory, 'onion')),
             'HiddenServiceVersion 3',

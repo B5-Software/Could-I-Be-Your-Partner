@@ -21,14 +21,26 @@
 
     let entries = [], active = null, showing = null, selectedTop = null, frame = 0, pendingStops = false;
     const markers = new Map();
-    const textFrom = (node, limit) => String(node?.dataset.lazyRaw || node?.dataset.vscRawContent ||
-      node?.querySelector('.message-content')?.textContent || '').slice(0, limit * 4)
-      .replace(/\s+/g, ' ').trim().slice(0, limit);
+    const messageClass = id === 'babe-chat-messages' ? '.babe-message' : '.message';
+    const userSelector = messageClass + '.user';
+    const replySelector = messageClass + '.assistant:not(.streaming, .thinking-indicator)';
+    const textFrom = (node, limit) => {
+      const body = node.querySelector('.message-content, .babe-msg-bubble');
+      const visibleText = body?.querySelector('.vsc-placeholder-text') ? '' : body?.textContent;
+      const text = visibleText?.trim() || node.dataset.lazyRaw || node.dataset.vscRawContent ||
+        Array.from(node.querySelectorAll('.message-attachment-card strong'), name => name.textContent).join(' · ');
+      return text.slice(0, limit * 4).replace(/\s+/g, ' ').trim().slice(0, limit);
+    };
+    const replyChanges = new MutationObserver(records => {
+      if (showing && records.some(({ target }) => target.parentElement === transcript && target.matches(replySelector)))
+        updatePreview();
+    });
 
     function hidePreview() {
       showing?.button.removeAttribute('aria-describedby');
       showing = null;
       preview.hidden = true;
+      replyChanges.disconnect();
     }
 
     function positionPreview() {
@@ -40,22 +52,30 @@
         midpoint - preview.offsetHeight / 2)) + 'px';
     }
 
-    function showPreview(entry) {
-      hidePreview();
+    function updatePreview() {
+      const entry = showing;
+      if (entry.target.parentElement !== transcript) return;
       heading.textContent = textFrom(entry.message, 180) || entry.button.getAttribute('aria-label');
       let reply = '';
-      for (let next = entry.target.nextElementSibling; next; next = next.nextElementSibling) {
-        const message = next.originalMessage || next;
-        if (message.matches('.message.user')) break;
-        if (message.matches('.message.assistant:not(.thinking-indicator)')) reply ||= textFrom(message, 240);
+      const nextRequest = entries[entries.indexOf(entry) + 1]?.target;
+      const end = nextRequest ? nextRequest.previousElementSibling : transcript.lastElementChild;
+      for (let node = end; node && node !== entry.target; node = node.previousElementSibling) {
+        const message = node.originalMessage || node;
+        if (message.matches(replySelector)) reply = textFrom(message, 240);
         if (reply) break;
       }
       excerpt.textContent = reply;
       excerpt.hidden = !reply;
+      positionPreview();
+    }
+
+    function showPreview(entry) {
+      hidePreview();
       preview.hidden = false;
       showing = entry;
       entry.button.setAttribute('aria-describedby', preview.id);
-      positionPreview();
+      updatePreview();
+      replyChanges.observe(transcript, { attributes: true, attributeFilter: ['class'], subtree: true });
     }
 
     function setActive(entry) {
@@ -99,9 +119,8 @@
 
     function jump(entry) {
       if (!entry.target.isConnected) return;
-      _ensureScrollState(transcript).stick = false;
-      transcript.scrollTop += entry.target.getBoundingClientRect().top -
-        transcript.getBoundingClientRect().top - 16;
+      const offset = entry.target.getBoundingClientRect().top - transcript.getBoundingClientRect().top - 16;
+      scrollChatToPosition(transcript, transcript.scrollTop + offset);
       selectedTop = transcript.scrollTop;
       setActive(entry);
       hidePreview();
@@ -113,7 +132,7 @@
       const retained = new Set();
       for (const target of transcript.children) {
         const message = target.originalMessage || target;
-        if (!message.matches('.message.user')) continue;
+        if (!message.matches(userSelector)) continue;
         let entry = markers.get(message);
         if (!entry) {
           const button = document.createElement('button');
@@ -144,6 +163,7 @@
       }
       rail.hidden = !entries.length;
       if (!active && entries.length) setActive(entries[0]);
+      if (showing) updatePreview();
       queueActive();
     }
 
@@ -152,7 +172,8 @@
       const top = transcript.getBoundingClientRect().top - shell.getBoundingClientRect().top;
       rail.style.top = Math.max(0, top) + 8 + 'px';
       rail.style.height = Math.max(0, transcript.clientHeight - 16) + 'px';
-      preview.style.maxWidth = Math.max(80, shell.clientWidth - 40) + 'px';
+      const previewWidth = Math.min(196, Math.max(0, Math.floor((transcript.clientWidth - 48) * 0.42)));
+      shell.style.setProperty('--request-jump-preview-width', previewWidth + 'px');
       positionPreview();
       queueActive();
     });

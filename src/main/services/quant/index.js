@@ -159,6 +159,9 @@ class QuantService {
     publish = () => {},
     fetcher,
     getWallet,
+    assertNewRisk = () => {},
+    tradingRiskStatus = () => null,
+    tradingRiskOperations = () => null,
     nativeOptions,
     researchOptions,
     sourceOptions,
@@ -177,6 +180,9 @@ class QuantService {
       ...nativeOptions,
     });
     this.getWallet = getWallet;
+    this.assertNewRisk = assertNewRisk;
+    this.tradingRiskStatus = tradingRiskStatus;
+    this.tradingRiskOperations = tradingRiskOperations;
     this.market = new MarketData(fetcher);
     this.nativeMarkets = new (require('./native-markets').NativeMarkets)({
       engine: this.native,

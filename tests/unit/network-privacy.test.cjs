@@ -3,6 +3,67 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const net = require('node:net');
 const proxy = require('../../src/main/net-proxy');
+
+test('public web address policy accepts global routes and rejects mixed DNS answers', async () => {
+  const {
+    isPublicAddress,
+    publicAddresses,
+  } = require('../../src/main/services/public-web-addresses');
+  assert.equal(isPublicAddress('93.184.215.14'), true);
+  assert.equal(isPublicAddress('2606:4700:4700::1111'), true);
+  for (const address of [
+    '127.0.0.1',
+    '169.254.1.2',
+    '100.64.0.1',
+    '::1',
+    '::ffff:8.8.8.8',
+    'fd00::1',
+    '2001:db8::1',
+  ])
+    assert.equal(isPublicAddress(address), false, address);
+  await assert.rejects(
+    publicAddresses('fixture.invalid', async () => [
+      { address: '93.184.215.14', family: 4 },
+      { address: '10.0.0.1', family: 4 },
+    ]),
+    /PUBLIC_HTTPS_NEWS_ADDRESS_REQUIRED/,
+  );
+});
+
+test('public-only fetch sends a validated numeric destination through the configured forward proxy', async (t) => {
+  const http = require('node:http');
+  const dns = require('node:dns').promises;
+  const { fetch } = require('undici');
+  let destination;
+  const receiver = http.createServer();
+  receiver.on('connect', (req, socket) => {
+    destination = req.url;
+    socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+  });
+  await new Promise((resolve) => receiver.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    proxy._test.resetForTest();
+    await new Promise((resolve) => receiver.close(resolve));
+  });
+  t.mock.method(dns, 'lookup', async (name) => {
+    assert.equal(name, 'article.fixture.invalid');
+    return [{ address: '93.184.215.14', family: 4 }];
+  });
+  proxy._test.resetForTest();
+  await proxy.setConfig({ mode: 'manual', https: `http://127.0.0.1:${receiver.address().port}` });
+  const transport = await proxy.publicWebDispatcher('https://article.fixture.invalid/story');
+  try {
+    await assert.rejects(
+      fetch('https://article.fixture.invalid/story', {
+        dispatcher: transport.dispatcher,
+        signal: AbortSignal.timeout(3000),
+      }),
+    );
+    assert.equal(destination, '93.184.215.14:443');
+  } finally {
+    await transport.dispose();
+  }
+});
 test('owned WebSocket transports respect privacy gating and observe network policy changes without owning shared HTTP clients', async (t) => {
   t.after(() => proxy._test.resetForTest());
   let changes = 0;

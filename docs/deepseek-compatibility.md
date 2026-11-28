@@ -26,19 +26,18 @@ CIBYP 使用真实 Cordis 内核和 DeepSeek Harness 的能力 SDK，将插件�
 
 - Harness 自带 TUI、React / Web 客户端组件、完整应用入口、私有 UI store 没有自动转换为 CIBYP 界面。它们的后端能力可单独适配，不能直接接管界面。会话导出插件的 HTTP 导出已测试，其 Harness 顶栏按钮没有迁移。
 - 一次性子 Agent provider 不支持 DS 的 persona、toolFilter 和 outputSchema。SDK 的可继续子 Agent 已补测双向消息、中断、唤醒与恢复；它与 CIBYP 自带的 `runSubAgent` 是不同入口，具体边界见[主 / 子 Agent 消息机制](agent-messaging.md)。浏览器 / computer-use 等未挂载的 DS 服务需要额外适配。
-- 部分 SDK 深层子路径、插件自带原生模块、平台专用依赖和自定义 Provider 需要具体测试；包根入口可用不代表所有内部模块可用。
-- Commands 注册与调用已提供，插件命令尚未自动加入各前端的斜杠菜单。仅在运行时创建的动态工具还需要补齐前端目录刷新。
-- 工具 guard 的验证覆盖 DS 工具链，不表示同一个钩子已经保护 CIBYP 所有内置工具。第三方 Git 插件的 amend 拦截通过测试，不构成所有破坏性 Git 操作的安全保证。
-- SDK 事件日志是 CIBYP 对话的适配视图。完整时序 chunk、全部加密推理扩展及 CIBYP 自动压缩后的投影仍需要进一步对齐。它不是用于覆盖聊天记录的权威副本。
-- 同进程 JavaScript 插件属于可信代码扩展。接口权限与入口限制不是恶意代码隔离沙箱，插件仍可能直接使用 Node.js API。来源审查、固定版本和独立测试不能证明代码绝对无恶意。
-- Windows 持久终端优先使用 node-pty 自带 ConPTY DLL；缺少 DLL 的重编译安装回退系统后端。本机回退测试能正常关闭进程，但上游控制台清理助手仍可能打印 `AttachConsole failed`。这条兼容诊断尚未完全消除。
-
-因此不宣称“全部插件完美兼容”，也不根据少量样本给出兼容百分比。可用范围由服务合约与具体插件测试决定。
+- 部分深层子路径、原生二进制依赖或自定义 Provider 可能需要针对性适配。
+- 插件命令已支持注册与调用，但尚未自动映射到斜杠补全菜单；运行时动态新增的工具需要刷新目录。
+- 工具 guard 目前作用于 DS 工具链，暂未覆盖 CIBYP 原生内置工具。
+- SDK 事件日志用于对接插件，聊天记录仍以 CIBYP 本地持久化为准。
+- 同进程 JS 插件可以直接访问 Node.js API，请只安装来源可信的插件。
+- Windows 持久终端优先使用 `node-pty` 内置 ConPTY DLL；缺少该 DLL 时回退系统后端，退出时控制台偶尔会打印上游 `AttachConsole failed` 提示，不影响进程正常关闭。
 
 ## 验证与复现
 
-运行 `npm run test:unit`、`npm run test:legacy`。DeepSeek 专项覆盖原生工具与钩子、文件版本和沙箱、Shell 取消、持久终端、配置脱敏、模型流、队列 / fork / 日志、官方文件 / Bash / Jobs / 问卷 / Todo / 会话查询 / LSP 插件，以及部署后的常驻 worker。
+运行 `npm run test:unit`、`npm run test:legacy` 可覆盖核心协议与官方插件回归。第三方实测记录见 [固定版本插件实测报告](deepseek-plugin-tests.md)。需要本地跑第三方插件或 VM 实测时，可分别执行：
 
-第三方测试见 [固定版本插件实测报告](deepseek-plugin-tests.md)。`npm run test:ds-thirdparty` 是显式启用的本地测试，不自动下载插件、不运行第三方安装脚本、不读取真实账号或聊天记录。另提供 `npm run test:ds-vm -- "<VM 资源目录>" "<完整镜像版本>"`：使用独立覆盖磁盘测试生产 SSH 部署和 VM 路由。已在完整镜像 `2026.10.01`、Linux / Node.js `20.19.2` 上通过 12 项，包括第三方插件、官方文件 / Bash / Jobs、持久 PTY 与取消、主机模型桥及 HTTP 卸载；不涉及真实 Provider 账号验证。
+- `npm run test:ds-thirdparty`
+- `npm run test:ds-vm -- "<VM 资源目录>" "<完整镜像版本>"`
 
 主要实现入口：`src/main/ds-compat/plugin-host.js`、`service-setup.js`、`agents.js`、`src/main/vm/plugin-runtime-client.js`。上游服务组织见 [包与服务说明](https://github.com/deepseek-ai/deepseek-harness/blob/5badb15009ae1756c3afe0ae0cef1faafc290ccc/packages/README.md)。

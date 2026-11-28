@@ -74,6 +74,129 @@ class ExchangeBrowser {
     };
     const menu = (title, options, body, cancel = back) =>
       this.parent.menu(title, options, (chosen) => chosen(), body, cancel);
+    const funding = async (currency, from = 0, refresh = false, assetOffset = 0) => {
+      const cancel = currency ? () => funding(undefined, assetOffset) : back;
+      const controls = [
+        option(currency ? 'fundingAssets' : 'close', cancel),
+        option('refresh', () => funding(currency, 0, true, assetOffset)),
+      ];
+      try {
+        const report = await call('funding', {
+          offset: from,
+          refresh,
+          ...(currency && { currency }),
+        });
+        if (from)
+          controls.push(
+            option('previous', () => funding(currency, Math.max(0, from - 20), false, assetOffset)),
+          );
+        if (report.next != null)
+          controls.push(option('next', () => funding(currency, report.next, false, assetOffset)));
+        const lines = [
+          this.t(this.env),
+          this.t('fundingScope'),
+          this.t('watchChecked') + ' · ' + new Date(report.checkedAt).toLocaleString(getLanguage()),
+        ];
+        const show = (asset) =>
+          [
+            `${asset.currency} · ${this.t('fundingBalance')} ${asset.balance} · ${this.t('fundingAvailable')} ${asset.available} · ${this.t('fundingHeld')} ${asset.hold}`,
+            asset.pendingDeposit != null && `${this.t('fundingDeposits')} ${asset.pendingDeposit}`,
+            asset.difference !== '0' && `${this.t('fundingDifference')} ${asset.difference}`,
+            !asset.tradingEnabled && this.t('fundingTradingDisabled'),
+          ].filter(Boolean);
+        if (report.asset) {
+          const states = {
+            verified: 'fundingVerified',
+            unavailable: 'fundingUnavailable',
+            unconfirmed: 'fundingUnconfirmed',
+            limited: 'fundingLimited',
+          };
+          lines.push(...show(report.asset), this.t(states[report.status]));
+          for (const [source, amount] of Object.entries(report.totals || {}))
+            lines.push(`${this.t(source)} · ${amount} ${currency}`);
+          for (const item of report.items)
+            lines.push(
+              `${this.t(item.source)} · ${item.amount} ${currency} · ${item.orderId || item.reference || '—'}`,
+            );
+        } else {
+          if (!report.assets.length) lines.push(this.t('fundingEmpty'));
+          for (const asset of report.assets) {
+            lines.push(...show(asset));
+            controls.push(
+              option(
+                'fundingDetails',
+                () => funding(asset.currency, 0, false, from),
+                asset.currency + ' · ' + this.t('fundingDetails'),
+              ),
+            );
+          }
+        }
+        return menu(this.t('exchangeFunding'), controls, lines.join('\n'), cancel);
+      } catch (error) {
+        return menu(this.t('exchangeFunding'), controls, this.t(error.message), cancel);
+      }
+    };
+    const performance = async (from = 0) => {
+      try {
+        const report = await call('performance', { offset: from });
+        const controls = [option('close', back), option('refresh', () => performance(from))];
+        if (from) controls.push(option('previous', () => performance(Math.max(0, from - 4))));
+        if (report.next != null) controls.push(option('next', () => performance(report.next)));
+        const lines = [this.t(this.env), this.t('performanceScope')];
+        if (!report.books.length) lines.push(this.t('performanceEmpty'));
+        for (const book of report.books) {
+          lines.push(
+            '',
+            `${book.product} · ${this.t('performanceProfile')} ${book.profileId}`,
+            `${this.t('performanceCoverage')} ${book.coveredOrders} / ${book.totalOrders}`,
+          );
+          if (book.oldestSnapshotAt)
+            lines.push(
+              `${this.t('performanceEarliest')} ${new Date(book.oldestSnapshotAt).toLocaleString(getLanguage())}`,
+            );
+          if (!book.performance) {
+            lines.push(
+              book.gapCount
+                ? `${this.t('performanceGaps')} · ${book.gapCount}`
+                : this.t('performanceEmpty'),
+              ...book.gaps.map(({ reason, orderId }) => `${this.t(reason)} · ${orderId}`),
+            );
+            continue;
+          }
+          const base = book.product.split('-')[0];
+          for (const key of [
+            'netExecutedSize',
+            'openSize',
+            'openCost',
+            'matchedSize',
+            'unmatchedSellSize',
+            'realizedGross',
+            'realizedAfterFees',
+            'matchedFees',
+            'totalFees',
+          ]) {
+            const asset = [
+              'netExecutedSize',
+              'openSize',
+              'matchedSize',
+              'unmatchedSellSize',
+            ].includes(key)
+              ? base
+              : book.quoteCurrency;
+            const value = book.performance[key];
+            lines.push(`${this.t(key)} · ${value == null ? '—' : value + ' ' + asset}`);
+          }
+          lines.push(`${this.t('fillsUnsettled')} · ${book.performance.unsettledCount}`);
+        }
+        return menu(this.t('exchangePerformance'), controls, lines.join('\n'));
+      } catch (error) {
+        return menu(
+          this.t('exchangePerformance'),
+          [option('close', back), option('refresh', () => performance(from))],
+          this.t(error.message),
+        );
+      }
+    };
     const credentials = () =>
       fields(
         ['key', 'secret', 'passphrase'],
@@ -462,6 +585,46 @@ class ExchangeBrowser {
     };
     const reconcile = (order) => {
       const choices = [option('close', back)];
+      if (order.venueId) {
+        const fills = async (from = 0, refresh = false, notice) => {
+          const cancel = () => reconcile(order);
+          try {
+            const report = await call('fills', { orderId: order.clientId, offset: from, refresh });
+            const actions = [option('close', cancel)];
+            if (page.configured) actions.push(option('fetchFills', () => fills(0, true)));
+            if (report.offset)
+              actions.push(option('previous', () => fills(Math.max(0, report.offset - 20))));
+            if (report.next != null) actions.push(option('next', () => fills(report.next)));
+            const summary = report.observedAt
+              ? `${this.t(report.stale ? 'fillsStale' : 'fillsChecked')} · ${new Date(report.observedAt).toLocaleString(getLanguage())} · ${this.t('filledSize')} ${report.fillSize} / ${report.expectedSize ?? '—'} · ${this.t('fillsValue')} ${report.executedValue ?? '—'} USD · ${this.t('fillsUnsettled')} ${report.unsettled}`
+              : this.t('fillsUnavailable');
+            return menu(
+              this.t('fillHistory'),
+              actions,
+              [
+                notice,
+                summary,
+                ...report.items.map(
+                  (fill) =>
+                    `#${fill.tradeId} · ${fill.size} @ ${fill.price} USD · ${this.t('fillFees')} ${fill.fee} · ${this.t(fill.liquidity === 'M' ? 'fillMaker' : fill.liquidity === 'T' ? 'fillTaker' : 'fillOther')} · ${this.t(fill.settled ? 'fillSettled' : 'fillPending')} · ${new Date(fill.time).toLocaleString(getLanguage())}${fill.fundingCurrency ? ' · ' + fill.fundingCurrency : ''}`,
+                ),
+              ]
+                .filter(Boolean)
+                .join('\n'),
+              cancel,
+            );
+          } catch (error) {
+            if (refresh) return fills(0, false, this.t(error.message));
+            return menu(
+              this.t('fillHistory'),
+              [option('close', cancel)],
+              this.t(error.message),
+              cancel,
+            );
+          }
+        };
+        choices.push(option('fillHistory', () => fills()));
+      }
       if (page.configured) {
         choices.push(
           option('reconcile', () => run(() => call('reconcile', { orderId: order.clientId }))),
@@ -602,6 +765,8 @@ class ExchangeBrowser {
         ),
       ),
       option('refresh', back),
+      option('exchangePerformance', () => performance()),
+      ...(page.configured ? [option('exchangeFunding', () => funding())] : []),
       option('connect', credentials),
       ...(page.configured
         ? [
@@ -655,6 +820,7 @@ class ExchangeBrowser {
         page.configured ? this.t('configured') : this.t('credentialsHint'),
         page.accountError && this.t(page.accountError),
         watch?.enabled && this.t(watchText[watch.phase]),
+        watch?.recoveryPending && this.t('watchRecovery').replace('{count}', watch.recoveryPending),
         watch?.enabled &&
           (watch.lastVerifiedAt
             ? this.t('watchChecked') +

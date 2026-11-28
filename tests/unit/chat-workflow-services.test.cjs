@@ -77,6 +77,32 @@ test('entropy pool always supplies fresh system randomness when optional sources
   assert.throws(() => normalizedPools([pool, pool]), /INVALID_ENTROPY_POOL/);
 });
 
+test('entropy diagnostics coalesce reads and report each RNG endpoint separately', async () => {
+  const pool = { id: 'multiple', name: 'Multiple', devices: ['/dev/random', '/dev/hwrng'] };
+  const reads = [];
+  const pools = new EntropyPools({
+    getSettings: () => ({ entropy: { pools: [pool], activePoolId: pool.id } }),
+    device: async (path) => {
+      reads.push(path);
+      if (path === '/dev/hwrng') throw Error('offline');
+      return { bytes: Buffer.alloc(32, 49) };
+    },
+  });
+  const [first, duplicate] = await Promise.all([pools.test(pool.id), pools.test(pool.id)]);
+  assert.deepEqual(reads, pool.devices);
+  assert.deepEqual(duplicate, first);
+  assert.deepEqual(first.sources, [
+    { kind: 'os', status: 'used' },
+    { kind: 'device', device: '/dev/random', status: 'used' },
+    { kind: 'device', device: '/dev/hwrng', status: 'unavailable' },
+  ]);
+  assert.deepEqual(pools.activity(pool.id), [first]);
+  pool.devices.pop();
+  assert.deepEqual(pools.activity(pool.id), []);
+  await pools.test(pool.id);
+  assert.deepEqual(reads, ['/dev/random', '/dev/hwrng', '/dev/random']);
+});
+
 test('structured widgets accept plain text and exact bounds without accepting executable fields', () => {
   const data = {
     title: 'Summary',
@@ -91,4 +117,16 @@ test('structured widgets accept plain text and exact bounds without accepting ex
     /bounded table/,
   );
   assert.throws(() => validate({ ...data, chartColumn: 0 }), /numbers or null/);
+});
+
+test('custom widgets accept bounded HTML and separate script without extra privileges', () => {
+  const spec = {
+    title: 'Explorer',
+    html: '<button data-action="step">Step</button>',
+    script: 'let steps=0',
+  };
+  assert.deepEqual(validate(spec), { ...spec, css: '', height: 300 });
+  assert.throws(() => validate({ ...spec, allowNetwork: true }), /Invalid widget/);
+  assert.throws(() => validate({ ...spec, script: 'x'.repeat(24577) }), /Invalid widget/);
+  assert.throws(() => validate({ ...spec, height: 701 }), /Invalid widget/);
 });

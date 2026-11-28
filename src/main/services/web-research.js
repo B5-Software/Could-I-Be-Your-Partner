@@ -8,41 +8,60 @@ const { shellQuote } = require('../vm/vm-paths');
 // Network response limits protect the process, not the model's reading window.
 // Retain complete extracted documents; callers can page through every character.
 async function requestText(url, options = {}) {
-  if (options.publicOnly) publicNewsUrl(url);
-  const response = await fetch(url, {
-    method: options.method || 'GET',
-    headers: options.headers || {},
-    body: options.body,
-    signal: AbortSignal.timeout(options.timeoutMs || 30000),
-    ...(options.publicOnly ? { redirect: 'manual' } : {}),
-  });
-  if (options.publicOnly && [301, 302, 303, 307, 308].includes(response.status)) {
-    await response.body?.cancel();
-    if ((options.redirects || 0) >= 5) throw new Error('NEWS_REDIRECT_LIMIT');
-    const target = publicNewsUrl(new URL(response.headers.get('location'), url).href);
-    return requestText(target, { ...options, redirects: (options.redirects || 0) + 1 });
-  }
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of response.body) {
-    size += chunk.length;
-    if (size > (options.maxBytes || 20 * 1024 * 1024)) {
-      throw new Error(
-        'Response exceeds the network size limit; increase maxBytes or use downloadFile',
-      );
+  const signal = options.signal || AbortSignal.timeout(options.timeoutMs || 30000);
+  const transport = options.publicOnly
+    ? await require('../net-proxy').publicWebDispatcher(publicNewsUrl(url))
+    : null;
+  try {
+    const headers = transport
+      ? Object.fromEntries(
+          Object.entries(options.headers || {}).filter(([key]) =>
+            /^(?:accept|user-agent)$/i.test(key),
+          ),
+        )
+      : options.headers || {};
+    const response = await fetch(url, {
+      method: transport ? 'GET' : options.method || 'GET',
+      headers,
+      body: transport ? undefined : options.body,
+      signal,
+      ...(transport ? { redirect: 'manual', dispatcher: transport.dispatcher } : {}),
+    });
+    if (transport && [301, 302, 303, 307, 308].includes(response.status)) {
+      await response.body?.cancel();
+      if ((options.redirects || 0) >= 5) throw new Error('NEWS_REDIRECT_LIMIT');
+      const target = publicNewsUrl(new URL(response.headers.get('location'), url).href);
+      return requestText(target, { ...options, signal, redirects: (options.redirects || 0) + 1 });
     }
-    chunks.push(chunk);
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body || []) {
+      size += chunk.length;
+      if (size > (options.maxBytes || 20 * 1024 * 1024))
+        throw new Error(
+          'Response exceeds the network size limit; increase maxBytes or use downloadFile',
+        );
+      chunks.push(chunk);
+    }
+    return {
+      text: new TextDecoder().decode(Buffer.concat(chunks)),
+      url: response.url,
+      contentType: response.headers.get('content-type') || '',
+    };
+  } catch (error) {
+    if (error.cause?.message === 'PUBLIC_HTTPS_NEWS_ADDRESS_REQUIRED') throw error.cause;
+    throw error;
+  } finally {
+    await transport?.dispose?.();
   }
-  return {
-    text: new TextDecoder().decode(Buffer.concat(chunks)),
-    url: response.url,
-    contentType: response.headers.get('content-type') || '',
-  };
 }
 
 // News reads use HTTPS domains, no caller-supplied headers/cookies and no local
-// URLs. This is URL validation, not a general DNS-rebinding firewall.
+// URLs. The transport separately validates and pins each network destination.
 function publicNewsUrl(value) {
   const url = new URL(value),
     host = url.hostname.replace(/\.$/, '').toLowerCase();
@@ -282,7 +301,7 @@ class WebResearch {
   async request(url, options = {}) {
     if (!/^https?:\/\//i.test(url)) throw new Error('Only HTTP and HTTPS URLs are supported');
     if (this.transport) return this.transport(url, options);
-    if (!this.vmActive()) return requestText(url, options);
+    if (options.publicOnly || !this.vmActive()) return requestText(url, options);
     if (this.vmService.instance?.state !== 'ready') await this.vmService.start();
     const script = `(${requestText.toString()})(${JSON.stringify(url)},${JSON.stringify(options)}).then(v=>process.stdout.write(JSON.stringify(v))).catch(e=>{console.error(e.message);process.exitCode=1})`;
     const result = await this.vmService.instance.exec('node -e ' + shellQuote(script), {
@@ -548,7 +567,7 @@ class WebResearch {
         ...extracted,
         url: response.url || options.url,
         format,
-        location: this.vmActive() ? 'vm' : 'host',
+        location: !options.publicOnly && this.vmActive() ? 'vm' : 'host',
       },
       key,
     );

@@ -532,7 +532,7 @@
       case 'update-install': {
         const state = await window.api.updatesStatus();
         if (!window.confirm(state.kind === 'launcher' ? t('ui.update.launcherConfirm', '退出当前后台？再次运行原启动命令将启用已下载的新版。') : t('ui.update.confirm', '重启并安装新版？'))) break;
-        const r = await window.api.updatesInstall(); if (!r.ok) window.showToast?.(r.error, 'error'); break;
+        const r = await window.api.updatesInstall(); if (!r.ok) window.showToast?.(updateRestartMessage(r), 'error'); break;
       }
       case 'fork': await forkConversation(ag, input, item.upto ?? null); break;
       case 'clear': await clearContext(ag); break;

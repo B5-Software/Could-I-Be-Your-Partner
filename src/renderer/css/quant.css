@@ -1775,6 +1775,79 @@
   display: inline;
   margin-inline-start: 6px;
 }
+.quant-exchange-dialog.quant-exchange-fills {
+  width: min(760px, calc(100vw - 32px));
+}
+.quant-exchange-fills [data-fills-rows] {
+  overflow-x: auto;
+}
+.quant-exchange-fills table,
+.quant-exchange-funding table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.quant-exchange-fills th,
+.quant-exchange-fills td,
+.quant-exchange-funding th,
+.quant-exchange-funding td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+  white-space: nowrap;
+}
+.quant-exchange-fills th,
+.quant-exchange-fills td small,
+.quant-exchange-funding th,
+.quant-exchange-funding td small {
+  color: var(--text-secondary);
+}
+.quant-exchange-fills td small,
+.quant-exchange-funding td small {
+  display: block;
+  margin-top: 4px;
+}
+.quant-exchange-dialog.quant-exchange-performance {
+  width: min(840px, calc(100vw - 32px));
+}
+.quant-performance-book {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+.quant-performance-book h3 small {
+  margin-inline-start: 6px;
+  color: var(--text-secondary);
+  font-weight: normal;
+  overflow-wrap: anywhere;
+}
+.quant-performance-book code {
+  overflow-wrap: anywhere;
+}
+.quant-exchange-dialog.quant-exchange-funding {
+  width: min(880px, calc(100vw - 32px));
+}
+.quant-exchange-funding [data-funding-body] {
+  overflow-x: auto;
+}
+.quant-funding-asset {
+  padding: 10px 0 14px;
+  border-bottom: 1px solid var(--border);
+}
+.quant-funding-asset > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.quant-performance-book .quant-exchange-limits {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 580px) {
+  .quant-performance-book .quant-exchange-limits {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 .quant-exchange-dialog [data-ex-authority-review] button + button {
   margin-inline-start: 8px;
 }
@@ -2032,6 +2105,28 @@
   overflow-wrap: anywhere;
   user-select: text;
 }
+.quant-dialog.quant-risk-dialog { width: min(680px, calc(100vw - 24px)); }
+.quant-risk-dialog .le-fields input { max-width: 15rem; }
+.quant-risk-dialog [data-risk-error] { color: var(--danger, #d34454); }
+.quant-risk-usage {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: 8px;
+  margin-block: 12px;
+}
+.quant-risk-usage .le-command { display: grid; align-content: space-between; gap: 4px; }
+.quant-risk-usage output { font-size: 1.35em; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.quant-risk-operations { margin-top: 16px; border-top: 1px solid var(--border-light); }
+.quant-risk-operations summary { padding: 12px 4px; cursor: pointer; font-weight: 600; }
+.quant-risk-operations summary output { float: inline-end; color: var(--text-secondary); }
+.quant-risk-operations fieldset { display: grid; min-width: 0; gap: 10px; border: 0; margin: 0; padding: 0; }
+.quant-risk-operations .le-toolbar { margin-top: 0; }
+.quant-risk-filters [aria-pressed='true'] { border-color: var(--accent); color: var(--accent); }
+.quant-risk-operation { border: 1px solid var(--border-light); border-radius: 10px; padding: 10px 12px; margin-block: 8px; min-width: 0; }
+.quant-risk-operation > header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+.quant-risk-operation > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-top: 8px; color: var(--text-secondary); }
+.quant-risk-operation code { min-width: 0; overflow-wrap: anywhere; user-select: text; }
+.quant-risk-operation button { margin-inline-start: auto; }
 @media (max-width: 760px) {
   .le-dialog {
     padding: 18px;

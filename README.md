@@ -71,7 +71,7 @@ cibyp --runtime-version     # 缓存中的 App 版本
 
 系统安装包附带命令运行时，无需另外安装 Node.js。Windows 安装器、macOS PKG、Linux DEB 会注册命令；安装后重新打开终端。DMG、ZIP、AppImage 的命令用法见 [终端启动说明](docs/terminal-launchers.md)。
 
-本地 STT / TTS / 语音唤醒依赖原生语音引擎及下载的模型；**Windows ARM64 不支持该本地语音引擎**。VM 需要额外的镜像、磁盘空间与可用的虚拟化环境。实际系统要求还取决于 Electron、原生依赖和所使用的资源。
+本地 STT / TTS / 语音唤醒需要下载语音模型，**暂不支持 Windows ARM64**。VM 模式需要额外下载镜像并开启虚拟化。
 
 ## 使用方式
 
@@ -132,7 +132,7 @@ WebUI 使用同一套桌面 HTML、样式和界面逻辑，直接连接后台。
 cibyp-webui --stop           # 退出共享后台，会影响其他已连接前端
 ```
 
-浏览器访问麦克风和摄像头需要设备权限及安全上下文（HTTPS 或 localhost）。远程部署、认证、Tor 连接与原生客户端说明见 [共享后台与远程控制](docs/mobile-remote-control.md)。
+浏览器访问麦克风和摄像头需要设备权限及安全上下文（HTTPS 或 localhost）。远程部署、认证、Tor 连接与原生客户端说明见 [共享后台与远程控制](docs/mobile-remote-control.md)。对公网提供 WebUI 时可使用 [Nginx + Anubis 网关](integrations/anubis/README.md)。
 
 ### 自定义命令别名
 
@@ -158,11 +158,11 @@ cibyp alias remove kamisato
 - **视觉、生图和摘要**：可分别配置模型与连接，沿用对应预算和上下文策略。
 - **System One**：可选的独立决策服务，支持多家服务及本地兼容协议，见 [决策模型说明](docs/system-one.md)。
 
-价格按渠道自动获取，设置中的价格表作为覆盖。没有价格的数据会标记为未知；本地估算不代表供应商账单。
+价格按渠道自动拉取，可在设置中手动覆盖；未匹配到价格的请求只记 Token。本地估算仅作参考，实际扣费以供应商账单为准。
 
-GUI、Code AI 侧栏和 WebUI 共享用量指示器，可选择 API 等效消费、5 小时 / 周 / 月限额或当前最紧迫限额；TUI 使用 `/usage` 按需查看。额度只显示服务端实际提供的数据，无法读取时提供管理入口。额度重置卡只能由用户手动操作并二次确认。
+GUI、Code AI 侧栏和 WebUI 共用用量指示器，可按需切换显示 API 等效消费、5 小时 / 周 / 月限额或当前最紧迫限额；TUI 用 `/usage` 查看。额度重置卡仅支持手动点击并二次确认。
 
-模型测试可能产生请求费用；授权支持和订阅可用范围以账号、渠道与返回能力为准。详细说明见 [订阅与用量](docs/subscriptions.md) 和 [设置与限额](docs/settings-and-limits.md)。
+详细说明见 [订阅与用量](docs/subscriptions.md) 和 [设置与限额](docs/settings-and-limits.md)。
 
 ## 工作区与能力
 
@@ -197,7 +197,7 @@ VM 模式的文件工具、Shell、终端及工作区扩展在 VM 执行；**LLM
 
 手机使用 Kotlin / Jetpack Compose Material Design 3，支持预测性返回、桌面小组件、多电脑连接、审批、聊天和待办。Wear OS 经已授权的手机转发连接，不需要手表扫码。两端同步目标电脑的主题；网络与界面更新频率针对 Tor 和手表调整。
 
-Tor 是可选远程连接方案，桌面与手机可配置网桥，包括 meek。网桥与受限网络的连接结果取决于实际网络环境。安装和连接步骤见 [远程客户端文档](docs/mobile-remote-control.md)。
+支持通过内置 Tor 远程连接，桌面和手机端都可配置网桥（含 meek）。安装与配对步骤见 [远程客户端文档](docs/mobile-remote-control.md)。
 
 ## 更新
 
@@ -271,7 +271,7 @@ npm run test:codeoss        # Code-OSS 工作台检查
 [checks-url]: https://github.com/B5-Software/Could-I-Be-Your-Partner/actions/workflows/check.yml
 ## Remote / SBC / MCU
 
-[CIBYP Remote](https://github.com/B5-Software/CIBYP-Remote) 提供 v2 协议和 SDK；[CIBYP Mini](https://github.com/B5-Software/CIBYP-Mini) 在 Node 24 中复用本项目 Agent 内核；[CIBYP Micro](https://github.com/B5-Software/CIBYP-Micro) 提供 C11 设备工具和 ESP32-S3 参考固件。原有远程客户端继续使用兼容接口。板级能力仍需实机验证，详见 [实施记录](docs/remote-mini-micro-implementation.md)。
+[CIBYP Remote](https://github.com/B5-Software/CIBYP-Remote) 提供 v2 协议和 SDK；[CIBYP Mini](https://github.com/B5-Software/CIBYP-Mini) 在 Node 24 中复用本项目 Agent 内核；[CIBYP Micro](https://github.com/B5-Software/CIBYP-Micro) 提供 C11 设备工具和 ESP32-S3 参考固件。详见 [实施记录](docs/remote-mini-micro-implementation.md)。
 
 [build-badge]: https://img.shields.io/github/actions/workflow/status/B5-Software/Could-I-Be-Your-Partner/release.yml?branch=main&label=build&logo=githubactions&logoColor=white&style=flat-square
 [build-url]: https://github.com/B5-Software/Could-I-Be-Your-Partner/actions/workflows/release.yml

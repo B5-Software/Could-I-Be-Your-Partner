@@ -3809,7 +3809,11 @@ ipcMain.handle('notifications:send', (event, opts) => {
 
 // ---- IPC: GitHub Releases 更新检查 ----
 const appUpdates = new (require('./services/app-updates').AppUpdates)({ app, settings: () => settings, publish: publishEvent,
-  busy: () => agentRuntime?.listSessions().some(session => session.busy) || false });
+  busy: () => agentRuntime?.listSessions().some(session => session.busy) || false,
+  reserveRestart: () => {
+    if (!backendDispatch) throw Error('UPDATE_TRADING_CHECK_FAILED');
+    return backendDispatch.reserveTradingRestart();
+  } });
 ipcMain.handle('updates:start', () => appUpdates.start());
 ipcMain.handle('updates:status', () => appUpdates.status());
 ipcMain.handle('updates:install', () => appUpdates.install());

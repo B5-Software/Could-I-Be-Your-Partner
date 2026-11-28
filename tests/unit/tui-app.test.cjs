@@ -157,7 +157,7 @@ test('/update downloads in the background and installation requires an explicit 
     updatesStatus: async () => ({ phase: 'ready', kind: 'installer' }),
     updatesInstall: async () => {
       installs++;
-      return { ok: true };
+      return { ok: false, error: 'fallback', restartIssue: 'UPDATE_TRADING_WALLET_PENDING' };
     },
   };
   const app = new TuiApp({ runtime });
@@ -168,6 +168,13 @@ test('/update downloads in the background and installation requires an explicit 
   assert.equal(app.state.modal.kind, 'updateConfirm');
   assert.equal(app.state.modal.options[app.state.modal.selected].value, false);
   assert.equal(installs, 0, 'showing the confirmation must not install');
+  await app._chooseModalOption(
+    app.state.modal.options.findIndex((option) => option.value === true),
+  );
+  assert.equal(installs, 1);
+  const lang = require('../../src/tui/text').getLanguage().split('-')[0];
+  const labels = require('../../src/shared/update-restart-labels.json');
+  assert.equal(app.state.toast.text, (labels[lang] || labels.zh).UPDATE_TRADING_WALLET_PENDING);
 });
 
 function makeFakeRuntime() {

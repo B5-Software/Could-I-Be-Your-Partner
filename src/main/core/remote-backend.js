@@ -16,7 +16,13 @@ function createRemoteBackend() {
       const client = new BackendClient({
         url,
         socketFactory: (address, token) =>
-          new (require('ws'))(address, { headers: { Authorization: 'Bearer ' + token } }),
+          new (require('ws'))(address, {
+            headers: { Authorization: 'Bearer ' + token },
+            followRedirects: false,
+            handshakeTimeout: 15000,
+            maxPayload: 20 * 1024 * 1024,
+            perMessageDeflate: false,
+          }),
       });
       try {
         await client.login(password, code);
@@ -76,10 +82,18 @@ function createRemoteBackend() {
         const picker = clients.get(event.sender.id).picker;
         if (picker.handles(channel)) return picker.invoke(channel, ...args);
         if (channel === 'codeoss:open')
-          return remote.request('ipc:invoke', 'codeoss:open-web', ...args).then((result) => ({
-            ...result,
-            webUrl: result.webUrl ? new URL(result.webUrl, remote.url).href : undefined,
-          }));
+          return remote.request('ipc:invoke', 'codeoss:open-web', ...args).then((result) => {
+            if (!result.webUrl) return result;
+            const address = new URL(result.webUrl, remote.url);
+            if (
+              address.origin !== remote.url ||
+              address.username ||
+              address.password ||
+              !/^\/codeoss\/[0-9a-f]{48}\//.test(address.pathname)
+            )
+              throw new Error('Invalid remote workspace URL');
+            return { ...result, webUrl: address.href };
+          });
         return channel === 'backend:request'
           ? remote.request(...args)
           : remote.request(send ? 'ipc:send' : 'ipc:invoke', channel, ...args);

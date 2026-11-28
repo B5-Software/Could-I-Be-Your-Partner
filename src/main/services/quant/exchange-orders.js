@@ -9,7 +9,10 @@ const { CoinbaseExchange, environment, credentials, id } = require('./coinbase-e
 const { ExchangeEmergencyCancellation, isOpenOrder } = require('./exchange-emergency');
 const { ExchangeOrderWatch } = require('./exchange-order-watch');
 const { ExchangeFixSessions } = require('./exchange-fix-sessions');
+const { ExchangeFills } = require('./exchange-fills');
+const { ExchangeFunding } = require('./exchange-funding');
 const { executionStatus } = require('./coinbase-fix-session');
+const { decimal: riskDecimal } = require('./decimal');
 
 const SCALE = 10n ** 18n;
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -34,7 +37,7 @@ const unknown = new Set([
   'amend-unknown',
 ]);
 const stages = new Set([...active, ...terminal, ...unknown]);
-const reviewActions = new Set(['list', 'preview', 'reconcile']);
+const reviewActions = new Set(['list', 'preview', 'reconcile', 'fills', 'performance', 'funding']);
 const authorizedActions = new Set(['submitAuthorized', 'amendAuthorized', 'cancelAuthorized']);
 const configured = (c) => c && id.test(c.profileId);
 const isRoot = (context) =>
@@ -54,6 +57,21 @@ const maxPrice = (order) => {
   const second = order.stopLimitPrice ? amount(order.stopLimitPrice) : first;
   return first > second ? first : second;
 };
+function tradingNotional(order) {
+  try {
+    const size = amount(order.size);
+    const filled = amount(order.filledSize ?? '0');
+    const rate = amount(order.feeRate);
+    if (filled > size || rate > SCALE) return null;
+    const notional = ceil(maxPrice(order) * (size - filled), SCALE);
+    return notional + ceil(notional * rate, SCALE);
+  } catch {
+    return null;
+  }
+}
+function tradingUsd(order, increase = tradingNotional(order)) {
+  return order.product?.endsWith('-USD') && increase !== null ? ceil(increase, 10n ** 10n) : null;
+}
 const allowsCondition = (grant, order) =>
   order.stopLimitPrice
     ? grant.allowTpsl === true
@@ -362,7 +380,11 @@ function toOrder(payload, previous) {
     fail(broken);
   const filled = amount(payload.filled_size, broken);
   const funds = amount(payload.executed_value, broken);
-  const fees = amount(payload.fill_fees, broken);
+  const rawFee = payload.fill_fees;
+  const fees =
+    typeof rawFee === 'string' && rawFee.startsWith('-')
+      ? -amount(rawFee.slice(1), broken)
+      : amount(rawFee, broken);
   if (
     filled > amount(previous.size) ||
     (previous.filledSize && filled < amount(previous.filledSize)) ||
@@ -521,6 +543,8 @@ class ExchangeOrders {
     this.activeWrites = new Set();
     this.cancelBatch = null;
     this.emergencyCancellation = new ExchangeEmergencyCancellation(this);
+    this.fillHistory = new ExchangeFills(this);
+    this.funding = new ExchangeFunding(this);
     try {
       const stat = fs.lstatSync(this.file);
       if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 16 * 1024 * 1024)
@@ -566,6 +590,9 @@ class ExchangeOrders {
     } catch (error) {
       if (error.code !== 'ENOENT') fail('EXCHANGE_STORE');
     }
+    this.startupRecovery = new Set(
+      this.orders.filter((order) => unknown.has(order.status)).map((order) => order.clientId),
+    );
     this.watch = new ExchangeOrderWatch(this, watch);
     this.fix = new ExchangeFixSessions(this, fix);
     void this.watch.resume();
@@ -573,7 +600,17 @@ class ExchangeOrders {
   request(action, input, context) {
     if (action === 'revokeAuthority') return this.revokeAuthority(input, context);
     // Observing a submission or opening its revocation controls must not wait for the venue.
-    if (['list', 'fixConnect', 'fixDisconnect', 'fixQuery'].includes(action))
+    if (
+      [
+        'list',
+        'fixConnect',
+        'fixDisconnect',
+        'fixQuery',
+        'fills',
+        'performance',
+        'funding',
+      ].includes(action)
+    )
       return this.execute(action, input, context);
     const pending = this.queue.then(() => this.execute(action, input, context));
     this.queue = pending.catch(() => {});
@@ -584,6 +621,7 @@ class ExchangeOrders {
       order = finishCancellation(order, 'closed');
     const next = [...this.orders.filter((row) => row.clientId !== order.clientId), order];
     this.persist(next, this.grants);
+    if (!unknown.has(order.status) && !order.error) this.startupRecovery.delete(order.clientId);
     this.watch.ordersChanged(order.env);
     return present(order);
   }
@@ -621,6 +659,7 @@ class ExchangeOrders {
       fail('EXCHANGE_CREDENTIAL_STORAGE');
     }
     this.accounts.set(env, value);
+    this.funding.drop(env);
     this.fix.drop(env);
     this.watch.accountChanged(env, value);
     for (const [key, draft] of this.reviews) {
@@ -1007,6 +1046,20 @@ class ExchangeOrders {
   async dispatchAmend(current, pending, guard, controller, signal) {
     const { session, connectionId } = guard();
     const sending = { ...current, status: 'amending', fix: { ...current.fix, pending } };
+    if (current.env === 'live') {
+      const before = tradingNotional(current);
+      const after = tradingNotional(pending);
+      const oldUsd = tradingUsd(current, before);
+      const newUsd = tradingUsd(current, after);
+      // An unresolved amendment retains the larger of the two order reservations.
+      const increase =
+        before !== null && after !== null && after <= before
+          ? 0n
+          : oldUsd === null || newUsd === null
+            ? null
+            : newUsd - oldUsd;
+      this.service.assertNewRisk?.('coinbase', null, { amend: true, increase });
+    }
     this.record(sending);
     this.amendReviews.delete(pending.clientId);
     this.activeWrites.add(current.clientId);
@@ -1339,6 +1392,7 @@ class ExchangeOrders {
       const latest = await this.inspectOrder(env, draft, account, signal, { deferFunds });
       if (amount(latest.estimatedFee) > amount(draft.estimatedFee)) fail('EXCHANGE_REVIEW_CHANGED');
       guard();
+      return latest;
     };
     this.requireReconciled(env, account);
     await verifyTerms(draft.originalStatus !== 'canceled');
@@ -1354,6 +1408,11 @@ class ExchangeOrders {
     )
       fail('EXCHANGE_REPLACE_CHANGED');
     guard();
+    if (env === 'live')
+      this.service.assertNewRisk?.('coinbase', null, {
+        replaces: current.clientId,
+        increase: tradingUsd(draft),
+      });
     const replacement = {
       clientId: draft.reviewId,
       specHash: draft.specHash,
@@ -1372,7 +1431,7 @@ class ExchangeOrders {
       }
       if (original.error || original.status !== 'canceled') fail('EXCHANGE_REPLACE_UNVERIFIED');
       if (original.filledSize !== draft.filledSize) fail('EXCHANGE_REPLACE_CHANGED');
-      await verifyTerms();
+      const { available: _available, ...terms } = await verifyTerms();
       this.requireReconciled(env, account);
       const latest = this.orders.find((row) => row.clientId === original.clientId);
       if (latest.error || latest.status !== 'canceled' || latest.filledSize !== draft.filledSize)
@@ -1380,7 +1439,7 @@ class ExchangeOrders {
       const spec = this.orderSpec(draft, workspace, env, account);
       return await this.placeOrder(
         account,
-        { ...spec, clientId: draft.reviewId, replaces: original.clientId },
+        { ...spec, ...terms, clientId: draft.reviewId, replaces: original.clientId },
         guard,
         signal,
       );
@@ -1479,9 +1538,36 @@ class ExchangeOrders {
           !(authorizedActions.has(action) && isRoot(context.agentContext))))
     )
       fail('EXCHANGE_HUMAN_REQUIRED');
+    if (action === 'riskReconcile') {
+      context.signal?.throwIfAborted();
+      const order = this.orders.find(
+        (item) => item.clientId === input.orderId && isOpenOrder(item),
+      );
+      if (!order) return { closed: true };
+      const account = await this.account('live');
+      if (order.profileId !== account.profileId) fail('EXCHANGE_PROFILE');
+      const result = await this.reconcileOrder(account, order, context.signal);
+      return { status: result.status, closed: !isOpenOrder(result), error: result.error || null };
+    }
     const workspace = this.service.workspace(input.id);
     const env = environment(input.env);
     const scoped = (order) => order.workspaceId === workspace.id && order.env === env;
+    if (action === 'funding') {
+      const agent = context.agentContext;
+      if (agent && (!isRoot(agent) || workspace.market.venue !== 'coinbase'))
+        fail('EXCHANGE_FUNDING_SCOPE');
+      return this.funding.request(env, await this.account(env), input, {
+        signal: context.signal,
+        ...(agent && { workspaceId: workspace.id, assets: workspace.market.product.split('-') }),
+      });
+    }
+    if (action === 'performance')
+      return this.fillHistory.performance(scoped, input.offset, unknown, context.signal);
+    if (action === 'fills') {
+      const order = this.orders.find((row) => scoped(row) && row.clientId === input.orderId);
+      if (!order) fail('EXCHANGE_ORDER_ID');
+      return this.fillHistory.request(order, input, context.signal);
+    }
     const now = Date.now();
     for (const [key, draft] of this.reviews) {
       if (draft.expiresAt <= now) this.reviews.delete(key);
@@ -1570,7 +1656,7 @@ class ExchangeOrders {
               ),
         })),
         drafts: [...this.reviews.values()].filter(scoped),
-        watch: this.watch.status(env),
+        watch: this.watch.status(env, context.agentContext ? workspace.id : undefined),
         fix: context.agentContext ? undefined : this.fix.status(env),
         grants: visibleGrants,
       };
@@ -1748,6 +1834,9 @@ class ExchangeOrders {
       now - (order.canceledAt || order.checkedAt || order.createdAt) < 20 * 60000
     );
   }
+  shouldRecover(order) {
+    return this.startupRecovery.has(order.clientId);
+  }
   async lookupOrder(account, order, signal) {
     if (order.fix?.pending) return this.lookupAmend(account, order, signal);
     try {
@@ -1812,10 +1901,17 @@ class ExchangeOrders {
     }
   }
   async reconcileOrder(account, order, signal) {
+    signal?.throwIfAborted();
     const latest = this.orders.find((row) => row.clientId === order.clientId);
+    if (!latest) fail('EXCHANGE_ORDER_ID');
     this.activeWrites.add(order.clientId);
     try {
-      return this.record(await this.lookupOrder(account, latest, signal));
+      const result = await this.lookupOrder(account, latest, signal);
+      signal?.throwIfAborted();
+      const current = this.orders.find((row) => row.clientId === order.clientId);
+      if (!current) fail('EXCHANGE_ORDER_ID');
+      if (current !== latest) return present(current);
+      return this.record(result);
     } finally {
       this.activeWrites.delete(order.clientId);
     }
@@ -1976,6 +2072,8 @@ class ExchangeOrders {
       }),
     };
     const { env, grantId } = order;
+    if (env === 'live')
+      this.service.assertNewRisk?.('coinbase', null, { increase: tradingUsd(order) });
     this.record(order);
     this.activeWrites.add(order.clientId);
     this.reviews.delete(order.clientId);
@@ -2032,6 +2130,64 @@ class ExchangeOrders {
     }
     return this.record(result);
   }
+  pendingTradingOrderRecords() {
+    return this.orders.filter(isOpenOrder);
+  }
+  pendingTradingOrders() {
+    return this.pendingTradingOrderRecords().length;
+  }
+  pendingTradingAmounts(orders = this.pendingTradingOrderRecords()) {
+    return new Map(
+      orders.map((order) => {
+        const current = tradingUsd(order);
+        const pending = order.fix?.pending;
+        const proposed = pending ? tradingUsd(order, tradingNotional(pending)) : current;
+        const amount =
+          current === null || proposed === null ? null : proposed > current ? proposed : current;
+        return [order.clientId, amount];
+      }),
+    );
+  }
+  tradingRiskOperations(orders, amounts, scope) {
+    return orders
+      .filter((order) => !scope || (!scope.subject && order.workspaceId === scope.workspaceId))
+      .map((order) => {
+        const value = amounts.get(order.clientId);
+        return {
+          id: order.clientId,
+          venue: 'coinbase',
+          name: order.product,
+          network: order.fix ? 'FIX' : 'REST',
+          workspaceId: order.workspaceId || null,
+          createdAt: order.createdAt || 0,
+          valuation: value === null ? 'unpriced' : 'priced',
+          usd: value === null ? null : riskDecimal(value),
+          entries: [
+            {
+              id: order.clientId,
+              kind: order.side,
+              status: present(order).status,
+              reference: order.venueId || null,
+              valuationIssue:
+                value !== null
+                  ? null
+                  : order.product?.endsWith('-USD')
+                    ? 'missingEvidence'
+                    : 'nonUsdOrder',
+              valuedAt: order.checkedAt || order.createdAt || null,
+              canReconcile: true,
+            },
+          ],
+        };
+      });
+  }
+  hasPendingOrders() {
+    return (
+      this.emergencyCancellation.running ||
+      this.sending?.env === 'live' ||
+      this.orders.some(isOpenOrder)
+    );
+  }
   emergencyHalt() {
     if (this.sending?.env === 'live')
       this.sending.controller.abort(Error('WALLET_EMERGENCY_STOPPED'));
@@ -2039,6 +2195,9 @@ class ExchangeOrders {
   dispose() {
     this.closed = true;
     this.fix.dispose();
+    this.fillHistory.dispose();
+    this.funding.drop('live');
+    this.funding.drop('sandbox');
     this.watch.dispose();
     this.sending?.controller.abort(Error('QUANT_STOPPED'));
     this.emergencyCancellation.dispose();
@@ -2051,7 +2210,9 @@ class ExchangeOrders {
 }
 
 function safeError(error) {
-  return /^EXCHANGE_[A-Z_]+$|^WALLET_EMERGENCY_[A-Z_]+$/.test(error?.message || '')
+  return /^EXCHANGE_[A-Z_]+$|^WALLET_EMERGENCY_[A-Z_]+$|^TRADING_(?:RISK_[A-Z_]+|RESTART_RESERVED)$/.test(
+    error?.message || '',
+  )
     ? error.message
     : 'EXCHANGE_NETWORK';
 }

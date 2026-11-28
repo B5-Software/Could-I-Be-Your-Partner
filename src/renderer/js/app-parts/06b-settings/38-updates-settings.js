@@ -1,6 +1,10 @@
   // ---- 更新检查（GitHub Releases）----
   let updatePanelState = { phase: 'idle' };
   let knownUpdate = null;
+  function updateRestartMessage(state) {
+    const language = i18nGetLanguage().split('-')[0].toLowerCase();
+    return (updateRestartLabels[language] || updateRestartLabels.zh)[state.restartIssue] || state.error;
+  }
   const updDownloadEl = document.getElementById('setting-updates-download');
   updDownloadEl?.addEventListener('change', async () => {
     try { await window.api.updatesSave({ autoDownload: updDownloadEl.checked }); }
@@ -100,17 +104,18 @@
       : state.phase === 'downloading' && state.total ? `${((state.downloaded || 0) / 1048576).toFixed(1)} / ${(state.total / 1048576).toFixed(1)} MiB` : '';
     const phases = { checking: t('ui.update.checking', '正在检查更新'), downloading: t('ui.update.downloading', '正在下载新版'), ready: t('ui.update.newReady', '新版本已就绪'), installing: t('ui.update.installing', '正在退出并安装新版'), current: t('ui.update.current', '已是最新版本') };
     const status = document.getElementById('updates-check-status');
-    if (state.phase === 'error') status.textContent = t('ui.update.error', '更新失败：') + state.error;
+    if (state.restartIssue) status.textContent = updateRestartMessage(state);
+    else if (state.phase === 'error') status.textContent = t('ui.update.error', '更新失败：') + state.error;
     else if (state.phase === 'current' && knownUpdate?.updateAvailable) status.textContent = t('ui.update.available', '发现新版本');
     else if (phases[state.phase]) status.textContent = phases[state.phase];
-    status.style.color = state.phase === 'error' ? 'var(--danger)' : 'var(--text-primary)';
+    status.style.color = state.phase === 'error' || state.restartIssue ? 'var(--danger)' : 'var(--text-primary)';
   }
   async function confirmUpdateInstall(button) {
     const current = await window.api.updatesStatus();
     if (current.phase !== 'ready') { displayDownloadState(current); return; }
     if (!window.confirm(current.kind === 'launcher' ? t('ui.update.launcherConfirm', '退出当前后台？再次运行原启动命令将启用已下载的新版。') : t('ui.update.confirm', '重启并安装新版？'))) return;
     button.disabled = true;
-    try { const result = await window.api.updatesInstall(); if (!result.ok) throw new Error(result.error); }
+    try { const result = await window.api.updatesInstall(); if (!result.ok) throw new Error(updateRestartMessage(result)); }
     catch (error) { window.showToast?.(error.message, 'error'); button.disabled = false; }
   }
   document.getElementById('btn-updates-download')?.addEventListener('click', async () => {
@@ -184,7 +189,7 @@
         if (window.CibypMotion?.enabled()) updateNotice.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180 });
       }
       updateNotice.querySelector('.app-update-version').textContent = 'v' + state.version;
-      updateNotice.querySelector('.app-update-label').textContent = state.kind === 'launcher'
+      updateNotice.querySelector('.app-update-label').textContent = state.restartIssue ? updateRestartMessage(state) : state.kind === 'launcher'
         ? t('ui.update.launcherHint', '新版已安全下载。退出后台后，再次运行原启动命令即可启用。')
         : t('ui.update.restartHint', '下载完成。准备好后重启应用，即可安装新版。');
     } else if (!ready) {

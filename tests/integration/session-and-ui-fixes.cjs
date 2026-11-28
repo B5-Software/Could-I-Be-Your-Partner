@@ -13,6 +13,10 @@ require('../../src/main/services/codeoss-service').CodeOSSService.prototype.open
 ) {
   return { ok: true, path: directory, location: 'host' };
 };
+require('../../src/main/tarot-tools').getTrngDraw = async () => ({
+  cardIndex: 12,
+  isReversed: false,
+});
 
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'cibyp-stream-ui-verify-'));
 for (const name of ['data', 'documents', 'workspace']) fs.mkdirSync(path.join(profile, name));
@@ -209,6 +213,9 @@ ipcMain.once('app:renderer-ready', (event) =>
         check(fa && fa.classList.contains('fa-comment-dots'), 'Missing FontAwesome icon on message-manager');
         check(getComputedStyle(fa).display !== 'none', 'FontAwesome icon should be visible in V1');
         check(svg && getComputedStyle(svg).display === 'none', 'V2 SVG icon should be hidden in V1');
+        const workspace = document.getElementById('btn-choose-chat-workspace');
+        check(getComputedStyle(workspace.querySelector('.fa-folder-tree')).display !== 'none', 'V1 workspace chooser lost its original icon');
+        check(getComputedStyle(workspace.querySelector('svg.v2-icon')).display === 'none', 'Professional workspace icon leaked into V1');
         await paint();
       })()`);
       await savePreview('verify-v1-toolbar');
@@ -241,11 +248,33 @@ ipcMain.once('app:renderer-ready', (event) =>
         spacer.style.flex = '0 0 1250px';
         scroller.prepend(spacer);
         window.forceScrollToBottom(scroller);
-        scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -22, bubbles: true }));
-        scroller.scrollTop -= 22;
-        window.__transcriptScroll = scroller.scrollTop;
         reasoning.scrollTop = 30;
+        reasoning.dispatchEvent(new WheelEvent('wheel', { deltaY: -15, bubbles: true }));
         window.__reasoningScroll = reasoning.scrollTop;
+        const atBottom = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2;
+        const scrollButton = () => document.querySelector('.scroll-to-bottom-btn:not(.sbb-hidden)');
+        spacer.style.flexBasis = '1350px';
+        window.requestAutoScroll(scroller);
+        await paint();
+        check(atBottom(), 'Scrolling inside reasoning disabled transcript follow');
+
+        scroller.scrollTop -= 8;
+        await paint();
+        check(!scrollButton(), 'One small scroll paused transcript follow');
+        await until(atBottom, 'Transcript did not recover after a small accidental scroll');
+
+        spacer.hidden = true;
+        await paint();
+        spacer.hidden = false;
+        await paint();
+        check(atBottom(), 'Shrinking and restoring content disabled transcript follow');
+
+        for (let i = 0; i < 4; i++) {
+          scroller.scrollTop -= 10;
+          await new Promise(r => requestAnimationFrame(r));
+        }
+        check(scrollButton(), 'Consecutive small movements did not pause transcript follow');
+        window.__transcriptScroll = scroller.scrollTop;
       })()`);
       chatStream.push({ reasoning_content: '\n\nReasoning continued' });
       await contents.executeJavaScript(`(async () => { ${helpers}
@@ -254,6 +283,16 @@ ipcMain.once('app:renderer-ready', (event) =>
         check(Math.abs(reasoning.scrollTop - window.__reasoningScroll) < 2, 'Streaming reasoning changed the scroll position from ' + window.__reasoningScroll + ' to ' + reasoning.scrollTop);
         const scroller = document.getElementById('chat-messages');
         check(Math.abs(scroller.scrollTop - window.__transcriptScroll) < 2, 'Streaming reasoning pulled the transcript back to the bottom');
+        const atBottom = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2;
+        const scrollButton = () => document.querySelector('.scroll-to-bottom-btn:not(.sbb-hidden)');
+        scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - 10;
+        await until(atBottom, 'Scrolling down near the bottom did not resume follow');
+        check(!scrollButton(), 'Return-to-bottom button stayed visible after resuming');
+
+        scroller.scrollTop -= 100;
+        await until(scrollButton, 'Larger movement did not show the return-to-bottom button');
+        scrollButton().click();
+        check(atBottom() && !scrollButton(), 'Return-to-bottom button did not restore follow');
         document.getElementById('reasoning-scroll-fixture').remove();
       })()`);
 
@@ -325,6 +364,14 @@ ipcMain.once('app:renderer-ready', (event) =>
         const btn = document.querySelector('.chat-actions .message-manager-trigger');
         check(getComputedStyle(btn.querySelector('.v2-original-icon')).display === 'none', 'V1 icon leaked into V2');
         check(getComputedStyle(btn.querySelector('.v2-icon')).display !== 'none', 'V2 SVG icon hidden in V2');
+        const workspace = document.getElementById('btn-choose-chat-workspace');
+        const workspaceIcon = workspace.querySelector('svg.v2-icon');
+        const folderIcon = document.querySelector('#btn-open-workspace svg.v2-icon');
+        check(getComputedStyle(workspace.querySelector('.fa-folder-tree')).display === 'none', 'V1 workspace icon leaked into V2');
+        check(workspaceIcon.getBoundingClientRect().width > 0 &&
+          workspaceIcon.getBoundingClientRect().width === folderIcon.getBoundingClientRect().width &&
+          workspaceIcon.getAttribute('stroke-width') === folderIcon.getAttribute('stroke-width'),
+          'Workspace chooser does not match the professional toolbar icons');
         const input = {
           title: 'Structured summary',
           columns: ['Name', 'Score'],
@@ -369,6 +416,72 @@ ipcMain.once('app:renderer-ready', (event) =>
       await savePreview('verify-v2-cmd-focus');
       await contents.executeJavaScript(`document.querySelector('.v2-cmd-dialog').close();`);
       console.log('[session-and-ui-fixes] 2/5 V1/V2 icon & Ctrl+K focus emphasis passed');
+
+      const verifyRequestGutter = `
+        const transcript = document.getElementById('chat-messages');
+        const preview = transcript.previousElementSibling.querySelector('.request-jump-preview');
+        check(preview.getBoundingClientRect().right < transcript.getBoundingClientRect().left +
+          parseFloat(getComputedStyle(transcript).paddingLeft), 'Request preview overlapped the conversation');
+      `;
+      await contents.executeJavaScript(`(async () => { ${helpers}
+        const transcript = document.getElementById('chat-messages');
+        const rail = transcript.previousElementSibling;
+        const markers = () => [...rail.querySelectorAll('.request-jump-stop')];
+        await until(() => markers().length === 1, 'Assistant, widget or tool calls were indexed');
+        const fixture = [];
+        const appendMessage = (role, text) => {
+          const message = document.createElement('div');
+          message.className = 'message ' + role;
+          const body = document.createElement('div');
+          body.className = 'message-content';
+          body.textContent = text;
+          message.append(body);
+          transcript.append(message);
+          fixture.push(message);
+          return message;
+        };
+        appendMessage('user', 'Review the project notes');
+        appendMessage('assistant', 'I will read the project notes.');
+        const tool = document.createElement('div');
+        tool.className = 'tool-call';
+        fixture.push(transcript.appendChild(tool));
+        const lastReply = appendMessage('assistant streaming', 'The project notes are ready to review.');
+        appendMessage('user', 'Check the attachment');
+        appendMessage('assistant', 'The attachment is available.');
+        await until(() => markers().length === 3, 'Request index must have one marker per user message');
+        markers()[1].dispatchEvent(new PointerEvent('pointerenter'));
+        const preview = rail.querySelector('.request-jump-preview');
+        check(preview.querySelector('strong').textContent === 'Review the project notes', 'Incorrect request preview heading');
+        check(preview.querySelector('p').textContent === 'I will read the project notes.', 'Index included an unfinished reply');
+        lastReply.classList.remove('streaming');
+        await until(() => preview.querySelector('p').textContent === 'The project notes are ready to review.', 'Index did not switch to the final reply in this turn');
+        await paint();
+        { ${verifyRequestGutter} }
+        window.__requestJumpFixture = fixture;
+      })()`);
+      await savePreview('verify-v2-request-index');
+      win.setContentSize(900, 920);
+      await contents.executeJavaScript(`(async () => { ${helpers}
+        await paint();
+        ${verifyRequestGutter}
+        transcript.previousElementSibling.querySelector('.request-jump-stops').dispatchEvent(new PointerEvent('pointerleave'));
+        check(preview.hidden, 'Request preview stayed visible when leaving the rail');
+        window.__requestJumpFixture.forEach(node => node.remove());
+        delete window.__requestJumpFixture;
+      })()`);
+      win.setContentSize(1440, 920);
+      await require('./interactive-widget-fixture.cjs').verifyInteractiveWidget(contents, {
+        limits: true,
+      });
+      await contents.executeJavaScript(`(async () => { ${helpers}
+        const widget = document.querySelector('.agent-widget');
+        widget.scrollIntoView({block:'center',behavior:'instant'});
+        await paint();
+        const bounds = widget.getBoundingClientRect();
+        check(bounds.height > 300 && bounds.top >= 0 && bounds.bottom <= innerHeight,
+          'Interactive preview was outside the viewport: ' + JSON.stringify(bounds));
+      })()`);
+      await savePreview('interactive-allocation');
 
       pickedChatWorkspace = composerWorkspace;
       await contents.executeJavaScript(`(async () => { ${helpers}
@@ -426,13 +539,26 @@ ipcMain.once('app:renderer-ready', (event) =>
         await until(() => !document.querySelector('[data-pool-new]').disabled, 'Entropy settings did not load');
         document.querySelector('[data-pool-new]').click();
         const poolForm = document.querySelector('[data-pool-form]');
-        poolForm.elements.poolName.value = 'Fixture pool';
+        poolForm.elements.poolName.value = '命运之牌';
+        poolForm.elements.drand.checked = true;
+        poolForm.elements.hardware.checked = true;
+        poolForm.elements.device.value = '/dev/hwrng';
         poolForm.elements.active.checked = true;
         poolForm.requestSubmit();
-        await until(() => document.querySelector('#entropy-pool-select option')?.textContent === 'Fixture pool', 'Entropy pool editor did not save');
+        await until(() => document.querySelector('#entropy-pool-select option')?.textContent === '命运之牌', 'Entropy pool editor did not save');
         poolForm.querySelector('[data-pool-test]').click();
-        await until(() => document.querySelector('.entropy-pool-sources li[data-used="true"]'), 'Entropy pool test did not render source status');
+        await until(() => document.querySelector('[data-pool-grid] [data-entropy-kind="hardware"][data-used="true"]'), 'Entropy pool test did not render source status');
+        check(document.querySelector('[data-pool-grid] [data-entropy-kind="drand"][data-used="false"]'), 'Failed source missing from the grid');
+        check(document.querySelector('[data-pool-grid] [data-entropy-kind="device"]').title.includes('/dev/hwrng'), 'RNG path missing from source details');
+        check(document.querySelectorAll('.entropy-pool-tile').length === 4, 'Entropy source tiles unavailable');
+        document.querySelector('[data-pool-live]').click();
+        await until(() => document.querySelectorAll('[data-pool-grid] > div').length > 1, 'Live sample history did not advance');
       })()`);
+      await contents.executeJavaScript(`(async () => { ${helpers}
+        document.getElementById('entropy-pools-settings').scrollIntoView({block:'start',behavior:'instant'});
+        await paint();
+      })()`);
+      await savePreview('entropy-pool');
 
       // 4. SuperAgent switches & Code workspace selector
       await contents.executeJavaScript(`(async () => { ${helpers}
@@ -467,6 +593,23 @@ ipcMain.once('app:renderer-ready', (event) =>
         });
         await window.CibypQuant.open();
         await until(() => document.querySelector('#page-quant [data-chat-input]'));
+        document.querySelector('#page-quant [data-action="trading-risk"]').click();
+        await until(() => document.querySelector('.quant-risk-dialog[open]'));
+        const riskDialog = document.querySelector('.quant-risk-dialog[open]');
+        const riskForm = riskDialog.querySelector('form');
+        await until(() => !riskForm.elements.limit.disabled);
+        riskForm.elements.limit.value = '7';
+        riskForm.elements.usdLimit.value = '1250.25';
+        riskForm.requestSubmit();
+        await until(() => riskDialog.querySelector('[data-risk-value="remaining"]').textContent === '7', 'Shared risk limit not updated');
+        check(riskDialog.querySelector('[data-risk-usd="remaining"]').textContent === '$1250.25', 'USD limit not updated');
+        check(riskDialog.getBoundingClientRect().width > 300, 'Risk dialog is not visibly laid out');
+        await paint();
+      })()`);
+      await savePreview('quant-risk-limit');
+      await contents.executeJavaScript(`(async () => { ${helpers}
+        document.querySelector('.quant-risk-dialog [data-risk-close]').click();
+        await until(() => !document.querySelector('.quant-risk-dialog[open]'));
         const qInput = document.querySelector('#page-quant [data-chat-input]');
         qInput.value = 'Stream a quick signal check';
         document.querySelector('#page-quant [data-chat-form]').requestSubmit();

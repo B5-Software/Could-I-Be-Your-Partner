@@ -617,6 +617,11 @@ ipcMain.once('app:renderer-ready', (event) =>
             ),
           'WebUI bootstrap failed',
         );
+        await until(
+          () => web.webContents.executeJavaScript("!!window.__sessionManager.getActive('chat')"),
+          'WebUI Chat session is not ready',
+        );
+        await require('./interactive-widget-fixture.cjs').verifyInteractiveWidget(web.webContents);
         await web.webContents.executeJavaScript(`(async()=>{${checkHelpers}
         check(document.documentElement.dataset.frontend==='v2','WebUI did not read shared frontend preference');
         check(document.querySelector('#sidebar #session-tabs-host'),'WebUI shell missing');

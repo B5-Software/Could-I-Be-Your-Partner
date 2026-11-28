@@ -299,6 +299,7 @@ async function checkCapital(market, config, intent, intents, signal) {
   return true;
 }
 module.exports = {
+  analysisFor,
   captureCapital,
   checkCapital,
   memberCapital,

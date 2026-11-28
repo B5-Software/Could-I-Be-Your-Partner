@@ -8,6 +8,8 @@ const releases = require('../../../packages/npm/lib/releases.cjs');
 const { downloadVerified } = require('../../../packages/npm/lib/download.cjs');
 const { checksum, cacheDirectory, inside } = require('../../../packages/npm/lib/runtime.cjs');
 
+const { restartDenial } = require('./update-restart');
+
 function selectInstaller(assets, platform, arch, appImage = false) {
   const suffix =
     platform === 'win32'
@@ -48,6 +50,7 @@ class AppUpdates {
     settings,
     publish,
     busy = () => false,
+    reserveRestart = () => () => {},
     json = releases.json,
     download = downloadVerified,
     resolveRuntime,
@@ -61,6 +64,7 @@ class AppUpdates {
       settings,
       publish,
       busy,
+      reserveRestart,
       json,
       download,
       env,
@@ -260,7 +264,17 @@ class AppUpdates {
     if (this.busy()) return { ok: false, error: 'Stop running tasks before restarting to install' };
     // Reserve installation before asynchronous verification or process creation.
     // Two frontends cannot launch two installers for the same pending update.
-    this.change({ phase: 'installing' });
+    this.change({ phase: 'installing', restartIssue: undefined, error: '' });
+    let releaseRestart;
+    const reserve = () => {
+      if (this.busy()) throw Error('Stop running tasks before restarting to install');
+      try {
+        releaseRestart = this.reserveRestart();
+      } catch (error) {
+        const denial = restartDenial(error);
+        throw Object.assign(Error(denial.error), { restartIssue: denial.restartIssue });
+      }
+    };
     try {
       if (this.state.kind === 'installer') {
         if ((await checksum(this.state.file)) !== this.state.sha256) {
@@ -276,6 +290,7 @@ class AppUpdates {
             helper,
             'const fs=require("node:fs/promises"),cp=require("node:child_process");const [pid,source,target]=process.argv.slice(2);(async()=>{for(let n=0;n<240;n++){try{process.kill(Number(pid),0)}catch{await fs.copyFile(source,target+".cibyp-update");await fs.chmod(target+".cibyp-update",0o755);await fs.rename(target+".cibyp-update",target);cp.spawn(target,[],{detached:true,stdio:"ignore"}).unref();return}await new Promise(r=>setTimeout(r,500))}throw new Error("App did not exit")})().catch(e=>{console.error(e.message);process.exitCode=1});',
           );
+          reserve();
           const child = this.launch(
             process.execPath,
             [helper, String(process.pid), this.state.file, target],
@@ -294,6 +309,7 @@ class AppUpdates {
                 ? 'xdg-open'
                 : this.state.file;
           const args = this.platform === 'win32' ? [] : [this.state.file];
+          reserve();
           const child = this.launch(command, args, {
             detached: true,
             stdio: 'ignore',
@@ -317,13 +333,19 @@ class AppUpdates {
         const { usable } = require('../../../packages/npm/lib/runtime.cjs');
         if (!(await usable(this.state.runtime.directory, this.state.runtime.asset)))
           throw new Error('The staged runtime is incomplete; download again');
+        reserve();
       }
       // Give all frontends time to show the restart notice before owner shutdown.
       setTimeout(() => this.app.quit(), 500).unref();
       return { ok: true, kind: this.state.kind };
     } catch (error) {
-      this.change({ phase: 'ready', error: error.message });
-      return { ok: false, error: error.message };
+      releaseRestart?.();
+      const result = {
+        error: error.message,
+        ...(error.restartIssue && { restartIssue: error.restartIssue }),
+      };
+      this.change({ phase: 'ready', ...result });
+      return { ok: false, ...result };
     }
   }
 }

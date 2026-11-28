@@ -51,7 +51,8 @@ class ExchangeOrderWatch {
   }
   async resume() {
     await Promise.all(
-      Object.keys(this.bindings).map(async (env) => {
+      environments.map(async (env) => {
+        if (!this.bindings[env] && !this.recoveryOrders(env).length) return;
         try {
           this.accountChanged(env, await this.owner.account(env, false));
         } catch {
@@ -78,29 +79,41 @@ class ExchangeOrderWatch {
   accountChanged(env, account) {
     if (this.owner.closed || this.owner.accounts.get(env) !== account) return;
     const enabled = Boolean(this.bindings[env] && this.bindings[env] === accountBinding(account));
+    const needsMonitor = enabled || (account && this.recoveryOrders(env, account).length > 0);
     const before = this.monitors.get(env);
-    if (before?.account === account && enabled) return;
+    if (!before && !needsMonitor) return;
+    if (before && before.account === account && before.enabled === enabled && needsMonitor) return;
     if (before) {
       this.monitors.delete(env);
       before.dispose();
     }
-    if (enabled) {
-      const monitor = new OrderMonitor(this, env, account);
+    if (needsMonitor) {
+      const monitor = new OrderMonitor(this, env, account, enabled);
       this.monitors.set(env, monitor);
       monitor.refreshOrders();
     }
     this.emit(env);
   }
-  status(env) {
-    return (
-      this.monitors.get(env)?.status() || {
-        enabled: false,
-        phase: 'off',
-        error: this.storageError || null,
-      }
+  recoveryOrders(env, account, workspaceId) {
+    if (!this.owner.startupRecovery.size) return [];
+    return this.owner.orders.filter(
+      (order) =>
+        order.env === env &&
+        (!account || order.profileId === account.profileId) &&
+        (!workspaceId || order.workspaceId === workspaceId) &&
+        this.owner.shouldRecover(order),
     );
   }
+  status(env, workspaceId) {
+    const monitor = this.monitors.get(env);
+    const status = !workspaceId || monitor?.enabled ? monitor?.status() : undefined;
+    return {
+      ...(status || { enabled: false, phase: 'off', error: this.storageError || null }),
+      recoveryPending: this.recoveryOrders(env, this.owner.accounts.get(env), workspaceId).length,
+    };
+  }
   ordersChanged(env) {
+    this.accountChanged(env, this.owner.accounts.get(env));
     this.monitors.get(env)?.refreshOrders();
     this.emit(env);
   }
@@ -119,13 +132,15 @@ class ExchangeOrderWatch {
 }
 
 class OrderMonitor {
-  constructor(watch, env, account) {
+  constructor(watch, env, account, enabled) {
     this.watch = watch;
     this.env = env;
     this.account = account;
+    this.enabled = enabled;
     this.entries = new Map();
-    this.phase = 'idle';
+    this.phase = enabled ? 'idle' : 'off';
     this.controller = new AbortController();
+    if (!this.enabled) return;
     this.feed = watch.feedFactory({
       env,
       account,
@@ -156,7 +171,7 @@ class OrderMonitor {
   }
   status() {
     return {
-      enabled: true,
+      enabled: this.enabled,
       phase: this.phase,
       tracked: this.entries.size,
       lastEventAt: this.lastEventAt || null,
@@ -173,7 +188,7 @@ class OrderMonitor {
       if (
         order.env !== this.env ||
         order.profileId !== this.account.profileId ||
-        !this.watch.owner.shouldWatch(order, now)
+        !this.shouldTrack(order, now)
       )
         continue;
       keep.add(order.clientId);
@@ -182,10 +197,16 @@ class OrderMonitor {
       else this.entries.set(order.clientId, { order, due: time, lastAttempt: 0, failures: 0 });
     }
     for (const key of this.entries.keys()) if (!keep.has(key)) this.entries.delete(key);
-    this.feed.setProducts([
+    this.feed?.setProducts([
       ...new Set([...this.entries.values()].map(({ order }) => order.product)),
     ]);
     this.schedule();
+  }
+  shouldTrack(order, now) {
+    return (
+      this.watch.owner.shouldRecover(order) ||
+      (this.enabled && this.watch.owner.shouldWatch(order, now))
+    );
   }
   expedite(entry, recovered = false) {
     const time = this.watch.monotonic();
@@ -207,7 +228,7 @@ class OrderMonitor {
     for (const row of this.entries.values()) if (!entry || row.due < entry.due) entry = row;
     const time = monotonic();
     if (!entry || entry.due > time || (this.nextRead || 0) > time) return this.schedule();
-    if (!owner.shouldWatch(entry.order, now())) return this.refreshOrders();
+    if (!this.shouldTrack(entry.order, now())) return this.refreshOrders();
     if (this.env === 'live' && owner.emergencyCancellation.running) {
       this.nextRead = time + 750;
       return this.schedule();
@@ -248,7 +269,7 @@ class OrderMonitor {
   }
   dispose() {
     this.controller.abort();
-    this.feed.dispose();
+    this.feed?.dispose();
     clearTimeout(this.timer);
   }
 }

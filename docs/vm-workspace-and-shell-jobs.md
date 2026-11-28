@@ -35,10 +35,10 @@ VM 使用已有 Node、bash、nohup、setsid，通过独立 SSH 启动请求创�
 
 # 上下文热更新与缓存观测
 
-热更新继续只追加变更来源，保持已接纳的系统消息和历史消息前缀。相同观察值不会增加上下文。工具发现、权限变化、模型切换、压缩检查点会改变请求结构或基线；服务端实际命中还取决于提供方的缓存规则，不能承诺固定比例。
+热更新只追加变更部分，尽量保持系统提示和历史消息前缀不变，提升服务端 Prompt Cache 命中率；当工具变更、模型切换或历史压缩时会重新建立基线。
 
-上下文详情和标签悬浮卡片显示接口报告的缓存命中。详情还显示最近请求的命中比例。缺少缓存字段显示“接口未返回缓存数据”，与明确返回 0 分开；估算输入不进入已报告缓存输入的分母。会话历史保存这些观测值。
+上下文详情和标签悬浮卡片会展示接口返回的缓存命中数据；如果接口没有返回缓存字段，会显示「接口未返回缓存数据」，与命中为 0 区分开来。
 
-统一用量兼容 OpenAI/Responses 的 cached_tokens、DeepSeek 的 prompt_cache_hit_tokens，以及 Anthropic 的缓存读写字段。Anthropic 的原生 `input_tokens` 只包含未缓存部分，因此统一输入是 `input_tokens + cache_read_input_tokens + cache_creation_input_tokens`，该修正同时用于上下文占用、会话统计和预算计费，避免重复归一化。
+统一用量兼容 OpenAI/Responses 的 `cached_tokens`、DeepSeek 的 `prompt_cache_hit_tokens` 以及 Anthropic 的缓存读写字段。Anthropic 原生 `input_tokens` 不含缓存部分，统计时会自动合并 `cache_read_input_tokens` 与 `cache_creation_input_tokens`。
 
-提供方规则参考 [Anthropic 官方缓存文档](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)。Anthropic 请求需要提供方支持并启用 `cache_control`；保留前缀本身不等于已启用缓存。OpenAI 兼容网关是否返回缓存数据，应以实际响应为准。
+参考：[Anthropic Prompt Caching 文档](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)。

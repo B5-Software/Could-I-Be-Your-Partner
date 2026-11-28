@@ -64,7 +64,7 @@ class CoinbaseExchange {
     this.fetch = fetch;
     this.next = new Map();
   }
-  async request(env, method, route, account, body, beforeSend, signal) {
+  async request(env, method, route, account, body, beforeSend, signal, page = false) {
     const origin = origins[environment(env)];
     // Reserve one slot synchronously across all workspaces and keys for this host.
     const now = performance.now();
@@ -141,13 +141,28 @@ class CoinbaseExchange {
       } finally {
         await reader.cancel().catch(() => {});
       }
-      return JSON.parse(Buffer.concat(parts, bytes).toString('utf8'));
+      const result = JSON.parse(Buffer.concat(parts, bytes).toString('utf8'));
+      return page ? { items: result, after: response.headers.get('CB-AFTER') } : result;
     } catch {
       fail('EXCHANGE_RESPONSE');
     }
   }
   accounts(env, account, signal) {
     return this.request(env, 'GET', '/accounts', account, undefined, undefined, signal);
+  }
+  holds(env, account, accountId, after, signal) {
+    if (!id.test(accountId)) fail('EXCHANGE_FUNDING_RESPONSE');
+    const query = new URLSearchParams({ limit: '100', ...(after && { after }) });
+    return this.request(
+      env,
+      'GET',
+      `/accounts/${accountId}/holds?${query}`,
+      account,
+      undefined,
+      undefined,
+      signal,
+      true,
+    );
   }
   fees(env, account, signal) {
     return this.request(env, 'GET', '/fees', account, undefined, undefined, signal);
@@ -171,6 +186,16 @@ class CoinbaseExchange {
       undefined,
       signal,
     );
+  }
+  fills(env, account, order, after, signal) {
+    if (!id.test(order.venueId) || order.profileId !== account.profileId) fail('EXCHANGE_ORDER_ID');
+    const query = new URLSearchParams({
+      order_id: order.venueId,
+      market_type: 'spot',
+      limit: '100',
+    });
+    if (after) query.set('after', after);
+    return this.request(env, 'GET', '/fills?' + query, account, undefined, undefined, signal, true);
   }
   cancel(env, account, order, beforeSend, signal) {
     if (!id.test(order.clientId) || (order.venueId && !id.test(order.venueId)))

@@ -157,7 +157,7 @@
           mRect.top >= cRect.top - 8 && mRect.bottom <= cRect.bottom + 8;
         if (alreadyVisible) return;
         const rel = mRect.top - cRect.top;
-        container.scrollTop += rel - container.clientHeight / 2;
+        scrollChatToPosition(container, container.scrollTop + rel - container.clientHeight / 2);
       } catch { /* ignore */ }
     }
 

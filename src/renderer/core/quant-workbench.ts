@@ -24,6 +24,7 @@ import { openStrategies } from './quant-strategies';
 import { openEventData } from './quant-events';
 import { openLiveExecution } from './quant-execution';
 import { openExchange } from './quant-exchange';
+import { openTradingRisk } from './quant-risk';
 import { quantText, type QuantLabel } from './quant-text';
 import { executionAmount, signedAmount } from '../../shared/quant-execution-format';
 import { approvalCard, type WalletIntent } from './wallet-panel';
@@ -66,6 +67,7 @@ const paths: Record<string, string> = {
     '<path d="M20 8V6a2 2 0 0 0-2-2H6a3 3 0 0 0 0 6h14a1 1 0 0 1 1 1v7a2 2 0 0 1-2 2H6a3 3 0 0 1-3-3V7m18 6h-5a2 2 0 1 0 0 4h5"/>',
   activity: '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
   orders: '<path d="M4 7h16l-4-4m4 14H4l4 4"/>',
+  risk: '<path d="M12 22s7-3 7-11V6l-7-3-7 3v5c0 8 7 11 7 11Z M12 8v4m0 4h.01"/>',
 };
 const icon = (name: string) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.chart}</svg>`;
@@ -232,7 +234,7 @@ export class QuantWorkbench {
     return `<header class="quant-topbar"><div class="quant-top-main"><div class="quant-brand"><div class="quant-brand-icon">${icon('chart')}</div><h1 data-q="title"></h1></div>
       <div class="quant-project-controls"><select data-project-select aria-label="${escape(this.text('projects'))}"></select><span class="quant-mode-badge" data-q="paper"></span>${this.button('new', 'new', 'plus', 'class="quant-primary"')}</div></div>
       <div class="quant-top-actions"><div class="quant-mode-group" role="group" aria-label="${escape(this.text('layoutMode'))}">${this.button('professional', 'professional', 'panels')}${this.button('immersive', 'immersive', 'chat')}</div><div class="quant-jump-actions">${this.button('chart', 'jump-market', 'chart')}${this.button('assistant', 'jump-chat', 'chat')}</div>
-      <div class="quant-tools-dock">${this.button('more', 'tools-menu', 'settings', 'class="quant-tools-overflow" aria-expanded="false" aria-controls="quant-workbench-tools"')}<div class="quant-tools-group" id="quant-workbench-tools">${this.button('focusDetails', 'focus-details', 'panels', 'hidden aria-pressed="false" aria-controls="quant-research-data"')}${this.button('qeTitle', 'event-data', 'history')}${this.button('nsTitle', 'strategies', 'activity')}${this.button('npTitle', 'native-paper', 'orders')}${this.button('leTitle', 'live-execution', 'orders')}${this.button('wallet', 'wallet', 'wallet')}${this.button('settings', 'settings', 'settings', 'class="quant-icon-button"')}</div></div></div></header>
+      <div class="quant-tools-dock">${this.button('more', 'tools-menu', 'settings', 'class="quant-tools-overflow" aria-expanded="false" aria-controls="quant-workbench-tools"')}<div class="quant-tools-group" id="quant-workbench-tools">${this.button('focusDetails', 'focus-details', 'panels', 'hidden aria-pressed="false" aria-controls="quant-research-data"')}${this.button('qeTitle', 'event-data', 'history')}${this.button('nsTitle', 'strategies', 'activity')}${this.button('npTitle', 'native-paper', 'orders')}${this.button('leTitle', 'live-execution', 'orders')}${this.button('riskBudget', 'trading-risk', 'risk')}${this.button('wallet', 'wallet', 'wallet')}${this.button('settings', 'settings', 'settings', 'class="quant-icon-button"')}</div></div></div></header>
       <div class="quant-notice" data-notice role="status" hidden></div>
       <div class="quant-welcome" data-welcome><div class="quant-welcome-mark">${icon('chart')}</div><h2 data-q="noProjects"></h2><p data-q="noProjectsHint"></p>${this.button('new', 'new', 'plus')}</div>
       <div class="quant-layout" data-layout="professional" hidden>
@@ -1321,6 +1323,9 @@ export class QuantWorkbench {
       return;
     }
     switch (action) {
+      case 'trading-risk':
+        openTradingRisk(this.options.language(), this.options.request);
+        return;
       case 'native-paper':
         if (this.currentId)
           openNativePaper({

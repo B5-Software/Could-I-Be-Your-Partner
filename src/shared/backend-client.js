@@ -5,7 +5,7 @@ const wire = require('./wire-values');
 class BackendClient {
   constructor({ url, token = '', fetchImpl = globalThis.fetch, socketFactory, onError = () => {} }) {
     const target = new URL(url);
-    if (!['http:', 'https:'].includes(target.protocol)) throw new Error('Invalid backend URL');
+    if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password) throw new Error('Invalid backend URL');
     this.url = target.origin;
     this.token = token;
     this.fetch = fetchImpl.bind(globalThis);
@@ -29,6 +29,7 @@ class BackendClient {
   async http(route, body) {
     const response = await this.fetch(this.url + route, {
       method: body === undefined ? 'GET' : 'POST',
+      redirect: 'error',
       credentials: 'include',
       headers: { ...(body !== undefined ? { 'Content-Type': 'application/json', 'X-CIBYP-Client': '1' } : {}), ...(this.token ? { Authorization: 'Bearer ' + this.token } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body, wire.replacer),

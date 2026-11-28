@@ -5,26 +5,72 @@
     const form = section.querySelector('form');
     const status = section.querySelector('[role="status"]');
     const sources = section.querySelector('ul');
+    const activity = section.querySelector('[data-pool-activity]');
+    const grid = activity.querySelector('[data-pool-grid]');
+    const live = activity.querySelector('[data-pool-live]');
     const testButton = form.querySelector('[data-pool-test]');
     const removeButton = form.querySelector('[data-pool-remove]');
     const label = (key, fallback, args) => t('ui.entropy.' + key, fallback, args);
     const rpc = (action, args) => window.api.backendRequest('entropy:request', action, args);
     let saved = {}, id = '', draft = false, busy = false, generation = 0;
+    let timer, polling = false, lastActivity = '';
+
+    const sourceName = source => source.device || ({
+      os: label('os', '系统随机数'), drand: 'drand Quicknet',
+      hardware: label('hardware', '已配置的 TRNG 设备'), device: label('deviceShort', '本地 RNG 端点'),
+    })[source.kind];
+    const sampleStatus = source => source.status === 'used' ? label('used', '已混入') : label('unavailable', '本次不可用');
+    const deviceColors = ['#159c88', '#2a8eb0', '#71883b', '#987535', '#b65d79', '#8162ba'];
+
+    function markSource(element, source, devices) {
+      element.dataset.entropyKind = source.kind;
+      element.dataset.used = String(source.status === 'used');
+      if (source.device) element.style.setProperty('--entropy-color', deviceColors[devices.indexOf(source.device)]);
+    }
 
     function drawReport(report) {
-      const names = { os: label('os', '系统随机数'), drand: 'drand Quicknet',
-        hardware: label('hardware', '已配置的 TRNG 设备'), device: label('deviceShort', '本地 RNG 端点') };
+      const devices = (report?.sources || []).map(source => source.device).filter(Boolean);
       sources.replaceChildren(...(report?.sources || []).map(source => {
         const item = document.createElement('li');
         const title = document.createElement('strong');
         const detail = document.createElement('small');
-        item.dataset.used = String(source.status === 'used');
-        title.textContent = names[source.kind] || source.kind;
-        detail.textContent = source.status === 'used' ? label('used', '已混入') : label('unavailable', '本次不可用');
+        markSource(item, source, devices);
+        title.textContent = sourceName(source);
+        detail.textContent = sampleStatus(source);
         if (source.round) detail.textContent += ' · #' + source.round;
         item.append(title, detail);
         return item;
       }));
+    }
+
+    function drawActivity(reports) {
+      const key = JSON.stringify(reports);
+      if (key === lastActivity) return;
+      lastActivity = key;
+      drawReport(reports.at(-1));
+      activity.querySelector('[data-pool-empty]').hidden = reports.length > 0;
+      grid.replaceChildren(...reports.slice().reverse().map(report => {
+        const row = document.createElement('div');
+        const time = document.createElement('time');
+        time.dateTime = new Date(report.time).toISOString();
+        time.textContent = new Date(report.time).toLocaleTimeString();
+        row.append(time);
+        const devices = report.sources.map(source => source.device).filter(Boolean);
+        for (const source of report.sources) {
+          const cell = document.createElement('span');
+          markSource(cell, source, devices);
+          cell.title = [sourceName(source), sampleStatus(source), source.round && '#' + source.round].filter(Boolean).join(' · ');
+          cell.setAttribute('role', 'img');
+          cell.setAttribute('aria-label', cell.title);
+          row.append(cell);
+        }
+        return row;
+      }));
+    }
+
+    const devices = () => [...new Set(form.elements.device.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean))];
+    function deviceCount() {
+      section.querySelector('[data-entropy-device-count]').textContent = label('deviceCount', '{count} 个设备', { count: devices().length });
     }
 
     function render() {
@@ -37,7 +83,9 @@
       form.elements.poolName.value = pool?.name || '';
       form.elements.drand.checked = pool?.drand === true;
       form.elements.hardware.checked = pool?.hardware === true;
-      form.elements.device.value = pool?.device || '';
+      form.elements.device.value = (pool?.devices || (pool?.device ? [pool.device] : [])).join('\n');
+      deviceCount();
+      activity.hidden = !pool || draft;
       form.elements.active.checked = saved.source === 'pool' && Boolean(id) && saved.activePoolId === id;
       document.querySelectorAll('.entropy-mode-btn').forEach(button =>
         button.classList.toggle('active', button.dataset.source === (saved.source || 'csprng')));
@@ -48,7 +96,7 @@
 
     function fields() {
       const pool = (saved.pools || []).some(pool => pool.id === id);
-      section.querySelectorAll('button, input, select').forEach(control => { control.disabled = busy; });
+      section.querySelectorAll('button, input, select, textarea').forEach(control => { control.disabled = busy; });
       testButton.disabled = busy || !pool;
       removeButton.disabled = busy || !pool;
       section.querySelector('[data-pool-new]').disabled = busy || (saved.pools || []).length >= 8;
@@ -56,11 +104,33 @@
 
     async function refreshReport() {
       const requestId = ++generation;
-      drawReport(null);
-      if (draft || !id) return;
-      const report = await rpc('status', { id });
-      if (requestId === generation) drawReport(report);
+      if (draft || !id) { drawActivity([]); return; }
+      const reports = await rpc('activity', { id });
+      if (requestId === generation) drawActivity(reports);
     }
+
+    const page = section.closest('.page');
+    const visible = () => !document.hidden && panel.classList.contains('active') && page.classList.contains('active');
+    function schedule() {
+      clearTimeout(timer);
+      if (!visible() || polling || draft || !id) return;
+      timer = setTimeout(async () => {
+        if (!visible() || busy || draft || !id) { schedule(); return; }
+        polling = true;
+        try {
+          if (live.checked) await rpc('test', { id });
+          await refreshReport();
+        } catch (error) {
+          if (live.checked) status.textContent = label('error', '熵池操作失败') + ' · ' + (error.message || error);
+        } finally {
+          polling = false;
+          schedule();
+        }
+      }, live.checked ? 5000 : 1800);
+    }
+    live.addEventListener('change', schedule);
+    document.addEventListener('visibilitychange', schedule);
+    form.elements.device.addEventListener('input', deviceCount);
 
     async function work(task) {
       if (busy) return;
@@ -73,6 +143,7 @@
       } finally {
         busy = false;
         fields();
+        schedule();
       }
     }
 
@@ -96,6 +167,7 @@
     select.addEventListener('change', () => {
       id = select.value;
       draft = false;
+      live.checked = false;
       status.textContent = '';
       render();
       void work(refreshReport);
@@ -103,23 +175,25 @@
     section.querySelector('[data-pool-new]').addEventListener('click', () => {
       id = '';
       draft = true;
+      live.checked = false;
       status.textContent = '';
       render();
-      drawReport(null);
+      drawActivity([]);
+      schedule();
       form.elements.poolName.focus();
     });
     form.addEventListener('submit', event => {
       event.preventDefault();
       void work(async () => {
-        const device = form.elements.device.value.trim();
-        if (device && !/^\/dev\/[a-z\d/_-]+$/i.test(device)) {
-          status.textContent = label('invalidDevice', '请输入 /dev 下的随机数设备路径');
+        const paths = devices();
+        if (paths.length > 6 || paths.some(path => !/^\/dev\/[a-z\d/_-]{1,160}$/i.test(path))) {
+          status.textContent = label('invalidDevices', '最多填写 6 个 /dev 下的随机数设备路径');
           return;
         }
         const previous = id;
         if (draft) id = 'pool-' + Array.from(crypto.getRandomValues(new Uint8Array(12)), byte =>
           byte.toString(16).padStart(2, '0')).join('');
-        const pool = { id, device, name: form.elements.poolName.value.trim(),
+        const pool = { id, devices: paths, name: form.elements.poolName.value.trim(),
           drand: form.elements.drand.checked, hardware: form.elements.hardware.checked };
         if (!pool.name) { form.elements.poolName.focus(); return; }
         const pools = [...(saved.pools || [])];
@@ -133,7 +207,8 @@
     });
     testButton.addEventListener('click', () => void work(async () => {
       status.textContent = label('testing', '正在采样已保存的输入源…');
-      drawReport(await rpc('test', { id }));
+      await rpc('test', { id });
+      await refreshReport();
       status.textContent = label('tested', '采样完成');
     }));
     removeButton.addEventListener('click', () => void work(async () => {
@@ -145,6 +220,11 @@
       if (!form.hidden) form.elements.active.checked = false;
     }));
     new MutationObserver(() => {
-      if (panel.classList.contains('active')) void work(load);
+      if (visible()) void work(load);
+      else schedule();
     }).observe(panel, { attributes: true, attributeFilter: ['class'] });
+    new MutationObserver(() => {
+      if (!visible()) live.checked = false;
+      schedule();
+    }).observe(page, { attributes: true, attributeFilter: ['class'] });
   })();

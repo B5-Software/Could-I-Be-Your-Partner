@@ -15,6 +15,8 @@ const executionLabels = require('../shared/quant-execution-labels.json');
 const baseHistoryLabels = require('../shared/quant-base-history-labels.json');
 const archiveLabels = require('../shared/quant-kraken-archive-labels.json');
 const validationLabels = require('../shared/quant-validation-labels.json');
+const riskLabels = require('../shared/quant-risk-labels.json');
+const exchangeLabels = require('../shared/quant-exchange-labels.json');
 const { signedAmount } = require('../shared/quant-execution-format');
 const fs = require('node:fs/promises'),
   path = require('node:path');
@@ -689,12 +691,14 @@ class QuantBrowser {
   }
   async open() {
     const projects = await this.call('workspace.list');
+    const risk = riskLabels[getLanguage().split('-')[0].toLowerCase()] || riskLabels.zh;
     this.menu(
       this.text('title'),
       [
         { label: this.text('close'), value: 'close' },
         { label: this.text('create'), value: 'create' },
         { label: this.text('wallet'), value: 'wallet' },
+        { label: risk.title, value: 'trading-risk' },
         { label: this.text('native'), value: 'native' },
         ...projects.map((project) => ({
           label: `${project.name} · ${project.venue} · ${project.paperStatus}`,
@@ -704,6 +708,7 @@ class QuantBrowser {
       async (value) => {
         if (value === 'close') return;
         if (value === 'wallet') return this.ui.open();
+        if (value === 'trading-risk') return this.tradingRisk(risk);
         if (value === 'native') return this.native();
         if (value === 'create')
           return this.ui.input(
@@ -739,6 +744,181 @@ class QuantBrowser {
       },
       '',
       () => {},
+    );
+  }
+  async tradingRisk(risk, note = '') {
+    const message = (error) => {
+      const reason = error.message?.match(/\bTRADING_RISK_[A-Z_]+\b/)?.[0];
+      return reason ? this.ui.status(reason) : String(error.message || error);
+    };
+    const status = await this.call('risk.status').catch((error) => ({ error: message(error) }));
+    const refresh = () => this.tradingRisk(risk);
+    const edit = (key, parse) =>
+      this.ui.input(
+        risk[key],
+        async (text) => {
+          const input = text.trim();
+          try {
+            await this.call('risk.configure', {
+              limit: status.limit,
+              [key]: input ? parse(input) : null,
+              revision: status.revision,
+            });
+          } catch (error) {
+            return this.tradingRisk(risk, message(error));
+          }
+          return refresh();
+        },
+        { value: status[key] == null ? '' : String(status[key]), back: refresh },
+      );
+    this.menu(
+      risk.title,
+      [
+        { label: risk.close, value: 'close' },
+        { label: risk.refresh, value: 'refresh' },
+        ...(!status.error ? [{ label: risk.save, value: 'edit' }] : []),
+        ...(status.usd ? [{ label: risk.usdLimit, value: 'edit-usd' }] : []),
+        ...(!status.error
+          ? [{ label: `${risk.openOperations} · ${status.total}`, value: 'operations' }]
+          : []),
+      ],
+      (action) => {
+        if (action === 'close') return this.open();
+        if (action === 'refresh') return refresh();
+        if (action === 'operations') return this.tradingRiskOperations(risk);
+        if (action === 'edit-usd') return edit('usdLimit', (value) => value);
+        return edit('limit', (value) => (/^\d+$/.test(value) ? Number(value) : 0));
+      },
+      [
+        note,
+        status.error,
+        ...(!status.error
+          ? [
+              `${risk.total} · ${status.total} / ${status.limit ?? risk.unlimited}`,
+              `${risk.wallets} · ${status.wallets}`,
+              `${risk.exchange} · ${status.exchange}`,
+              `${risk.remaining} · ${status.remaining ?? risk.unlimited}`,
+              risk.hint,
+            ]
+          : []),
+        ...(status.usd
+          ? [
+              `${risk.usdKnown} · $${status.usd.knownTotal} / ${status.usdLimit === null ? risk.unlimited : '$' + status.usdLimit}`,
+              `${risk.wallets} · $${status.usd.wallets} · ${risk.exchange} · $${status.usd.exchange}`,
+              `${risk.usdRemaining} · ${status.usd.remaining === null ? (status.usdLimit === null ? risk.unlimited : risk.usdUnknown) : '$' + status.usd.remaining}`,
+              status.usd.unpriced ? `${risk.usdUnpriced} · ${status.usd.unpriced}` : '',
+              risk.usdHint,
+            ]
+          : []),
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    );
+  }
+  async tradingRiskOperations(
+    risk,
+    filters = { venue: 'all', unpriced: false, offset: 0 },
+    note = '',
+  ) {
+    const change = (partial = {}) => this.tradingRiskOperations(risk, { ...filters, ...partial });
+    const back = () => this.tradingRisk(risk);
+    const page = await this.call('risk.operations', filters).catch((error) => ({
+      error: this.riskStatus(error.message),
+    }));
+    const venues = { all: risk.allVenues, wallet: risk.wallets, coinbase: risk.exchange };
+    const items = page.items || [];
+    const options = [
+      { label: this.text('back'), value: 'back' },
+      { label: risk.refresh, value: 'refresh' },
+      ...Object.entries(venues)
+        .filter(([venue]) => venue !== filters.venue)
+        .map(([venue, label]) => ({ label, value: venue })),
+      { label: `${filters.unpriced ? '✓ ' : ''}${risk.unpricedOnly}`, value: 'unpriced' },
+      ...(page.offset ? [{ label: risk.previous, value: 'previous' }] : []),
+      ...(page.next != null ? [{ label: risk.next, value: 'next' }] : []),
+      ...items.map((row, index) => ({
+        label: `${row.name || venues[row.venue]} · ${row.network || venues[row.venue]} · ${row.usd === null ? (row.valuation === 'excluded' ? risk.excluded : risk.usdUnknown) : '$' + row.usd}`,
+        value: String(index),
+      })),
+    ];
+    this.menu(
+      risk.openOperations,
+      options,
+      (action) => {
+        if (action === 'back') return back();
+        if (action === 'refresh') return change();
+        if (Object.hasOwn(venues, action)) return change({ venue: action, offset: 0 });
+        if (action === 'unpriced') return change({ unpriced: !filters.unpriced, offset: 0 });
+        if (action === 'previous') return change({ offset: Math.max(0, page.offset - 20) });
+        if (action === 'next') return change({ offset: page.next });
+        return this.tradingRiskOperation(risk, items[Number(action)], filters);
+      },
+      [
+        note,
+        venues[filters.venue],
+        page.error ||
+          (page.total
+            ? `${page.offset + 1}–${page.offset + items.length} / ${page.total}`
+            : risk.noOperations),
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      back,
+    );
+  }
+  riskStatus(value, venue) {
+    const code = String(value).match(/\b(?:TRADING_RISK|EXCHANGE|WALLET)_[A-Z_]+\b/)?.[0] || value;
+    const lang = getLanguage().split('-')[0].toLowerCase();
+    return (
+      (venue === 'coinbase' && (exchangeLabels[lang] || exchangeLabels.zh)[code]) ||
+      this.ui.status(code)
+    );
+  }
+  tradingRiskOperation(risk, row, filters) {
+    const back = (note) => this.tradingRiskOperations(risk, filters, note);
+    const entries = row.entries.filter((entry) => entry.canReconcile);
+    this.menu(
+      row.name || risk.openOperations,
+      [
+        { label: this.text('back'), value: 'back' },
+        ...entries.map((entry) => ({
+          label: `${risk.reconcile} · ${(entry.reference || entry.id).slice(0, 12)}…`,
+          value: entry.id,
+        })),
+      ],
+      async (id) => {
+        if (id === 'back') return back();
+        try {
+          const state = await this.call('risk.reconcile', { venue: row.venue, id });
+          return back(
+            state.error
+              ? this.riskStatus(state.error, row.venue)
+              : state.closed
+                ? risk.released
+                : risk.stillOpen,
+          );
+        } catch (error) {
+          return back(this.riskStatus(error.message, row.venue));
+        }
+      },
+      [
+        row.usd === null
+          ? row.valuation === 'excluded'
+            ? risk.excluded
+            : risk.usdUnknown
+          : '$' + row.usd,
+        ...row.entries.map((entry) =>
+          [
+            entry.kind && this.riskStatus(entry.kind, row.venue),
+            this.riskStatus(entry.status, row.venue),
+            entry.reference || entry.id,
+            entry.valuationIssue && risk[entry.valuationIssue],
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        ),
+      ].join('\n'),
+      () => back(),
     );
   }
   async attach(id) {

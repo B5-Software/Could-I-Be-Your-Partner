@@ -241,6 +241,7 @@ test('watching uses REST for amounts, catches stale reads, and restores only the
   exchange.record({
     ...row,
     env: 'live',
+    status: 'open',
     clientId: '30000000-2222-3333-4444-555555555555',
     profileId: stored.get('live').profileId,
   });
@@ -310,4 +311,86 @@ test('watching uses REST for amounts, catches stale reads, and restores only the
   assert.equal(resumed.disposed, true);
   assert.equal((await invoke('list')).watch.enabled, false);
   assert.equal(feeds.length, 2);
+});
+
+test('restart reconciles ambiguous orders by REST with live monitoring disabled', async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cibyp-order-recovery-'));
+  const calls = [];
+  let answer;
+  let feedOpened = false;
+  const workspace = { id: 'other-project', market: { product, venue: 'coinbase' } };
+  const make = () =>
+    new ExchangeOrders(
+      { directory, workspace: () => workspace },
+      (file, data) => fs.writeFileSync(file, JSON.stringify(data)),
+      {
+        vault: () => ({ load: async () => account }),
+        api: {
+          lookup: async (env, auth, order) => {
+            calls.push([env, auth.profileId, order.clientId]);
+            if (!answer) throw Object.assign(Error('EXCHANGE_HTTP'), { httpStatus: 404 });
+            return answer;
+          },
+        },
+        watch: {
+          minimumMs: 5,
+          fallbackMs: 30,
+          feedFactory: () => {
+            feedOpened = true;
+            throw Error('Unexpected WebSocket subscription');
+          },
+        },
+      },
+    );
+  let exchange = make();
+  t.after(() => {
+    exchange.dispose();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  exchange.record({
+    clientId,
+    env: 'sandbox',
+    profileId,
+    workspaceId: 'original-project',
+    product,
+    side: 'buy',
+    status: 'submitting',
+    price: '2000',
+    size: '0.1',
+    postOnly: true,
+    createdAt: Date.now(),
+  });
+  exchange.dispose();
+  exchange = make();
+  await until(() => exchange.orders[0].error === 'EXCHANGE_ORDER_NOT_FOUND');
+  assert.throws(() => exchange.requireReconciled('sandbox', account), /EXCHANGE_RECONCILE_FIRST/);
+  const list = await exchange.request('list', { id: workspace.id, env: 'sandbox' });
+  assert.equal(list.items.length, 0);
+  assert.equal(list.watch.enabled, false);
+  assert.equal(list.watch.recoveryPending, 1);
+  assert.equal(exchange.watch.status('live').recoveryPending, 0);
+  assert.equal(exchange.watch.status('sandbox', workspace.id).recoveryPending, 0);
+  answer = {
+    id: venueId,
+    client_oid: clientId,
+    profile_id: profileId,
+    product_id: product,
+    side: 'buy',
+    type: 'limit',
+    price: '2000',
+    size: '0.1',
+    post_only: true,
+    status: 'open',
+    filled_size: '0',
+    executed_value: '0',
+    fill_fees: '0',
+    settled: false,
+  };
+  await until(() => exchange.orders[0].status === 'open');
+  assert.equal(exchange.orders[0].venueId, venueId);
+  assert.equal(exchange.watch.status('sandbox').recoveryPending, 0);
+  assert.equal(exchange.watch.monitors.size, 0);
+  assert.doesNotThrow(() => exchange.requireReconciled('sandbox', account));
+  assert.equal(feedOpened, false);
+  assert.ok(calls.every((call) => call.join('/') === ['sandbox', profileId, clientId].join('/')));
 });

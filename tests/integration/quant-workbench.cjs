@@ -330,6 +330,25 @@ global.fetch = async (url, options = {}) => {
         })),
       );
     if (route === '/fees') return json({ maker_fee_rate: '0.004', taker_fee_rate: '0.006' });
+    if (route === '/fills') {
+      assert.equal(target.searchParams.get('order_id'), sandboxOrder.id);
+      return json([
+        {
+          order_id: sandboxOrder.id,
+          profile_id: profile,
+          product_id: 'ETH-USD',
+          side: 'buy',
+          trade_id: 301,
+          created_at: '2026-11-27T12:15:20.000Z',
+          liquidity: 'M',
+          price: '2000',
+          size: '0.025',
+          fee: '0.2',
+          funding_currency: 'USD',
+          settled: true,
+        },
+      ]);
+    }
     if (route === '/products/ETH-USD')
       return json({
         id: 'ETH-USD',
@@ -1873,6 +1892,47 @@ ipcMain.once('app:renderer-ready', (event) =>
           'CAN',
         );
         await shot('quant-coinbase-order-watch.png');
+        await js("document.querySelector('[data-ex-item][open] [data-ex=fills]').click()");
+        await until(
+          "document.querySelector('[data-fills-summary]')?.textContent.includes('尚无已核对')",
+        );
+        await js(
+          "document.querySelector('[data-fills-summary]').closest('dialog').querySelector('[data-ex=refresh]').click()",
+        );
+        await until("document.querySelector('[data-fills-rows]')?.textContent.includes('#301')");
+        assert.match(
+          await js("document.querySelector('[data-fills-summary]').textContent"),
+          /成交额 50 USD/,
+        );
+        assert.match(
+          await js("document.querySelector('[data-fills-rows]').textContent"),
+          /0\.025 @ 2000 USD.*已结算/s,
+        );
+        await shot('quant-coinbase-individual-fills.png');
+        await js(
+          "document.querySelector('[data-fills-summary]').closest('dialog').querySelector('[data-ex=close]').click()",
+        );
+        await until("!document.querySelector('[data-fills-summary]')");
+        await js("document.querySelector('[data-ex=performance]').click()");
+        await until(
+          "document.querySelector('[data-ex-performance]')?.textContent.includes('50.2 USD')",
+        );
+        assert.match(
+          await js("document.querySelector('[data-ex-performance]').textContent"),
+          /净成交量0\.025 ETH/,
+        );
+        await until(`(() => {
+          const dialog = document.querySelector('.quant-exchange-performance:modal');
+          if (!dialog) return false;
+          const rect = dialog.getBoundingClientRect();
+          return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.closest('dialog') === dialog;
+        })()`);
+        await wc.invalidate();
+        await wc.capturePage();
+        await shot('quant-coinbase-execution-pnl.png');
+        await js(
+          "document.querySelector('[data-ex-performance]').closest('dialog').querySelector('[data-ex=close]').click()",
+        );
         await js("document.querySelector('[data-ex=watch]').click()");
         await until("document.querySelector('[data-ex-watch-status]').hidden");
         await js("document.querySelector('[data-ex=fixQuery]').click()");

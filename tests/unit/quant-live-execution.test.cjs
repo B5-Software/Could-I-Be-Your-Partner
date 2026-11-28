@@ -120,11 +120,13 @@ for (const kind of ['stop', 'pause'])
       t.after(() => controller.dispose());
       const starting = controller.request('start', { id: workspace.id, runId: plan.id });
       await started;
+      assert.equal(controller.hasRunningPlans(), true);
       if (kind === 'stop') await controller.request('stop', { id: workspace.id, runId: plan.id });
       else controller.abortAll();
       release();
       await assert.rejects(starting, /WALLET_EXECUTION_STOPPED/);
       assert.equal(controller.activated.size, 0);
+      assert.equal(controller.hasRunningPlans(), false);
       assert.equal(run.phase, 'stopped');
     },
   );

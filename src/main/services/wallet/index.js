@@ -9,6 +9,7 @@ const { captureCapital, checkCapital, requiresRecovery } = require('./capital');
 const { assessEquity } = require('./portfolio-equity');
 const { approval, assessCeiling } = require('./portfolio-allowance-ceiling');
 const { WalletNetworks } = require('./networks');
+const { captureTradingValuation, tradingValuation, isTestnet } = require('./trading-valuation');
 const { randomUUID, createHash } = require('node:crypto');
 const {
   Interface,
@@ -23,6 +24,7 @@ const {
 } = require('ethers');
 const { writeAtomic } = require('../quant');
 const { MarketData, CHAINS, baseGasOracle, readOperatorFee } = require('../quant/market-data');
+const { decimal: riskDecimal } = require('../quant/decimal');
 const executionReceipt = require('../quant/execution-receipt');
 const { discoverTokens } = require('../quant/token-discovery');
 const {
@@ -63,6 +65,26 @@ const unresolved = new Set([
   'submitted',
   'reorged',
 ]);
+const pendingBroadcast = new Set([
+  'signing',
+  'signing-unknown',
+  'submit-unknown',
+  'submitted',
+  'included',
+  'safe',
+  'reorged',
+]);
+const hasUnsettledBroadcast = (intent) =>
+  pendingBroadcast.has(intent.status) ||
+  (intent.status === 'reverted' && intent.confirmation !== 'finalized');
+const canReconcileTradingIntent = (intent) =>
+  Boolean(intent.hash || (requiresRecovery(intent) && intent.nativeSigning?.version === 1));
+function tradingOperation(intent) {
+  const leg = intent.workflowDigest && /^(.*):(approve|swap)$/.exec(intent.commandId);
+  return leg
+    ? JSON.stringify(['swap', intent.walletId, intent.chainId, intent.workflowDigest, leg[1]])
+    : JSON.stringify(['intent', intent.id]);
+}
 const oracle = new Interface(['function getL1Fee(bytes) view returns (uint256)']);
 const erc20 = new Interface([
   'function transfer(address,uint256) returns(bool)',
@@ -104,6 +126,8 @@ class WalletService {
     publish = () => {},
     fetcher,
     signer,
+    assertNewRisk = () => {},
+    needsTradingValuation = () => false,
     onEmergencyHalt = () => {},
     onExchangeCancel = () => {},
     exchangeCancelStatus = () => null,
@@ -115,6 +139,8 @@ class WalletService {
     if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink())
       fail('WALLET_STORAGE_UNAVAILABLE');
     this.directory = directory;
+    this.assertNewRisk = assertNewRisk;
+    this.needsTradingValuation = needsTradingValuation;
     this.publish = publish;
     this.onEmergencyHalt = onEmergencyHalt;
     this.onExchangeCancel = onExchangeCancel;
@@ -283,9 +309,7 @@ class WalletService {
       // Read-only recovery: never automatically sign or rebroadcast after restart.
       const candidates = this.state.intents.filter(
         (i) =>
-          requiresRecovery(i) ||
-          (i.hash &&
-            ['submit-unknown', 'submitted', 'included', 'safe', 'reorged'].includes(i.status)),
+          requiresRecovery(i) || (i.hash && i.status !== 'signing' && hasUnsettledBroadcast(i)),
       );
       const batch = [];
       for (let i = 0; i < Math.min(8, candidates.length); i++)
@@ -1208,41 +1232,169 @@ class WalletService {
     this.waiters.get(id)?.(intent);
     return intent;
   }
+  hasPendingBroadcast() {
+    return this.inFlight.size > 0 || this.state.intents.some(hasUnsettledBroadcast);
+  }
+  pendingTradingIntents() {
+    return this.state.intents.filter(hasUnsettledBroadcast);
+  }
+  pendingTradingOperations(intents = this.pendingTradingIntents()) {
+    return new Set(intents.map(tradingOperation));
+  }
+  pendingTradingAmounts(intents = this.pendingTradingIntents()) {
+    const groups = new Map();
+    for (const intent of intents) {
+      if (isTestnet(intent)) continue;
+      const operation = tradingOperation(intent);
+      const amount = tradingValuation(intent);
+      const existing = groups.get(operation);
+      if (!amount || existing === null) groups.set(operation, null);
+      else if (!existing) groups.set(operation, amount);
+      else {
+        if (amount.principal > existing.principal) existing.principal = amount.principal;
+        existing.fees += amount.fees;
+      }
+    }
+    return groups;
+  }
+  tradingRiskOperations(intents, amounts, scope) {
+    const groups = new Map();
+    for (const intent of intents) {
+      const key = tradingOperation(intent);
+      const group = groups.get(key) || [];
+      group.push(intent);
+      groups.set(key, group);
+    }
+    const names = new Map(this.state.wallets.map(({ id, name }) => [id, name]));
+    return [...groups].flatMap(([key, group]) => {
+      if (
+        scope &&
+        group.some(
+          (intent) =>
+            intent.workspaceId !== scope.workspaceId ||
+            (scope.subject && intent.agentScope?.subject !== scope.subject),
+        )
+      )
+        return [];
+      const first = group[0];
+      const valuation = amounts.get(key);
+      const testnet = group.every(isTestnet);
+      return [
+        {
+          id: digest(key),
+          venue: 'wallet',
+          name: names.get(first.walletId) || first.walletId || null,
+          network: first.network || (first.chainId ? String(first.chainId) : null),
+          workspaceId: first.workspaceId || null,
+          createdAt: Math.min(...group.map((intent) => intent.createdAt || 0)),
+          valuation: testnet ? 'excluded' : valuation ? 'priced' : 'unpriced',
+          usd: valuation ? riskDecimal(valuation.principal + valuation.fees) : null,
+          entries: group.map((intent) => {
+            const amount = tradingValuation(intent);
+            return {
+              id: intent.id,
+              kind: intent.description?.kind || null,
+              status: intent.status,
+              reference: intent.hash || null,
+              valuationIssue:
+                testnet || amount
+                  ? null
+                  : intent.chainId === CHAINS.base.id
+                    ? 'missingEvidence'
+                    : 'unsupportedNetwork',
+              valuedAt: amount ? intent.tradingValuation?.checkedAt || null : null,
+              canReconcile: canReconcileTradingIntent(intent),
+            };
+          }),
+        },
+      ];
+    });
+  }
+  async reconcileTradingOperation(id, signal) {
+    const intent = this.state.intents.find((item) => item.id === id && hasUnsettledBroadcast(item));
+    if (!intent) return { closed: true };
+    if (!canReconcileTradingIntent(intent)) fail('TRADING_RISK_OPERATION_UNAVAILABLE');
+    const result = await this.reconcile(id, signal);
+    const closed = !hasUnsettledBroadcast(result);
+    return {
+      status: result.status,
+      closed,
+      error: closed ? null : result.error || null,
+    };
+  }
   async broadcast(id, signal, checkAuthority) {
     let epochs;
+    let candidate;
     // The signing reservation is durable BEFORE signing; only the winning caller
     // may proceed. Other retries observe state instead of signing a second payment.
-    const claimed = await this.mutate((state) => {
-      const intent = state.intents.find((i) => i.id === id) || fail('WALLET_INTENT_NOT_FOUND');
-      if (intent.status !== 'approved') return null;
-      this.emergency.assert(intent.emergencyGeneration || 'initial');
-      if (intent.expiresAt < Date.now()) {
-        intent.status = 'expired';
-        return null;
-      }
-      if (!this.isUnlocked(intent.walletId)) fail('WALLET_LOCKED');
-      if (intent.authorization.mode === 'autonomous') {
-        const p = this.policy(this.wallet(intent.walletId, state), intent.config.venue);
-        if (!p || p.id !== intent.authorization.policyId) {
-          if (intent.execution) {
-            intent.status = 'cancelled';
-            intent.error = 'WALLET_AUTHORIZATION_CHANGED';
-            intent.submissionMayHaveOccurred = false;
-            return null;
-          }
-          intent.status = 'approval-required';
-          intent.authorization = { mode: 'manual' };
+    const claimed = await this.mutate(
+      async (state) => {
+        const intent = state.intents.find((i) => i.id === id) || fail('WALLET_INTENT_NOT_FOUND');
+        if (intent.status !== 'approved') return null;
+        this.assertNewRisk();
+        this.emergency.assert(intent.emergencyGeneration || 'initial');
+        if (intent.expiresAt < Date.now()) {
+          intent.status = 'expired';
           return null;
         }
-      }
-      intent.status = 'signing';
-      epochs = {
-        unlock: this.unlockEpochs.get(intent.walletId),
-        policy: this.policyEpochs.get(intent.walletId),
-        portfolio: this.portfolios.epochs.get(intent.walletId) ?? null,
-        agentScopes: this.agentScopes.epoch(intent.agentScope),
-      };
-      return clone(intent);
+        if (!this.isUnlocked(intent.walletId)) fail('WALLET_LOCKED');
+        if (intent.authorization.mode === 'autonomous') {
+          const p = this.policy(this.wallet(intent.walletId, state), intent.config.venue);
+          if (!p || p.id !== intent.authorization.policyId) {
+            if (intent.execution) {
+              intent.status = 'cancelled';
+              intent.error = 'WALLET_AUTHORIZATION_CHANGED';
+              intent.submissionMayHaveOccurred = false;
+              return null;
+            }
+            intent.status = 'approval-required';
+            intent.authorization = { mode: 'manual' };
+            return null;
+          }
+        }
+        epochs = {
+          unlock: this.unlockEpochs.get(intent.walletId),
+          policy: this.policyEpochs.get(intent.walletId),
+          portfolio: this.portfolios.epochs.get(intent.walletId) ?? null,
+          agentScopes: this.agentScopes.epoch(intent.agentScope),
+        };
+        if (!isTestnet(intent) && this.needsTradingValuation()) {
+          if (intent.approvalVersion !== 1 || approvalDigest(intent) !== intent.digest)
+            fail('WALLET_INTENT_CHANGED');
+          intent.tradingValuation = await captureTradingValuation(this.market, intent, signal);
+          this.emergency.assert(intent.emergencyGeneration || 'initial');
+          if (this.unlockEpochs.get(intent.walletId) !== epochs.unlock)
+            fail('WALLET_UNLOCK_CHANGED');
+          if (intent.expiresAt <= Date.now()) fail('WALLET_INTENT_EXPIRED');
+        }
+        signal?.throwIfAborted();
+        intent.status = 'signing';
+        candidate = intent;
+        return clone(intent);
+      },
+      () => {
+        if (candidate)
+          this.assertNewRisk('wallet', tradingOperation(candidate), {
+            testnet: isTestnet(candidate),
+            valuation: tradingValuation(candidate, Date.now()),
+          });
+      },
+    ).catch((error) => {
+      if (
+        !/^TRADING_RISK_(?:LIMIT|USD_LIMIT|USD_UNPRICED)$/.test(error.message) ||
+        !this.state.intents.find((record) => record.id === id)?.execution
+      )
+        throw error;
+      return this.mutate((state) => {
+        const record = state.intents.find((intent) => intent.id === id);
+        if (record?.status === 'approved') {
+          record.status = 'cancelled';
+          record.error = error.message;
+          record.submissionMayHaveOccurred = false;
+          state.audit.push({ time: Date.now(), type: 'risk-limit', intentId: id });
+        }
+        return null;
+      });
     });
     if (!claimed) return this.publicIntent(this.state.intents.find((i) => i.id === id));
     const controller = new AbortController();
@@ -1257,6 +1409,7 @@ class WalletService {
     const requestSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
     const authorized = (state = this.state) => {
       if (this.disposed) fail('WALLET_STOPPED');
+      this.assertNewRisk();
       this.networks.assert(claimed.config.venue, claimed.networkRevision);
       this.portfolios.assert(claimed.walletId, epochs.portfolio);
       this.agentScopes.assert(claimed.agentScope, epochs.agentScopes);
@@ -1654,9 +1807,16 @@ class WalletService {
     );
     signal?.throwIfAborted();
     return this.mutate((state) => {
+      signal?.throwIfAborted();
       const record = state.intents.find((i) => i.id === id),
         result = status.transaction;
-      if (record.hash !== intent.hash || record.submissionMayHaveOccurred === false)
+      // A manual query and the background reconciler can finish out of order.
+      if (
+        record.hash !== intent.hash ||
+        record.submissionMayHaveOccurred === false ||
+        record.status !== intent.status ||
+        record.lastReconciledAt !== intent.lastReconciledAt
+      )
         return this.publicIntent(record);
       const observedBlockHash = result.observedBlockHash;
       const previous = record.executionReceipt;
@@ -1704,7 +1864,7 @@ class WalletService {
       ) {
         delete record.executionReceipt;
       }
-      record.lastReconciledAt = Date.now();
+      record.lastReconciledAt = Math.max(Date.now(), (record.lastReconciledAt || 0) + 1);
       return this.publicIntent(record);
     });
   }

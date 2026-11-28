@@ -25,7 +25,7 @@ const surfaces = require('./browser-surfaces').createBrowserSurfaces(publish);
 const openWorkspace = require('./browser-workspace').createBrowserWorkspace((...args) => client.request(...args));
 async function upload(name, bytes) {
   if (bytes.byteLength > 100 * 1024 * 1024) throw new Error('Attachment exceeds 100 MiB');
-  const response = await fetch('/api/upload?' + new URLSearchParams({ name }), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-CIBYP-Client': '1' }, body: bytes });
+  const response = await fetch('/api/upload?' + new URLSearchParams({ name }), { method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/octet-stream', 'X-CIBYP-Client': '1' }, body: bytes });
   const result = await response.json();
   if (!response.ok || !result.ok) throw new Error(result.error || 'Upload failed');
   return result;

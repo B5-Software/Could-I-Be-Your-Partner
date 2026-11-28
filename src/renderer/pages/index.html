@@ -3173,6 +3173,49 @@
             </div>
 
             <div class="settings-panel" data-tab="entropy">
+              <div class="settings-group" id="entropy-pools-settings">
+                <h3><i class="fa-solid fa-layer-group"></i> <span data-i18n="ui.entropy.pools">自定义熵池</span></h3>
+                <p class="setting-hint" data-i18n="ui.entropy.hint">每次抽取都使用系统随机数。启用的额外输入会混入熵池，单项不可用时继续抽取。</p>
+                <div class="entropy-pool-toolbar">
+                  <label for="entropy-pool-select" data-i18n="ui.entropy.edit">编辑熵池</label>
+                  <select id="entropy-pool-select"></select>
+                  <button type="button" class="btn-secondary" data-pool-new data-i18n="ui.entropy.new">新建熵池</button>
+                </div>
+                <div class="entropy-pool-workspace">
+                  <div>
+                    <form data-pool-form hidden>
+                      <div class="setting-item">
+                        <label for="entropy-pool-name" data-i18n="ui.entropy.name">名称</label>
+                        <input id="entropy-pool-name" name="poolName" type="text" maxlength="60" required>
+                      </div>
+                      <div class="entropy-pool-inputs">
+                        <div class="entropy-pool-tile" data-entropy-kind="os"><i class="fa-solid fa-microchip" aria-hidden="true"></i><strong data-i18n="ui.entropy.os">系统随机数</strong><small data-i18n="ui.entropy.always">始终启用</small></div>
+                        <label class="entropy-pool-tile" data-entropy-kind="drand"><i class="fa-solid fa-globe" aria-hidden="true"></i><strong>drand Quicknet</strong><span class="toggle-switch"><input name="drand" type="checkbox" role="switch"><span class="toggle-slider"></span></span></label>
+                        <label class="entropy-pool-tile" data-entropy-kind="hardware"><i class="fa-solid fa-satellite-dish" aria-hidden="true"></i><strong data-i18n="ui.entropy.hardware">已配置的 TRNG 设备</strong><span class="toggle-switch"><input name="hardware" type="checkbox" role="switch"><span class="toggle-slider"></span></span></label>
+                        <div class="entropy-pool-tile" data-entropy-kind="device"><i class="fa-solid fa-plug" aria-hidden="true"></i><label for="entropy-pool-device" data-i18n="ui.entropy.deviceShort">本地 RNG 端点</label><small data-entropy-device-count></small></div>
+                      </div>
+                      <div class="setting-item">
+                        <label for="entropy-pool-device" data-i18n="ui.entropy.deviceLines">本地 RNG 设备路径（macOS/Linux，每行一个）</label>
+                        <textarea id="entropy-pool-device" name="device" rows="3" maxlength="1000" placeholder="/dev/hwrng" spellcheck="false"></textarea>
+                      </div>
+                      <label class="entropy-pool-toggle"><span data-i18n="ui.entropy.active">用于抽牌与游戏</span><span class="toggle-switch"><input name="active" type="checkbox" role="switch"><span class="toggle-slider"></span></span></label>
+                      <div class="entropy-pool-toolbar">
+                        <button type="submit" class="btn-primary" data-i18n="ui.entropy.save">保存熵池</button>
+                        <button type="button" class="btn-secondary" data-pool-test data-i18n="ui.entropy.test">测试输入源</button>
+                        <button type="button" class="btn-secondary" data-pool-remove data-i18n="ui.entropy.remove">移除熵池</button>
+                      </div>
+                    </form>
+                    <p class="setting-hint" role="status"></p>
+                  </div>
+                  <div class="entropy-pool-activity" data-pool-activity hidden>
+                      <div class="entropy-pool-activity-header"><h4 data-i18n="ui.entropy.activity">采样记录</h4><label class="entropy-pool-live"><span data-i18n="ui.entropy.live">实时采样</span><span class="toggle-switch"><input type="checkbox" role="switch" data-pool-live><span class="toggle-slider"></span></span></label></div>
+                      <p class="setting-hint" data-i18n="ui.entropy.liveHint">仅在此页打开时每 5 秒采样，会读取启用的硬件设备。颜色表示来源，空心格表示本次不可用。</p>
+                      <div class="entropy-activity-grid" data-pool-grid></div>
+                      <ul class="entropy-pool-sources"></ul>
+                      <p class="setting-hint" data-pool-empty data-i18n="ui.entropy.noSamples">还没有采样记录</p>
+                  </div>
+                </div>
+              </div>
               <div class="settings-group">
                 <h3><i class="fa-solid fa-dice"></i> 熵源设定</h3>
                 <p class="setting-hint">为命运之牌（Agent + SubAgent 抽牌、工具调用抽牌）设定随机数来源。</p>
@@ -3189,37 +3232,6 @@
                     </button>
                   </div>
                 </div>
-              </div>
-              <div class="settings-group" id="entropy-pools-settings">
-                <h3><i class="fa-solid fa-layer-group"></i> <span data-i18n="ui.entropy.pools">自定义熵池</span></h3>
-                <p class="setting-hint" data-i18n="ui.entropy.hint">每次抽取都使用系统随机数。启用的额外输入会混入熵池，单项不可用时继续抽取。</p>
-                <div class="entropy-pool-toolbar">
-                  <label for="entropy-pool-select" data-i18n="ui.entropy.edit">编辑熵池</label>
-                  <select id="entropy-pool-select"></select>
-                  <button type="button" class="btn-secondary" data-pool-new data-i18n="ui.entropy.new">新建熵池</button>
-                </div>
-                <form data-pool-form hidden>
-                  <div class="setting-item">
-                    <label for="entropy-pool-name" data-i18n="ui.entropy.name">名称</label>
-                    <input id="entropy-pool-name" name="poolName" type="text" maxlength="60" required>
-                  </div>
-                  <div class="entropy-pool-inputs">
-                    <label class="entropy-pool-toggle"><span>drand Quicknet</span><span class="toggle-switch"><input name="drand" type="checkbox" role="switch"><span class="toggle-slider"></span></span></label>
-                    <label class="entropy-pool-toggle"><span data-i18n="ui.entropy.hardware">已配置的 TRNG 设备</span><span class="toggle-switch"><input name="hardware" type="checkbox" role="switch"><span class="toggle-slider"></span></span></label>
-                    <label class="entropy-pool-toggle"><span data-i18n="ui.entropy.active">用于抽牌与游戏</span><span class="toggle-switch"><input name="active" type="checkbox" role="switch"><span class="toggle-slider"></span></span></label>
-                  </div>
-                  <div class="setting-item">
-                    <label for="entropy-pool-device" data-i18n="ui.entropy.device">本地 RNG 端点（macOS/Linux，可留空）</label>
-                    <input id="entropy-pool-device" name="device" type="text" maxlength="165" placeholder="/dev/hwrng" spellcheck="false">
-                  </div>
-                  <div class="entropy-pool-toolbar">
-                    <button type="submit" class="btn-primary" data-i18n="ui.entropy.save">保存熵池</button>
-                    <button type="button" class="btn-secondary" data-pool-test data-i18n="ui.entropy.test">测试输入源</button>
-                    <button type="button" class="btn-secondary" data-pool-remove data-i18n="ui.entropy.remove">移除熵池</button>
-                  </div>
-                </form>
-                <p class="setting-hint" role="status"></p>
-                <ul class="entropy-pool-sources" aria-live="polite"></ul>
               </div>
               <div class="settings-group entropy-trng-settings" id="entropy-trng-settings" style="display:none">
                 <h3><i class="fa-solid fa-satellite-dish"></i> TRNG 设备配置</h3>

@@ -64,9 +64,101 @@ test('TUI opens sandbox by default and masks all Coinbase Exchange credentials',
   app.dispose();
 });
 
-test('TUI exchanges watch controls refresh the order overview and preserve a nested input', async () => {
+test('TUI edits the shared cross-venue limit using the displayed revision', async () => {
   setLanguage('en');
-  let watch = { enabled: false, phase: 'off' };
+  let risk = {
+    total: 2,
+    limit: 2,
+    remaining: 0,
+    wallets: 1,
+    exchange: 1,
+    revision: 3,
+    usdLimit: null,
+    usd: { knownTotal: '3.5', wallets: '1.25', exchange: '2.25', unpriced: 0, remaining: null },
+  };
+  let held = true;
+  const reservation = {
+    id: 'fixture-reservation',
+    venue: 'wallet',
+    name: 'Base vault',
+    network: 'Base',
+    usd: null,
+    valuation: 'unpriced',
+    entries: [
+      {
+        id: 'intent-123',
+        kind: 'native-transfer',
+        status: 'submit-unknown',
+        reference: '0x12345678',
+        valuationIssue: 'missingEvidence',
+        canReconcile: true,
+      },
+    ],
+  };
+  const { app, requests } = fixture((_method, action, input) => {
+    if (action === 'workspace.list') return [];
+    if (action === 'risk.status') return risk;
+    if (action === 'risk.operations')
+      return { total: Number(held), offset: 0, next: null, items: held ? [reservation] : [] };
+    if (action === 'risk.reconcile') {
+      held = false;
+      return { closed: true };
+    }
+    if (action === 'risk.configure') {
+      risk = {
+        ...risk,
+        ...input,
+        remaining: input.limit - risk.total,
+        revision: risk.revision + 1,
+      };
+      return risk;
+    }
+    throw Error(action);
+  });
+  try {
+    await app.quantBrowser.open();
+    await app.state.modal.onChoose('trading-risk');
+    assert.match(app.state.modal.body, /Total outstanding · 2 \/ 2/);
+    await app.state.modal.onChoose('edit');
+    app.state.modal.editor.setValue('4');
+    await app.state.modal.onSubmit();
+    assert.deepEqual(requests.find(({ action }) => action === 'risk.configure').input, {
+      limit: 4,
+      revision: 3,
+    });
+    assert.match(app.state.modal.body, /Slots available · 2/);
+    assert.match(app.state.modal.body, /Priced amount · \$3.5/);
+    await app.state.modal.onChoose('edit-usd');
+    app.state.modal.editor.setValue('100.00000001');
+    await app.state.modal.onSubmit();
+    assert.deepEqual(requests.filter(({ action }) => action === 'risk.configure').at(-1).input, {
+      limit: 4,
+      usdLimit: '100.00000001',
+      revision: 4,
+    });
+    await app.state.modal.onChoose('operations');
+    await app.state.modal.onChoose('unpriced');
+    assert.equal(
+      requests.filter(({ action }) => action === 'risk.operations').at(-1).input.unpriced,
+      true,
+    );
+    await app.state.modal.onChoose('0');
+    assert.match(app.state.modal.body, /0x12345678.*Valuation evidence unavailable/);
+    await app.state.modal.onChoose('intent-123');
+    assert.deepEqual(requests.find(({ action }) => action === 'risk.reconcile').input, {
+      venue: 'wallet',
+      id: 'intent-123',
+    });
+    assert.match(app.state.modal.body, /Closed, reservation released/);
+    assert.match(app.state.modal.body, /No matching outstanding operations/);
+  } finally {
+    app.dispose();
+  }
+});
+
+test('TUI shows boot recovery before enabling the feed and preserves nested input on refresh', async () => {
+  setLanguage('en');
+  let watch = { enabled: false, phase: 'off', recoveryPending: 2 };
   const { app, requests } = fixture((_method, action, input) => {
     if (action === 'exchange.list')
       return { product: 'ETH-USD', configured: true, drafts: [], items: [], next: null, watch };
@@ -90,6 +182,7 @@ test('TUI exchanges watch controls refresh the order overview and preserve a nes
   };
   try {
     await browser.open('fixture');
+    assert.match(app.state.modal.body, /Orders awaiting verification after restart · 2/);
     await select('Enable live orders');
     assert.deepEqual(requests.find((row) => row.action === 'exchange.watch').input, {
       id: 'fixture',
@@ -121,7 +214,7 @@ test('TUI connects the Coinbase FIX session and displays the exact order status 
     status: 'open',
   };
   let phase = 'idle';
-  const { app, requests } = fixture((_method, action) => {
+  const { app, requests } = fixture((_method, action, input) => {
     if (action === 'exchange.list')
       return {
         product: order.product,
@@ -146,6 +239,43 @@ test('TUI connects the Coinbase FIX session and displays the exact order status 
         filledSize: '0.025',
         remainingSize: '0.075',
         checkedAt: Date.now(),
+      };
+    if (action === 'exchange.fills')
+      return {
+        observedAt: Date.now(),
+        stale: false,
+        fillSize: '0.025',
+        expectedSize: '0.025',
+        unsettled: 1,
+        total: 21,
+        offset: input.offset,
+        next: input.offset ? null : 20,
+        items: [
+          {
+            tradeId: input.offset ? '301' : '321',
+            price: '2000',
+            size: '0.001',
+            fee: '0.008',
+            liquidity: 'M',
+            settled: true,
+            time: '2026-11-27T12:00:00Z',
+          },
+        ],
+      };
+    if (action === 'exchange.performance')
+      return {
+        offset: input.offset,
+        next: null,
+        books: [
+          {
+            product: 'ETH-USD',
+            quoteCurrency: 'USD',
+            profileId: 'fixture-profile',
+            coveredOrders: 2,
+            totalOrders: 2,
+            performance: { netExecutedSize: '0.02', realizedAfterFees: '1.97', unsettledCount: 0 },
+          },
+        ],
       };
     throw Error(action);
   });
@@ -178,6 +308,31 @@ test('TUI connects the Coinbase FIX session and displays the exact order status 
   await choose('FIX order verification');
   await choose('Disconnect FIX');
   assert.equal(phase, 'idle');
+  await choose('Close');
+  await choose(order.product);
+  await choose('Individual fills');
+  assert.match(app.state.modal.body, /#321 · 0\.001 @ 2000 USD/);
+  await choose('Next');
+  assert.match(app.state.modal.body, /#301 · 0\.001 @ 2000 USD/);
+  await choose('Verify with exchange');
+  assert.deepEqual(
+    requests.filter(({ action }) => action === 'exchange.fills').map(({ input }) => input),
+    [
+      { id: 'fixture', env: 'sandbox', orderId: order.clientId, offset: 0, refresh: false },
+      { id: 'fixture', env: 'sandbox', orderId: order.clientId, offset: 20, refresh: false },
+      { id: 'fixture', env: 'sandbox', orderId: order.clientId, offset: 0, refresh: true },
+    ],
+  );
+  await choose('Close');
+  await choose('Close');
+  await choose('Execution P&L');
+  assert.match(app.state.modal.body, /Matched net P&L · 1\.97 USD/);
+  assert.match(app.state.modal.body, /Net executed quantity · 0\.02 ETH/);
+  assert.deepEqual(requests.find(({ action }) => action === 'exchange.performance').input, {
+    id: 'fixture',
+    env: 'sandbox',
+    offset: 0,
+  });
 });
 
 test('TUI confirms an atomic FIX amendment with the new total and reviewed priority', async (t) => {

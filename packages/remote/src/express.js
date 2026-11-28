@@ -111,8 +111,20 @@ function mountRemote(
       socket.close(1008, "Invalid subscription");
       return;
     }
+    const stillAuthorized = () => {
+      const current = authenticate(req);
+      if (
+        current &&
+        current.id === principal.id &&
+        JSON.stringify(current.scopes) === JSON.stringify(principal.scopes)
+      )
+        return true;
+      socket.close(1008, "Session expired");
+      return false;
+    };
     const send = (value) => {
       if (socket.readyState !== 1) return;
+      if (!stillAuthorized()) return;
       if (socket.bufferedAmount > 1048576)
         return socket.close(1013, "Resynchronize");
       socket.send(JSON.stringify(value));
@@ -157,6 +169,7 @@ function mountRemote(
     }
     send({ type: "connected", cursor: service.events.cursor() });
     socket.on("message", (data) => {
+      if (!stillAuthorized()) return;
       try {
         const value = decodeFrame(data, 2048);
         if (
@@ -171,15 +184,7 @@ function mountRemote(
         socket.close(1008, "Invalid subscription");
       }
     });
-    const timer = setInterval(() => {
-      const current = authenticate(req);
-      if (
-        !current ||
-        current.id !== principal.id ||
-        JSON.stringify(current.scopes) !== JSON.stringify(principal.scopes)
-      )
-        socket.close(1008, "Session expired");
-    }, 15000);
+    const timer = setInterval(stillAuthorized, 15000);
     timer.unref?.();
     socket.on("close", () => {
       clearInterval(timer);

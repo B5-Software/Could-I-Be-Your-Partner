@@ -41,7 +41,15 @@ class VncWsBridge {
     this.stop();
     const { WebSocketServer } = require('ws');
     this._token = crypto.randomBytes(16).toString('hex');
-    const wss = new WebSocketServer({ host: this.host, port: 0, perMessageDeflate: false });
+    const wss = new WebSocketServer({ host: this.host, port: 0, perMessageDeflate: false, maxPayload: 1024 * 1024,
+      verifyClient: ({ req }) => {
+        if (wss.clients.size >= 4 || req.headers.host !== `${this.host}:${this._port}`) return false;
+        try {
+          const token = new URL(req.url, 'http://127.0.0.1').searchParams.get('token');
+          return /^[a-f0-9]{32}$/.test(token || '') && crypto.timingSafeEqual(Buffer.from(token), Buffer.from(this._token));
+        } catch { return false; }
+      },
+    });
     this._wss = wss;
     await new Promise((resolve, reject) => {
       wss.once('listening', resolve);
@@ -50,15 +58,7 @@ class VncWsBridge {
     this._port = wss.address().port;
     // listen 之后的运行期错误（客户端异常等）一律不冒泡
     wss.on('error', () => { /* ignore */ });
-    wss.on('connection', (ws, req) => {
-      let token = '';
-      try {
-        token = new URL(String(req.url || '/'), 'http://127.0.0.1').searchParams.get('token') || '';
-      } catch { /* ignore */ }
-      if (token !== this._token) {
-        try { ws.close(1008, 'invalid token'); } catch { /* ignore */ }
-        return;
-      }
+    wss.on('connection', (ws) => {
       const tcp = net.connect({ host: '127.0.0.1', port: targetPort });
       let closed = false;
       const shutdown = () => {
@@ -70,11 +70,13 @@ class VncWsBridge {
       try { tcp.setNoDelay(true); } catch { /* ignore */ }
       tcp.on('connect', () => this.log(`[vnc-ws] 已桥接 → 127.0.0.1:${targetPort}`));
       tcp.on('data', (chunk) => {
+        if (ws.bufferedAmount > 4 * 1024 * 1024) return shutdown();
         try { if (ws.readyState === ws.OPEN) ws.send(chunk, { binary: true }); } catch { shutdown(); }
       });
       tcp.on('error', shutdown);
       tcp.on('close', shutdown);
-      ws.on('message', (data) => {
+      ws.on('message', (data, binary) => {
+        if (!binary || tcp.writableLength > 1024 * 1024) return shutdown();
         try { tcp.write(data); } catch { shutdown(); }
       });
       ws.on('error', shutdown);
@@ -85,6 +87,7 @@ class VncWsBridge {
   }
 
   stop() {
+    for (const peer of this._wss?.clients || []) peer.terminate();
     try { if (this._wss) this._wss.close(); } catch { /* ignore */ }
     this._wss = null;
     this._port = 0;

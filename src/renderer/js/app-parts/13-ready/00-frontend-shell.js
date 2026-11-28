@@ -54,6 +54,7 @@
       return result;
     },
     chooseChatWorkspace: selectChatWorkspace,
+    scrollChatToPosition,
     setEffort: async value => {
       const active = sessionManager?.getActive(currentMode)?.agent || agent;
       await active._ensureBackend();

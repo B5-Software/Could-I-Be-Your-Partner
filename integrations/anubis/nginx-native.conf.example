@@ -1,0 +1,16 @@
+# Optional native HTTPS endpoint. Load as a separate file in the same http context.
+server {
+    listen 443 ssl;
+    server_name agent-api.example.net;
+    ssl_certificate     /etc/letsencrypt/live/agent-api.example.net/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/agent-api.example.net/privkey.pem;
+    include /etc/nginx/cibyp-proxy.inc;
+
+    location ~ ^/(?:\.well-known/cibyp-remote|api/(?:login|logout|health|rpc|events|upload|avatar|files/download)|remote/v2/(?:auth/(?:login|logout)|rpc|events|devices|blobs(?:/[^/]+)?))$ {
+        proxy_pass http://127.0.0.1:3456;
+    }
+
+    location / {
+        return 404;
+    }
+}

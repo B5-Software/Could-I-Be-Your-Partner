@@ -203,6 +203,7 @@ class LiveExecution {
     this.authorityEpoch = 0;
     this.runEpochs = new Map();
     this.profileReads = new Set();
+    this.phaseChanges = 0;
     this.disposed = false;
     this.cursor = 0;
   }
@@ -278,12 +279,30 @@ class LiveExecution {
     )
       this.abortRun(input.runId);
     if (['create', 'start'].includes(action)) {
-      const task = this.queue.then(() => this.execute(action, input, context));
+      const task = this.queue.then(() =>
+        action === 'start'
+          ? this.changePhase(action, input, context)
+          : this.execute(action, input, context),
+      );
       this.queue = task.catch(() => {});
       return task;
     }
     // Stop must not wait behind an approval/signature or an ordinary operation.
-    return this.execute(action, input, context);
+    return action === 'stop'
+      ? this.changePhase(action, input, context)
+      : this.execute(action, input, context);
+  }
+  async changePhase(action, input, context) {
+    if (action === 'start') this.service.assertNewRisk?.();
+    this.phaseChanges++;
+    try {
+      return await this.execute(action, input, context);
+    } finally {
+      this.phaseChanges--;
+    }
+  }
+  hasRunningPlans() {
+    return this.phaseChanges > 0 || this.activated.size > 0 || this.active.size > 0;
   }
   async execute(action, input = {}, context = {}) {
     const workspace = this.service.workspace(input.id);
@@ -805,6 +824,13 @@ class LiveExecution {
           this.errors.set(row.run.plan.id, condition.unavailable);
           return;
         }
+      }
+      try {
+        this.service.assertNewRisk?.('wallet', null, { preflight: true });
+      } catch (error) {
+        if (error.message !== 'TRADING_RISK_LIMIT') throw error;
+        this.errors.set(row.run.plan.id, error.message);
+        return;
       }
       const sentAt = performance.now();
       try {

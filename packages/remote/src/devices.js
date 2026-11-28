@@ -203,6 +203,10 @@ class DeviceGateway {
       connection.lastSeen = performance.now();
     });
     socket.on("message", (data) => {
+      if (identity.device.revoked || this.devices.get(identity.id) !== identity.device) {
+        socket.close(1008, "Device revoked");
+        return;
+      }
       connection.lastSeen = performance.now();
       try {
         const value = decodeFrame(data, 4096);

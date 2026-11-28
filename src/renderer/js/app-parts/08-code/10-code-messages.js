@@ -105,7 +105,7 @@
       (argsStr ? `<pre class="tool-call-args">${escapeHtml(argsStr)}</pre>` : '') +
       `<div class="tool-call-status"><i class="fa-solid fa-spinner fa-spin"></i> ${escapeHtml(t('ui.tools.running', '执行中…'))}</div>`;
     wireToolDisclosure(div);
-    rememberInteractiveData(div, data.args);
+    rememberInteractiveData(div, data.name, data.args);
     msgsEl.appendChild(div);
     // 增量推送：工具调用卡片追加到 WebUI
     WebUIMirror.pushDomEvent({ type: 'dom_append', container: '#code-chat-messages', html: div.outerHTML });

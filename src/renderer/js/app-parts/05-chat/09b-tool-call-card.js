@@ -130,7 +130,7 @@
       ${argsStr ? `<div class="tool-call-args">${escapeHtml(argsStr)}</div>` : ''}
       <div class="tool-call-result" style="display:none"></div>`;
     wireToolDisclosure(el);
-    rememberInteractiveData(el, args);
+    rememberInteractiveData(el, toolName, args);
     appendChatElement(el);
     // Ensure complete scroll to bottom
     scrollElementIntoView(el);

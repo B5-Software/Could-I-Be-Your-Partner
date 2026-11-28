@@ -9,6 +9,9 @@ const { WalletService } = require('../../src/main/services/wallet');
 const { portfolioCapital, requiresRecovery } = require('../../src/main/services/wallet/capital');
 const { CHAINS } = require('../../src/main/services/quant/market-data');
 const { BASE_FEEDS, feedAbi } = require('../../src/main/services/quant/portfolio-valuation');
+const { TradingRisk } = require('../../src/main/services/quant/trading-risk');
+const { atoms } = require('../../src/main/services/quant/decimal');
+const { writeAtomic } = require('../../src/main/services/quant');
 const abi = new Interface([
   'function transfer(address,uint256) returns(bool)',
   'function approve(address,uint256) returns(bool)',
@@ -48,6 +51,7 @@ async function fixture(t) {
       const sequencer = BASE_FEEDS.sequencer.toLowerCase() === target;
       if (feed || sequencer) {
         assert.equal(params[1].requireCanonical, true);
+        if (sequencer) await mode.onSequencer?.();
         const now = Math.floor(Date.now() / 1000);
         const answer = sequencer
           ? mode.sequencerDown
@@ -456,4 +460,83 @@ test('capital display supports all ERC-20 decimal values and keeps unavailable d
   assert.equal(raw.complete, true);
   assert.equal(raw.available, null);
   assert.equal(raw.availableAtomic, '1');
+});
+
+test('Base signing reserves priced assets and gas against Coinbase usage, with durable admission evidence', async (t) => {
+  const f = await fixture(t);
+  const directory = path.join(f.service.directory, 'quant-risk-fixture');
+  const exchangeAmounts = new Map([['coinbase-order', atoms('7')]]);
+  const read = () => ({
+    wallets: f.service.pendingTradingOperations(),
+    walletAmounts: f.service.pendingTradingAmounts(),
+    exchange: exchangeAmounts.size,
+    exchangeAmounts,
+  });
+  const risk = new TradingRisk(directory, writeAtomic, read);
+  risk.configure({ revision: 0, limit: null, usdLimit: '10' });
+  f.service.needsTradingValuation = () => risk.needsWalletValuation();
+  f.service.assertNewRisk = (kind, key, change) => {
+    if (kind) risk.assert(key, change);
+  };
+  const intent = await f.service.prepare({ venue: 'base' }, f.input('shared-budget', 3000000n));
+  await f.service.decide(intent.id, true, intent.digest);
+  f.mode.sequencerDown = true;
+  await assert.rejects(f.service.broadcast(intent.id), /TRADING_RISK_USD_UNPRICED/);
+  f.mode.sequencerDown = false;
+  exchangeAmounts.set('coinbase-order', atoms('6'));
+  f.mode.onSequencer = () => exchangeAmounts.set('coinbase-order', atoms('7'));
+  await assert.rejects(f.service.broadcast(intent.id), /TRADING_RISK_USD_LIMIT/);
+  assert.equal(f.writes.length, 0);
+  assert.equal(f.service.state.intents[0].status, 'approved');
+  delete f.mode.onSequencer;
+  exchangeAmounts.set('coinbase-order', atoms('6'));
+  assert.equal((await f.service.broadcast(intent.id)).status, 'submitted');
+  assert.equal(f.writes.length, 1);
+  const reservation = f.service.state.intents[0].tradingValuation;
+  assert.equal(reservation.intentDigest, intent.digest);
+  assert.equal(reservation.principal, String(atoms('3')));
+  assert.ok(BigInt(reservation.fees) > 0n);
+  const summary = risk.status().usd;
+  assert.equal(summary.unpriced, 0);
+  await f.reopen();
+  const restored = new TradingRisk(directory, writeAtomic, read);
+  assert.deepEqual(restored.status().usd, summary);
+  exchangeAmounts.set('another', atoms('0.25'));
+  assert.throws(() => restored.assert(null, { increase: atoms('0.75') }), /TRADING_RISK_USD_LIMIT/);
+
+  const pending = f.service.pendingTradingIntents();
+  const [entry] = f.service.tradingRiskOperations(
+    pending,
+    f.service.pendingTradingAmounts(pending),
+  );
+  assert.equal(entry.usd, summary.wallets);
+  assert.equal(entry.entries[0].id, intent.id);
+  assert.match(entry.entries[0].reference, /^0x[\da-f]{64}$/);
+  const opened = Promise.withResolvers();
+  const delayed = Promise.withResolvers();
+  const oldQuery = new AbortController();
+  f.service.market.chainStatus = async (_config, input, { signal }) => {
+    assert.equal(input.hash, entry.entries[0].reference);
+    if (signal === oldQuery.signal) {
+      opened.resolve();
+      await delayed.promise;
+      return { transaction: { state: 'pending-or-unknown' } };
+    }
+    return { transaction: { state: 'finalized', confirmation: 'finalized', block: '100' } };
+  };
+  const lateResponse = f.service.reconcileTradingOperation(intent.id, oldQuery.signal);
+  await opened.promise;
+  try {
+    assert.deepEqual(await f.service.reconcileTradingOperation(intent.id), {
+      status: 'finalized',
+      closed: true,
+      error: null,
+    });
+    assert.equal(restored.status().usd.wallets, '0');
+  } finally {
+    delayed.resolve();
+  }
+  assert.equal((await lateResponse).status, 'finalized');
+  assert.deepEqual(await f.service.reconcileTradingOperation(intent.id), { closed: true });
+  assert.equal(f.writes.length, 1);
 });

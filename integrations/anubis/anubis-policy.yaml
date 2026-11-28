@@ -1,0 +1,13 @@
+bots:
+  - name: cibyp-webui-browser-challenge
+    path_regex: ^/.*$
+    action: CHALLENGE
+    challenge:
+      algorithm: fast
+      difficulty: 2
+dnsbl: false
+honeypot:
+  enabled: false
+metrics:
+  bind: 127.0.0.1:9090
+  network: tcp

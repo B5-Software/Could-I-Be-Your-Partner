@@ -260,6 +260,46 @@ async function createWebSocketDispatcher(urlStr, { maxPayloadSize = 16 * 1024 * 
   return proxyUrl ? new undici.ProxyAgent({ ...options, uri: proxyUrl }) : new undici.Agent(options);
 }
 
+// Public-only reads keep the original HTTP Host and TLS identity while pinning
+// the network destination. Managed Tor resolves on its own protected route.
+async function publicWebDispatcher(urlStr) {
+  if (!undici) throw new Error('Public web transport unavailable');
+  const url = new URL(urlStr);
+  const route = await proxyForRequest(url.href);
+  if (_privacy.enabled) return { dispatcher: await getDispatcher(url.href) };
+  const { publicAddresses } = require('./services/public-web-addresses');
+  if (!route) {
+    const dispatcher = new undici.Agent({ connect: { lookup(host, options, done) {
+      publicAddresses(host).then((answers) => {
+        const allowed = options.family ? answers.filter((answer) => answer.family === options.family) : answers;
+        if (!allowed.length) return done(Error('PUBLIC_HTTPS_NEWS_ADDRESS_REQUIRED'));
+        if (options.all) return done(null, allowed);
+        return done(null, allowed[0].address, allowed[0].family);
+      }, done);
+    } } });
+    return { dispatcher, dispose: () => dispatcher.destroy() };
+  }
+  const proxy = new undici.ProxyAgent({ uri: route, requestTls: { servername: url.hostname } });
+  let disposed = false;
+  const dispatcher = new class extends undici.Dispatcher {
+    dispatch(options, handler) {
+      publicAddresses(url.hostname).then((answers) => {
+        if (disposed) throw Error('Public web request ended');
+        const address = answers.find((answer) => answer.family === 4) || answers[0];
+        const host = address.family === 6 ? '[' + address.address + ']' : address.address;
+        const input = options.headers;
+        const headers = Object.create(null);
+        if (Array.isArray(input)) {
+          for (let i = 0; i < input.length; i += 2) headers[String(input[i]).toLowerCase()] = input[i + 1];
+        } else for (const [key, value] of Object.entries(input || {})) headers[key.toLowerCase()] = value;
+        return proxy.dispatch({ ...options, origin: 'https://' + host, headers: { ...headers, host: url.host } }, handler);
+      }).catch((error) => handler.onError(error));
+      return true;
+    }
+  }();
+  return { dispatcher, dispose: () => { disposed = true; return proxy.destroy(); } };
+}
+
 // Tor must be bootstrapped before it can carry protected requests. This narrowly
 // scoped downloader only reaches official, pinned Tor archives; AI/API requests
 // cannot opt out of the privacy gate through a fetch option or bypass entry.
@@ -423,6 +463,7 @@ module.exports = {
   setConfig,
   getDispatcher,
   createWebSocketDispatcher,
+  publicWebDispatcher,
   resolveStreamProxy: (url) => proxyForRequest(url),
   onPolicyChange,
   getProxyUrlForUrl,

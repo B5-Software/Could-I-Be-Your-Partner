@@ -193,14 +193,34 @@ test('quant profile exposes scoped news tools and a stable research prompt; sour
     id: 'another-workspace',
   });
   assert.equal(search.ok, true);
+  service.tradingRiskStatus = () => ({ usdLimit: '100', usd: { remaining: '30' } });
   const inspection = await agent.executeTool('quant_inspect');
   assert.ok(Date.parse(inspection.asOfUTC));
+  assert.equal(inspection.liveRisk.usd.remaining, '30');
+  service.tradingRiskOperations = (input, scope) => {
+    assert.equal(input.unpriced, true);
+    assert.deepEqual(scope, { workspaceId: id, subject: null });
+    return { total: 0, items: [] };
+  };
+  assert.equal(
+    (
+      await agent.executeTool('quant_risk_operations', {
+        workspaceId: 'other-workspace',
+        unpriced: true,
+      })
+    ).total,
+    0,
+  );
   let refreshes = 0;
   service.refresh = async (workspaceId) => {
     refreshes++;
     return service.snapshot(service.workspace(workspaceId));
   };
-  await agent.executeTool('quant_inspect', { refresh: true });
+  service.tradingRiskStatus = () => {
+    throw Error('fixture offline');
+  };
+  const refreshed = await agent.executeTool('quant_inspect', { refresh: true });
+  assert.equal(refreshed.liveRisk.error, 'TRADING_RISK_STATE_UNAVAILABLE');
   assert.equal(refreshes, 1);
   assert.equal(agent.getSystemPrompt(), prompt);
   const article = await agent.executeTool('quant_news_fetch', { url, maxChars: 0 });

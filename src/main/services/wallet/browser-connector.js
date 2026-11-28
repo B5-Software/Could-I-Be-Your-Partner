@@ -201,10 +201,18 @@ class WalletBrowserConnector {
       if (this.server) return this.status();
       this.state = 'starting';
       this.emit();
-      const server = http.createServer((_req, res) => {
-        res.writeHead(404, { 'cache-control': 'no-store', connection: 'close' });
-        res.end();
-      });
+      const server = http.createServer(
+        {
+          headersTimeout: 10000,
+          requestTimeout: 15000,
+          keepAliveTimeout: 1000,
+          connectionsCheckingInterval: 5000,
+        },
+        (_req, res) => {
+          res.writeHead(404, { 'cache-control': 'no-store', connection: 'close' });
+          res.end();
+        },
+      );
       server.maxConnections = 80;
       const ws = new WebSocketServer({
         noServer: true,
@@ -219,7 +227,8 @@ class WalletBrowserConnector {
           req.url !== '/v1/wallet' ||
           req.headers.host !== `127.0.0.1:${server.address()?.port}` ||
           !extensionOrigin(req.headers.origin) ||
-          this.connections.size >= 64
+          this.connections.size >= 64 ||
+          [...this.connections].filter((state) => !state.ready && !state.pairing).length >= 8
         ) {
           socket.destroy();
           return;

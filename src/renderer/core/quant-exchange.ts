@@ -37,6 +37,87 @@ type Order = Draft & {
   replacement?: { clientId: string; price: string; size: string; error?: string };
   fix?: { clientId: string; pending?: Amendment; amendments: Amendment[] };
 };
+type FillPage = {
+  observedAt: number | null;
+  stale: boolean;
+  fillSize: string | null;
+  expectedSize: string | null;
+  reportedFees: string | null;
+  executedValue: string | null;
+  unsettled: number | null;
+  total: number;
+  offset: number;
+  next: number | null;
+  items: {
+    tradeId: string;
+    time: string;
+    price: string;
+    size: string;
+    fee: string;
+    settled: boolean;
+    liquidity: 'M' | 'T' | 'O';
+    fundingCurrency: string | null;
+  }[];
+};
+type PerformancePage = {
+  offset: number;
+  next: number | null;
+  books: {
+    product: string;
+    profileId: string;
+    quoteCurrency: string;
+    oldestSnapshotAt: number | null;
+    coveredOrders: number;
+    totalOrders: number;
+    gapCount: number;
+    gaps: { orderId: string; reason: keyof typeof labels.en }[];
+    performance:
+      | (Record<(typeof performanceFields)[number], string | null> & { unsettledCount: number })
+      | null;
+  }[];
+};
+type FundingAsset = {
+  currency: string;
+  balance: string;
+  available: string;
+  hold: string;
+  pendingDeposit: string | null;
+  difference: string;
+  tradingEnabled: boolean;
+};
+type HoldSource = 'trackedOrder' | 'unattributedOrder' | 'nonOrder';
+type FundingPage = { checkedAt: number; profileId: string; offset: number; next: number | null } & (
+  | { assets: FundingAsset[] }
+  | {
+      asset: FundingAsset;
+      status: 'verified' | 'unavailable' | 'unconfirmed' | 'limited';
+      totals: Record<HoldSource, string> | null;
+      items: {
+        amount: string;
+        type: string;
+        source: HoldSource;
+        reference: string;
+        orderId: string | null;
+      }[];
+    }
+);
+const performanceFields = [
+  'netExecutedSize',
+  'openSize',
+  'openCost',
+  'matchedSize',
+  'unmatchedSellSize',
+  'realizedGross',
+  'realizedAfterFees',
+  'matchedFees',
+  'totalFees',
+] as const;
+const basePerformanceFields = new Set([
+  'netExecutedSize',
+  'openSize',
+  'matchedSize',
+  'unmatchedSellSize',
+]);
 type Amendment = {
   clientId: string;
   price: string;
@@ -110,6 +191,7 @@ type History = {
   watch?: {
     enabled: boolean;
     phase: 'off' | 'idle' | 'connecting' | 'live' | 'fallback';
+    recoveryPending?: number;
     lastVerifiedAt?: number;
     error?: string | null;
   };
@@ -143,7 +225,7 @@ export function openExchange(options: {
   d.innerHTML = `<header class="le-head"><div><h2>${t('title')}</h2><p data-ex-product></p></div>${button('close', 'close')}</header>
     <div class="le-toolbar"><select aria-label="${t('title')}" data-ex-env>
       <option value="sandbox">${t('sandbox')}</option><option value="live">${t('live')}</option></select>
-      ${button('refresh', 'refresh')}${button('disconnect', 'disconnect', 'hidden')}</div>
+      ${button('refresh', 'refresh')}${button('exchangePerformance', 'performance')}${button('exchangeFunding', 'funding', 'hidden')}${button('disconnect', 'disconnect', 'hidden')}</div>
     <p role="alert" data-ex-message hidden></p>
     <section class="quant-exchange-watch" data-ex-watch hidden>
       <div role="status"><p data-ex-watch-status></p><small data-ex-watch-notice></small></div>
@@ -280,6 +362,274 @@ export function openExchange(options: {
   let replacementReview: ReplacementDraft | AmendDraft | null = null;
   const request = (action: string, input: Record<string, unknown> = {}) =>
     options.request('exchange.' + action, { id: options.id, env, ...input });
+  const showFunding = () => {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'quant-dialog le-dialog quant-exchange-dialog quant-exchange-funding';
+    dialog.innerHTML = `<header class="le-head"><div><h2>${t('exchangeFunding')}</h2><p>${status(env)} · ${t('fundingScope')}</p></div>${button('close', 'close')}</header>
+      <p class="le-subtle" data-funding-summary></p><p role="alert" class="le-error" data-funding-error hidden></p>
+      <section data-funding-body aria-live="polite"></section><footer>${button('fundingAssets', 'back', 'hidden')}
+        ${button('previous', 'previous', 'hidden')}${button('next', 'next', 'hidden')}${button('refresh', 'refresh', 'class="quant-primary"')}
+      </footer>`;
+    const summary = dialog.querySelector<HTMLElement>('[data-funding-summary]')!;
+    const body = dialog.querySelector<HTMLElement>('[data-funding-body]')!;
+    const notice = dialog.querySelector<HTMLElement>('[data-funding-error]')!;
+    const prev = dialog.querySelector<HTMLButtonElement>('[data-ex=previous]')!;
+    const next = dialog.querySelector<HTMLButtonElement>('[data-ex=next]')!;
+    const back = dialog.querySelector<HTMLButtonElement>('[data-ex=back]')!;
+    const refresh = dialog.querySelector<HTMLButtonElement>('[data-ex=refresh]')!;
+    const holdStatuses = {
+      verified: 'fundingVerified',
+      unavailable: 'fundingUnavailable',
+      unconfirmed: 'fundingUnconfirmed',
+      limited: 'fundingLimited',
+    } as const;
+    const fields = ['balance', 'available', 'hold', 'pendingDeposit', 'difference'] as const;
+    const assetLabels = {
+      balance: 'fundingBalance',
+      available: 'fundingAvailable',
+      hold: 'fundingHeld',
+      pendingDeposit: 'fundingDeposits',
+      difference: 'fundingDifference',
+    } as const;
+    let assetOffset = 0;
+    let currency: string | undefined;
+    let page: FundingPage | undefined;
+    const assetNumbers = (asset: FundingAsset) =>
+      fields
+        .filter((key) => key !== 'difference' || asset.difference !== '0')
+        .map(
+          (key) =>
+            `<div><dt>${t(assetLabels[key])}</dt><dd>${asset[key] == null ? '—' : `${esc(asset[key])} ${esc(asset.currency)}`}</dd></div>`,
+        )
+        .join('');
+    const update = async (offset = 0, fresh = false) => {
+      prev.disabled = next.disabled = back.disabled = refresh.disabled = true;
+      notice.hidden = true;
+      body.setAttribute('aria-busy', 'true');
+      try {
+        page = (await request('funding', {
+          offset,
+          refresh: fresh,
+          ...(currency && { currency }),
+        })) as FundingPage;
+        if (!currency) assetOffset = page.offset;
+        summary.innerHTML = `${t('performanceProfile')} ${esc(page.profileId)} · ${t('watchChecked')} ${esc(new Date(page.checkedAt).toLocaleString(language))}`;
+        if ('assets' in page) {
+          body.innerHTML = page.assets.length
+            ? page.assets
+                .map(
+                  (asset) => `<article class="quant-funding-asset">
+            <header><h3>${esc(asset.currency)}</h3>${button('fundingDetails', 'asset', `data-currency="${esc(asset.currency)}"`)}</header>
+            <dl class="quant-exchange-limits">${assetNumbers(asset)}</dl>${asset.tradingEnabled ? '' : `<p class="le-subtle">${t('fundingTradingDisabled')}</p>`}
+          </article>`,
+                )
+                .join('')
+            : `<p>${t('fundingEmpty')}</p>`;
+        } else {
+          const asset = page.asset;
+          body.innerHTML = `<article class="quant-funding-asset"><h3>${esc(asset.currency)}</h3><dl class="quant-exchange-limits">${assetNumbers(asset)}</dl>
+            <p class="le-subtle">${t(holdStatuses[page.status])}</p>
+            ${page.totals ? `<dl class="quant-exchange-limits">${(Object.entries(page.totals) as [HoldSource, string][]).map(([source, value]) => `<div><dt>${t(source)}</dt><dd>${esc(value)} ${esc(asset.currency)}</dd></div>`).join('')}</dl>` : ''}
+            ${
+              page.items.length
+                ? `<table><thead><tr><th scope="col">${t('fundingSource')}</th><th scope="col">${t('fundingHeld')}</th><th scope="col">${t('fundingReference')}</th></tr></thead><tbody>${page.items
+                    .map(
+                      (item) => `<tr>
+            <td>${t(item.source)}${item.source === 'nonOrder' ? `<small>${esc(item.type)}</small>` : ''}</td><td>${esc(item.amount)} ${esc(asset.currency)}</td><td><code>${esc(item.orderId || item.reference || '—')}</code></td></tr>`,
+                    )
+                    .join('')}</tbody></table>`
+                : ''
+            }</article>`;
+        }
+      } catch (error) {
+        notice.innerHTML = status(
+          error instanceof Error ? error.message : 'EXCHANGE_FUNDING_RESPONSE',
+        );
+        notice.hidden = false;
+      } finally {
+        body.removeAttribute('aria-busy');
+        prev.disabled = !page?.offset;
+        next.disabled = page?.next == null;
+        prev.hidden = next.hidden = !page?.offset && page?.next == null;
+        back.hidden = !currency;
+        back.disabled = refresh.disabled = false;
+      }
+    };
+    const open = (asset: string | undefined) => {
+      currency = asset;
+      page = undefined;
+      body.replaceChildren();
+      void update(currency ? 0 : assetOffset);
+    };
+    const close = () => dialog.close();
+    dialog.querySelector('[data-ex=close]')!.addEventListener('click', close);
+    d.addEventListener('close', close, { once: true });
+    dialog.addEventListener(
+      'close',
+      () => {
+        d.removeEventListener('close', close);
+        dialog.remove();
+      },
+      { once: true },
+    );
+    body.addEventListener('click', (event) => {
+      if (body.getAttribute('aria-busy') === 'true') return;
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-ex=asset]');
+      if (button?.dataset.currency) open(button.dataset.currency);
+    });
+    prev.addEventListener('click', () => void update(Math.max(0, (page?.offset || 0) - 20)));
+    next.addEventListener('click', () => {
+      if (page?.next != null) void update(page.next);
+    });
+    back.addEventListener('click', () => open(undefined));
+    refresh.addEventListener('click', () => void update(0, true));
+    document.body.append(dialog);
+    dialog.showModal();
+    void update();
+  };
+  const showPerformance = () => {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'quant-dialog le-dialog quant-exchange-dialog quant-exchange-performance';
+    dialog.innerHTML = `<header class="le-head"><div><h2>${t('exchangePerformance')}</h2><p>${status(env)} · ${t('performanceScope')}</p></div>${button('close', 'close')}</header>
+      <section data-ex-performance aria-live="polite"></section><footer>
+        ${button('previous', 'previous', 'hidden')}${button('next', 'next', 'hidden')}${button('refresh', 'refresh')}
+      </footer>`;
+    const body = dialog.querySelector<HTMLElement>('[data-ex-performance]')!;
+    const prev = dialog.querySelector<HTMLButtonElement>('[data-ex=previous]')!;
+    const next = dialog.querySelector<HTMLButtonElement>('[data-ex=next]')!;
+    const refresh = dialog.querySelector<HTMLButtonElement>('[data-ex=refresh]')!;
+    let page: PerformancePage | undefined;
+    const update = async (offset = 0) => {
+      prev.disabled = next.disabled = refresh.disabled = true;
+      body.setAttribute('aria-busy', 'true');
+      try {
+        page = (await request('performance', { offset })) as PerformancePage;
+        body.innerHTML = page.books.length
+          ? page.books
+              .map((book) => {
+                const result = book.performance;
+                const base = book.product.split('-')[0];
+                return `<article class="quant-performance-book"><h3>${esc(book.product)} <small>${t('performanceProfile')} ${esc(book.profileId)}</small></h3>
+            <p class="le-subtle">${t('performanceCoverage')} ${esc(book.coveredOrders)} / ${esc(book.totalOrders)}${book.oldestSnapshotAt ? ` · ${t('performanceEarliest')} ${esc(new Date(book.oldestSnapshotAt).toLocaleString(language))}` : ''}</p>
+            ${
+              result
+                ? `<dl class="quant-exchange-limits">${performanceFields.map((key) => `<div><dt>${t(key)}</dt><dd>${result[key] == null ? '—' : `${esc(result[key])} ${esc(basePerformanceFields.has(key) ? base : book.quoteCurrency)}`}</dd></div>`).join('')}</dl>
+              <p class="le-subtle">${t('fillsUnsettled')} ${esc(result.unsettledCount)}</p>`
+                : `<p>${book.gapCount ? `${t('performanceGaps')} · ${esc(book.gapCount)}` : t('performanceEmpty')}</p>
+                ${book.gaps.map((gap) => `<p class="le-subtle">${t(gap.reason)} · <code>${esc(gap.orderId)}</code></p>`).join('')}`
+            }
+          </article>`;
+              })
+              .join('')
+          : `<p>${t('performanceEmpty')}</p>`;
+      } catch (error) {
+        body.innerHTML = `<p role="alert" class="le-error">${status(error instanceof Error ? error.message : 'EXCHANGE_PERFORMANCE_CHANGED')}</p>`;
+      } finally {
+        body.removeAttribute('aria-busy');
+        prev.disabled = !page?.offset;
+        next.disabled = page?.next == null;
+        prev.hidden = next.hidden = !page?.offset && page?.next == null;
+        refresh.disabled = false;
+      }
+    };
+    const close = () => dialog.close();
+    dialog.querySelector('[data-ex=close]')!.addEventListener('click', close);
+    d.addEventListener('close', close, { once: true });
+    dialog.addEventListener(
+      'close',
+      () => {
+        d.removeEventListener('close', close);
+        dialog.remove();
+      },
+      { once: true },
+    );
+    prev.addEventListener('click', () => void update(Math.max(0, (page?.offset || 0) - 4)));
+    next.addEventListener('click', () => {
+      if (page?.next != null) void update(page.next);
+    });
+    refresh.addEventListener('click', () => void update(page?.offset));
+    document.body.append(dialog);
+    dialog.showModal();
+    void update();
+  };
+  const showFills = (order: Order, configured: boolean) => {
+    const fills = document.createElement('dialog');
+    fills.className = 'quant-dialog le-dialog quant-exchange-dialog quant-exchange-fills';
+    fills.innerHTML = `<header class="le-head"><div><h2>${t('fillHistory')}</h2><p>${esc(order.product)} · ${esc(order.venueId)}</p></div>${button('close', 'close')}</header>
+      <p role="status" class="le-subtle" data-fills-summary></p><p role="alert" data-fills-error hidden></p>
+      <div data-fills-rows></div><footer>${button('previous', 'previous', 'hidden')}${button('next', 'next', 'hidden')}${configured ? button('fetchFills', 'refresh', 'class="quant-primary"') : ''}</footer>`;
+    const summary = fills.querySelector<HTMLElement>('[data-fills-summary]')!;
+    const rows = fills.querySelector<HTMLElement>('[data-fills-rows]')!;
+    const error = fills.querySelector<HTMLElement>('[data-fills-error]')!;
+    const previous = fills.querySelector<HTMLButtonElement>('[data-ex=previous]')!;
+    const next = fills.querySelector<HTMLButtonElement>('[data-ex=next]')!;
+    const refresh = fills.querySelector<HTMLButtonElement>('[data-ex=refresh]');
+    let page: FillPage | undefined;
+    const update = async (offset = 0, fetch = false) => {
+      previous.disabled = next.disabled = true;
+      if (refresh) refresh.disabled = true;
+      error.hidden = true;
+      fills.setAttribute('aria-busy', 'true');
+      try {
+        page = (await request('fills', {
+          env,
+          orderId: order.clientId,
+          offset,
+          refresh: fetch,
+        })) as FillPage;
+        if (!fills.open) return;
+        summary.innerHTML = page.observedAt
+          ? `${t(page.stale ? 'fillsStale' : 'fillsChecked')} · ${esc(new Date(page.observedAt).toLocaleString(language))} · ${t('filledSize')} ${esc(page.fillSize)} / ${esc(page.expectedSize ?? '—')} · ${t('fillsValue')} ${esc(page.executedValue ?? '—')} USD · ${t('fillsUnsettled')} ${esc(page.unsettled)}`
+          : t('fillsUnavailable');
+        rows.innerHTML = page.items.length
+          ? `<table><thead><tr>
+          <th scope="col">${t('fillTimestamp')}</th><th scope="col">${t('fillExecution')}</th>
+          <th scope="col">${t('fillFees')}</th><th scope="col">${t('fillSettlement')}</th>
+        </tr></thead><tbody>${page.items
+          .map(
+            (fill) => `<tr>
+          <td>${esc(new Date(fill.time).toLocaleString(language))}<small>#${esc(fill.tradeId)}</small></td>
+          <td><strong>${esc(fill.size)} @ ${esc(fill.price)} USD</strong><small>${t(fill.liquidity === 'M' ? 'fillMaker' : fill.liquidity === 'T' ? 'fillTaker' : 'fillOther')}</small></td>
+          <td>${esc(fill.fee)}</td>
+          <td>${t(fill.settled ? 'fillSettled' : 'fillPending')}${fill.fundingCurrency ? `<small>${esc(fill.fundingCurrency)}</small>` : ''}</td>
+        </tr>`,
+          )
+          .join('')}</tbody></table>`
+          : '';
+      } catch (cause) {
+        error.textContent =
+          cause instanceof Error && Object.hasOwn(dictionary, cause.message)
+            ? dictionary[cause.message as keyof typeof dictionary]
+            : dictionary.EXCHANGE_FILLS_RESPONSE;
+        error.hidden = false;
+      } finally {
+        fills.removeAttribute('aria-busy');
+        previous.disabled = !page?.offset;
+        next.disabled = page?.next == null;
+        previous.hidden = next.hidden = !page?.offset && page?.next == null;
+        if (refresh) refresh.disabled = false;
+      }
+    };
+    const close = () => fills.close();
+    fills.querySelector('[data-ex=close]')!.addEventListener('click', close);
+    d.addEventListener('close', close, { once: true });
+    fills.addEventListener(
+      'close',
+      () => {
+        d.removeEventListener('close', close);
+        fills.remove();
+      },
+      { once: true },
+    );
+    previous.addEventListener('click', () => void update(Math.max(0, (page?.offset || 0) - 20)));
+    next.addEventListener('click', () => {
+      if (page?.next != null) void update(page.next);
+    });
+    refresh?.addEventListener('click', () => void update(0, true));
+    document.body.append(fills);
+    fills.showModal();
+    void update();
+  };
   const orderText = (order: Draft) => {
     const prices = order.stopLimitPrice
       ? `${t('takeProfitPrice')} ${esc(order.price)} USD · ${t('stopPrice')} ${esc(order.stopPrice)} USD · ${t('stopLimitPrice')} ${esc(order.stopLimitPrice)} USD`
@@ -393,13 +743,16 @@ export function openExchange(options: {
       history.product + ' · ' + (history.configured ? dictionary.configured : dictionary.connect);
     orderForm.hidden = !history.configured || !replacementPanel.hidden;
     q('[data-ex=disconnect]').hidden = !history.configured;
+    q('[data-ex=funding]').hidden = !history.configured;
     q('[data-ex-fix]').hidden = !history.configured || !history.fix;
     showFixState(history.fix);
     const watch = history.watch;
     watchEnabled = watch?.enabled === true;
-    q('[data-ex-watch]').hidden = !history.configured;
-    q<HTMLButtonElement>('[data-ex=watch]').textContent =
-      dictionary[watchEnabled ? 'watchDisable' : 'watchEnable'];
+    const recoveryPending = watch?.recoveryPending || 0;
+    q('[data-ex-watch]').hidden = !history.configured && !recoveryPending;
+    const watchButton = q<HTMLButtonElement>('[data-ex=watch]');
+    watchButton.hidden = !history.configured;
+    watchButton.textContent = dictionary[watchEnabled ? 'watchDisable' : 'watchEnable'];
     const watchKey = {
       off: 'watchEnable',
       idle: 'watchIdle',
@@ -411,6 +764,7 @@ export function openExchange(options: {
       watchEnabled && watch ? dictionary[watchKey[watch.phase]] : dictionary.watchIdle;
     q('[data-ex-watch-status]').hidden = !watchEnabled;
     q('[data-ex-watch-notice]').innerHTML = [
+      recoveryPending ? t('watchRecovery').replace('{count}', esc(recoveryPending)) : '',
       watchEnabled
         ? watch?.lastVerifiedAt
           ? t('watchChecked') +
@@ -486,6 +840,7 @@ export function openExchange(options: {
       ${order.replaces ? `<p>${t('originalOrder')} · <code>${esc(order.replaces)}</code></p>` : ''}
       ${order.replacement ? `<p>${t('replacementOrder')} · ${esc(order.replacement.size)} @ ${esc(order.replacement.price)} USD · <code>${esc(order.replacement.clientId)}</code></p>${order.replacement.error ? `<p>${status(order.replacement.error)}</p>` : ''}` : ''}
       ${history.configured ? button('reconcile', 'reconcile', 'data-order="' + esc(order.clientId) + '"') : ''}
+      ${order.venueId ? button('fillHistory', 'fills', 'data-order="' + esc(order.clientId) + '"') : ''}
       ${history.configured && history.fix && order.venueId ? button('fixQuery', 'fixQuery', 'data-order="' + esc(order.clientId) + '"') : ''}
       ${order.replacementAvailable ? button(order.status === 'canceled' ? 'reviewReplacementAgain' : 'replace', 'replace', 'data-order="' + esc(order.clientId) + '"') : ''}
       ${order.amendmentAvailable ? button('amend', 'amend', 'data-order="' + esc(order.clientId) + '"') : ''}
@@ -657,6 +1012,13 @@ export function openExchange(options: {
         fixReport.scrollIntoView({ block: 'nearest' });
       }
       if (action === 'reconcile') return request('reconcile', { orderId: button.dataset.order });
+      if (action === 'performance') return showPerformance();
+      if (action === 'funding') return showFunding();
+      if (action === 'fills') {
+        const order = historyItems.find((item) => item.clientId === button.dataset.order);
+        if (order) showFills(order, !q<HTMLElement>('[data-ex=disconnect]').hidden);
+        return;
+      }
       if (action === 'discardReplacement') return discardReplacement();
       if (action === 'replace' || action === 'amend') {
         await discardReplacement();

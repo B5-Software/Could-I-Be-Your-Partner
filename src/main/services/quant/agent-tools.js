@@ -25,6 +25,9 @@ const EXCHANGE_ACTIONS = {
   list: 'list',
   preview: 'preview',
   reconcile: 'reconcile',
+  fills: 'fills',
+  performance: 'performance',
+  funding: 'funding',
   submit_authorized: 'submitAuthorized',
   amend_authorized: 'amendAuthorized',
   cancel_authorized: 'cancelAuthorized',
@@ -39,7 +42,7 @@ const TOOLS = [
   {
     name: 'quant_exchange',
     description:
-      'List or reconcile scoped Coinbase Exchange orders, or preview a spot GTC order for human approval. FIX stop-limit uses price as the execution limit, stopPrice and an explicit triggerDirection. FIX TPSL uses price as the take-profit limit, stopPrice and stopLimitPrice, omits triggerDirection, and requires postOnly=false. submit_authorized requires permission for the selected type. amend_authorized changes prices or total quantity on an eligible same-grant FIX order over its original connection. Supply every approved price field for the order type. cancel_authorized cancels remaining quantity with a separate allowance. orderId is the original CIBYP clientId. Authorized actions require grantId and a stable operationId. Reconcile uncertainty before adding exposure.',
+      'List or reconcile scoped Coinbase Exchange orders, or preview a spot GTC order for human approval. fills reads saved trade-level evidence by orderId and offset. Use refresh=true after reconciling the order to read Coinbase and verify cumulative quantity, value and fees. funding reads profile balances for the current Coinbase trading pair as the root Agent. Set currency to inspect hold attribution. Unattributed order holds may belong outside this workspace. A null hold total means it was not verified. performance is an offline FIFO view of this workspace’s tracked executions, separated by profile, environment and product. A null result indicates missing evidence; see gaps and reconcile the exact orders. Unmatched sales have no tracked basis. Executed quantities include unsettled fills and do not represent available funds. FIX stop-limit uses price as the execution limit, stopPrice and an explicit triggerDirection. FIX TPSL uses price as the take-profit limit, stopPrice and stopLimitPrice, omits triggerDirection, and requires postOnly=false. submit_authorized requires permission for the selected type. amend_authorized changes prices or total quantity on an eligible same-grant FIX order over its original connection. Supply every approved price field for the order type. cancel_authorized cancels remaining quantity with a separate allowance. orderId is the original CIBYP clientId. Authorized actions require grantId and a stable operationId. Reconcile uncertainty before adding exposure.',
     parameters: schema(
       {
         action: { enum: Object.keys(EXCHANGE_ACTIONS) },
@@ -56,6 +59,8 @@ const TOOLS = [
         orderId: string,
         grantId: string,
         offset: { type: 'integer', minimum: 0 },
+        refresh: { type: 'boolean' },
+        currency: { type: 'string', pattern: '^[A-Z0-9]{1,16}$' },
       },
       ['action', 'env'],
     ),
@@ -346,11 +351,22 @@ const TOOLS = [
   {
     name: 'quant_inspect',
     description:
-      'Read this workspace, provenance, sampled-PAPER balances/risk, actual live capabilities and market samples. Workspace PAPER risk fields are not live loss limits or authorization. refresh=true requests the latest market sample; inspect lastError, quality and quote observation/event times. asOfUTC is the inspection clock, not the quote clock or a freshness guarantee. Prices are observations, never executable instructions. Paginate candles as needed. Kraken Spot candle history contains only committed OHLC with gaps preserved.',
+      'Read this workspace, provenance, sampled-PAPER balances/risk, actual live capabilities, read-only shared live risk usage and market samples. Workspace PAPER risk fields are not live loss limits or authorization. refresh=true requests the latest market sample; inspect lastError, quality and quote observation/event times. asOfUTC is the inspection clock, not the quote clock or a freshness guarantee. Prices are observations, never executable instructions. Paginate candles as needed. Kraken Spot candle history contains only committed OHLC with gaps preserved.',
     parameters: schema({
       refresh: { type: 'boolean' },
       offset: { type: 'integer', minimum: 0 },
       limit: { type: 'integer', minimum: 1, maximum: 100 },
+    }),
+  },
+  {
+    name: 'quant_risk_operations',
+    description:
+      'List this workspace’s outstanding wallet operations and Coinbase orders with their exact references and USD reservations. Filters select wallet or coinbase and optionally isolate unpriced records. Snapshot totals remain global. Reconciliation remains available through the existing wallet and exchange tools.',
+    parameters: schema({
+      venue: { enum: ['all', 'wallet', 'coinbase'] },
+      unpriced: { type: 'boolean' },
+      offset: { type: 'integer', minimum: 0 },
+      limit: { type: 'integer', minimum: 1, maximum: 50 },
     }),
   },
   {
@@ -1040,13 +1056,25 @@ function decorateQuantTools(agent, getService, workspaceId, options = {}) {
         value.orders = value.orders.slice(0, 10);
         value.audit = value.audit.slice(0, 10);
         value.runs = value.runs.slice(0, 10);
+        let liveRisk;
+        try {
+          liveRisk = service.tradingRiskStatus();
+        } catch {
+          liveRisk = { error: 'TRADING_RISK_STATE_UNAVAILABLE' };
+        }
         return {
           ...value,
+          liveRisk,
           asOfUTC: new Date().toISOString(),
           candlesTotal: total,
           nextOffset: offset + limit < total ? offset + limit : null,
         };
       }
+      if (name === 'quant_risk_operations')
+        return service.tradingRiskOperations(input, {
+          workspaceId: id,
+          subject: agentContext.nodes.length > 1 ? agentContext.nodes.at(-1).subject : null,
+        });
       if (name === 'quant_history') return await service.request('history.list', { ...input, id });
       if (name === 'quant_amm_scenario') {
         const { action, runId, datasetId, anchorBlock, initialWeth, legs } = input;
@@ -1444,6 +1472,8 @@ function decorateQuantTools(agent, getService, workspaceId, options = {}) {
       'Your signing identity and inherited scope come from the trusted backend, never tool arguments. Descendant signatures consume all ancestor budgets. Continuations and scheduled plans retain that scope across restart. Inspect quant_agent_scopes for current limits; pause is allowed but only a human may resume. Do not create replacement children, IDs or plans to evade a cap or stop.',
       'For EVM operations inspect quant_wallets networks and use the exact registered chainId consistently in inspection, ABI encoding and live execution. Network saving is not authority. A node edit invalidates prior automatic permission and pending approvals; let the human review it rather than switching networks or IDs. Native-coin budgets across chains add quantities without exchange-rate conversion. Only Base has the built-in swap/Permit2/price adapters; custom EVM support does not imply any DApp or transaction format is compatible. New networks require reopening the research session before delegating their chain to children.',
       'Periodic signing quotas and lifetime limits apply together. Read the blocking wallet/portfolio/scope period, reconcile any unknown signature, then use quant_wait_budget to wait without spending LLM calls in a polling loop. Stop/expiry/clock rollback is not a quota reset. After waiting recheck authority and operation evidence; do not replay an old signature across windows or create a duplicate payment. Delegate quant_wait_budget explicitly to financial children that need it.',
+      'TRADING_RISK_LIMIT means the shared outstanding limit across wallet transactions and Coinbase production is full. Reconcile the outstanding operation or wait for it to settle before adding risk. Preserve the operation ID if it is still eligible to retry. Changing wallets, projects or venues does not free a slot.',
+      'TRADING_RISK_USD_LIMIT means the shared outstanding USD budget would be exceeded. TRADING_RISK_USD_UNPRICED means a reliable reservation cannot be computed. Use quant_inspect for liveRisk totals and quant_risk_operations to identify this workspace’s reserved or unpriced records. Wait for finality or reconcile the exact order, and ask the user about unsupported assets or chains. Preserve the operation ID while its outcome is uncertain.',
       'A portfolio can also limit signatures over a rolling window. Use quant_portfolios get to read signatureRate. When limited, use quant_wait_budget with kind portfolio-rate and the portfolio ID. A ready result only reports capacity at that instant. Review the previous intent and use a new operation only when its failure is definitively unsigned and the requested execution remains authorized.',
       'Use quant_inspect first to read the workspace, immutable dataset references, data precision and capabilities.',
       'Use quant_base_history to capture Base WETH/USDC swaps and closed candles. For longer research, use series from the latest relevant segment and use the returned pinned dataset ID with quant_backtest. Report actual coverage and empty intervals; simulated fills use the next observed open. An AMM swap tape has no maker queue.',

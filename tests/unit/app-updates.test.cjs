@@ -149,6 +149,66 @@ test('an unavailable system installer keeps the application alive and allows ret
   assert.equal(quits, 0);
 });
 
+test('install keeps the staged release usable and excludes trading until launch succeeds or fails', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'cibyp-update-trading-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const runtime = {
+    walletService: { hasPendingBroadcast: () => blockedWallet },
+    quantService: {
+      exchangeOrders: { hasPendingOrders: () => blockedExchange },
+      liveExecution: { hasRunningPlans: () => blockedPlan },
+    },
+  };
+  const { createBackendDispatch } = require('../../src/main/core/backend-dispatch');
+  const { createEventBus } = require('../../src/main/core/event-bus');
+  const dispatch = createBackendDispatch({
+    runtime,
+    bridge: {},
+    eventBus: createEventBus(),
+  });
+  t.after(() => dispatch.remote.close());
+  let blockedWallet = true;
+  let blockedExchange = true;
+  let blockedPlan = true;
+  let launches = 0;
+  const updater = new AppUpdates({
+    app: { getVersion: () => '1.0.0', getPath: () => directory, quit() {} },
+    settings: () => ({}),
+    publish() {},
+    platform: 'win32',
+    arch: 'x64',
+    env: {},
+    json: async () => [{ tag_name: 'v2.0.0', assets: [asset] }],
+    download: async (_asset, file) => fs.writeFile(file, bytes),
+    reserveRestart: dispatch.reserveTradingRestart,
+    launch: () => {
+      assert.throws(dispatch.reserveTradingRestart, /TRADING_RESTART_RESERVED/);
+      const child = new (require('node:events').EventEmitter)();
+      child.unref = () => {};
+      if (++launches === 1) queueMicrotask(() => child.emit('error', Error('opener failed')));
+      else queueMicrotask(() => child.emit('spawn'));
+      return child;
+    },
+  });
+  await updater.start();
+  await updater.operation;
+  assert.equal(updater.status().phase, 'ready');
+  assert.equal((await updater.install()).restartIssue, 'UPDATE_TRADING_WALLET_PENDING');
+  blockedWallet = false;
+  assert.equal((await updater.install()).restartIssue, 'UPDATE_TRADING_EXCHANGE_PENDING');
+  blockedExchange = false;
+  assert.equal((await updater.install()).restartIssue, 'UPDATE_TRADING_PLAN_ACTIVE');
+  assert.equal(updater.status().restartIssue, 'UPDATE_TRADING_PLAN_ACTIVE');
+  assert.equal(updater.status().phase, 'ready');
+  assert.equal(launches, 0);
+  blockedPlan = false;
+  assert.match((await updater.install()).error, /opener failed/);
+  assert.equal(updater.status().restartIssue, undefined);
+  assert.equal((await updater.install()).ok, true);
+  assert.equal(launches, 2);
+  assert.throws(dispatch.reserveTradingRestart, /TRADING_RESTART_RESERVED/);
+});
+
 test('npm-managed updates pin the selected version, persist a usable runtime and reject mismatches', async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'cibyp-update-managed-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));

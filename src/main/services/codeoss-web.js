@@ -267,6 +267,30 @@ class CodeOSSWebService {
     const id = /^\/codeoss\/([a-f0-9]{48})(?:\/|\?|$)/.exec(url)?.[1];
     return id && this.tickets.get(id);
   }
+  proxyHeaders(req, target) {
+    const {
+      authorization: _authorization,
+      'proxy-authorization': _proxyAuthorization,
+      cookie,
+      ...headers
+    } = req.headers;
+    if (cookie) {
+      const remaining = cookie
+        .split(';')
+        .map((item) => item.trim())
+        .filter((item) => item && !item.startsWith('cibyp_session='));
+      if (remaining.length) headers.cookie = remaining.join('; ');
+    }
+    return {
+      ...headers,
+      host: '127.0.0.1:' + target.port,
+      origin: 'http://127.0.0.1:' + target.port,
+      'x-original-host': req.headers.host,
+      'x-forwarded-host': req.headers.host,
+      'x-forwarded-port': '',
+      'x-forwarded-prefix': target.base,
+    };
+  }
   proxy(req, res) {
     const target = this.route(req.url);
     if (!target) {
@@ -297,19 +321,18 @@ class CodeOSSWebService {
         port: target.port,
         path: req.url,
         method: req.method,
-        headers: {
-          ...req.headers,
-          host: '127.0.0.1:' + target.port,
-          origin: 'http://127.0.0.1:' + target.port,
-          'x-original-host': req.headers.host,
-          'x-forwarded-host': req.headers.host,
-          'x-forwarded-port': '',
-          'x-forwarded-prefix': target.base,
-        },
+        headers: this.proxyHeaders(req, target),
       },
       (response) => {
         const headers = { ...response.headers };
         delete headers['x-frame-options'];
+        if (headers['set-cookie']) {
+          const cookies = headers['set-cookie'].filter(
+            (value) => !/^\s*cibyp_session\s*=/.test(value),
+          );
+          if (cookies.length) headers['set-cookie'] = cookies;
+          else delete headers['set-cookie'];
+        }
         headers['referrer-policy'] = 'no-referrer';
         // The authenticated outer page owns embedding policy.
         if (
@@ -349,15 +372,7 @@ class CodeOSSWebService {
       return;
     }
     const upstream = net.connect(target.port, '127.0.0.1', () => {
-      const headers = {
-        ...req.headers,
-        host: '127.0.0.1:' + target.port,
-        origin: 'http://127.0.0.1:' + target.port,
-        'x-original-host': req.headers.host,
-        'x-forwarded-host': req.headers.host,
-        'x-forwarded-port': '',
-        'x-forwarded-prefix': target.base,
-      };
+      const headers = this.proxyHeaders(req, target);
       upstream.write(
         req.method +
           ' ' +

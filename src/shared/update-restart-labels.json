@@ -1,0 +1,20 @@
+{
+  "zh": {
+    "UPDATE_TRADING_WALLET_PENDING": "钱包还有交易待签名或确认。请在钱包历史中完成对账后重试安装。",
+    "UPDATE_TRADING_EXCHANGE_PENDING": "Coinbase 生产账户还有未结订单或在途操作。请在量化面板核对或撤销订单后重试安装。",
+    "UPDATE_TRADING_PLAN_ACTIVE": "仍有链上执行计划在运行或停止中。请在量化面板停止计划后重试安装。",
+    "UPDATE_TRADING_CHECK_FAILED": "暂时无法核实钱包与量化状态。请检查钱包和量化面板后重试安装。"
+  },
+  "en": {
+    "UPDATE_TRADING_WALLET_PENDING": "A wallet transaction is still signing or awaiting confirmation. Reconcile it in wallet history before installing.",
+    "UPDATE_TRADING_EXCHANGE_PENDING": "Coinbase production has outstanding orders or operations. Reconcile or cancel them in the quant workbench before installing.",
+    "UPDATE_TRADING_PLAN_ACTIVE": "An on-chain execution plan is running or stopping. Stop the plan in the quant workbench before installing.",
+    "UPDATE_TRADING_CHECK_FAILED": "The app could not verify wallet and trading state. Check the wallet and quant workbench before installing."
+  },
+  "de": {
+    "UPDATE_TRADING_WALLET_PENDING": "Eine Wallet-Transaktion wird signiert oder wartet auf Bestätigung. Gleiche sie vor der Installation im Wallet-Verlauf ab.",
+    "UPDATE_TRADING_EXCHANGE_PENDING": "Bei Coinbase Production sind Orders oder Vorgänge offen. Gleiche sie vor der Installation im Quant-Bereich ab oder storniere sie.",
+    "UPDATE_TRADING_PLAN_ACTIVE": "Ein On-Chain-Ausführungsplan läuft oder wird gestoppt. Stoppe ihn vor der Installation im Quant-Bereich.",
+    "UPDATE_TRADING_CHECK_FAILED": "Wallet- und Handelsstatus konnten nicht geprüft werden. Prüfe Wallet und Quant-Bereich vor der Installation."
+  }
+}

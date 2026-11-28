@@ -19,6 +19,11 @@ const auth = (env) => ({ key: 'fixture-' + env, secret, passphrase: 'test-passph
 const respond = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const venueId = '44111111-2222-3333-4444-555555555555';
+const usdAccount = '70000000-1111-2222-3333-444444444444';
+const externalOrder = '70000000-2222-2222-3333-444444444444';
+const holdCursor = '2026-11-28T04:00:00.001Z';
+const holdRequests = [];
+let fundingMode = 'normal', accountReads = 0;
 let host,
   savedOrder,
   remote404 = true,
@@ -36,6 +41,12 @@ let host,
 const liveOrders = new Map();
 const liveCancellations = [];
 const liveLookups = [];
+const sandboxClientLookups = [];
+const fillRequests = [];
+let fillFixture = 'valid';
+let performanceWorkspaceId;
+const performanceVenueOrders = new Map();
+let installAttempts = 0;
 const secondVenueId = '20000000-1111-2222-3333-444444444444';
 const fixtureFetch = async (input, options = {}) => {
   const target = new URL(input);
@@ -72,16 +83,74 @@ const fixtureFetch = async (input, options = {}) => {
       .update(timestamp + method + route + payload)
       .digest('base64'),
   );
-  if (route === '/accounts')
-    return respond(
-      ['USD', 'ETH'].map((currency) => ({
-        currency,
-        available: currency === 'USD' ? '1000' : '0.5',
-        trading_enabled: true,
-        profile_id: profiles[env],
-      })),
-    );
+  if (route === '/accounts') {
+    accountReads++;
+    const moved = fundingMode === 'moved' && accountReads % 2 === 0;
+    return respond([
+      { id: usdAccount, currency: 'USD', balance: '1200', available: moved ? '999' : '1000', hold: moved ? '201' : '200', pending_deposit: '5', trading_enabled: true, profile_id: profiles[env] },
+      { id: '70000000-1111-2222-3333-444444444445', currency: 'ETH', balance: '0.5', available: '0.5', hold: '0', trading_enabled: true, profile_id: profiles[env] },
+      { id: '70000000-1111-2222-3333-444444444446', currency: 'BTC', balance: '0.123', available: '0.123', hold: '0', trading_enabled: false, profile_id: profiles[env] },
+    ]);
+  }
+  if (route === '/accounts/' + usdAccount + '/holds') {
+    assert.equal(method, 'GET');
+    assert.equal(env, 'sandbox');
+    assert.equal(target.searchParams.get('limit'), '100');
+    const after = target.searchParams.get('after');
+    holdRequests.push(after);
+    if (after === holdCursor) return respond([{ id: '71000000-1111-2222-3333-444444444446', type: 'transfer', ref: 'fixture-private-transfer', amount: fundingMode === 'mismatch' ? '24' : '25' }]);
+    assert.equal(after, null);
+    return new Response(JSON.stringify([
+      { id: '71000000-1111-2222-3333-444444444444', type: 'order', ref: venueId, amount: '150.9' },
+      { id: '71000000-1111-2222-3333-444444444445', type: 'order', ref: externalOrder, amount: '24.1' },
+    ]), { headers: { 'CB-AFTER': holdCursor } });
+  }
   if (route === '/fees') return respond({ maker_fee_rate: '0.004', taker_fee_rate: estimated });
+  if (method === 'GET' && route === '/fills') {
+    assert.equal(env, 'sandbox');
+    const tracked = performanceVenueOrders.get(target.searchParams.get('order_id'));
+    if (tracked) {
+      assert.equal(target.searchParams.get('market_type'), 'spot');
+      return respond([
+        {
+          order_id: tracked.id,
+          profile_id: profiles.sandbox,
+          product_id: tracked.product_id,
+          side: tracked.side,
+          trade_id: tracked.side === 'buy' ? 100 : 101,
+          price: tracked.price,
+          size: tracked.filled_size,
+          fee: tracked.fill_fees,
+          liquidity: 'M',
+          created_at: '2026-11-28T04:00:00.000Z',
+          settled: true,
+          funding_currency: 'USD',
+        },
+      ]);
+    }
+    assert.equal(target.searchParams.get('order_id'), venueId);
+    assert.equal(target.searchParams.get('market_type'), 'spot');
+    assert.equal(target.searchParams.get('limit'), '100');
+    const after = target.searchParams.get('after');
+    fillRequests.push(after);
+    const fills = Array.from({ length: 21 }, (_, index) => ({
+      order_id: venueId,
+      profile_id: fillFixture === 'profile' ? profiles.live : profiles.sandbox,
+      product_id: 'ETH-USD',
+      side: 'buy',
+      trade_id: 41 - index,
+      created_at: '2026-11-27T12:00:00.001Z',
+      liquidity: index ? 'M' : 'T',
+      settled: fillFixture === 'settled' || index > 1,
+      price: fillFixture === 'value' ? '1999' : '2000',
+      size: index ? '0.001' : '0.005',
+      fee: index ? '0.008' : fillFixture === 'fees' ? '0.041' : '0.04',
+      funding_currency: 'USD',
+    }));
+    if (after === '31') return respond(fills.slice(11));
+    assert.equal(after, null);
+    return new Response(JSON.stringify(fills.slice(0, 11)), { headers: { 'CB-AFTER': '31' } });
+  }
   if (method === 'POST' && route === '/orders') {
     if (env === 'live') {
       const request = JSON.parse(payload);
@@ -115,12 +184,28 @@ const fixtureFetch = async (input, options = {}) => {
         liveTransport();
       });
     }
-    submits++;
     const request = JSON.parse(payload);
     const durable = host.runtime.quantService.exchangeOrders.orders.find(
       (entry) => entry.clientId === request.client_oid,
     );
     assert.equal(durable.status, 'submitting');
+    if (durable.workspaceId === performanceWorkspaceId) {
+      const buy = request.side === 'buy';
+      const receipt = {
+        ...request,
+        id: request.client_oid,
+        profile_id: profiles.sandbox,
+        status: 'done',
+        done_reason: 'filled',
+        filled_size: request.size,
+        executed_value: buy ? '60' : '22',
+        fill_fees: buy ? '0.12' : '-0.01',
+        settled: true,
+      };
+      performanceVenueOrders.set(receipt.id, receipt);
+      return respond(receipt);
+    }
+    submits++;
     assert.deepEqual(request, {
       type: 'limit',
       time_in_force: 'GTC',
@@ -194,8 +279,10 @@ const fixtureFetch = async (input, options = {}) => {
     return respond(saved ? reference : lateClientId);
   }
   assert.equal(env, 'sandbox');
-  if (method === 'GET' && route === '/orders/client:' + savedOrder?.client_oid)
+  if (method === 'GET' && route === '/orders/client:' + savedOrder?.client_oid) {
+    sandboxClientLookups.push(savedOrder.client_oid);
     return remote404 ? respond({}, 404) : respond(savedOrder);
+  }
   if (method === 'GET' && route === '/orders/' + venueId) return respond(savedOrder);
   if (method === 'DELETE' && route === '/orders/' + venueId) {
     assert.equal(target.searchParams.get('product_id'), 'ETH-USD');
@@ -226,6 +313,12 @@ const open = async () => {
       language: 'en',
       runtime: { location: 'host' },
       automaticMemory: { enabled: false },
+    },
+    updateAdapter: {
+      install: async () => {
+        installAttempts++;
+        return { ok: false, error: 'fixture does not launch an installer' };
+      },
     },
   });
   // The bundled host has its own Undici copy and installs a proxy wrapper at boot.
@@ -289,8 +382,16 @@ async function main() {
       sha256: createHash('sha256').update(JSON.stringify(orders)).digest('hex'),
     }),
   );
+  const lookupsBeforeBoot = sandboxClientLookups.length;
   await open();
-  assert.equal((await exchange('list')).items[0].status, 'submit-unknown');
+  for (let i = 0; i < 200 && sandboxClientLookups.length === lookupsBeforeBoot; i++)
+    await require('node:timers/promises').setTimeout(25);
+  assert.equal(sandboxClientLookups[lookupsBeforeBoot], result.clientId);
+  assert.equal(submits, 1, 'Boot-time recovery must not resend the order');
+  const recovery = await exchange('list');
+  assert.equal(recovery.items[0].status, 'submit-unknown');
+  assert.equal(recovery.watch.enabled, false);
+  assert.equal(recovery.watch.recoveryPending, 1);
   const next = await exchange('preview', { ...order, operationId: 'second' });
   await assert.rejects(
     exchange('confirm', { reviewId: next.reviewId, specHash: next.specHash, ack: 'PLACE ORDER' }),
@@ -305,6 +406,74 @@ async function main() {
   assert.equal(verified.status, 'partially-filled');
   assert.equal(verified.filledSize, '0.025');
   assert.equal(verified.venueId, venueId);
+  assert.equal((await exchange('list')).watch.recoveryPending, 0);
+  const funds = await exchange('funding');
+  assert.deepEqual(funds.assets.map(({ currency }) => currency), ['BTC', 'ETH', 'USD']);
+  assert.deepEqual(funds.assets[2], { currency: 'USD', balance: '1200', available: '1000', hold: '200', pendingDeposit: '5', difference: '0', tradingEnabled: true });
+  assert.ok(!JSON.stringify(funds).includes(usdAccount));
+  const heldFunds = await exchange('funding', { currency: 'USD' });
+  assert.deepEqual(holdRequests, [null, holdCursor]);
+  assert.equal(heldFunds.status, 'verified');
+  assert.deepEqual(heldFunds.totals, { trackedOrder: '150.9', unattributedOrder: '24.1', nonOrder: '25' });
+  assert.equal(heldFunds.items[0].orderId, result.clientId);
+  const asAgent = (extra = {}, agentContext = context) => host.runtime.quantService.request('exchange.funding',
+    { id: project.id, env: 'sandbox', ...extra }, { agentContext });
+  const fundingPair = await asAgent();
+  assert.deepEqual(fundingPair.assets.map(({ currency }) => currency), ['ETH', 'USD']);
+  const agentHolds = await asAgent({ currency: 'USD' });
+  assert.deepEqual(agentHolds.items.map(({ orderId }) => orderId), [result.clientId]);
+  assert.ok(!JSON.stringify(agentHolds).includes(externalOrder));
+  assert.ok(!JSON.stringify(agentHolds).includes('fixture-private-transfer'));
+  assert.deepEqual(holdRequests, [null, holdCursor]);
+  await assert.rejects(asAgent({ currency: 'BTC' }), /EXCHANGE_FUNDING_ASSET/);
+  await assert.rejects(asAgent({}, { ...context, nodes: [...context.nodes, { subject: 'child' }] }), /EXCHANGE_FUNDING_SCOPE/);
+  for (const mode of ['mismatch', 'moved']) {
+    fundingMode = mode;
+    accountReads = 0;
+    const invalid = await exchange('funding', { currency: 'USD', refresh: true });
+    assert.equal(invalid.status, 'unconfirmed');
+    assert.equal(invalid.totals, null);
+    assert.deepEqual(invalid.items, []);
+    assert.equal(invalid.asset.available, mode === 'moved' ? '999' : '1000');
+  }
+  fundingMode = 'normal';
+  assert.equal((await exchange('funding', { currency: 'USD', refresh: true })).status, 'verified');
+  const selection = { orderId: result.clientId };
+  assert.equal((await exchange('fills', selection)).observedAt, null);
+  assert.equal((await exchange('performance')).books[0].gaps[0].reason, 'noFillEvidence');
+  assert.deepEqual(fillRequests, []);
+  const fillPage = await exchange('fills', { ...selection, refresh: true });
+  assert.deepEqual(fillRequests, [null, '31']);
+  assert.equal(fillPage.total, 21);
+  assert.equal(fillPage.items.length, 20);
+  assert.equal(fillPage.next, 20);
+  assert.equal(fillPage.stale, false);
+  assert.equal(fillPage.fillSize, '0.025');
+  assert.equal(fillPage.reportedFees, '0.2');
+  assert.equal(fillPage.unsettled, 2);
+  assert.deepEqual(fillPage.items[0], {
+    tradeId: '41',
+    time: '2026-11-27T12:00:00.001Z',
+    price: '2000',
+    size: '0.005',
+    fee: '0.04',
+    settled: false,
+    liquidity: 'T',
+    fundingCurrency: 'USD',
+  });
+  assert.equal((await exchange('fills', { ...selection, offset: 20 })).items[0].tradeId, '21');
+  assert.deepEqual(fillRequests, [null, '31']);
+  for (const [mode, error] of [
+    ['fees', /EXCHANGE_FILLS_MISMATCH/],
+    ['value', /EXCHANGE_FILLS_MISMATCH/],
+    ['profile', /EXCHANGE_FILLS_RESPONSE/],
+  ]) {
+    fillFixture = mode;
+    await assert.rejects(exchange('fills', { ...selection, refresh: true }), error);
+    assert.deepEqual(await exchange('fills', selection), fillPage);
+  }
+  fillFixture = 'valid';
+  await assert.rejects(exchange('fills', selection, 'live'), /EXCHANGE_ORDER_ID/);
   await assert.rejects(
     exchange('cancel', { orderId: result.clientId, ack: 'no' }),
     /EXCHANGE_CANCEL_REVIEW/,
@@ -316,6 +485,65 @@ async function main() {
   assert.equal((await exchange('list')).items[0].status, 'canceled');
   assert.equal(submits, 1);
   assert.equal(cancels, 1);
+  Object.assign(savedOrder, { status: 'done', done_reason: 'canceled', settled: true });
+  assert.equal((await exchange('reconcile', selection)).settled, true);
+  assert.equal((await exchange('fills', selection)).stale, true);
+  assert.equal((await exchange('performance')).books[0].gaps[0].reason, 'staleFillEvidence');
+  fillFixture = 'settled';
+  const settledFills = await exchange('fills', { ...selection, refresh: true });
+  assert.equal(settledFills.stale, false);
+  assert.equal(settledFills.unsettled, 0);
+  assert.equal(settledFills.executedValue, '50');
+  assert.equal(settledFills.items[0].settled, true);
+
+  const performanceProject = await rpc('workspace.create', {
+    venue: 'coinbase',
+    product: 'ETH-USD',
+    name: 'FIFO fixture',
+  });
+  performanceWorkspaceId = performanceProject.id;
+  const fifo = (action, input = {}, env = 'sandbox') =>
+    rpc('exchange.' + action, {
+      id: performanceWorkspaceId,
+      env,
+      ...input,
+    });
+  const placeFifoOrder = async (side, price, size) => {
+    const review = await fifo('preview', {
+      side,
+      price,
+      size,
+      postOnly: true,
+      operationId: 'fifo-' + side,
+    });
+    return fifo('confirm', {
+      reviewId: review.reviewId,
+      specHash: review.specHash,
+      ack: 'PLACE ORDER',
+    });
+  };
+  const entry = await placeFifoOrder('buy', '2000', '0.03');
+  const exit = await placeFifoOrder('sell', '2200', '0.01');
+  assert.equal(exit.fillFees, '-0.01');
+  assert.equal((await fifo('performance')).books[0].performance, null);
+  await fifo('fills', { orderId: entry.clientId, refresh: true });
+  assert.equal((await fifo('performance')).books[0].coveredOrders, 1);
+  await fifo('fills', { orderId: exit.clientId, refresh: true });
+  const resultBook = (await fifo('performance')).books[0];
+  assert.equal(resultBook.profileId, profiles.sandbox);
+  assert.deepEqual(resultBook.performance, {
+    netExecutedSize: '0.02',
+    openSize: '0.02',
+    openCost: '40.08',
+    matchedSize: '0.01',
+    unmatchedSellSize: '0',
+    realizedGross: '2',
+    realizedAfterFees: '1.97',
+    matchedFees: '0.03',
+    totalFees: '0.11',
+    unsettledCount: 0,
+  });
+  assert.equal((await fifo('performance', {}, 'live')).total, 0);
 
   const callAs = (action, input, agentContext = context, env = 'sandbox') =>
     host.runtime.quantService.request(
@@ -323,6 +551,11 @@ async function main() {
       { id: project.id, env, ...input },
       { agentContext },
     );
+  assert.equal((await callAs('fills', selection)).total, 21);
+  await assert.rejects(
+    callAs('fills', selection, { ...context, workspaceId: 'another' }),
+    /EXCHANGE_HUMAN_REQUIRED/,
+  );
   const grantTerms = {
     side: 'buy',
     postOnly: true,
@@ -437,7 +670,20 @@ async function main() {
   await open();
   assert.equal((await capacity()).ordersRemaining, 2);
   assert.equal((await capacity()).remaining, '200.8');
+  const fillCallsBeforeRecovery = fillRequests.length;
+  const recoveredFills = await exchange('fills', selection);
+  assert.equal(recoveredFills.total, 21);
+  assert.deepEqual(recoveredFills.items, settledFills.items);
+  assert.equal(fillRequests.length, fillCallsBeforeRecovery);
   await rpc('chat.open', { id: project.id });
+  const agentFills = await host.runtime.sessions
+    .get(researchSession)
+    .agent.executeTool(
+      'quant_exchange',
+      { action: 'fills', env: 'sandbox', ...selection, offset: 20 },
+      { callId: 'fixture-read-fills' },
+    );
+  assert.equal(agentFills.items[0].tradeId, '21');
   assert.equal((await agentOrder()).clientId, auto.clientId);
   await rpc('workspace.update', { id: project.id, market: { interval: 900 } });
   assert.equal((await capacity()).status, 'authorityActive');
@@ -525,6 +771,7 @@ async function main() {
   assert.equal(unknownAuto.status, 'submit-unknown');
   assert.equal(unknownAuto.error, 'EXCHANGE_AUTHORITY_INACTIVE');
   assert.equal((await capacity()).remaining, '200.8');
+  remote404 = true;
   await host.close();
   await open();
   const recovered = await exchange('list');
@@ -599,16 +846,120 @@ async function main() {
   );
   liveReceipts = 2;
   const existingLive = [];
+  const riskBefore = await rpc('risk.status');
+  await rpc('risk.configure', { limit: 1, usdLimit: '250', revision: riskBefore.revision });
+  const walletService = host.runtime.walletService;
+  const fixtureIntent = 'cross-venue-risk-fixture';
   for (const operationId of ['open-live-one', 'open-live-two']) {
     const preview = await exchange('preview', { ...order, operationId }, 'live');
-    const submitted = await exchange(
-      'confirm',
-      { reviewId: preview.reviewId, specHash: preview.specHash, ack: 'PLACE ORDER' },
-      'live',
-    );
+    const reviewed = { reviewId: preview.reviewId, specHash: preview.specHash, ack: 'PLACE ORDER' };
+    if (!existingLive.length) {
+      const release = host.dispatch.reserveTradingRestart();
+      try {
+        await assert.rejects(exchange('confirm', reviewed, 'live'), /TRADING_RESTART_RESERVED/);
+        assert.equal(liveReceipts, 2);
+        assert.equal((await exchange('list', {}, 'live')).items.length, 0);
+      } finally {
+        release();
+      }
+      await walletService.mutate((state) => {
+        state.intents.push({
+          id: fixtureIntent,
+          status: 'submit-unknown',
+          chainId: 8453,
+          workspaceId: 'unrelated-project',
+        });
+      });
+      try {
+        const budget = await rpc('risk.status');
+        assert.equal(budget.wallets, 1);
+        assert.equal(budget.remaining, 0);
+        await assert.rejects(exchange('confirm', reviewed, 'live'), /TRADING_RISK_LIMIT/);
+        assert.equal(liveReceipts, 2);
+        const pricedOnly = await rpc('risk.configure', { limit: null, revision: budget.revision });
+        assert.equal(pricedOnly.usd.unpriced, 1);
+        const details = await rpc('risk.operations', { venue: 'wallet', unpriced: true });
+        assert.equal(details.total, 1);
+        assert.equal(details.items[0].entries[0].id, fixtureIntent);
+        assert.equal(details.items[0].entries[0].valuationIssue, 'missingEvidence');
+        assert.equal(details.items[0].entries[0].canReconcile, false);
+        assert.equal(details.snapshot.usd.unpriced, 1);
+        assert.equal(
+          host.runtime.quantService.tradingRiskOperations({}, { workspaceId: project.id }).total,
+          0,
+        );
+        await assert.rejects(
+          rpc('risk.reconcile', { venue: 'wallet', id: fixtureIntent }),
+          /TRADING_RISK_OPERATION_UNAVAILABLE/,
+        );
+        await assert.rejects(exchange('confirm', reviewed, 'live'), /TRADING_RISK_USD_UNPRICED/);
+        await walletService.mutate((state) => {
+          const record = state.intents.find(({ id }) => id === fixtureIntent);
+          record.digest = 'b'.repeat(64);
+          record.tradingValuation = {
+            version: 1,
+            intentDigest: record.digest,
+            principal: '7490000000',
+            fees: '10000000',
+            blockHash: '0x' + 'c'.repeat(64),
+            blockTime: Date.now(),
+            checkedAt: Date.now(),
+          };
+        });
+        assert.equal((await rpc('risk.status')).usd.wallets, '75');
+        await assert.rejects(exchange('confirm', reviewed, 'live'), /TRADING_RISK_USD_LIMIT/);
+        assert.equal(liveReceipts, 2);
+        await rpc('risk.configure', { limit: 1, revision: pricedOnly.revision });
+      } finally {
+        await walletService.mutate((state) => {
+          state.intents = state.intents.filter(({ id }) => id !== fixtureIntent);
+        });
+      }
+    } else {
+      const budget = await rpc('risk.status');
+      assert.equal(budget.exchange, 1);
+      assert.equal(budget.remaining, 0);
+      assert.equal(budget.usd.exchange, '150.9');
+      await assert.rejects(exchange('confirm', reviewed, 'live'), /TRADING_RISK_LIMIT/);
+      assert.equal(liveReceipts, 1);
+      const usdOnly = await rpc('risk.configure', { limit: null, revision: budget.revision });
+      await assert.rejects(exchange('confirm', reviewed, 'live'), /TRADING_RISK_USD_LIMIT/);
+      assert.equal(liveReceipts, 1);
+      await rpc('risk.configure', { limit: null, usdLimit: null, revision: usdOnly.revision });
+    }
+    const submitted = await exchange('confirm', reviewed, 'live');
     assert.equal(submitted.status, 'partially-filled');
     existingLive.push(submitted);
   }
+  const records = await rpc('risk.operations', { venue: 'coinbase', limit: 1 });
+  assert.equal(records.total, 2);
+  assert.equal(records.next, 1);
+  assert.equal(records.snapshot.usd.exchange, '301.8');
+  assert.equal(records.items[0].usd, '150.9');
+  const secondRecord = await rpc('risk.operations', {
+    venue: 'coinbase',
+    limit: 1,
+    offset: records.next,
+  });
+  assert.notEqual(secondRecord.items[0].id, records.items[0].id);
+  assert.equal(secondRecord.next, null);
+  assert.equal((await rpc('risk.operations', { unpriced: true })).total, 0);
+  await assert.rejects(rpc('risk.operations', { offset: -1 }), /TRADING_RISK_OPERATION_FILTER/);
+  const checked = await rpc('risk.reconcile', { venue: 'coinbase', id: existingLive[0].clientId });
+  assert.deepEqual(checked, { status: 'partially-filled', closed: false, error: null });
+  assert.equal(liveLookups.at(-1), existingLive[0].venueId);
+  const scope = { workspaceId: project.id, subject: null };
+  assert.equal(host.runtime.quantService.tradingRiskOperations({}, scope).total, 2);
+  assert.equal(
+    host.runtime.quantService.tradingRiskOperations({}, { ...scope, subject: 'child' }).total,
+    0,
+  );
+  await assert.rejects(
+    callAs('riskReconcile', { orderId: existingLive[0].clientId }, context, 'live'),
+    /EXCHANGE_HUMAN_REQUIRED/,
+  );
+  assert.equal((await host.api.updatesInstall()).restartIssue, 'UPDATE_TRADING_EXCHANGE_PENDING');
+  assert.equal(installAttempts, 0);
   const inFlight = await exchange('preview', { ...order, operationId: 'live-transport' }, 'live');
   const entered = new Promise((resolve) => {
     liveTransport = resolve;
@@ -682,6 +1033,13 @@ async function main() {
   );
   assert.equal(liveCancellations.length, 3);
 
+  const lastRisk = await rpc('risk.status');
+  assert.equal(lastRisk.exchange, 1);
+  assert.equal(
+    (await rpc('risk.configure', { limit: 1, revision: lastRisk.revision })).remaining,
+    0,
+  );
+
   const secondCancel = Promise.withResolvers();
   waitForSecondCancel = secondCancel.resolve;
   const retry = await wallet('emergency.cancelExchange', { expectedGeneration: stop.generation });
@@ -720,11 +1078,35 @@ async function main() {
     'filled',
   );
   assert.equal((await wallet('emergency.status')).generation, stop.generation);
+  const recoveredRisk = await rpc('risk.status');
+  assert.equal(recoveredRisk.limit, 1);
+  assert.equal(recoveredRisk.exchange, 0);
+  assert.equal(recoveredRisk.remaining, 1);
+  assert.equal((await rpc('risk.operations', { venue: 'coinbase', offset: 3, limit: 1 })).total, 0);
+
+  await host.close();
+  await open();
+  assert.deepEqual((await fifo('performance')).books[0], resultBook);
+  await rpc('chat.open', { id: performanceWorkspaceId });
+  const agentBook = await host.runtime.sessions
+    .get('quant:' + performanceWorkspaceId)
+    .agent.executeTool(
+      'quant_exchange',
+      { action: 'performance', env: 'sandbox' },
+      { callId: 'read-fifo' },
+    );
+  assert.deepEqual(agentBook.books[0], resultBook);
   console.log(
-    '[exchange] PASS: authenticated orders, durable Agent authority, global stop, partial live cancellation, and interrupted batch recovery',
+    '[exchange] PASS: authenticated orders, fill evidence and FIFO P&L, durable Agent authority, global stop, partial live cancellation, and interrupted batch recovery',
   );
 }
 if (process.platform === 'win32') {
+  // The venue pacing timers are unref'ed. Pending assertions must keep the
+  // process alive even when no request currently owns a referenced handle.
+  const deadline = setTimeout(() => {
+    console.error('[exchange] fixture timed out before completing');
+    process.exit(1);
+  }, 120000);
   main()
     .catch((error) => {
       console.error(error.stack);
@@ -735,6 +1117,7 @@ if (process.platform === 'win32') {
       assert.equal(path.dirname(directory), path.resolve(os.tmpdir()));
       assert.ok(path.basename(directory).startsWith('cibyp-coinbase-fixture-'));
       fs.rmSync(directory, { recursive: true, force: true });
+      clearTimeout(deadline);
     });
 } else {
   fs.rmdirSync(directory);

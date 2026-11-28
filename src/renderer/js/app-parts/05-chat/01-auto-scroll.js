@@ -1,9 +1,12 @@
   // ---- Chat Functions ----
   // 自动滚动控制器（stick-to-bottom，Chat/Code/Babe 共用）：
-  //   - 默认吸附底部；用户上滚（滚轮/触屏/键盘）解除吸附
-  //   - 回到底部按钮恢复吸附；内容后长（markdown 重渲染/图片/tool 结果）在吸附时自动补滚
+  // 小幅上滚先保留位置，连续上滚超过阈值时暂停跟随。
+  // 主消息区实际移动才影响跟随，推理块和工具输出有自己的滚动位置。
   const _autoScrollStates = new WeakMap();
-  const AUTO_SCROLL_BOTTOM_EPS = 48;
+  const AUTO_SCROLL_BOTTOM_EPS = 2;
+  const AUTO_SCROLL_PAUSE_DISTANCE = 32;
+  const AUTO_SCROLL_RESUME_DISTANCE = 16;
+  const AUTO_SCROLL_SETTLE_MS = 180;
   const SCROLL_BTN_TARGETS = [
     { id: 'chat-messages', inputSelector: '.chat-input-area' },
     { id: 'code-chat-messages', inputSelector: '.code-chat-input' },
@@ -14,61 +17,75 @@
     return (container.scrollHeight - container.scrollTop - container.clientHeight) <= AUTO_SCROLL_BOTTOM_EPS;
   }
 
+  function _setAutoScroll(st, stick) {
+    clearTimeout(st.settleTimer);
+    st.settleTimer = 0;
+    st.upwardTravel = 0;
+    st.stick = stick;
+    st.container.classList.toggle('follow-latest', stick);
+    _updateScrollButton(st);
+  }
+
   function _ensureScrollState(container) {
     let st = _autoScrollStates.get(container);
     if (st) return st;
-    st = { stick: true, scheduled: false, lastProgrammaticAt: 0, lastTop: container.scrollTop, btn: null, observer: null };
-    _autoScrollStates.set(container, st);
-
-    const setStick = (value) => {
-      st.stick = value;
-      if (st.btn) _updateScrollButton(st);
+    st = {
+      container, stick: true, scheduled: false, lastTop: container.scrollTop,
+      upwardTravel: 0, settleTimer: 0, btn: null,
     };
+    _autoScrollStates.set(container, st);
+    container.classList.add('follow-latest');
 
-    container.addEventListener('wheel', (e) => {
-      if (e.deltaY < 0 && container.scrollHeight > container.clientHeight) setStick(false);
-    }, { passive: true });
-    container.addEventListener('touchmove', () => {
-      if (!_containerAtBottom(container)) setStick(false);
-    }, { passive: true });
-    container.addEventListener('keydown', (e) => {
-      if (['PageUp', 'ArrowUp', 'Home'].includes(e.key) && container.scrollHeight > container.clientHeight) setStick(false);
-    });
     container.addEventListener('scroll', () => {
-      const previous = st.lastTop;
-      st.lastTop = container.scrollTop;
-      if (st.lastTop < previous - 1) {
-        setStick(false);
-        return;
+      if (!container.clientHeight) return;
+      const top = container.scrollTop;
+      const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
+      const gap = maxTop - top;
+      // A shorter transcript can clamp scrollTop to its new bottom.
+      const movement = top - Math.min(st.lastTop, maxTop);
+      st.lastTop = top;
+      const returningToBottom = !st.stick && movement > 0 && gap <= AUTO_SCROLL_RESUME_DISTANCE;
+      if (gap <= AUTO_SCROLL_BOTTOM_EPS || returningToBottom) {
+        if (!st.stick || st.settleTimer) {
+          _setAutoScroll(st, true);
+          _scheduleAutoScroll(st);
+        }
+      } else if (st.stick && (movement < 0 || (movement > 0 && st.settleTimer))) {
+        st.upwardTravel = Math.max(0, st.upwardTravel - movement);
+        if (st.upwardTravel >= AUTO_SCROLL_PAUSE_DISTANCE) {
+          _setAutoScroll(st, false);
+        } else {
+          clearTimeout(st.settleTimer);
+          st.settleTimer = setTimeout(() => {
+            st.settleTimer = 0;
+            st.upwardTravel = 0;
+            _scheduleAutoScroll(st);
+          }, AUTO_SCROLL_SETTLE_MS);
+        }
       }
-      if (Date.now() - st.lastProgrammaticAt < 180) return;
-      if (st.lastTop > previous && container.scrollHeight - st.lastTop - container.clientHeight <= 2)
-        setStick(true);
-      else if (st.stick && !_containerAtBottom(container)) setStick(false);
     }, { passive: true });
 
     const onGrow = () => {
-      if (st.stick) _scheduleAutoScroll(container, st);
-      if (st.btn) _updateScrollButton(st);
+      _scheduleAutoScroll(st);
+      _updateScrollButton(st);
     };
-    try {
-      st.observer = new MutationObserver(onGrow);
-      st.observer.observe(container, { childList: true, subtree: true, characterData: true });
-    } catch { /* ignore */ }
+    new MutationObserver(onGrow).observe(container, {
+      childList: true, subtree: true, characterData: true,
+      attributes: true, attributeFilter: ['class', 'hidden', 'open'],
+    });
     container.addEventListener('load', (e) => {
-      if (e.target && e.target.tagName === 'IMG') onGrow();
+      if (e.target?.tagName === 'IMG') onGrow();
     }, true);
-    container.addEventListener('resize', onGrow, true);
     return st;
   }
 
-  function _scheduleAutoScroll(container, st) {
-    if (!st.stick || st.scheduled) return;
+  function _scheduleAutoScroll(st) {
+    if (!st.stick || st.scheduled || st.settleTimer) return;
     st.scheduled = true;
     requestAnimationFrame(() => {
       st.scheduled = false;
-      if (!st.stick) return;
-      st.lastProgrammaticAt = Date.now();
+      if (!st.stick || st.settleTimer || !st.container.clientHeight) return;
+      const container = st.container;
       container.scrollTop = container.scrollHeight;
       st.lastTop = container.scrollTop;
     });
@@ -76,39 +93,42 @@
 
   // 请求自动滚动（吸附状态才生效）
   function requestAutoScroll(container) {
-    if (!container) return;
-    const st = _ensureScrollState(container);
-    _scheduleAutoScroll(container, st);
+    if (container) _scheduleAutoScroll(_ensureScrollState(container));
   }
 
   // 强制回到底部并恢复吸附（历史回放/切换会话）
   function forceScrollToBottom(container) {
     if (!container) return;
     const st = _ensureScrollState(container);
-    st.stick = true;
-    st.lastProgrammaticAt = Date.now();
     container.scrollTop = container.scrollHeight;
     st.lastTop = container.scrollTop;
-    if (st.btn) _updateScrollButton(st);
+    _setAutoScroll(st, true);
+  }
+
+  // 搜索和索引定位属于明确的导航操作，直接按目标位置更新跟随状态。
+  function scrollChatToPosition(container, top) {
+    const st = _ensureScrollState(container);
+    container.scrollTop = top;
+    st.lastTop = container.scrollTop;
+    _setAutoScroll(st, _containerAtBottom(container));
   }
 
   function _updateScrollButton(st) {
     if (!st.btn) return;
     const container = st.container;
-    if (!container) return;
+    const shouldShow = !st.stick && container.clientHeight > 0 && !_containerAtBottom(container);
+    st.btn.classList.toggle('sbb-hidden', !shouldShow);
+    st.btn.tabIndex = shouldShow ? 0 : -1;
+    if (!shouldShow) return;
     const rect = container.getBoundingClientRect();
     const inputArea = st.inputSelector ? document.querySelector(st.inputSelector) : null;
     const inputTop = inputArea ? inputArea.getBoundingClientRect().top : rect.bottom;
     st.btn.style.right = Math.max(12, Math.round(window.innerWidth - rect.right + 18)) + 'px';
     st.btn.style.bottom = Math.max(12, Math.round(window.innerHeight - inputTop + 12)) + 'px';
-    const visible = rect.width > 0 && rect.height > 0;
-    const shouldShow = visible && !st.stick && !_containerAtBottom(container);
-    st.btn.classList.toggle('sbb-hidden', !shouldShow);
   }
 
   function _ensureScrollButton(container, inputSelector) {
     const st = _ensureScrollState(container);
-    st.container = container;
     st.inputSelector = inputSelector;
     if (st.btn) return st.btn;
     const btn = document.createElement('button');
@@ -116,19 +136,16 @@
     btn.className = 'scroll-to-bottom-btn sbb-hidden';
     btn.setAttribute('aria-label', 'scroll to bottom');
     btn.innerHTML = '<i class="fa-solid fa-arrow-down"></i>';
-    btn.addEventListener('click', () => {
-      st.stick = true;
-      st.lastProgrammaticAt = Date.now();
-      if (st.btn) st.btn.classList.add('sbb-hidden');
-      try { container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' }); }
-      catch { container.scrollTop = container.scrollHeight; }
-    });
+    btn.addEventListener('click', () => forceScrollToBottom(container));
     document.body.appendChild(btn);
     st.btn = btn;
     _updateScrollButton(st);
     window.addEventListener('resize', () => _updateScrollButton(st));
     try {
-      const ro = new ResizeObserver(() => _updateScrollButton(st));
+      const ro = new ResizeObserver(() => {
+        _scheduleAutoScroll(st);
+        _updateScrollButton(st);
+      });
       ro.observe(container);
       const inputArea = inputSelector ? document.querySelector(inputSelector) : null;
       if (inputArea) ro.observe(inputArea);
@@ -140,7 +157,6 @@
     SCROLL_BTN_TARGETS.forEach(({ id, inputSelector }) => {
       const container = document.getElementById(id);
       if (!container) return;
-      _ensureScrollState(container);
       _ensureScrollButton(container, inputSelector);
     });
   }

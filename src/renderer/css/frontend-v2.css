@@ -1223,6 +1223,7 @@ html[data-frontend='v2'] .chat-actions .btn-icon {
 /* ── Chat Thread, Typography & Precision Activity Timeline ───────────────── */
 html[data-frontend='v2'] .chat-messages {
   padding: 28px max(24px, calc((100% - var(--chat-content-width, 1280px)) / 2));
+  padding-inline-start: max(var(--request-jump-gutter, 0px), 24px, calc((100% - var(--chat-content-width, 1280px)) / 2));
   gap: 24px;
 }
 html[data-frontend='v2'] .message {
@@ -1770,6 +1771,7 @@ html[data-frontend='v2'] .babe-mode .babe-affection-track {
 html[data-frontend='v2'] .babe-mode .babe-chat-messages {
   border-radius: 0;
   padding-inline: max(24px, calc((100% - var(--chat-content-width, 1280px)) / 2));
+  padding-inline-start: max(var(--request-jump-gutter, 0px), 24px, calc((100% - var(--chat-content-width, 1280px)) / 2));
 }
 html[data-frontend='v2'] .babe-mode .babe-welcome {
   padding: 64px 24px;
@@ -2170,6 +2172,7 @@ html[data-frontend='v2'] body.code-immersive .code-toolbar {
   }
   html[data-frontend='v2'] .chat-messages {
     padding: 18px 14px;
+    padding-inline-start: max(14px, var(--request-jump-gutter, 0px));
     gap: 20px;
   }
   html[data-frontend='v2'] .chat-input-area {
@@ -2222,6 +2225,7 @@ html[data-frontend='v2'] body.code-immersive .code-toolbar {
   }
   html[data-frontend='v2'] .babe-mode .babe-chat-messages {
     padding-inline: 14px;
+    padding-inline-start: max(14px, var(--request-jump-gutter, 0px));
   }
   html[data-frontend='v2'] .babe-mode .babe-chat-input {
     padding: 6px 12px 12px;

@@ -120,12 +120,24 @@ async function createProvisionServer({ files = {}, timeoutMs = FETCH_TIMEOUT_MS 
   const needed = new Set(Object.keys(files));
   const got = new Set();
 
-  const server = http.createServer((req, res) => {
+  const server = http.createServer({ headersTimeout: 10000, requestTimeout: 15000, keepAliveTimeout: 1000, connectionsCheckingInterval: 5000 }, (req, res) => {
+    const port = server.address()?.port;
+    const hosts = [`127.0.0.1:${port}`, `localhost:${port}`, `10.0.2.2:${port}`];
+    if (!hosts.includes(req.headers.host) || req.headers.origin || req.headers['sec-fetch-site'] === 'cross-site') {
+      res.writeHead(403, { Connection: 'close' }).end();
+      return;
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, { Allow: 'GET, HEAD' }).end();
+      return;
+    }
     const name = (req.url || '/').split('?')[0].replace(/^\/+/, '') || 'index';
-    requests.push(`${new Date().toISOString()} ${req.method} /${name} from ${req.socket.remoteAddress}`);
-    if (files[name] !== undefined) {
-      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': Buffer.byteLength(files[name]) });
-      res.end(files[name]);
+    if (requests.length >= 128) requests.shift();
+    requests.push(`${new Date().toISOString()} ${req.method} /${name.slice(0, 128)} from ${req.socket.remoteAddress}`);
+    if (Object.hasOwn(files, name) && (typeof files[name] === 'string' || Buffer.isBuffer(files[name]))) {
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': Buffer.byteLength(files[name]), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+      res.end(req.method === 'HEAD' ? undefined : files[name]);
+      if (req.method === 'HEAD') return;
       got.add(name);
       emitter.emit('file', name);
       if ([...needed].every((n) => got.has(n))) emitter.emit('served');
@@ -134,6 +146,7 @@ async function createProvisionServer({ files = {}, timeoutMs = FETCH_TIMEOUT_MS 
       res.end('not found');
     }
   });
+  server.maxConnections = 16;
 
   await new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -151,7 +164,7 @@ async function createProvisionServer({ files = {}, timeoutMs = FETCH_TIMEOUT_MS 
     port,
     served,
     requests,
-    close: () => { try { server.close(); } catch { /* ignore */ } },
+    close: () => { try { server.close(); server.closeAllConnections?.(); } catch { /* ignore */ } },
   };
 }
 

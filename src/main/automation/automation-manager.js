@@ -231,7 +231,8 @@ class AutomationManager {
     const insecure = cfg.allowNoToken === true; // allowNoToken 模式：无鉴权请求放行（无论是否有 token 列表）
     const tokens = cfg.tokens; // 设置变更会先关停再重启，快照安全
     const allowNoToken = cfg.allowNoToken === true;
-    const server = http.createServer(async (req, res) => {
+    let inFlight = 0;
+    const server = http.createServer({ headersTimeout: 10000, requestTimeout: 30000, keepAliveTimeout: 5000, connectionsCheckingInterval: 5000 }, async (req, res) => {
       try {
         const url = new URL(req.url || '/', `http://localhost:${port}`);
         if (req.method === 'GET' && url.pathname === '/health') {
@@ -241,6 +242,17 @@ class AutomationManager {
         const m = url.pathname.match(/^\/trigger\/([A-Za-z0-9._-]+)$/);
         if (req.method !== 'POST' || !m) {
           this._json(res, 404, { ok: false, error: 'not-found' });
+          return;
+        }
+        const host = req.headers.host;
+        const origin = req.headers.origin;
+        const boundPort = server.address()?.port;
+        if (
+          req.headers['sec-fetch-site'] === 'cross-site' ||
+          (origin !== undefined && origin !== `http://${host}` && origin !== `https://${host}`) ||
+          (allowNoToken && ![`127.0.0.1:${boundPort}`, `localhost:${boundPort}`].includes(host))
+        ) {
+          this._json(res, 403, { ok: false, error: 'untrusted-origin' });
           return;
         }
         const taskId = m[1];
@@ -261,23 +273,34 @@ class AutomationManager {
           this._json(res, 403, { ok: false, error: 'forbidden: task-out-of-scope' });
           return;
         }
-        // 权限 2：允许传参（allowParams=false 时忽略请求体，args 恒为空）
-        let params = {};
-        if (!token || token.allowParams !== false) {
-          try {
-            const raw = await readBody(req, 2 * 1024 * 1024);
-            if (raw) params = JSON.parse(raw);
-          } catch {
-            this._json(res, 400, { ok: false, error: 'invalid-json-body' });
-            return;
-          }
+        if (inFlight >= 8) {
+          res.setHeader('Retry-After', '1');
+          this._json(res, 429, { ok: false, error: 'too-many-requests' });
+          return;
         }
-        const result = await this.run(task.id, { kind: 'http', params, time: new Date().toISOString() });
-        this._json(res, 200, { ok: true, accepted: true, taskId, sessionKey: result.sessionKey || null });
+        inFlight++;
+        try {
+          // 权限 2：允许传参（allowParams=false 时忽略请求体，args 恒为空）
+          let params = {};
+          if (!token || token.allowParams !== false) {
+            try {
+              const raw = await readBody(req, 2 * 1024 * 1024);
+              if (raw) params = JSON.parse(raw);
+            } catch {
+              this._json(res, 400, { ok: false, error: 'invalid-json-body' });
+              return;
+            }
+          }
+          const result = await this.run(task.id, { kind: 'http', params, time: new Date().toISOString() });
+          this._json(res, 200, { ok: true, accepted: true, taskId, sessionKey: result.sessionKey || null });
+        } finally {
+          inFlight--;
+        }
       } catch (e) {
         this._json(res, 500, { ok: false, error: e.message });
       }
     });
+    server.maxConnections = 64;
     await new Promise((resolve, reject) => {
       server.once('error', reject);
       server.listen(port, '127.0.0.1', resolve);
