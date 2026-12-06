@@ -3870,7 +3870,7 @@ function runVmSandboxTests() {
       const paths = vmImages.assetPaths(dir, { platform: 'win32', arch: 'x64', variant: 'base' });
       assert.ok(paths.qemuDir.endsWith(pathLocal.join('qemu', 'win32-x64')));
       assert.strictEqual(paths.guestArch, 'amd64');
-      const empty = vmImages.localStatus(dir, { variant: 'base' });
+      const empty = vmImages.localStatus(dir, { variant: 'base', arch: 'x64' });
       assert.strictEqual(empty.installed, false);
       assert.deepStrictEqual(empty.missing, ['image', 'kernel', 'initrd']);
       // 伪造一个完整版本目录
@@ -3879,7 +3879,7 @@ function runVmSandboxTests() {
       fsLocal.writeFileSync(pathLocal.join(verDir, 'cibyp-vmos-1.2.3-base-amd64.qcow2'), 'x');
       fsLocal.writeFileSync(pathLocal.join(verDir, 'vmlinuz-amd64'), 'y');
       fsLocal.writeFileSync(pathLocal.join(verDir, 'initrd-amd64.img'), 'z');
-      const st = vmImages.localStatus(dir, { variant: 'base' });
+      const st = vmImages.localStatus(dir, { variant: 'base', arch: 'x64' });
       assert.strictEqual(st.installed, true);
       assert.strictEqual(st.selected.version, '1.2.3');
     } finally {
