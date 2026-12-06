@@ -627,19 +627,23 @@ function createAgentRuntime({
     if (helper) {
       agent.minimalMode = true;
       agent.getSystemPrompt = () =>
-        'You are CIBYP settings assistant. Reply in the user’s language. Only manage application settings. First read the safe settings catalog; exact paths and valid ranges are authoritative. Change only what the user explicitly requests. Navigate private, credential, account, provider and security settings for manual editing; never request or disclose secrets. Do not execute code, install software or access files. This conversation is ephemeral.';
+        'You are CIBYP settings assistant. Reply in the user’s language. Only manage application settings. Search the catalog with the user’s wording, then use the returned target to open the exact control for “where is” requests. If multiple entries match, present the relevant choices. Use exact editable paths and valid types to apply only explicitly requested changes or resets. For private, credential, account, provider and security settings, locate the manual control and never request or disclose secrets. Do not execute code, install software or access files. This conversation is ephemeral.';
       agent.getRuntimeToolSchemas = () => helperTools;
       agent.executeTool = async (name, args) => {
-        if (name === 'settings_read') return api.settingsAssistantCatalog(args.query);
+        if (!sessions.has(session.key) || session.stopRequested)
+          return { ok: false, error: 'Settings assistant session stopped' };
+        if (name === 'settings_read') return api.settingsAssistantCatalog(args);
         if (name === 'settings_patch') return api.settingsAssistantPatch(args.changes);
+        if (name === 'settings_reset') return api.settingsAssistantReset(args.paths);
         if (name === 'settings_navigate') {
           const result = await api.settingsAssistantNavigate(args.path);
-          emit({
-            type: 'agent-message',
-            key: session.key,
-            messageType: 'settings-navigate',
-            data: result,
-          });
+          if (result?.ok)
+            emit({
+              type: 'agent-message',
+              key: session.key,
+              messageType: 'settings-navigate',
+              data: result,
+            });
           return result;
         }
         return { ok: false, error: 'Only settings tools are available' };
@@ -649,27 +653,27 @@ function createAgentRuntime({
         ...agent.host.api,
         getSettings: async () => {
           const settings = await originalGetSettings();
+          const pool = settings.llm.pool || [];
           const entry =
-            settings.llm.pool?.find(
+            pool.find(
               (entry) =>
-                entry.enabled !== false &&
-                entry.provider === 'opencode-zen' &&
-                (entry.providerLimits?.free ||
-                  entry.model === 'big-pickle' ||
-                  entry.model.endsWith('-free')),
+                entry.id === settings.llm.activeEntryId && entry.enabled !== false && entry.model,
             ) ||
-            settings.llm.pool?.find(
-              (entry) => entry.id === settings.llm.activeEntryId && entry.enabled !== false,
-            );
-          if (entry)
-            agent.llmOverride = {
-              ...entry,
-              poolEntryId: entry.id,
-              reasoningEffort: entry.effort || 'auto',
-            };
+            (!settings.llm.model &&
+              pool.find(
+                (entry) =>
+                  entry.enabled !== false &&
+                  entry.provider === 'opencode-zen' &&
+                  (entry.providerLimits?.free ||
+                    entry.model === 'big-pickle' ||
+                    entry.model?.endsWith('-free')),
+              ));
+          agent.llmOverride = entry
+            ? { ...entry, poolEntryId: entry.id, reasoningEffort: entry.effort || 'auto' }
+            : null;
           return {
             language: settings.language,
-            llm: settings.llm,
+            llm: { ...settings.llm, streamResponses: true },
             agent: settings.agent,
             email: { enabled: false },
             decision: { enabled: false },
@@ -1939,6 +1943,10 @@ function createAgentRuntime({
       const session = sessions.get(key);
       if (!session) return { ok: false, error: `unknown session: ${key}` };
       this.stop(key);
+      if (session.profile === 'settings-assistant') {
+        session.agent.unsubscribeStreams();
+        session.initializing?.finally(() => session.agent.unsubscribeStreams()).catch(() => {});
+      }
       sessions.delete(key);
       subscriptionStates.delete(key);
       emit({ type: 'session-closed', key });

@@ -28,7 +28,11 @@ let runtime;
     const call = (action, input = {}) =>
       runtime.dispatch({ method: 'firmware:request', args: [action, input] });
     const listing = await call('list');
-    assert.equal(listing.firmware.images.length, 6);
+    assert.equal(listing.firmware.product, 'Micro');
+    assert.deepEqual(
+      listing.firmware.images.map((image) => image.id),
+      ['esp32s3-uart', 'esp32s3-usb'],
+    );
     assert.equal(listing.firmware.protocol, 2);
     assert.ok(listing.ports.every((port) => port.vendorId && port.productId));
     // Construct the official loader through the actual bundled module graph.
@@ -42,21 +46,22 @@ let runtime;
     await sdk.close();
     await assert.rejects(call('network', { port: 'NOT-A-REAL-DEVICE' }), /PORT_NOT_FOUND/);
     const archive = await call('sources');
-    assert.equal(archive.name, 'CIBYP-TRNG-Rust-IDF.zip');
+    assert.equal(archive.name, 'CIBYP-Micro-source.zip');
     const zip = new (require('adm-zip'))(Buffer.from(archive.base64, 'base64'));
-    for (const name of ['main/network.c', 'web/index.html', 'web/app.js', 'rust/core/src/lib.rs'])
-      assert.ok(zip.getEntry('CIBYP-TRNG/' + name));
-    const art = zip.readFile('CIBYP-TRNG/resources/tarot-art.bin');
+    const port = 'CIBYP-Micro/ports/esp-idf/';
+    for (const name of [
+      'main/standalone.c',
+      'main/web/index.html',
+      'main/trng_core.c',
+      'main/tarot-web/tarot.html',
+      'main/tarot-web/question-seed.js',
+      'main/tarot-web/question-seed.LICENSE',
+    ])
+      assert.ok(zip.getEntry(port + name));
+    const art = zip.readFile(port + 'resources/tarot-art.bin');
     assert.equal(art.length, 0x1e0000);
     assert.equal(art.toString('ascii', 0, 8), 'CIBYPTA1');
     assert.equal(art.readUInt32LE(8), 78);
-    for (const name of [
-      'main/tarot_art_digest.h',
-      'web/deck.json',
-      'web/question-seed.js',
-      'web/question-seed.LICENSE',
-    ])
-      assert.ok(zip.getEntry('CIBYP-TRNG/' + name));
     assert.equal(await call('status'), null);
     console.log(
       'PASS: ' +

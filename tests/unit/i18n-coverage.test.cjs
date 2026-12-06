@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const path = require('node:path');
 const vm = require('node:vm');
 const { parseDocument } = require('htmlparser2');
 const dictionaries = {};
@@ -11,6 +12,9 @@ const context = vm.createContext({
 });
 for (const language of ['en', 'de'])
   vm.runInContext(fs.readFileSync(`src/renderer/js/i18n/${language}.js`, 'utf8'), context);
+
+const lookup = (dictionary, key) =>
+  dictionary[key] ?? key.split('.').reduce((group, part) => group?.[part], dictionary);
 
 test('every renderer page has translations for static Chinese labels and explicit localization keys', () => {
   const missing = [];
@@ -30,7 +34,7 @@ test('every renderer page has translations for static Chinese labels and explici
       for (const [attribute, key] of Object.entries(node.attribs || {}))
         if (/^data-i18n(?:-title|-placeholder|-aria-label)?$/.test(attribute))
           for (const language of ['en', 'de'])
-            if (!dictionaries[language][key]) missing.push([language, file, key]);
+            if (!lookup(dictionaries[language], key)) missing.push([language, file, key]);
       for (const child of node.children || []) walk(child);
     }
     // Browsers normalize HTML line endings to LF, independent of checkout OS.
@@ -39,6 +43,45 @@ test('every renderer page has translations for static Chinese labels and explici
     );
   }
   assert.deepEqual(missing, []);
+});
+
+test('literal renderer localization keys and settings introductions resolve in both languages', () => {
+  const directory = 'src/renderer/js/app-parts';
+  const missing = [];
+  function check(key, file) {
+    for (const [language, dictionary] of Object.entries(dictionaries))
+      if (typeof lookup(dictionary, key) !== 'string') missing.push([language, file, key]);
+  }
+  for (const entry of fs.readdirSync(directory, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.js')) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    const source = fs.readFileSync(file, 'utf8');
+    for (const [, key] of source.matchAll(/\bt\(\s*['"](ui\.[\w.-]+)['"]\s*[,)]/g))
+      check(key, file);
+  }
+  const core = fs.readFileSync('src/renderer/js/i18n.js', 'utf8');
+  for (const [, key] of core.matchAll(/\bkey:\s*['"](ui\.[\w.]+)['"]/g)) check(key, 'i18n.js');
+  const overview = fs.readFileSync(directory + '/06b-settings/00-settings-overview.js', 'utf8');
+  for (const match of overview.matchAll(/^    (?:'([\w-]+)'|(\w+)): \['/gm))
+    check('ui.settingsHelp.' + (match[1] || match[2]), '00-settings-overview.js');
+  assert.deepEqual(missing, []);
+});
+
+test('Micro firmware stages and service errors have translations in all supported languages', () => {
+  const labels = require('../../src/shared/firmware-labels.json');
+  const service = fs.readFileSync('src/main/services/firmware/index.js', 'utf8');
+  const codes = new Set(service.match(/\bFIRMWARE_[A-Z_]+\b/g));
+  const stages = new Set([...service.matchAll(/\bstage: '([a-z]+)'/g)].map(([, stage]) => stage));
+  for (const [language, dictionary] of Object.entries(labels)) {
+    assert.deepEqual(Object.keys(dictionary).sort(), Object.keys(labels['zh-CN']).sort());
+    for (const key of [...codes, ...stages]) assert.ok(dictionary[key], language + ' ' + key);
+    assert.equal(
+      dictionary.title,
+      language === 'zh-CN'
+        ? 'Micro 固件'
+        : lookup(dictionaries[language], 'ui.settings.tabs.microFirmware'),
+    );
+  }
 });
 
 test('new paginated search instructions and UI placeholders survive translation', () => {

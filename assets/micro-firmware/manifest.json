@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "product": "Micro",
+  "firmwareVersion": "1.10.0-alpha.9",
+  "protocol": 2,
+  "sourceZip": {
+    "size": 1811187,
+    "sha256": "72bc1def107fbd42feaab8da7d259874992ef19986f79042af2814a1082b9574"
+  },
+  "images": [
+    {
+      "id": "esp32s3-uart",
+      "chip": "esp32s3",
+      "console": "uart",
+      "profile": "development",
+      "walletEntropy": false,
+      "experimental": false,
+      "flashSize": "4MB",
+      "psram": false,
+      "memory": {
+        "staticInternalBytes": 109952
+      },
+      "segments": [
+        {
+          "address": 0,
+          "file": "esp32s3-uart/bootloader.bin",
+          "size": 21120,
+          "sha256": "f213d834e56ec7586674a6efaaef056af85f3cf3d011d69a0613c9e2d1515668"
+        },
+        {
+          "address": 32768,
+          "file": "esp32s3-uart/partition-table.bin",
+          "size": 3072,
+          "sha256": "c405f891d22e714cda054f9883c08b5eeab9785d19f677df89b75a22aea8fbf0"
+        },
+        {
+          "address": 196608,
+          "file": "esp32s3-uart/cibyp_micro_esp32.bin",
+          "size": 1088112,
+          "sha256": "21ffbba7d4f084128d8ecb929734110bc953eb474426278fcb6b78cc6a320279"
+        },
+        {
+          "address": 2228224,
+          "file": "esp32s3-uart/tarot-art.bin",
+          "size": 1966080,
+          "sha256": "b75a02fe2d11b9eb5581eabb9fc2b3b088804913e4e6ac9e5b13d7c098a2ff1d"
+        }
+      ]
+    },
+    {
+      "id": "esp32s3-usb",
+      "chip": "esp32s3",
+      "console": "usb",
+      "profile": "development",
+      "walletEntropy": false,
+      "experimental": false,
+      "flashSize": "4MB",
+      "psram": false,
+      "memory": {
+        "staticInternalBytes": 109584
+      },
+      "segments": [
+        {
+          "address": 0,
+          "file": "esp32s3-usb/bootloader.bin",
+          "size": 21168,
+          "sha256": "b5d6423204d0716c269202aad8a7a5cd932b5fb2f65560340c2d37eab1a2812f"
+        },
+        {
+          "address": 32768,
+          "file": "esp32s3-usb/partition-table.bin",
+          "size": 3072,
+          "sha256": "c405f891d22e714cda054f9883c08b5eeab9785d19f677df89b75a22aea8fbf0"
+        },
+        {
+          "address": 196608,
+          "file": "esp32s3-usb/cibyp_micro_esp32.bin",
+          "size": 1084512,
+          "sha256": "8c19e8c738e62a941362d967276ed97fe88170b24272aac29c580609ba242ecf"
+        },
+        {
+          "address": 2228224,
+          "file": "esp32s3-usb/tarot-art.bin",
+          "size": 1966080,
+          "sha256": "b75a02fe2d11b9eb5581eabb9fc2b3b088804913e4e6ac9e5b13d7c098a2ff1d"
+        }
+      ]
+    }
+  ]
+}

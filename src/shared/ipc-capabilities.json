@@ -408,6 +408,7 @@
   "settings-assistant:catalog",
   "settings-assistant:navigate",
   "settings-assistant:patch",
+  "settings-assistant:reset",
   "settings:get",
   "settings:set",
   "shell:openBrowser",

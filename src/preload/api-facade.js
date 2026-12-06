@@ -46,6 +46,7 @@ function createApiFacade(ipcRenderer) {
     getSettings: () => ipcRenderer.invoke('settings:get'),
     settingsAssistantCatalog: (query) => ipcRenderer.invoke('settings-assistant:catalog', query),
     settingsAssistantPatch: (changes) => ipcRenderer.invoke('settings-assistant:patch', changes),
+    settingsAssistantReset: (paths) => ipcRenderer.invoke('settings-assistant:reset', paths),
     settingsAssistantNavigate: (path) => ipcRenderer.invoke('settings-assistant:navigate', path),
     setSettings: (s) => ipcRenderer.invoke('settings:set', s),
     // 监听设置广播（语言/主题/输入法/语音等），返回取消订阅函数

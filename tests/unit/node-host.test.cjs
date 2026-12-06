@@ -30,6 +30,19 @@ test('pure Node host runs shared chat/code/babe and remote v2 protects scoped cl
   assert.equal(appearance.user.avatar, avatar);
   assert.match(appearance.user.frame, /<svg/);
   assert.equal((await legacy.request('snapshot')).sessions.length, 0);
+  const settingsSearch = await legacy.request('ipc:invoke', 'settings-assistant:catalog', {
+    query: '推理摘要',
+  });
+  assert.equal(settingsSearch.entries[0].path, 'llm.requestReasoningSummary');
+  assert.equal(settingsSearch.entries[0].defaultValue, true);
+  const helper = await legacy.request('createSession', { profile: 'settings-assistant' });
+  assert.equal(helper.minimalMode, true);
+  const change = await host.api.settingsAssistantPatch([{ path: 'theme.mode', value: 'dark' }]);
+  assert.equal(change.changes[0].value, 'dark');
+  const reset = await host.api.settingsAssistantReset(['theme.mode']);
+  assert.equal(reset.changes[0].value, 'system');
+  assert.equal((await legacy.request('close', helper.key)).ok, true);
+  assert.equal(await legacy.request('getSession', helper.key), null);
   assert.equal((await host.api.avatarEncodeFile(path.join(dir, 'settings.json'))).ok, false);
   assert.equal((await host.api.decisionCall({ usage: 'fixture-disabled' })).ok, false);
   async function call(method, params = {}, credential = token) {

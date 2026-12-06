@@ -37,7 +37,7 @@
     network: ['网络', '配置代理，保存后重新应用网络设置。', '代理 proxy 网络'],
     'network-privacy': ['网络隐私', '内置 Tor、网桥和主机 HTTP 请求保护。', 'Tor SOCKS 隐私 privacy meek 网桥'],
     entropy: ['熵源', '选择随机数来源及硬件连接方式。', 'TRNG 随机数'],
-    firmware: ['TRNG 固件', '安装已校验的固件，管理 Wi-Fi 抽牌服务器。', 'Rust ESP-IDF 硬件 烧录 Wi-Fi WebSocket'],
+    firmware: ['Micro 固件', '安装 Micro，连接板载聊天、抽牌与硬件随机数。', 'Micro ESP-IDF TRNG 硬件 烧录 Wi-Fi WebSocket'],
     resources: ['资源下载', '按需下载语音等资源，下载按钮启动操作。', '下载 模型 镜像'],
     environment: ['环境检测', '运行检测查看工具和运行环境是否就绪。', '诊断 状态 修复'],
     updates: ['更新', '配置更新频道与检查频率，使用检查按钮获取结果。', '版本 更新 release'],
@@ -47,16 +47,24 @@
     if (!grid) return;
     const limits = TokenPolicy.resolve(s);
     const budget = s.budget || {};
-    const budgetSummary = [budget.dailyTokenLimit > 0 ? `每日 ${budget.dailyTokenLimit.toLocaleString()} Token` : '',
-      budget.dailyLimitUSD > 0 ? `日 $${budget.dailyLimitUSD}` : '', budget.weeklyLimitUSD > 0 ? `周 $${budget.weeklyLimitUSD}` : '',
-      budget.monthlyLimitUSD > 0 ? `月 $${budget.monthlyLimitUSD}` : '', s.imageGen?.dailyMaxImages > 0 ? `每日 ${s.imageGen.dailyMaxImages} 张图` : '', s.decision?.dailyMaxCalls > 0 ? `每日 System One ${s.decision.dailyMaxCalls} 次` : ''].filter(Boolean).join(' · ');
+    const language = i18nGetLanguage();
+    const number = new Intl.NumberFormat(language);
+    const dollars = new Intl.NumberFormat(language, { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol', minimumFractionDigits: 0 });
+    const budgetSummary = [
+      budget.dailyTokenLimit > 0 && t('ui.settingsOverview.dailyTokens', '每日 {count} Token', { count: number.format(budget.dailyTokenLimit) }),
+      budget.dailyLimitUSD > 0 && t('ui.settingsOverview.dailyCost', '日 {amount}', { amount: dollars.format(budget.dailyLimitUSD) }),
+      budget.weeklyLimitUSD > 0 && t('ui.settingsOverview.weeklyCost', '周 {amount}', { amount: dollars.format(budget.weeklyLimitUSD) }),
+      budget.monthlyLimitUSD > 0 && t('ui.settingsOverview.monthlyCost', '月 {amount}', { amount: dollars.format(budget.monthlyLimitUSD) }),
+      s.imageGen?.dailyMaxImages > 0 && t('ui.settingsOverview.dailyImages', '每日 {count} 张图', { count: number.format(s.imageGen.dailyMaxImages) }),
+      s.decision?.dailyMaxCalls > 0 && t('ui.settingsOverview.dailyDecisions', '每日 System One {count} 次', { count: number.format(s.decision.dailyMaxCalls) }),
+    ].filter(Boolean).join(' · ');
     const cards = [
-      ['llm', 'fa-microchip', '模型与连接', s.llm.model || '尚未配置模型'],
-      ['context', 'fa-sliders', 'Token 与上下文', `${limits.contextTokens.toLocaleString()} 容量 · ${limits.outputTokens.toLocaleString()} 输出`],
-      ['budget', 'fa-wallet', '消费与用量上限', budgetSummary || '未设置累计限额'],
-      ['runtime', 'fa-server', '执行位置', s.runtime?.location === 'vm' ? '虚拟机' : '本机'],
+      ['llm', 'fa-microchip', '模型与连接', s.llm.model || t('ui.settingsOverview.defaultModel', '尚未配置模型')],
+      ['context', 'fa-sliders', 'Token 与上下文', t('ui.settingsOverview.context', '{context} 容量 · {output} 输出', { context: number.format(limits.contextTokens), output: number.format(limits.outputTokens) })],
+      ['budget', 'fa-wallet', '消费与用量上限', budgetSummary || t('ui.settingsOverview.noBudget', '未设置累计限额')],
+      ['runtime', 'fa-server', t('ui.settingsOverview.location', '执行位置'), s.runtime?.location === 'vm' ? '虚拟机' : t('ui.settingsOverview.local', '本机')],
       ['theme', 'fa-palette', '个性化', ({ light: '浅色', dark: '深色', system: '跟随系统' })[s.theme?.mode] || '跟随系统'],
-      ['decision', 'fa-scale-balanced', 'System One 决策模型', s.decision?.enabled ? '已启用 · 选择使用场景' : '未启用 · 可使用本地工具选择'],
+      ['decision', 'fa-scale-balanced', 'System One 决策模型', s.decision?.enabled ? t('ui.settingsOverview.decisionOn', '已启用 · 选择使用场景') : t('ui.settingsOverview.decisionOff', '未启用 · 可使用本地工具选择')],
     ];
     grid.replaceChildren(...cards.map(([tab, icon, title, value]) => {
       const button = document.createElement('button'); button.type = 'button'; button.dataset.settingsOpen = tab;
@@ -67,6 +75,10 @@
     }));
   }
   window.refreshSettingsOverview = refreshSettingsOverview;
+  window.addEventListener('languagechange', () => {
+    if (document.getElementById('page-settings').classList.contains('active'))
+      readSettings().then(refreshSettingsOverview).catch(console.error);
+  });
   document.addEventListener('click', e => {
     const jump = e.target.closest('[data-settings-open]');
     if (jump) { window.navigatePage('settings'); window.activateSettingsTab(jump.dataset.settingsOpen); }
@@ -81,7 +93,11 @@
     if (field.value === '' || !field.checkValidity()) {
       field.setAttribute('aria-invalid', 'true'); e.stopImmediatePropagation();
       const status = document.getElementById('settings-save-status');
-      status.dataset.state = 'error'; status.textContent = '未保存：请输入有效数值' + (field.min ? `（至少 ${field.min}${field.max ? '，最多 ' + field.max : ''}）` : '');
+      const { min, max } = field;
+      status.dataset.state = 'error';
+      status.textContent = min !== '' && max !== '' ? t('ui.settingsSearch.invalidRange', '未保存：请输入 {min} 至 {max} 之间的数值。', { min, max })
+        : min !== '' ? t('ui.settingsSearch.invalidMin', '未保存：请输入至少为 {min} 的数值。', { min })
+        : t('ui.settingsSearch.invalid', '未保存：请输入有效数值。');
       field.reportValidity();
     } else field.removeAttribute('aria-invalid');
   }, true);
@@ -95,7 +111,7 @@
       panel.inert = !panel.classList.contains('active'); panel.setAttribute('aria-hidden', String(panel.inert));
       const info = settingsHelp[tab];
       if (info && tab !== 'overview') {
-        const intro = document.createElement('p'); intro.className = 'settings-section-intro'; intro.dataset.i18n = info[1]; intro.textContent = t(info[1], info[1]); panel.prepend(intro);
+        const intro = document.createElement('p'); intro.className = 'settings-section-intro'; intro.dataset.i18n = 'ui.settingsHelp.' + tab; intro.textContent = info[1]; panel.prepend(intro);
       }
       panel.querySelectorAll('.setting-item').forEach(item => {
         const label = item.querySelector('label');
@@ -147,4 +163,5 @@
       for (const id of ['setting-context-retain', 'setting-context-retries', 'setting-context-max-tokens']) details.append(document.getElementById(id).closest('.setting-item'));
     }
     fold(document.getElementById('setting-llm-provider')?.closest('.settings-group'), '直接编辑默认模型连接（高级）');
+    i18nApplyToDOM(document.getElementById('page-settings'));
   });

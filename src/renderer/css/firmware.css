@@ -3,3 +3,4 @@
 .fw-network > div { display: grid; grid-template-columns: minmax(90px, 0.25fr) 1fr; gap: 16px; }
 .fw-network dt { opacity: 0.65; }
 .fw-network dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
+.fw-boot{margin-top:12px;color:var(--text-secondary);font-size:13px}.fw-boot summary{width:fit-content;cursor:pointer}.fw-boot .setting-hint{margin:10px 0}

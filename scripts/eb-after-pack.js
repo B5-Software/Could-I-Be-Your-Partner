@@ -12,6 +12,10 @@ module.exports = async function afterPack(context) {
   const path = require('path');
   const asar = require('@electron/asar');
   const archive = path.join(context.packager.getResourcesDir(context.appOutDir), 'app.asar');
+  require('./check-micro-firmware.cjs').verify(
+    path.resolve(__dirname, '..'),
+    path.join(archive + '.unpacked', 'assets', 'micro-firmware'),
+  );
   require('../src/main/services/quant/native-binary').decode(
     path.join(context.packager.getResourcesDir(context.appOutDir), 'quant-engine'),
     context.electronPlatformName,

@@ -69,7 +69,7 @@ const FIELDS = [
     'Information density',
     ['compact', 'comfortable', 'spacious'],
   ],
-  ['theme.mode', 'theme', null, 'Appearance mode', ['system', 'light', 'dark']],
+  ['theme.mode', 'theme', 'setting-theme-mode', 'Appearance mode', ['system', 'light', 'dark']],
   ['theme.accentColor', 'theme', 'setting-accent-color', 'Accent color', 'color'],
   ['theme.backgroundColor', 'theme', 'setting-bg-color', 'Background color', 'color'],
   ['theme.focusOutlines', 'theme', 'setting-focus-outlines', 'Focus outlines', 'boolean'],
@@ -189,6 +189,31 @@ const FIELDS = [
     'Budget month cycle',
     ['natural', 'rolling'],
   ],
+  [
+    'llm.requestReasoningSummary',
+    'context',
+    'setting-reasoning-summary',
+    '请求推理摘要',
+    'boolean',
+  ],
+  ['notifications.enabled', 'notifications', 'setting-notify-enabled', '桌面通知', 'boolean'],
+  [
+    'notifications.sessionDone',
+    'notifications',
+    'setting-notify-session-done',
+    '任务完成通知',
+    'boolean',
+  ],
+  [
+    'notifications.updateAvailable',
+    'notifications',
+    'setting-notify-update',
+    '版本更新通知',
+    'boolean',
+  ],
+  ['updates.autoCheckEnabled', 'updates', 'setting-updates-auto', '自动检查应用更新', 'boolean'],
+  ['imageGen.dailyMaxImages', 'budget', 'setting-img-daily-limit', '每日生图上限', [0, 100000]],
+  ['sessions.maxConcurrent', 'terminal', 'setting-sessions-max', 'Agent 最大并发会话数', [1, 50]],
 ];
 const PRIVATE = {
   wallet: ['wallet', null],
@@ -213,77 +238,319 @@ const PRIVATE = {
   claude: ['llm', 'claude-account-select'],
   notifications: ['notifications', null],
 };
-const valueAt = (object, path) => path.split('.').reduce((value, key) => value?.[key], object);
+
+const safeFields = new Map(FIELDS.map((row) => [row[0], row]));
+const valueAt = (object, path) =>
+  path
+    .split('.')
+    .reduce((value, key) => (value && Object.hasOwn(value, key) ? value[key] : undefined), object);
+const normalize = (value) =>
+  String(value ?? '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\s\p{P}\p{S}]+/gu, ' ')
+    .trim();
+const compact = (value) => normalize(value).replace(/ /g, '');
+
+const synonyms = {
+  'theme.mode':
+    '深色模式 浅色模式 主题模式 夜间模式 黑暗模式 暗色 dark mode light mode dunkelmodus',
+  'theme.accentColor': '强调色 主题色 主色 高亮颜色 accent colour primary color akzentfarbe',
+  animations: '关闭动效 界面动画 transitions motion',
+  'llm.apiKey': '模型密钥 接口密钥 模型 API 密钥 OpenAI API Key 模型口令 Modellschnittstelle',
+  'llm.externalVision.apiKey': '外置视觉密钥 vision api key',
+  'llm.apiUrl': '模型接口 模型地址 反代 base url endpoint API 地址',
+  'llm.requestReasoningSummary': '思考过程 推理摘要 reasoning summary thinking Denkzusammenfassung',
+  'llm.streamResponses': '逐字回复 流式传输 流式输出 streaming SSE stream',
+  'llm.maxContextLength': '最大上下文 上下文长度 context window',
+  'llm.maxResponseTokens': '回复长度 输出令牌 最大输出 output limit response tokens',
+  'budget.dailyLimitUSD': '每日预算 每天花费 daily budget cost cap Tagesbudget',
+  'budget.monthlyLimitUSD': '每月预算 月消费 monthly budget Monatsbudget',
+  'sessions.maxConcurrent': '最大并发 并发上限 最大会话 并行会话 concurrent sessions',
+  'runtime.location': '本机 虚拟机 VM host QEMU',
+  'automaticMemory.enabled': '长期记忆 自动记忆 long term memory',
+  'category:automatic-memory': '记忆 memory',
+  'category:context': '上下文 Token 压缩 推理 context reasoning',
+  'category:firmware': 'TRNG Micro 烧录 Flash ESP32 hardware',
+  'category:devices': 'Mini Micro Remote MCU ESP32 设备配对',
+  'category:llm': '模型模型池 provider AI connection api',
+  'category:wallet': '钱包 私钥 助记词 wallet',
+};
+
+function isAllowed(path, type, value) {
+  if (type === 'boolean') return typeof value === 'boolean';
+  if (type === 'color') return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+  if (typeof type[0] !== 'number') return type.includes(value);
+  return (
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= type[0] &&
+    value <= type[1] &&
+    (!/(?:Tokens|Length|Retries|Limit|MaxImages|Concurrent|Width)$/.test(path) ||
+      Number.isInteger(value))
+  );
+}
+
+let index;
+function catalogIndex() {
+  if (index) return index;
+  const generated = require('../../shared/generated/settings-catalog.json');
+  const categories = new Map(generated.categories.map((item) => [item.id, item]));
+  const controls = new Map(generated.fields.map((row) => [row.id, row]));
+  const writableIds = new Set(FIELDS.map((row) => row[2]).filter(Boolean));
+  const list = FIELDS.map(([path, category, fieldId, label, type]) => {
+    const control = controls.get(fieldId);
+    return {
+      path,
+      target: path,
+      category,
+      fieldId,
+      label: control?.label || label,
+      labels: control?.labels,
+      alternate: label,
+      help: control?.help,
+      section: control?.section,
+      sectionLabels: control?.sectionLabels,
+      type,
+    };
+  });
+  for (const row of generated.fields) {
+    if (writableIds.has(row.id) || !categories.has(row.category)) continue;
+    list.push({
+      path: row.path,
+      target: 'field:' + row.id,
+      category: row.category,
+      fieldId: row.id,
+      label: row.label,
+      labels: row.labels,
+      help: row.help,
+      section: row.section,
+      sectionLabels: row.sectionLabels,
+    });
+  }
+  for (const row of categories.values())
+    list.push({
+      target: 'category:' + row.id,
+      category: row.id,
+      fieldId: null,
+      label: row.label,
+      labels: row.labels,
+    });
+  index = { categories, list };
+  return index;
+}
+
+function matches(query, category) {
+  const { list, categories } = catalogIndex();
+  // Accept short natural phrasing as well as field paths and localized labels.
+  const phrase = normalize(query)
+    .replace(
+      /^(?:请(?:帮我)?|帮我|我想要?|如何|怎么|在哪(?:里)?|find |show me |where (?:is|are) |how (?:to|do i) )/i,
+      '',
+    )
+    .replace(/(?:在哪里|在哪|怎么设置|怎么改|如何设置|在哪设置|设置项)$/u, '')
+    .trim();
+  const flat = compact(phrase);
+  if (!flat) return list.filter((row) => !category || row.category === category);
+  const tokens = phrase.split(' ').filter(Boolean);
+  return list
+    .flatMap((row) => {
+      if (category && row.category !== category) return [];
+      const primary = [
+        row.label,
+        ...Object.values(row.labels || {}),
+        row.alternate,
+        row.path,
+        row.fieldId,
+        row.target,
+      ]
+        .map(compact)
+        .filter(Boolean);
+      const alias = (synonyms[row.path || row.target] || '').split(' ').map(compact);
+      const context = compact(
+        [
+          row.section,
+          ...Object.values(row.sectionLabels || {}),
+          row.help,
+          ...Object.values(categories.get(row.category)?.labels || {}),
+          row.category,
+        ].join(' '),
+      );
+      let score = 0;
+      if (primary.includes(flat)) score = 100;
+      else if (primary.some((word) => word.includes(flat))) score = 74;
+      else if (alias.includes(flat)) score = 68;
+      else if (primary.some((word) => word.length >= 3 && flat.includes(word))) score = 62;
+      else if (alias.some((word) => word.length >= 3 && flat.includes(word))) score = 57;
+      else if (
+        tokens.length > 1 &&
+        tokens.every(
+          (word) =>
+            primary.some((label) => label.includes(word)) ||
+            alias.some((label) => label.includes(word)) ||
+            context.includes(word),
+        )
+      )
+        score = 44 + tokens.filter((word) => primary.some((label) => label.includes(word))).length;
+      else if (flat.length >= 2 && context.includes(flat)) score = 20;
+      return score ? [{ row, score }] : [];
+    })
+    .sort((left, right) => right.score - left.score)
+    .map(({ row }) => row);
+}
+
+function exactTarget(value) {
+  const { list, categories } = catalogIndex();
+  const direct = list.find((row) => row.target === value || row.fieldId === value);
+  if (direct) return direct;
+  const paths = list.filter((row) => row.path === value);
+  if (paths.length === 1) return paths[0];
+  if (categories.has(value)) return list.find((row) => row.target === 'category:' + value);
+  const alias = Object.hasOwn(PRIVATE, value) ? PRIVATE[value][0] : '';
+  return alias ? list.find((row) => row.target === 'category:' + alias) : null;
+}
+
+function metadata(row, language) {
+  const category = catalogIndex().categories.get(row.category);
+  return {
+    target: row.target,
+    path: row.path || undefined,
+    category: row.category,
+    categoryLabel: category?.labels?.[language] || category?.label || row.category,
+    fieldId: row.fieldId,
+    label: row.labels?.[language] || row.label,
+    section: row.sectionLabels?.[language] || row.section,
+    editable: Boolean(row.type),
+  };
+}
+
+let defaults;
+function defaultValue(path) {
+  defaults ||= require('../settings/defaults')({ DEFAULT_DECISION_SETTINGS: {} }).DEFAULT_SETTINGS;
+  return valueAt(defaults, path);
+}
+
 class SettingsAssistant {
   constructor({ getSettings, update }) {
     this.getSettings = getSettings;
     this.update = update;
     this.revision = 0;
   }
-  catalog(query = '') {
-    const filter = String(query).slice(0, 200).toLowerCase();
-    const entries = FIELDS.filter(
-      (row) => !filter || (row[0] + ' ' + row[3]).toLowerCase().includes(filter),
-    ).map(([path, category, fieldId, label, type]) => ({
-      path,
-      category,
-      fieldId,
-      label,
-      type,
-      value: valueAt(this.getSettings(), path),
-    }));
+
+  catalog(input = '') {
+    const options = typeof input === 'string' ? { query: input } : input || {};
+    const query = String(options.query ?? '')
+      .trim()
+      .slice(0, 200);
+    const category = typeof options.category === 'string' ? options.category : '';
+    const limit = Number.isInteger(options.limit) ? Math.min(24, Math.max(1, options.limit)) : 12;
+    const offset = Number.isInteger(options.offset) ? Math.max(0, options.offset) : 0;
+    const settings = this.getSettings();
+    const direct = query && exactTarget(query);
+    const rows =
+      direct && (!category || category === direct.category) ? [direct] : matches(query, category);
+    const entries = rows.slice(offset, offset + limit).map((row) => {
+      const result = metadata(row, settings.language);
+      // Navigation-only fields come from static UI metadata, never settings.
+      if (!row.type) return result;
+      const value = valueAt(settings, row.path);
+      const defaultSetting = defaultValue(row.path);
+      return {
+        ...result,
+        type: row.type,
+        value: isAllowed(row.path, row.type, value) ? value : undefined,
+        defaultValue: isAllowed(row.path, row.type, defaultSetting) ? defaultSetting : undefined,
+      };
+    });
     return {
       ok: true,
       entries,
+      total: rows.length,
+      nextOffset: offset + limit < rows.length ? offset + limit : null,
       manualCategories: Object.keys(PRIVATE),
-      notice:
-        'Only the listed safe fields can be read or changed. Credentials, account identity, personal prompts and security controls are never returned. Navigate to other categories for manual editing.',
     };
   }
+
   patch(changes) {
     if (!Array.isArray(changes) || !changes.length || changes.length > 20)
       throw new Error('Provide 1–20 safe setting changes');
     const patch = {};
+    const seen = new Set();
     for (const change of changes) {
-      const descriptor = FIELDS.find((row) => row[0] === change?.path);
+      const path = change?.path;
+      const descriptor = safeFields.get(path);
       if (!descriptor)
         throw new Error('This setting requires manual editing; use settings_navigate');
-      const type = descriptor[4];
-      const value = change.value;
-      const valid =
-        type === 'boolean'
-          ? typeof value === 'boolean'
-          : type === 'color'
-            ? typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
-            : typeof type[0] === 'number'
-              ? typeof value === 'number' &&
-                Number.isFinite(value) &&
-                value >= type[0] &&
-                value <= type[1] &&
-                (!/(?:Tokens|Length|Retries|Limit)$/.test(change.path) || Number.isInteger(value))
-              : type.includes(value);
-      if (!valid) throw new Error('Invalid setting value: ' + change.path);
-      const keys = change.path.split('.');
+      if (seen.has(path)) throw new Error('Duplicate setting: ' + path);
+      seen.add(path);
+      if (!isAllowed(path, descriptor[4], change.value))
+        throw new Error('Invalid setting value: ' + path);
+      const keys = path.split('.');
       let target = patch;
       for (const key of keys.slice(0, -1)) target = target[key] ||= {};
-      target[keys.at(-1)] = value;
+      target[keys.at(-1)] = change.value;
     }
     this.update(patch);
-    this.revision++;
+    const settings = this.getSettings();
     return {
       ok: true,
-      changes: changes.map(({ path }) => ({ path, value: valueAt(this.getSettings(), path) })),
-      revision: this.revision,
+      changes: changes.map(({ path }) => {
+        const row = exactTarget(path);
+        return { ...metadata(row, settings.language), value: valueAt(settings, path) };
+      }),
+      revision: ++this.revision,
     };
   }
-  navigate(path) {
-    const exact = FIELDS.find((row) => row[0] === path);
-    const prefix = String(path).split('.')[0];
-    const privateRow = Object.hasOwn(PRIVATE, prefix) ? PRIVATE[prefix] : null;
-    if (exact) return { ok: true, category: exact[1], fieldId: exact[2], manual: false };
-    if (privateRow)
-      return { ok: true, category: privateRow[0], fieldId: privateRow[1], manual: true };
-    throw new Error('Unknown setting category');
+
+  reset(paths) {
+    if (!Array.isArray(paths) || !paths.length || paths.length > 20)
+      throw new Error('Specify 1–20 exact safe setting paths to reset');
+    return this.patch(
+      paths.map((path) => {
+        if (!safeFields.has(path))
+          throw new Error('This setting requires manual editing; use settings_navigate');
+        return { path, value: defaultValue(path) };
+      }),
+    );
+  }
+
+  navigate(input) {
+    const path = typeof input === 'string' ? input.trim().slice(0, 200) : '';
+    if (
+      !path ||
+      path.split('.').some((part) => ['__proto__', 'constructor', 'prototype'].includes(part))
+    )
+      throw new Error('Unknown setting category');
+    const language = this.getSettings().language;
+    const exact = exactTarget(path);
+    if (exact) return { ok: true, ...metadata(exact, language), manual: !exact.type };
+    const normalized = compact(path);
+    const named = catalogIndex().list.filter((row) =>
+      [row.label, ...Object.values(row.labels || {}), row.alternate].some(
+        (label) => label && compact(label) === normalized,
+      ),
+    );
+    const rows = named.length ? named : matches(path);
+    if (rows.length === 1)
+      return { ok: true, ...metadata(rows[0], language), manual: !rows[0].type };
+    return {
+      ok: false,
+      error: rows.length ? 'AMBIGUOUS_SETTING' : 'SETTING_NOT_FOUND',
+      matches: rows.slice(0, 8).map((row) => metadata(row, language)),
+    };
   }
 }
-module.exports = { SettingsAssistant, FIELDS };
+
+function registerSettingsAssistant(bind, options) {
+  const assistant = new SettingsAssistant(options);
+  for (const method of ['catalog', 'patch', 'reset', 'navigate']) {
+    bind('settings-assistant:' + method, (argument) => {
+      try {
+        return assistant[method](argument);
+      } catch (error) {
+        return { ok: false, error: error.message };
+      }
+    });
+  }
+}
+module.exports = { SettingsAssistant, FIELDS, registerSettingsAssistant };

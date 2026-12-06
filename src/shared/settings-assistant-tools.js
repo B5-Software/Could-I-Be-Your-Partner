@@ -1,10 +1,57 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-(function(root) {
-  const tools = [
-    { type: 'function', function: { name: 'settings_read', description: 'Read or search the safe settings catalog. Values of sensitive settings are never returned; manualCategories lists navigation-only settings.', parameters: { type: 'object', properties: { query: { type: 'string' } } } } },
-    { type: 'function', function: { name: 'settings_patch', description: 'Apply only changes explicitly requested by the user to catalog-listed safe settings. Use exact paths and types; report the applied values. Sensitive fields require manual editing.', parameters: { type: 'object', properties: { changes: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, value: { type: ['string', 'number', 'boolean'] } }, required: ['path', 'value'] }, maxItems: 20 } }, required: ['changes'] } } },
-    { type: 'function', function: { name: 'settings_navigate', description: 'Open and highlight an exact settings path or a manual category. Never ask the user to send credentials in chat.', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } }
-  ];
-  if(typeof module !== 'undefined') module.exports=tools;
-  else root.SettingsAssistantTools=tools;
-})(globalThis);
+'use strict';
+const tool = (name, description, properties, required = []) => ({
+  type: 'function',
+  function: {
+    name,
+    description,
+    parameters: { type: 'object', properties, required, additionalProperties: false },
+  },
+});
+const text = { type: 'string' };
+module.exports = [
+  tool(
+    'settings_read',
+    'Search controls by label, translated name, keyword or exact path. Returns editable values and navigation-only destinations. Use nextOffset to continue.',
+    {
+      query: text,
+      category: text,
+      limit: { type: 'integer', minimum: 1, maximum: 24 },
+      offset: { type: 'integer', minimum: 0 },
+    },
+  ),
+  tool(
+    'settings_patch',
+    'Apply explicit user changes to exact editable paths. The batch is validated before any setting changes.',
+    {
+      changes: {
+        type: 'array',
+        minItems: 1,
+        maxItems: 20,
+        items: {
+          type: 'object',
+          properties: { path: text, value: { type: ['string', 'number', 'boolean'] } },
+          required: ['path', 'value'],
+          additionalProperties: false,
+        },
+      },
+    },
+    ['changes'],
+  ),
+  tool(
+    'settings_navigate',
+    'Open a setting. Pass the exact target from settings_read as path. Ambiguous queries return choices. Manual controls reveal their location only.',
+    {
+      path: text,
+    },
+    ['path'],
+  ),
+  tool(
+    'settings_reset',
+    'Restore the defaults of explicitly requested editable settings. Use exact paths returned by settings_read.',
+    {
+      paths: { type: 'array', items: text, minItems: 1, maxItems: 20 },
+    },
+    ['paths'],
+  ),
+];

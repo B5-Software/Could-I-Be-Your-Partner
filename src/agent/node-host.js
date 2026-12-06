@@ -258,7 +258,7 @@ async function createNodeRuntime({
       return { ok: true, name: path.basename(target), bytes: await fs.promises.readFile(target) };
     });
     bind('settings:get', () => structuredClone(settings));
-    bind('settings:set', (changes) => {
+    const applySettings = (changes) => {
       const next = merge(structuredClone(settings), iterationSettings.migrate(changes));
       if (next.runtime?.location !== 'host')
         throw new RemoteError('CAPABILITY_UNAVAILABLE', 'Mini executes on its host');
@@ -267,6 +267,11 @@ async function createNodeRuntime({
       applyNetworkPrivacy().catch((error) => publish('host:error', { message: error.message }));
       publish('settings:changed', settings);
       return { ok: true };
+    };
+    bind('settings:set', applySettings);
+    require('../main/services/settings-assistant').registerSettingsAssistant(bind, {
+      getSettings,
+      update: applySettings,
     });
     bind('theme:get', () => settings.theme);
     const frames =
@@ -628,7 +633,8 @@ async function createNodeRuntime({
       eventBus,
       getSettings,
       artifactFile: path.join(dataDir, 'presented-artifacts.jsonl'),
-      decorateAgent(agent) {
+      decorateAgent(agent, session) {
+        if (session.profile === 'settings-assistant') return;
         agent.usesToolDiscovery = () => false;
         const schemas = agent.getRuntimeToolSchemas.bind(agent),
           execute = agent.executeTool.bind(agent);
