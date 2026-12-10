@@ -1,7 +1,35 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { TerminalCommand } = require('../../src/main/services/terminal-command');
+const {
+  TerminalCommand,
+  cleanTerminalOutput,
+} = require('../../src/main/services/terminal-command');
+
+test('interrupt unblocks stuck commands, OSC stops at newline, and cleanTerminalOutput resolves cursor/CR', async () => {
+  const tracker = new TerminalCommand({ write() {} }, 'bash');
+  tracker.start('sleep 999');
+  const waiting = tracker.wait(5000);
+  tracker.interrupt();
+  const interrupted = await waiting;
+  assert.equal(interrupted.running, false);
+  assert.equal(interrupted.interrupted, true);
+  assert.equal(interrupted.exitCode, 130);
+  assert.equal(tracker.start('echo after'), null);
+  const marker = tracker.current.marker;
+  // Unterminated OSC title before newline must not swallow the next line or completion marker.
+  tracker.append(
+    '\x1b]0;broken title without bel\r\nhello\r\n' + marker + ':1\r\n1:' + marker + '_END\r\n',
+  );
+  const after = await tracker.wait(100);
+  assert.equal(after.running, false);
+  assert.equal(after.exitCode, 11);
+  assert.equal(after.output, 'hello');
+  assert.equal(
+    cleanTerminalOutput('row1\x1b[2;1Hrow2\r\n10%\r50%\r100%\r\nabc\x08d'),
+    'row1\nrow2\n100%\nabd',
+  );
+});
 
 test('prompt characters and echoed framing cannot end a command; polling keeps unread output', async () => {
   let framed;

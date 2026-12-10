@@ -38,6 +38,12 @@ async function buildApp() {
     'import { FirmwarePanel } from ' +
       JSON.stringify(path.join(root, 'src/renderer/core/firmware-panel.ts')) +
       ';',
+    'import { LogsPanel } from ' +
+      JSON.stringify(path.join(root, 'src/renderer/core/logs-panel.ts')) +
+      ';',
+    'import { AppDataPanel } from ' +
+      JSON.stringify(path.join(root, 'src/renderer/core/app-data-panel.ts')) +
+      ';',
     'import { WalletPanel } from ' +
       JSON.stringify(path.join(root, 'src/renderer/core/wallet-panel.ts')) +
       ';',
@@ -71,7 +77,7 @@ async function buildApp() {
     'import { calculateTokenCost } from ' +
       JSON.stringify(path.join(root, 'src/shared/pricing.ts')) +
       ';',
-    'import { waitForDependency, reportBootstrapFailure } from ' +
+    'import { waitForDependency, reportBootstrapFailure, installRendererErrorLogging } from ' +
       JSON.stringify(path.join(root, 'src/renderer/core/bootstrap.ts')) +
       ';',
     'const appReady = (async function appEntry() {',

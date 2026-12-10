@@ -395,6 +395,17 @@ module.exports = function createDefaultSettings({ DEFAULT_DECISION_SETTINGS }) {
       hotkey: 'Control+Shift+Space',
       pushToTalk: true,
     },
+    // 日志系统：支持自定义路径、级别过滤、单文件与总量上限、自动轮转覆盖与渲染进程错误采集
+    logging: {
+      enabled: true,
+      level: 'info', // 'debug' | 'info' | 'warn' | 'error'
+      dir: '', // 空字符串表示默认 <userData>/logs
+      maxFileSizeMB: 10,
+      maxTotalSizeMB: 100,
+      maxFiles: 20,
+      autoOverwrite: true,
+      captureRenderer: true,
+    },
   };
   // 注意：loadJSON 不与默认值合并（settings.json 存在时原样返回），必须显式以 DEFAULT_SETTINGS 为基，
   // 否则老用户的配置文件会缺新版本新增的键（曾导致读取 settings.runtime.vm 直接崩溃）

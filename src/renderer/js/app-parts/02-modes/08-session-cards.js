@@ -78,10 +78,14 @@
     const ag = session?.agent;
     if (mode === 'chat') {
       clearChatWorkTimer();
-      if (ag && ag.running) {
+      if (ag && (ag.running || ag._preparingMessage)) {
         if (typeof setSendButtons === 'function') setSendButtons(true);
         if (agentStatus) {
-          agentStatus.innerHTML = '<i class="fa-solid fa-circle"></i> 工作中... <span id="work-duration" style="margin-left:6px;font-variant-numeric:tabular-nums">00:00</span>';
+          const preparing = !ag.running && ag._preparingMessage;
+          const label = preparing
+            ? t('ui.chat.preparing', '准备附件中...')
+            : t('ui.chat.working', '工作中...');
+          agentStatus.innerHTML = `<i class="fa-solid fa-circle"></i> ${escapeHtml(label)} <span id="work-duration" style="margin-left:6px;font-variant-numeric:tabular-nums">00:00</span>`;
           agentStatus.className = 'agent-status working';
           window._workStartTime = ag._runStartedAt || session?.startedAt || Date.now();
           const updateDur = () => {
@@ -103,7 +107,7 @@
         if (typeof setSendButtons === 'function') setSendButtons(false);
         if (typeof removeThinkingIndicator === 'function') removeThinkingIndicator();
         if (agentStatus) {
-          agentStatus.innerHTML = '<i class="fa-solid fa-circle"></i> 待命中';
+          agentStatus.innerHTML = `<i class="fa-solid fa-circle"></i> ${escapeHtml(t('ui.chat.standby', '待命中'))}`;
           agentStatus.className = 'agent-status';
         }
       }

@@ -334,6 +334,7 @@ function i18nApplySelectors(scope) {
       if (!fallback) return;
       fallback = _i18nSource(el, attr, fallback);
       if (entry.sel === '#titlebar-title' && attr === 'text' && !/^未命名/.test(fallback.trim())) return;
+      if (entry.sel === '#agent-status' && el.classList.contains('working')) return;
       const translated = t(entry.key, fallback);
       if (!translated || translated === (attr === 'text' ? el.textContent : el.getAttribute(attr))) return;
       if (attr === 'text') {

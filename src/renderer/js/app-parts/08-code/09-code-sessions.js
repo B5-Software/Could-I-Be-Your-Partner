@@ -125,7 +125,7 @@
                 try { args = JSON.parse(tc.function?.arguments || '{}'); } catch {}
                 const toolDef = TOOL_DEFINITIONS.find(t => t.name === toolName);
                 const displayName = toolDef?.desc || toolName;
-                const card = addCodeToolCall({ name: displayName, args, callId: tc.id });
+                const card = addCodeToolCall({ name: displayName, toolName, args, callId: tc.id });
                 if (tc.id && card) toolCallMap[tc.id] = { card, name: toolName };
               }
             }

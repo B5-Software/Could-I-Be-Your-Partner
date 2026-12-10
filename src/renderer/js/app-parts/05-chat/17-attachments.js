@@ -22,26 +22,57 @@
     if (!result.ok && result.error) showToast(result.error, 'error');
     return result;
   }
+  let _attachmentUploadChain = Promise.resolve();
+
+  function joinWorkspacePath(dir, name) {
+    const cleanDir = String(dir || '').replace(/[\\/]+$/, '');
+    const sep = cleanDir.includes('\\') && !cleanDir.includes('/') ? '\\' : '/';
+    return cleanDir ? `${cleanDir}${sep}${name}` : name;
+  }
+
+  function sanitizeAttachmentsForSend(list) {
+    return (Array.isArray(list) ? list : []).filter(Boolean).map((att) => {
+      const clean = {};
+      for (const [k, v] of Object.entries(att)) {
+        if (k === 'pendingSave' || v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+        if (v && typeof v === 'object' && typeof v.then === 'function') continue;
+        clean[k] = v;
+      }
+      return clean;
+    });
+  }
+
   function addAttachment(file) {
     const isImage = file.type?.startsWith('image/') || /\.(png|jpg|jpeg|gif|bmp|webp|svg)$/i.test(file.name);
-    const att = { name: file.name, size: file.size, type: file.type, isImage, path: file.path || null, pendingSave: null };
+    const att = { name: file.name, size: file.size, type: file.type, isImage, path: file.path || null };
 
-    // If it's a blob/File without path, save to workspace
+    // If it's a blob/File without path, serialize upload to avoid WebUI /api/upload concurrency 429
     if (file.arrayBuffer) {
-      att.pendingSave = file.arrayBuffer().then(buf => {
-        return window.api.saveUploadedFile(file.name, buf).then(result => {
-          if (!result.ok) throw new Error(result.error || 'Attachment import failed');
-          att.path = result.path;
+      const uploadTask = _attachmentUploadChain.catch(() => {}).then(async () => {
+        const buf = await file.arrayBuffer();
+        const result = await window.api.saveUploadedFile(file.name, buf);
+        if (!result.ok) throw new Error(result.error || 'Attachment import failed');
+        att.path = result.path;
+      });
+      _attachmentUploadChain = uploadTask.catch(() => {});
+      att.pendingSave = uploadTask
+        .catch((error) => {
+          att.error = error?.message || String(error);
+          console.error('[attachments] upload failed:', file.name, error);
+          showToast(att.error, 'error');
+          renderAttachments();
+        })
+        .finally(() => {
+          delete att.pendingSave;
         });
-      }).catch(error => { att.error = error.message; showToast(error.message, 'error'); renderAttachments(); });
     }
 
     currentAttachments.push(att);
     renderAttachments();
   }
 
-  async function copyAttachmentsToWorkspace(attachments) {
-    const workspacePath = agent.workspacePath;
+  async function copyAttachmentsToWorkspace(attachments, workspaceOverride) {
+    const workspacePath = workspaceOverride || agent.workspacePath;
     if (!workspacePath || !attachments || attachments.length === 0) return;
 
     // 仅用于路径比较的规范化（平台无关），写入文件系统时仍用原始路径
@@ -53,21 +84,28 @@
     if (pending.length > 0) {
       await Promise.all(pending);
     }
+    for (const att of attachments) {
+      if (att && 'pendingSave' in att) delete att.pendingSave;
+    }
 
     for (const att of attachments) {
       if (!att.path) continue;
       if (norm(att.path).startsWith(normalizedWorkspace + '/')) continue;
 
       const safeName = (att.name || 'attachment').replace(/[\\/:*?"<>|]/g, '_');
-      const destPath = `${workspacePath}/${safeName}`;
-      const copyResult = await window.api.copyFile(att.path, destPath);
-      if (copyResult.ok) {
-        att.originalPath = att.path;
-        att.hostPath = destPath;
-        // 运行位置=虚拟机：path 翻译为 VM 内路径（未就绪/本机模式则原样）
-        att.path = (typeof window.api?.runtimeToVmPath === 'function')
-          ? (await window.api.runtimeToVmPath(destPath).then(r => (r && r.ok && r.path) ? r.path : destPath).catch(() => destPath))
-          : destPath;
+      const destPath = joinWorkspacePath(workspacePath, safeName);
+      try {
+        const copyResult = await window.api.copyFile(att.path, destPath);
+        if (copyResult.ok) {
+          att.originalPath = att.path;
+          att.hostPath = destPath;
+          // 运行位置=虚拟机：path 翻译为 VM 内路径（未就绪/本机模式则原样）
+          att.path = (typeof window.api?.runtimeToVmPath === 'function')
+            ? (await window.api.runtimeToVmPath(destPath).then(r => (r && r.ok && r.path) ? r.path : destPath).catch(() => destPath))
+            : destPath;
+        }
+      } catch (err) {
+        console.warn('[attachments] copyFile failed, keeping source path:', att.path, err);
       }
     }
   }

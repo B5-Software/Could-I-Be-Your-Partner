@@ -40,6 +40,8 @@
     firmware: ['TRNG 固件', '安装已校验的固件，管理 Wi-Fi 抽牌服务器。', 'Rust ESP-IDF 硬件 烧录 Wi-Fi WebSocket'],
     resources: ['资源下载', '按需下载语音等资源，下载按钮启动操作。', '下载 模型 镜像'],
     environment: ['环境检测', '运行检测查看工具和运行环境是否就绪。', '诊断 状态 修复'],
+    logs: ['日志', '配置日志保存位置、级别、容量上限、自动覆盖，实时查看或导出诊断日志。', '日志 log 调试 报错 导出 轮转 覆盖'],
+    'app-data': ['应用数据', '查看 Agent 占用的全部存储空间及分类占比，安全清理缓存或迁移数据目录。', '应用数据 存储 磁盘 空间 清理 缓存 迁移 位置 storage disk'],
     updates: ['更新', '配置更新频道与检查频率，使用检查按钮获取结果。', '版本 更新 release'],
   };
   function refreshSettingsOverview(s) {

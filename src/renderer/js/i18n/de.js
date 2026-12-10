@@ -161,6 +161,8 @@ ui: {
       plugins: 'Plugins',
       sandbox: 'Sandbox',
       resources: 'Ressourcen',
+      logs: 'Protokolle',
+      appData: 'Anwendungsdaten',
       updates: 'Updates',
     },
     groups: {
@@ -4012,6 +4014,7 @@ Object.assign(DE_DICT, Object.fromEntries(Object.entries(DE_DICT.ui.frontend).ma
 DE_DICT['ui.agent.iterationLimitReached'] = 'Der Agent hat sein Limit von {limit} Schritten erreicht.';
 DE_DICT['ui.requestJump'] = 'Zur Anfrage springen';
 DE_DICT['ui.requestJump.entry'] = 'Anfrage {index}';
+DE_DICT['ui.requestJump.counter'] = '{index} von {total}';
 Object.assign(DE_DICT, {
   'ui.tools.call': "Werkzeugaufruf · {name}",
   'ui.tools.group': "{total} Werkzeuge aufgerufen · {success} erfolgreich · {failed} fehlgeschlagen",

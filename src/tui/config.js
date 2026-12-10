@@ -210,7 +210,11 @@ class ConfigBrowser {
           label: this.categoryLabel(category.id) + '  ›',
           category: category.id,
         }))
-        .filter((option) => this.all.some((field) => field.category === option.category));
+        .filter(
+          (option) =>
+            option.category === 'app-data' ||
+            this.all.some((field) => field.category === option.category),
+        );
     } else {
       modal.options = this.all
         .filter((field) => !this.category || field.category === this.category)
@@ -222,6 +226,20 @@ class ConfigBrowser {
           ),
         )
         .map((field) => ({ label: this.label(field) + '  ' + this.readable(field), field }));
+      if (this.category === 'logs' && !words.length)
+        modal.options.push(
+          ...['logsPanel', 'logsExport', 'logsClear'].map((action) => ({
+            action,
+            label: t(
+              'ui.tui.configAction.' + action,
+              {
+                logsPanel: '查看最近日志与状态',
+                logsExport: '导出诊断日志',
+                logsClear: '清理旧日志',
+              }[action],
+            ),
+          })),
+        );
       if (this.category === 'webcontrol' && !words.length)
         modal.options.push(
           ...['webStart', 'webStop', 'torStart', 'torStop', 'torStatus'].map((action) => ({
@@ -349,6 +367,19 @@ class ConfigBrowser {
           const option = modal.options[modal.selected];
           if (!option) return true;
           if (option.action) {
+            if (option.action === 'logsPanel') {
+              await this.app.systemPanels.openLogs();
+              return true;
+            }
+            if (option.action === 'logsExport') {
+              await this.app.systemPanels.exportLogs();
+              return true;
+            }
+            if (option.action === 'logsClear') {
+              await this.app.runtime.api.backendRequest('logs:request', 'clear');
+              modal.subtitle = t('ui.tui.configSaved', '已保存');
+              return true;
+            }
             const method = {
               webStart: 'webControlStart',
               webStop: 'webControlStop',
@@ -364,6 +395,10 @@ class ConfigBrowser {
             modal.subtitle =
               result.onion || result.url || result.phase || t('ui.tui.configSaved', '已保存');
           } else if (option.category) {
+            if (option.category === 'app-data') {
+              await this.app.systemPanels.openAppData();
+              return true;
+            }
             this.category = option.category;
             this.query = '';
             this.list();

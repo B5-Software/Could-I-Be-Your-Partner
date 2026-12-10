@@ -418,8 +418,8 @@ class VmFs {
   // ---------------------------------------------------------------- 搜索
 
   _isBroadVmPath(vmPath) {
-    const clean = String(vmPath || '').replace(/\/+$/, '') || '/';
-    return ['/', '/home', '/root', '/usr', '/etc', '/var', '/opt', '/proc', '/sys', '/dev', '/mnt', '/media'].includes(clean) ||
+    const clean = path.posix.normalize(String(vmPath || '/')).replace(/\/+$/, '') || '/';
+    return ['/', '/home', '/root', '/usr', '/etc', '/var', '/opt', '/proc', '/sys', '/dev', '/mnt', '/media', '/volumes'].includes(clean) ||
       /^\/home\/[^/]+$/.test(clean);
   }
 

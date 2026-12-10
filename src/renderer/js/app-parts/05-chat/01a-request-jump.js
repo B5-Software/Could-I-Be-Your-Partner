@@ -15,7 +15,14 @@
     preview.hidden = true;
     const heading = document.createElement('strong');
     const excerpt = document.createElement('p');
-    preview.append(heading, excerpt);
+    const meta = document.createElement('div');
+    meta.className = 'request-jump-meta';
+    const counter = document.createElement('span');
+    counter.className = 'request-jump-counter';
+    const timeEl = document.createElement('time');
+    timeEl.className = 'request-jump-time';
+    meta.append(counter, timeEl);
+    preview.append(heading, excerpt, meta);
     rail.append(stops, preview);
     transcript.before(rail);
 
@@ -30,6 +37,10 @@
       const text = visibleText?.trim() || node.dataset.lazyRaw || node.dataset.vscRawContent ||
         Array.from(node.querySelectorAll('.message-attachment-card strong'), name => name.textContent).join(' · ');
       return text.slice(0, limit * 4).replace(/\s+/g, ' ').trim().slice(0, limit);
+    };
+    const timeFrom = (node) => {
+      const raw = (node.querySelector('.message-time, .babe-msg-time')?.textContent || '').trim();
+      return raw.replace(/^(\d{1,2}:\d{2}):\d{2}$/, '$1');
     };
     const replyChanges = new MutationObserver(records => {
       if (showing && records.some(({ target }) => target.parentElement === transcript && target.matches(replySelector)))
@@ -56,8 +67,9 @@
       const entry = showing;
       if (entry.target.parentElement !== transcript) return;
       heading.textContent = textFrom(entry.message, 180) || entry.button.getAttribute('aria-label');
+      const index = entries.indexOf(entry);
       let reply = '';
-      const nextRequest = entries[entries.indexOf(entry) + 1]?.target;
+      const nextRequest = entries[index + 1]?.target;
       const end = nextRequest ? nextRequest.previousElementSibling : transcript.lastElementChild;
       for (let node = end; node && node !== entry.target; node = node.previousElementSibling) {
         const message = node.originalMessage || node;
@@ -66,6 +78,13 @@
       }
       excerpt.textContent = reply;
       excerpt.hidden = !reply;
+      counter.textContent = t('ui.requestJump.counter', '{index} / {total}', {
+        index: index + 1,
+        total: entries.length,
+      });
+      const timestamp = timeFrom(entry.message);
+      timeEl.textContent = timestamp;
+      timeEl.hidden = !timestamp;
       positionPreview();
     }
 
@@ -172,7 +191,7 @@
       const top = transcript.getBoundingClientRect().top - shell.getBoundingClientRect().top;
       rail.style.top = Math.max(0, top) + 8 + 'px';
       rail.style.height = Math.max(0, transcript.clientHeight - 16) + 'px';
-      const previewWidth = Math.min(196, Math.max(0, Math.floor((transcript.clientWidth - 48) * 0.42)));
+      const previewWidth = Math.min(300, Math.max(180, Math.floor((transcript.clientWidth - 44) * 0.52)));
       shell.style.setProperty('--request-jump-preview-width', previewWidth + 'px');
       positionPreview();
       queueActive();

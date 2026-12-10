@@ -28,6 +28,7 @@ import { openTradingRisk } from './quant-risk';
 import { quantText, type QuantLabel } from './quant-text';
 import { executionAmount, signedAmount } from '../../shared/quant-execution-format';
 import { approvalCard, type WalletIntent } from './wallet-panel';
+import { attachFormWizard, wizardLocale, wizardText } from './wizard-dialog';
 import questionnaireLabels from '../../shared/quant-questionnaire-labels.json';
 
 type Options = {
@@ -1579,19 +1580,135 @@ export class QuantWorkbench {
   }
   private dialog(settings: boolean): void {
     const dialog = document.createElement('dialog');
-    dialog.className = 'quant-dialog';
+    dialog.className = settings
+      ? 'quant-dialog quant-settings-dialog'
+      : 'quant-dialog quant-new-project-dialog';
     const w = this.workspace;
-    dialog.innerHTML = `<form method="dialog"><header><h2>${escape(this.text(settings ? 'settings' : 'new'))}</h2><button type="button" data-close aria-label="${escape(this.text('close'))}">${icon('close')}</button></header>
-      <label>${escape(this.text('name'))}<input name="name" maxlength="100" value="${escape(settings ? w?.name : '')}"></label>
-      ${
-        settings
-          ? w?.network
-            ? `<p class="quant-hint">${escape(this.text('configHint'))}</p><label>${escape(this.text('rpc'))}<input name="rpc" type="url" autocomplete="off" placeholder="${w?.market.customRpc ? 'Custom RPC configured' : 'https://mainnet.base.org'}"></label><p class="quant-hint">${escape(this.text('rpcHint'))}</p><label>${escape(this.text('pool'))}<input name="pool" value="${escape(w?.market.pool || '')}" autocomplete="off"></label><p class="quant-hint">${escape(this.text('poolHint'))}</p><label>${escape(this.text('poolFee'))}<input name="poolFee" type="number" min="1" max="999999" step="1" required value="${w?.market.poolFee ?? 500}"></label>${this.button('network', 'inspect', 'settings')}`
-            : ''
-          : `<label>${escape(this.text('venue'))}<select name="venue"><option value="base">Base · 8453</option><option value="base-sepolia">Base Sepolia · 84532</option>${nativeVenueOptions('')}</select></label><label>${escape(this.text('product'))}<select name="product">${spotProducts.map((p) => `<option>${p}</option>`).join('')}</select></label>`
-      }
-      ${settings ? `<section class="quant-native-engine" data-native-engine><strong>${escape(this.text('nativeTitle'))}</strong><p>${escape(this.text('nativeHint'))}</p><span data-native-status role="status"></span><div><button type="button" data-native="start">${escape(this.text('nativeStart'))}</button><button type="button" data-native="stop">${escape(this.text('nativeStop'))}</button></div><section class="quant-source-controls"><strong>${escape(this.text('sourceTitle'))}</strong><p>${escape(this.text('sourceHint'))}</p><div><label>${escape(this.text('sourceVenue'))}<select data-source-venue>${nativeVenueOptions(w?.market.venue)}</select></label><label>${escape(this.text('sourceProduct'))}<select data-source-product>${spotProducts.map((p) => `<option${w?.market.product === p ? ' selected' : ''}>${p}</option>`).join('')}</select></label><label>${escape(this.text('sourceFee'))}<input data-source-fee type="number" min="0" max="1000" step="1" value="10"></label></div><span data-source-status role="status" aria-live="polite"></span><div><button type="button" data-source="start">${escape(this.text('sourceConnect'))}</button><button type="button" data-source="stop">${escape(this.text('sourceStop'))}</button><button type="button" data-source="book">${escape(this.text('sourceBook'))}</button></div></section></section>` : ''}
-      <pre class="quant-network-result" hidden></pre><p class="quant-dialog-error" role="alert" hidden></p><footer><button type="button" data-close>${escape(this.text('cancel'))}</button><button type="submit" class="quant-primary">${escape(this.text(settings ? 'save' : 'create'))}</button></footer></form>`;
+    const lang = this.options.language();
+    const loc = wizardLocale(lang);
+    if (settings) {
+      dialog.innerHTML = `<form method="dialog"><header><h2>${escape(this.text('settings'))}</h2><button type="button" class="quant-close-btn" data-close aria-label="${escape(this.text('close'))}">${icon('close')}</button></header>
+        <section class="qw-section-card">
+          <label>${escape(this.text('name'))}<input name="name" maxlength="100" value="${escape(w?.name)}"></label>
+          ${
+            w?.network
+              ? `<p class="quant-hint">${escape(this.text('configHint'))}</p><label>${escape(this.text('rpc'))}<input name="rpc" type="url" autocomplete="off" placeholder="${w?.market.customRpc ? 'Custom RPC configured' : 'https://mainnet.base.org'}"></label><p class="quant-hint">${escape(this.text('rpcHint'))}</p><label>${escape(this.text('pool'))}<input name="pool" value="${escape(w?.market.pool || '')}" autocomplete="off"></label><p class="quant-hint">${escape(this.text('poolHint'))}</p><label>${escape(this.text('poolFee'))}<input name="poolFee" type="number" min="1" max="999999" step="1" required value="${w?.market.poolFee ?? 500}"></label>${this.button('network', 'inspect', 'settings')}`
+              : ''
+          }
+        </section>
+        <section class="quant-native-engine" data-native-engine><strong>${escape(this.text('nativeTitle'))}</strong><p>${escape(this.text('nativeHint'))}</p><span data-native-status role="status"></span><div><button type="button" data-native="start">${escape(this.text('nativeStart'))}</button><button type="button" data-native="stop">${escape(this.text('nativeStop'))}</button></div><section class="quant-source-controls"><strong>${escape(this.text('sourceTitle'))}</strong><p>${escape(this.text('sourceHint'))}</p><div><label>${escape(this.text('sourceVenue'))}<select data-source-venue>${nativeVenueOptions(w?.market.venue)}</select></label><label>${escape(this.text('sourceProduct'))}<select data-source-product>${spotProducts.map((p) => `<option${w?.market.product === p ? ' selected' : ''}>${p}</option>`).join('')}</select></label><label>${escape(this.text('sourceFee'))}<input data-source-fee type="number" min="0" max="1000" step="1" value="10"></label></div><span data-source-status role="status" aria-live="polite"></span><div><button type="button" data-source="start">${escape(this.text('sourceConnect'))}</button><button type="button" data-source="stop">${escape(this.text('sourceStop'))}</button><button type="button" data-source="book">${escape(this.text('sourceBook'))}</button></div></section></section>
+        <pre class="quant-network-result" hidden></pre><p class="quant-dialog-error" role="alert" hidden></p><footer><button type="button" data-close>${escape(this.text('cancel'))}</button><button type="submit" class="quant-primary">${escape(this.text('save'))}</button></footer></form>`;
+    } else {
+      const steps =
+        loc === 'en'
+          ? ['Venue & market', 'Name & confirm']
+          : loc === 'de'
+            ? ['Handelsplatz & Markt', 'Name & Bestätigen']
+            : ['选择场所与市场', '项目命名与确认'];
+      const venueCards = [
+        {
+          id: 'base',
+          tag: 'DEX · 8453',
+          title: 'Base Mainnet',
+          desc:
+            loc === 'en'
+              ? 'Uniswap V3 onchain AMM pool'
+              : loc === 'de'
+                ? 'Uniswap-V3 Onchain-AMM-Pool'
+                : 'Uniswap V3 链上 AMM 池',
+        },
+        {
+          id: 'base-sepolia',
+          tag: 'Testnet · 84532',
+          title: 'Base Sepolia',
+          desc:
+            loc === 'en'
+              ? 'Base testnet AMM sandbox'
+              : loc === 'de'
+                ? 'Base-Testnetz AMM-Sandbox'
+                : 'Base 测试网链上沙盒',
+        },
+        {
+          id: 'coinbase',
+          tag: 'CEX · Spot',
+          title: 'Coinbase',
+          desc:
+            loc === 'en'
+              ? 'Spot orderbook, REST & FIX 5.0'
+              : loc === 'de'
+                ? 'Spot-Orderbuch, REST & FIX 5.0'
+                : '现货订单簿，支持 REST / FIX 5.0',
+        },
+        {
+          id: 'kraken',
+          tag: 'CEX · Spot',
+          title: 'Kraken',
+          desc:
+            loc === 'en'
+              ? 'Spot market data & archives'
+              : loc === 'de'
+                ? 'Spot-Marktdaten & Archive'
+                : '现货行情、盘口与历史归档',
+        },
+      ];
+      dialog.innerHTML = `<form method="dialog" class="qw-form"><header><h2>${escape(this.text('new'))}</h2><button type="button" class="quant-close-btn" data-close aria-label="${escape(this.text('close'))}">${icon('close')}</button></header>
+        <div data-wizard-stepper></div>
+        <section class="qw-step" data-wizard-step="0">
+          <div class="qw-choice-grid">${venueCards
+            .map(
+              (card, idx) =>
+                `<button type="button" class="qw-choice-card${idx === 0 ? ' is-selected' : ''}" data-venue-card="${card.id}" aria-pressed="${idx === 0}"><span class="qw-choice-tag">${escape(card.tag)}</span><strong>${escape(card.title)}</strong><small>${escape(card.desc)}</small></button>`,
+            )
+            .join('')}</div>
+          <label>${escape(this.text('venue'))}<select name="venue"><option value="base">Base · 8453</option><option value="base-sepolia">Base Sepolia · 84532</option>${nativeVenueOptions('')}</select></label>
+          <label>${escape(this.text('product'))}<select name="product">${spotProducts.map((p) => `<option>${p}</option>`).join('')}</select></label>
+        </section>
+        <section class="qw-step" data-wizard-step="1" hidden>
+          <label>${escape(this.text('name'))}<input name="name" maxlength="100" value=""></label>
+          <div class="qw-review-card" data-project-review></div>
+        </section>
+        <pre class="quant-network-result" hidden></pre><p class="quant-dialog-error" role="alert" hidden></p>
+        <footer class="qw-footer"><span class="qw-progress" data-wizard-progress></span><div class="qw-footer-actions"><button type="button" data-close>${escape(this.text('cancel'))}</button><button type="button" data-wizard-prev hidden>${escape(wizardText(lang, 'prev'))}</button><button type="button" class="quant-primary" data-wizard-next>${escape(wizardText(lang, 'next'))}</button><button type="submit" class="quant-primary" data-wizard-submit hidden>${escape(this.text('create'))}</button></div></footer></form>`;
+      const form = dialog.querySelector('form')!;
+      const select = form.elements.namedItem('venue') as HTMLSelectElement;
+      const product = form.elements.namedItem('product') as HTMLSelectElement;
+      const reviewNode = dialog.querySelector<HTMLElement>('[data-project-review]')!;
+      const cards = dialog.querySelectorAll<HTMLButtonElement>('[data-venue-card]');
+      const updateReview = () => {
+        const venueLabel = select.selectedOptions[0]?.textContent || select.value;
+        const marketText = select.value.startsWith('base')
+          ? 'WETH / USDC · Uniswap V3'
+          : product.value;
+        reviewNode.innerHTML = `<strong>${escape(wizardText(lang, 'reviewTitle'))}</strong><dl class="qw-review-grid"><div><dt>${escape(this.text('venue'))}</dt><dd>${escape(venueLabel)}</dd></div><div><dt>${escape(this.text('product'))}</dt><dd>${escape(marketText)}</dd></div></dl>`;
+      };
+      const syncCards = () => {
+        cards.forEach((card) => {
+          const active = card.dataset.venueCard === select.value;
+          card.classList.toggle('is-selected', active);
+          card.setAttribute('aria-pressed', String(active));
+        });
+        product.closest('label')!.hidden = select.value.startsWith('base');
+        updateReview();
+      };
+      cards.forEach((card) =>
+        card.addEventListener('click', () => {
+          select.value = card.dataset.venueCard || 'base';
+          select.dispatchEvent(new Event('change'));
+        }),
+      );
+      select.addEventListener('change', syncCards);
+      product.addEventListener('change', updateReview);
+      syncCards();
+      attachFormWizard({
+        form,
+        language: lang,
+        steps,
+        errorElement: dialog.querySelector<HTMLElement>('[role="alert"]'),
+        onStepChange: (step) => {
+          if (step === 1) updateReview();
+        },
+      });
+    }
     document.body.append(dialog);
     dialog.showModal();
     if (settings) {
@@ -1637,15 +1754,6 @@ export class QuantWorkbench {
     const form = dialog.querySelector('form')!;
     const field = (name: string) =>
       (form.elements.namedItem(name) as HTMLInputElement | null)?.value || '';
-    if (!settings) {
-      const select = form.elements.namedItem('venue') as HTMLSelectElement;
-      const product = form.elements.namedItem('product') as HTMLSelectElement;
-      const syncProduct = () => {
-        product.closest('label')!.hidden = select.value.startsWith('base');
-      };
-      select.addEventListener('change', syncProduct);
-      syncProduct();
-    }
     const fail = (error: unknown) => {
       const node = dialog.querySelector<HTMLElement>('[role="alert"]')!;
       node.hidden = false;
@@ -2283,11 +2391,16 @@ export class QuantWorkbench {
         venue: dialog.dataset.venue,
       });
       if (!dialog.isConnected) return;
-      const levels = (items: [string, string][], key: QuantLabel) =>
-        `<section><h3>${escape(this.text(key))} · ${escape(book.assumptions.quoteCurrency)}</h3><table><thead><tr><th>${escape(this.text('orderPrice'))}</th><th>${escape(this.text('amount'))}</th></tr></thead><tbody>${items
+      const levels = (items: [string, string][], key: QuantLabel) => {
+        const tone = key === 'sourceBid' ? 'quant-positive' : 'quant-negative';
+        return `<section><h3>${escape(this.text(key))} · ${escape(book.assumptions.quoteCurrency)}</h3><table><thead><tr><th>${escape(this.text('orderPrice'))}</th><th>${escape(this.text('amount'))}</th></tr></thead><tbody>${items
           .slice(0, 12)
-          .map(([price, size]) => `<tr><td>${escape(price)}</td><td>${escape(size)}</td></tr>`)
+          .map(
+            ([price, size]) =>
+              `<tr><td class="${tone}">${escape(price)}</td><td>${escape(size)}</td></tr>`,
+          )
           .join('')}</tbody></table></section>`;
+      };
       dialog.querySelector('[data-source-book]')!.innerHTML =
         `<p>${escape(this.text(book.eligible ? 'sourceEligible' : 'sourceIneligible'))} · ${escape(book.assumptions.feeBps)} bps</p>${book.assumptions.minQuantity ? `<p class="quant-hint">${escape(this.text('sourceMinQuantity'))} · ${escape(book.assumptions.minQuantity)}</p>` : ''}${book.source.clock ? `<p class="quant-hint">${escape(this.text('sourceClock'))} ${Math.round(book.source.clock.estimatedOffsetMs)} ms · ±${Math.ceil(book.source.clock.uncertaintyMs)} ms</p>` : ''}<div class="quant-source-book-columns">${levels(book.bids, 'sourceBid')}${levels(book.asks, 'sourceAsk')}</div>`;
     } catch (error) {

@@ -161,30 +161,57 @@ function polygonToRect(box) {
   return { x: Math.round(minX), y: Math.round(minY), w: Math.max(0, Math.round(maxX - minX)), h: Math.max(0, Math.round(maxY - minY)) };
 }
 
+const OCR_TIMEOUT_MS = 30_000;
+
+async function resetTessWorker() {
+  const current = tessWorker;
+  tessWorker = null;
+  tessWorkerKey = '';
+  if (current) {
+    try { await current.terminate(); } catch { /* ignore */ }
+  }
+}
+
 async function recognizeWithTesseractDetailed(imagePath) {
+  const ext = path.extname(String(imagePath || '')).toLowerCase();
+  if (ext === '.svg') {
+    throw new Error('Unsupported vector format for OCR: .svg');
+  }
   return withTessLock(async () => {
-    const worker = await getTessWorker();
-    const { data } = await worker.recognize(imagePath, undefined, { text: true, blocks: true });
-    const lines = [];
-    let id = 0;
-    for (const block of (data.blocks || [])) {
-      for (const paragraph of (block.paragraphs || [])) {
-        for (const line of (paragraph.lines || [])) {
-          lines.push({
-            id: id++,
-            text: String(line.text || '').trim(),
-            confidence: Number(line.confidence || 0) / 100,
-            bbox: bboxToRect(line.bbox),
-            words: (line.words || []).map((word) => ({
-              text: String(word.text || '').trim(),
-              confidence: Number(word.confidence || 0) / 100,
-              bbox: bboxToRect(word.bbox),
-            })),
-          });
+    let timer;
+    try {
+      const worker = await getTessWorker();
+      const recognizePromise = worker.recognize(imagePath, undefined, { text: true, blocks: true });
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`OCR timeout after ${OCR_TIMEOUT_MS}ms`)), OCR_TIMEOUT_MS);
+      });
+      const { data } = await Promise.race([recognizePromise, timeoutPromise]);
+      const lines = [];
+      let id = 0;
+      for (const block of (data.blocks || [])) {
+        for (const paragraph of (block.paragraphs || [])) {
+          for (const line of (paragraph.lines || [])) {
+            lines.push({
+              id: id++,
+              text: String(line.text || '').trim(),
+              confidence: Number(line.confidence || 0) / 100,
+              bbox: bboxToRect(line.bbox),
+              words: (line.words || []).map((word) => ({
+                text: String(word.text || '').trim(),
+                confidence: Number(word.confidence || 0) / 100,
+                bbox: bboxToRect(word.bbox),
+              })),
+            });
+          }
         }
       }
+      return { engine: 'tesseract', text: String(data.text || ''), lines, width: 0, height: 0, resized: false };
+    } catch (err) {
+      await resetTessWorker();
+      throw err;
+    } finally {
+      clearTimeout(timer);
     }
-    return { engine: 'tesseract', text: String(data.text || ''), lines, width: 0, height: 0, resized: false };
   });
 }
 

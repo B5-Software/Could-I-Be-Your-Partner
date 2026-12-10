@@ -732,6 +732,23 @@ export class FrontendShell {
         row.innerHTML = `<span class="v2-insp-step-idx">${String(idx + 1).padStart(2, '0')}</span><span class="v2-insp-step-copy"><strong>${esc(headerText || (isReasoning ? 'Reasoning' : 'Tool'))}</strong>${statusText ? `<small>${esc(statusText)}</small>` : ''}</span>`;
         row.addEventListener('click', () => {
           node.classList.remove('collapsed');
+          if (node.dataset.toolGroup === 'collapsed') {
+            let prev = node.previousElementSibling;
+            while (prev && !prev.classList.contains('tool-call-group')) {
+              if (!prev.matches('.tool-call, .tool-call-card')) {
+                prev = null;
+                break;
+              }
+              prev = prev.previousElementSibling;
+            }
+            if (prev instanceof HTMLElement && prev.getAttribute('aria-expanded') !== 'true') {
+              prev.click();
+            }
+          }
+          if (node.matches('.tool-call, .tool-call-card')) {
+            node.classList.add('tool-call-expanded');
+            node.querySelector('.tool-call-disclosure')?.setAttribute('aria-expanded', 'true');
+          }
           if (chatMessages) {
             const bounds = node.getBoundingClientRect();
             const offset = bounds.top - chatMessages.getBoundingClientRect().top;

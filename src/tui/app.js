@@ -87,6 +87,7 @@ class TuiApp {
     this.walletBrowser = new WalletBrowser(this);
     this.quantBrowser = new QuantBrowser(this);
     this.superAgentBrowser = new SuperAgentBrowser(this);
+    this.systemPanels = new (require('./system-panels').SystemPanels)(this);
     this.transcriptSearch = new TranscriptSearch(this);
     this.activeKey = null;
     this.quitArmedAt = null;
@@ -676,7 +677,8 @@ class TuiApp {
       return true;
     }
     if (!frame.transcript) return true;
-    if (key.y != null && (key.y < 1 || key.y > frame.transcript.rowLines.length)) return true;
+    const maxRow = Math.max(frame.transcript.rowLines.length, frame.hits?.scrollBottom?.row || 0);
+    if (key.y != null && (key.y < 1 || key.y > maxRow)) return true;
     return this._handleGlobalKey(key);
   }
 
@@ -1702,8 +1704,8 @@ class TuiApp {
       await this._runCommand(parsed.name, parsed.argText);
       return;
     }
-    if (!parsed.text || !parsed.text.trim()) return;
-    await this._send(parsed.text);
+    if ((!parsed.text || !parsed.text.trim()) && !this.attachments.length) return;
+    await this._send(parsed.text || '');
   }
 
   async _send(text) {
@@ -1927,6 +1929,12 @@ class TuiApp {
       }
       case 'config':
         await this.configBrowser.open(argText.trim());
+        return;
+      case 'logs':
+        await this.systemPanels.openLogs();
+        return;
+      case 'appdata':
+        await this.systemPanels.openAppData();
         return;
       case 'goal': {
         const text = argText.trim();

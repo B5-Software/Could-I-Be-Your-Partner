@@ -402,6 +402,7 @@ ipcMain.once('app:renderer-ready', (event) =>
         check(getComputedStyle(first).display === 'none', 'Tool group should start collapsed');
         group.click();
         check(getComputedStyle(first).display !== 'none', 'Tool group did not reveal its tool calls');
+        check(first.querySelector('.tool-call-summary')?.textContent === 'tools-success', 'Tool call collapsed row missing target summary');
         check(parseFloat(getComputedStyle(first.querySelector('.tool-call-disclosure')).borderRadius) > 0, 'Tool disclosure highlight has square corners');
         document.getElementById('v2-cmd-trigger').click();
         await until(() => document.querySelector('.v2-cmd-dialog[open]'));
@@ -417,11 +418,14 @@ ipcMain.once('app:renderer-ready', (event) =>
       await contents.executeJavaScript(`document.querySelector('.v2-cmd-dialog').close();`);
       console.log('[session-and-ui-fixes] 2/5 V1/V2 icon & Ctrl+K focus emphasis passed');
 
-      const verifyRequestGutter = `
+      const verifyRequestOverlay = `
         const transcript = document.getElementById('chat-messages');
         const preview = transcript.previousElementSibling.querySelector('.request-jump-preview');
-        check(preview.getBoundingClientRect().right < transcript.getBoundingClientRect().left +
-          parseFloat(getComputedStyle(transcript).paddingLeft), 'Request preview overlapped the conversation');
+        const paddingWithPreview = parseFloat(getComputedStyle(transcript).paddingLeft);
+        check(paddingWithPreview === window.__requestJumpIdlePadding,
+          'Hovering request jump shifted chat layout: ' + window.__requestJumpIdlePadding + ' -> ' + paddingWithPreview);
+        check(!preview.hidden && preview.getBoundingClientRect().width >= 180,
+          'Request preview overlay should be visible and readable');
       `;
       await contents.executeJavaScript(`(async () => { ${helpers}
         const transcript = document.getElementById('chat-messages');
@@ -429,45 +433,57 @@ ipcMain.once('app:renderer-ready', (event) =>
         const markers = () => [...rail.querySelectorAll('.request-jump-stop')];
         await until(() => markers().length === 1, 'Assistant, widget or tool calls were indexed');
         const fixture = [];
-        const appendMessage = (role, text) => {
+        const appendMessage = (role, text, time) => {
           const message = document.createElement('div');
           message.className = 'message ' + role;
           const body = document.createElement('div');
           body.className = 'message-content';
           body.textContent = text;
           message.append(body);
+          if (time) {
+            const stamp = document.createElement('div');
+            stamp.className = 'message-time';
+            stamp.textContent = time;
+            message.append(stamp);
+          }
           transcript.append(message);
           fixture.push(message);
           return message;
         };
-        appendMessage('user', 'Review the project notes');
+        appendMessage('user', 'Review the project notes', '06:52');
         appendMessage('assistant', 'I will read the project notes.');
         const tool = document.createElement('div');
         tool.className = 'tool-call';
         fixture.push(transcript.appendChild(tool));
         const lastReply = appendMessage('assistant streaming', 'The project notes are ready to review.');
-        appendMessage('user', 'Check the attachment');
+        appendMessage('user', 'Check the attachment', '07:05');
         appendMessage('assistant', 'The attachment is available.');
         await until(() => markers().length === 3, 'Request index must have one marker per user message');
+        await paint();
+        window.__requestJumpIdlePadding = parseFloat(getComputedStyle(transcript).paddingLeft);
         markers()[1].dispatchEvent(new PointerEvent('pointerenter'));
         const preview = rail.querySelector('.request-jump-preview');
         check(preview.querySelector('strong').textContent === 'Review the project notes', 'Incorrect request preview heading');
         check(preview.querySelector('p').textContent === 'I will read the project notes.', 'Index included an unfinished reply');
+        check(preview.querySelector('.request-jump-counter').textContent.includes('2') && preview.querySelector('.request-jump-counter').textContent.includes('3'), 'Request preview missing index counter');
+        check(preview.querySelector('.request-jump-time').textContent === '06:52', 'Request preview missing timestamp');
         lastReply.classList.remove('streaming');
         await until(() => preview.querySelector('p').textContent === 'The project notes are ready to review.', 'Index did not switch to the final reply in this turn');
         await paint();
-        { ${verifyRequestGutter} }
+        { ${verifyRequestOverlay} }
         window.__requestJumpFixture = fixture;
       })()`);
       await savePreview('verify-v2-request-index');
       win.setContentSize(900, 920);
       await contents.executeJavaScript(`(async () => { ${helpers}
         await paint();
-        ${verifyRequestGutter}
+        window.__requestJumpIdlePadding = parseFloat(getComputedStyle(document.getElementById('chat-messages')).paddingLeft);
+        ${verifyRequestOverlay}
         transcript.previousElementSibling.querySelector('.request-jump-stops').dispatchEvent(new PointerEvent('pointerleave'));
         check(preview.hidden, 'Request preview stayed visible when leaving the rail');
         window.__requestJumpFixture.forEach(node => node.remove());
         delete window.__requestJumpFixture;
+        delete window.__requestJumpIdlePadding;
       })()`);
       win.setContentSize(1440, 920);
       await require('./interactive-widget-fixture.cjs').verifyInteractiveWidget(contents, {

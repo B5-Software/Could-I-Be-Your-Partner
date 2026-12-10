@@ -66,7 +66,7 @@ const WORKER_TOOLS = [
   'webSearch',
   'webFetch',
   'runJavaScriptCode',
-  'runShellCommand',
+  'runShellScriptCode',
   'renameWorkspace',
   'runSubAgent',
   'sendAgentMessage',

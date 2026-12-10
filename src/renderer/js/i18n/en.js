@@ -149,6 +149,8 @@ const EN_DICT = {
         plugins: 'Plugins',
         sandbox: 'Sandbox',
         resources: 'Resources',
+        logs: 'Logs',
+        appData: 'App Data',
         updates: 'Updates',
       },
       groups: {
@@ -1016,6 +1018,10 @@ ${p.toolListSection}`;
 
     // ── Chat page ──
     '待命中': 'Standby',
+    '准备附件中...': 'Preparing attachments...',
+    '消息发送失败': 'Failed to send message',
+    '日志': 'Logs',
+    '应用数据': 'App Data',
     '工作中...': 'Working...',
     '命运之牌：未抽取': 'Tarot: Not drawn',
     '命运之牌：': 'Tarot: ',
@@ -3981,6 +3987,7 @@ Object.assign(EN_DICT, Object.fromEntries(Object.entries(EN_DICT.ui.frontend).ma
 EN_DICT['ui.agent.iterationLimitReached'] = 'Agent reached its configured {limit} iteration limit.';
 EN_DICT['ui.requestJump'] = 'Jump to a request';
 EN_DICT['ui.requestJump.entry'] = 'Request {index}';
+EN_DICT['ui.requestJump.counter'] = '{index} of {total}';
 Object.assign(EN_DICT, {
   'ui.tools.call': "Tool call · {name}",
   'ui.tools.group': "Called {total} tools · {success} succeeded · {failed} failed",

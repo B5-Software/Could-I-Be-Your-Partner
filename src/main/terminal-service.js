@@ -13,19 +13,52 @@
 const fs = require('fs');
 const os = require('os');
 const { abortAllRequests, abortRequests } = require('./llm-retry');
-const { TerminalCommand } = require('./services/terminal-command');
+const { TerminalCommand, cleanTerminalOutput } = require('./services/terminal-command');
 const { resolveTerminalShell } = require('./core/terminal-shell');
 const { releaseExitedPty } = require('./core/terminal-pty-cleanup');
 
 module.exports = function registerTerminalIpc({ ipcMain, getMainWindow, getSettings, getVmService, selectShellBinary, publishEvent }) {
 const terminals = new Map();
+const exitedTerminals = new Map();
 let terminalIdCounter = 0;
 const TERMINAL_HISTORY_MAX = 100000; // 100KB
-const missingTerminal = (id) => ({
-  ok: false,
-  code: Number.isSafeInteger(id) && id > 0 ? 'TERMINAL_GONE' : 'TERMINAL_ID_REQUIRED',
-  error: 'Terminal does not exist. Use the terminalId returned by makeTerminal for interactive commands. For one-shot commands use runShellScriptCode.',
-});
+const EXITED_HISTORY_MAX = 20;
+const EXITED_TTL_MS = 5 * 60 * 1000;
+const normalizeTerminalId = (id) => {
+  const num = Number(id);
+  return Number.isSafeInteger(num) && num > 0 ? num : null;
+};
+const getTerminal = (id) => {
+  const num = normalizeTerminalId(id);
+  return num ? terminals.get(num) : undefined;
+};
+const rememberExitedTerminal = (id, entry, exitCode, killed = false) => {
+  const tail = cleanTerminalOutput(entry?.fullHistory || '').trim().split('\n').slice(-10).join('\n');
+  exitedTerminals.set(id, { exitCode, killed, exitedAt: Date.now(), tail });
+  if (exitedTerminals.size > EXITED_HISTORY_MAX) {
+    const oldest = exitedTerminals.keys().next().value;
+    exitedTerminals.delete(oldest);
+  }
+};
+const missingTerminal = (id) => {
+  const num = normalizeTerminalId(id);
+  const exited = num ? exitedTerminals.get(num) : null;
+  if (exited && Date.now() - exited.exitedAt <= EXITED_TTL_MS) {
+    return {
+      ok: false,
+      code: 'TERMINAL_GONE',
+      exited: true,
+      exitCode: exited.exitCode,
+      lastOutput: exited.tail,
+      error: `Terminal ${num} already exited (code ${exited.exitCode ?? 'unknown'}). Create a new terminal with makeTerminal if you need an interactive session, or use runShellScriptCode for ordinary commands.`,
+    };
+  }
+  return {
+    ok: false,
+    code: num ? 'TERMINAL_GONE' : 'TERMINAL_ID_REQUIRED',
+    error: 'Terminal does not exist. Use the terminalId returned by makeTerminal for interactive commands. For one-shot commands use runShellScriptCode.',
+  };
+};
 
 // 特殊按键 → 终端转义序列（用于 TUI/menuconfig 键盘交互）
 // 参考 xterm 与 readline 的标准按键编码
@@ -141,7 +174,7 @@ ipcMain.handle('terminal:make', async (_, cwd, opts = {}) => {
       };
       entry.commandTracker = new TerminalCommand(term, entry.shellName);
       term.onData(data => _appendTerminalData(id, entry, data));
-      term.onExit(({ exitCode }) => { entry.commandTracker.end(); terminals.delete(id); _broadcastTerminalEvent('terminal:exit', { id, exitCode }); });
+      term.onExit(({ exitCode }) => { entry.commandTracker.end(); rememberExitedTerminal(id, entry, exitCode); terminals.delete(id); _broadcastTerminalEvent('terminal:exit', { id, exitCode }); });
       await term.ready();
       terminals.set(id, entry);
       _broadcastTerminalEvent('terminal:created', { id });
@@ -213,6 +246,7 @@ ipcMain.handle('terminal:make', async (_, cwd, opts = {}) => {
     term.onExit(({ exitCode }) => {
       releaseExitedPty(term);
       entry.commandTracker.end();
+      rememberExitedTerminal(id, entry, exitCode);
       terminals.delete(id);
       _broadcastTerminalEvent('terminal:exit', { id, exitCode });
     });
@@ -245,8 +279,8 @@ ipcMain.handle('terminal:list', () => {
 
 // xterm.js 用户输入回写到 pty
 ipcMain.handle('terminal:write', (_, id, data) => {
-  const t = terminals.get(id);
-  if (!t) return { ok: false, error: '终端不存在' };
+  const t = getTerminal(id);
+  if (!t) return missingTerminal(id);
   try {
     // \n → \r：pty 终端只认 \r 作为回车，TUI/menuconfig 交互时按 \n 不会提交
     let payload = String(data);
@@ -265,8 +299,8 @@ ipcMain.handle('terminal:write', (_, id, data) => {
 
 // 发送指定文本（不自动回车，用于 TUI/menuconfig 输入框）
 ipcMain.handle('terminal:sendText', (_, id, text) => {
-  const t = terminals.get(id);
-  if (!t) return { ok: false, error: '终端不存在' };
+  const t = getTerminal(id);
+  if (!t) return missingTerminal(id);
   try {
     let payload = String(text || '');
     if (payload.includes('\n')) payload = payload.replace(/\r\n|\n/g, '\r');
@@ -279,12 +313,13 @@ ipcMain.handle('terminal:sendText', (_, id, text) => {
 
 // 发送特殊按键序列（Enter/Tab/Esc/方向键/功能键/组合键），用于 TUI/menuconfig 键盘导航
 ipcMain.handle('terminal:pressKey', (_, id, keyName) => {
-  const t = terminals.get(id);
-  if (!t) return { ok: false, error: '终端不存在' };
+  const t = getTerminal(id);
+  if (!t) return missingTerminal(id);
   const seq = TERMINAL_KEY_SEQUENCES[keyName];
   if (!seq) return { ok: false, error: `未知按键: ${keyName}` };
   try {
     t.term.write(seq);
+    if (keyName === 'CtrlC') t.commandTracker?.interrupt();
     return { ok: true, key: keyName };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -293,23 +328,21 @@ ipcMain.handle('terminal:pressKey', (_, id, keyName) => {
 
 // 读取终端输出：lastLines>0 时只返回末尾 N 行，否则返回全部
 ipcMain.handle('terminal:read', (_, id, lastLines) => {
-  const t = terminals.get(id);
-  if (!t) return { ok: false, error: '终端不存在' };
-  let text = t.fullHistory;
+  const t = getTerminal(id);
+  if (!t) return missingTerminal(id);
+  const cleaned = cleanTerminalOutput(t.fullHistory);
+  let text = cleaned;
   if (lastLines && lastLines > 0) {
-    // 去掉尾部残留的半行，再取末尾 N 行（按 \r\n 或 \n 切分）
-    const normalized = text.replace(/\r\n/g, '\n');
-    const lines = normalized.split('\n');
-    const slice = lines.slice(-lastLines);
-    text = slice.join('\n');
+    const lines = cleaned.split('\n');
+    text = lines.slice(-lastLines).join('\n');
   }
-  return { ok: true, output: text, full: text === t.fullHistory, length: text.length };
+  return { ok: true, output: text, full: text === cleaned, length: text.length };
 });
 
 // xterm.js fit 后调用，调整 pty 尺寸
 ipcMain.handle('terminal:resize', (_, id, cols, rows) => {
-  const t = terminals.get(id);
-  if (!t) return { ok: false, error: '终端不存在' };
+  const t = getTerminal(id);
+  if (!t) return missingTerminal(id);
   try {
     t.term.resize(Math.max(1, Math.floor(cols)), Math.max(1, Math.floor(rows)));
     return { ok: true };
@@ -320,32 +353,35 @@ ipcMain.handle('terminal:resize', (_, id, cols, rows) => {
 
 // 获取终端完整历史（用于 xterm.js 后加入时回放）
 ipcMain.handle('terminal:getHistory', (_, id) => {
-  const t = terminals.get(id);
-  if (!t) return { ok: false, error: '终端不存在' };
+  const t = getTerminal(id);
+  if (!t) return missingTerminal(id);
   return { ok: true, history: t.fullHistory, endOffset: t.totalChars || 0 };
 });
 
 async function executeTrackedCommand(id, command, timeoutMs) {
-  const t = terminals.get(id);
+  const numId = normalizeTerminalId(id);
+  const t = numId ? terminals.get(numId) : undefined;
   if (!t) return missingTerminal(id);
   if (command != null && String(command).trim()) {
     const error = t.commandTracker.start(String(command));
     if (error) return error;
     t.lastCommand = String(command).slice(0, 60);
   }
-  return { ...await t.commandTracker.wait(timeoutMs), terminalId: id };
+  return { ...await t.commandTracker.wait(timeoutMs), terminalId: numId };
 }
 ipcMain.handle('terminal:run', (_, id, command, yieldMs = 0) =>
   executeTrackedCommand(id, command, yieldMs));
 ipcMain.handle('terminal:await', (_, id, command, timeoutMs) =>
   executeTrackedCommand(id, command, timeoutMs));
 ipcMain.handle('terminal:kill', (_, id) => {
-  const t = terminals.get(id);
+  const numId = normalizeTerminalId(id);
+  const t = numId ? terminals.get(numId) : undefined;
   if (t) {
     t.commandTracker.end();
+    rememberExitedTerminal(numId, t, 0, true);
     try { t.term.kill(); } catch { /* ignore */ }
-    terminals.delete(id);
-    _broadcastTerminalEvent('terminal:exit', { id, exitCode: 0, killed: true });
+    terminals.delete(numId);
+    _broadcastTerminalEvent('terminal:exit', { id: numId, exitCode: 0, killed: true });
   }
   return { ok: true };
 });
@@ -367,11 +403,14 @@ function abortTerminalsForSession(sessionKey, scopeAll = false) {
       if (strategy === 'clearC') {
         // 向运行中的进程发送 Ctrl+C（SIGINT 等效），保留终端会话
         t.term.write('\x03');
+        t.commandTracker?.interrupt();
         termCount++;
       } else if (strategy === 'none') {
         // 不管：让终端继续运行
       } else {
         // 'kill'（默认）：直接掐断终端
+        t.commandTracker?.end();
+        rememberExitedTerminal(id, t, 0, true);
         t.term.kill();
         terminals.delete(id);
         _broadcastTerminalEvent('terminal:exit', { id, exitCode: 0, killed: true });

@@ -179,8 +179,15 @@ module.exports = function createHistoryService({
         const iu = part && part.image_url;
         if (!iu || !iu._cibypHistoryFile || typeof iu.url !== 'string') continue;
         try {
-          const p = fileURLToPath(iu.url);
-          if (path.dirname(p) !== dir || !fs.existsSync(p) || !fs.lstatSync(p).isFile()) continue;
+          let p = fileURLToPath(iu.url);
+          if (path.dirname(p) !== dir) {
+            const base = path.basename(p);
+            const fallback = /^img-[a-f0-9]+\.[a-z0-9]+$/i.test(base) ? path.join(dir, base) : '';
+            if (fallback && fs.existsSync(fallback) && fs.lstatSync(fallback).isFile())
+              p = fallback;
+            else continue;
+          }
+          if (!fs.existsSync(p) || !fs.lstatSync(p).isFile()) continue;
           const ext = path.extname(p).slice(1).toLowerCase();
           const mime =
             ext === 'jpg'

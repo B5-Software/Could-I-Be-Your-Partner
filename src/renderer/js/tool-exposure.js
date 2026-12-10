@@ -52,6 +52,7 @@
     'localSearch',
     'editFile',
     'webSearch',
+    'runShellScriptCode',
     'makeTerminal',
     'runTerminalCommand',
     'awaitTerminalCommand',

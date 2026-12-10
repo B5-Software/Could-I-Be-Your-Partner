@@ -185,7 +185,37 @@ class WorkspaceLifecycle {
     }
     throw new Error('A directory with this name already exists');
   }
-  finishInitialName(record, destination, name) {
+  finishDirectRename(record, destination, name) {
+    const oldActual = record.actual;
+    if (record.vmPath) {
+      if (this.vm?._externMounts instanceof Map && oldActual && oldActual !== destination) {
+        const lower = oldActual.toLowerCase();
+        let vmRoot = this.vm._externMounts.get(oldActual);
+        if (!vmRoot && process.platform === 'win32') {
+          for (const [key, value] of this.vm._externMounts.entries()) {
+            if (key.toLowerCase() === lower) {
+              vmRoot = value;
+              break;
+            }
+          }
+        }
+        if (vmRoot) {
+          for (const key of [...this.vm._externMounts.keys()]) {
+            if (key === oldActual || (process.platform === 'win32' && key.toLowerCase() === lower))
+              this.vm._externMounts.delete(key);
+          }
+          this.vm._externMounts.set(destination, vmRoot);
+        }
+      }
+      record.actual = destination;
+      record.storage = destination;
+      record.hostPath = destination;
+      record.displayPath = destination;
+      record.name = name;
+      record.namedAt = Date.now();
+      delete record.pendingRename;
+      return;
+    }
     const previous = record.path;
     delete this.records[previous];
     record.path = destination;
@@ -205,8 +235,7 @@ class WorkspaceLifecycle {
       if (!pending || !this.allowed(record, pending.from) || !this.allowed(record, pending.to))
         continue;
       if (record.location === 'vm' && this.vm?.instance?.state !== 'ready') continue;
-      const io = await this.io(record),
-        stable = record.storage || record.path;
+      const io = await this.io(record);
       let destination;
       try {
         destination = await io.lstat(pending.to);
@@ -222,29 +251,16 @@ class WorkspaceLifecycle {
         }
         if (from && !from.isSymbolicLink())
           throw new Error('Workspace rename recovery found two storage directories');
-        if (pending.initial) {
-          if (from) throw new Error('Unexpected original path during workspace rename recovery');
-          this.finishInitialName(record, pending.to, pending.name);
-          this.save();
-          continue;
+        if (from?.isSymbolicLink()) {
+          try {
+            await this.removeLink(io, record, pending.from);
+          } catch {
+            /* ignore legacy link */
+          }
         }
-        try {
-          await this.removeLink(io, record, stable);
-        } catch (error) {
-          if (!['ENOENT', 2].includes(error.code)) throw error;
-        }
-        await this.link(io, record, pending.to, stable);
-        if (pending.from !== stable) {
-          if (!from) await this.link(io, record, stable, pending.from);
-          record.aliases = [...new Set([...(record.aliases || []), pending.from])];
-        }
-        record.actual = pending.to;
-        record.displayPath = pending.to;
-        record.name = pending.name;
-      } else if (destination?.isSymbolicLink() && !pending.initial) {
-        // A busy Windows directory kept its original storage and a semantic alias.
-        record.displayPath = pending.to;
-        record.name = pending.name;
+        this.finishDirectRename(record, pending.to, pending.name);
+        this.save();
+        continue;
       }
       delete record.pendingRename;
       this.save();
@@ -262,15 +278,15 @@ class WorkspaceLifecycle {
     if (this.locks.has(record.path)) throw new Error('Workspace is already being renamed');
     const name = workspaceName(value),
       parser = record.location === 'vm' ? path.posix : path;
-    if (options?.beforeUse === true) return this.nameEmptyDirectory(record, name, parser);
+    if (options?.beforeUse === true) return this.nameEmptyDirectory(record, name, parser, options);
     if (record.name === name) return { ok: true, ...(await this.inspect(record.path)) };
-    this.locks.add(record.path);
+    const lockKey = record.path;
+    this.locks.add(lockKey);
     let io;
-    const old = record.actual,
-      stable = record.storage || record.path;
+    const old = record.actual;
+    const previousPath = record.path;
     let destination;
     let moved = false;
-    let priorAliasCreated = false;
     const before = { ...record };
     try {
       io = await this.io(record);
@@ -278,62 +294,38 @@ class WorkspaceLifecycle {
       const stat = await io.lstat(old);
       if (stat.isSymbolicLink() || !stat.isDirectory())
         throw new Error('Workspace storage is not an owned directory');
-      record.pendingRename = { from: old, to: destination, name };
-      this.save(); // Durable intent closes the crash window between rename and alias creation.
+      record.pendingRename = { from: old, to: destination, name, direct: true };
+      this.save();
       await io.rename(old, destination);
       moved = true;
-      // The old path may already be in saved links and shell context.
-      if (old !== stable) await this.removeLink(io, record, stable);
-      await this.link(io, record, destination, stable);
-      if (old !== stable) {
-        // Previous file-manager paths stay resolvable across subsequent names.
-        await this.link(io, record, stable, old);
-        priorAliasCreated = true;
-        record.aliases = [...new Set([...(record.aliases || []), old])];
-      }
-      record.actual = destination;
-      const staleDisplay = record.displayPath;
-      record.name = name;
-      record.displayPath = destination;
-      record.namedAt = Date.now();
-      delete record.pendingRename;
+      this.finishDirectRename(record, destination, name);
       this.save();
-      if (staleDisplay && staleDisplay !== old && staleDisplay !== destination) {
-        try {
-          await this.removeLink(io, record, staleDisplay);
-        } catch {
-          /* obsolete alias may be busy */
-        }
-      }
       return {
         ok: true,
+        method: 'direct-rename',
+        previousPath,
         path: record.path,
         name,
         displayPath: destination,
         actualPath: record.actual,
-        method: 'rename-with-stable-alias',
-        note: 'Continue using the stable workspace path for tools and commands. The semantic path is shown by the file manager; no prompt prefix is rewritten.',
+        hostPath: record.hostPath || (record.location === 'host' ? destination : null),
+        note: 'Workspace directory renamed directly without symlinks. Use the returned path for subsequent operations.',
       };
     } catch (error) {
       let restored = true;
       if (moved) {
         try {
-          if (priorAliasCreated) await this.removeLink(io, record, old);
-          await this.removeLink(io, record, stable);
-        } catch {
-          /* absent */
-        }
-        try {
           await io.rename(destination, old);
-          if (old !== stable) await this.link(io, record, old, stable);
         } catch {
           restored = false;
         }
       }
+      if (!record.vmPath && destination && this.records[destination] === record)
+        delete this.records[destination];
       delete record.pendingRename;
-      delete record.aliases;
       Object.assign(record, before);
-      if (!restored) record.pendingRename = { from: old, to: destination, name };
+      if (!restored) record.pendingRename = { from: old, to: destination, name, direct: true };
+      this.records[previousPath] = record;
       try {
         this.save();
       } catch {
@@ -342,44 +334,49 @@ class WorkspaceLifecycle {
       throw error;
     } finally {
       if (destination) this.renameTargets.delete(this.targetKey(destination));
-      this.locks.delete(record.path);
+      this.locks.delete(lockKey);
     }
   }
-  async nameEmptyDirectory(record, name, parser) {
-    const old = record.path;
-    if (
-      record.hasChat ||
-      record.name ||
-      record.actual !== old ||
-      record.vmPath ||
-      record.pendingRename
-    )
+  async nameEmptyDirectory(record, name, parser, options = {}) {
+    const lockKey = record.path;
+    const old = record.actual;
+    const expectedOriginal = record.vmPath ? record.hostPath : record.path;
+    if (record.hasChat || record.name || old !== expectedOriginal || record.pendingRename)
       return { ok: false, code: 'WORKSPACE_ALREADY_IN_USE' };
-    this.locks.add(old);
+    this.locks.add(lockKey);
     let io,
       destination,
       moved = false;
     const before = { ...record };
+    const allowAttachments = options?.allowInitialAttachments === true;
     try {
       io = await this.io(record);
       const stat = await io.lstat(old);
-      if (!stat.isDirectory() || stat.isSymbolicLink() || (await io.readdir(old)).length)
+      if (!stat.isDirectory() || stat.isSymbolicLink())
         return { ok: false, code: 'WORKSPACE_ALREADY_IN_USE' };
+      if (!allowAttachments && (await io.readdir(old)).length)
+        return { ok: false, code: 'WORKSPACE_ALREADY_IN_USE' };
+      if (record.vmPath && !allowAttachments) {
+        const vmEntries = await (await this.io({ location: 'vm' })).readdir(record.vmPath);
+        if (vmEntries.length) return { ok: false, code: 'WORKSPACE_ALREADY_IN_USE' };
+      }
       destination = await this.reserveDestination(io, parser, old, name);
       record.pendingRename = { from: old, to: destination, name, initial: true };
       this.save();
-      if (record.hasChat || (await io.readdir(old)).length)
+      if (record.hasChat || (!allowAttachments && (await io.readdir(old)).length))
         throw new Error('Workspace already in use');
       await io.rename(old, destination);
       moved = true;
-      this.finishInitialName(record, destination, name);
+      this.finishDirectRename(record, destination, name);
       this.save();
       return {
         ok: true,
         method: 'initial-rename',
-        path: destination,
-        actualPath: destination,
+        previousPath: lockKey,
+        path: record.path,
+        actualPath: record.actual,
         displayPath: destination,
+        hostPath: record.hostPath || (record.location === 'host' ? destination : null),
         name,
       };
     } catch (error) {
@@ -392,11 +389,12 @@ class WorkspaceLifecycle {
           rollbackFailed = true;
         }
       }
-      if (destination && this.records[destination] === record) delete this.records[destination];
+      if (!record.vmPath && destination && this.records[destination] === record)
+        delete this.records[destination];
       delete record.pendingRename;
       Object.assign(record, before);
       if (rollbackFailed) record.pendingRename = pending;
-      this.records[old] = record;
+      this.records[lockKey] = record;
       try {
         this.save();
       } catch {
@@ -405,7 +403,7 @@ class WorkspaceLifecycle {
       throw error;
     } finally {
       if (destination) this.renameTargets.delete(this.targetKey(destination));
-      this.locks.delete(old);
+      this.locks.delete(lockKey);
     }
   }
   async cleanup({ shutdown = false } = {}) {

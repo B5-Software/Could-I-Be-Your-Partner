@@ -118,35 +118,41 @@
     const attachments = [...babeAttachments];
     babeAttachments = [];
     renderBabeAttachments();
-    await copyBabeAttachmentsToWorkspace(attachments);
-    for (const att of attachments) {
-      if (att.isImage && att.path) {
-        try {
-          const ocrResult = await window.api.ocrRecognize(att.path);
-          if (ocrResult.ok && ocrResult.text) att.ocrText = ocrResult.text;
-        } catch (e) { console.error('OCR error:', e); }
-      } else if (att.path) {
-        const ext = att.name.split('.').pop().toLowerCase();
-        const officeFormats = ['docx', 'xlsx', 'pptx', 'doc', 'xls', 'ppt', 'pdf', 'odt', 'ods', 'odp'];
-        if (officeFormats.includes(ext)) {
+    try {
+      await copyBabeAttachmentsToWorkspace(attachments);
+      for (const att of attachments) {
+        if (att && 'pendingSave' in att) delete att.pendingSave;
+        if (att.isImage && att.path) {
           try {
-            const importResult = await window.api.knowledgeImportFile(att.path, babeAgent.workspacePath);
-            if (importResult.ok && importResult.content) att.extractedText = importResult.content;
-          } catch (e) { console.error('Document extraction error:', e); }
+            const ocrResult = await window.api.ocrRecognize(att.path);
+            if (ocrResult.ok && ocrResult.text) att.ocrText = ocrResult.text;
+          } catch (e) { console.error('OCR error:', e); }
+        } else if (att.path) {
+          const ext = att.name.split('.').pop().toLowerCase();
+          const officeFormats = ['docx', 'xlsx', 'pptx', 'doc', 'xls', 'ppt', 'pdf', 'odt', 'ods', 'odp'];
+          if (officeFormats.includes(ext)) {
+            try {
+              const importResult = await window.api.knowledgeImportFile(att.path, babeAgent.workspacePath);
+              if (importResult.ok && importResult.content) att.extractedText = importResult.content;
+            } catch (e) { console.error('Document extraction error:', e); }
+          }
         }
       }
-    }
-    // 显示用户消息（含附件标记）
-    addBabeMessage('user', text, attachments);
-    input.value = '';
-    input.style.height = 'auto';
-    // 推送输入框清空到 WebUI
-    WebUIMirror.pushDomEvent({ type: 'dom_value', selector: '#babe-chat-input', value: '' });
-    // 发送给 Agent（带附件，复用 Agent.sendMessage 的多模态注入逻辑）
-    try {
-      await babeAgent.sendMessage(text, attachments);
+      const cleanAttachments = typeof sanitizeAttachmentsForSend === 'function'
+        ? sanitizeAttachmentsForSend(attachments)
+        : attachments;
+      // 显示用户消息（含附件标记）
+      addBabeMessage('user', text, cleanAttachments);
+      input.value = '';
+      input.style.height = 'auto';
+      // 推送输入框清空到 WebUI
+      WebUIMirror.pushDomEvent({ type: 'dom_value', selector: '#babe-chat-input', value: '' });
+      // 发送给 Agent（带附件，复用 Agent.sendMessage 的多模态注入逻辑）
+      await babeAgent.sendMessage(text, cleanAttachments);
     } catch (e) {
-      addBabeMessage('system', '发送失败: ' + e.message);
+      console.error('[babe-send] failed:', e);
+      addBabeMessage('system', '发送失败: ' + (e?.message || String(e)));
+      if (typeof showToast === 'function') showToast(e?.message || '发送失败', 'error');
     }
   }
 

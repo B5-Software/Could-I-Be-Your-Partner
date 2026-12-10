@@ -23,7 +23,8 @@ const usdAccount = '70000000-1111-2222-3333-444444444444';
 const externalOrder = '70000000-2222-2222-3333-444444444444';
 const holdCursor = '2026-11-28T04:00:00.001Z';
 const holdRequests = [];
-let fundingMode = 'normal', accountReads = 0;
+let fundingMode = 'normal',
+  accountReads = 0;
 let host,
   savedOrder,
   remote404 = true,
@@ -87,9 +88,34 @@ const fixtureFetch = async (input, options = {}) => {
     accountReads++;
     const moved = fundingMode === 'moved' && accountReads % 2 === 0;
     return respond([
-      { id: usdAccount, currency: 'USD', balance: '1200', available: moved ? '999' : '1000', hold: moved ? '201' : '200', pending_deposit: '5', trading_enabled: true, profile_id: profiles[env] },
-      { id: '70000000-1111-2222-3333-444444444445', currency: 'ETH', balance: '0.5', available: '0.5', hold: '0', trading_enabled: true, profile_id: profiles[env] },
-      { id: '70000000-1111-2222-3333-444444444446', currency: 'BTC', balance: '0.123', available: '0.123', hold: '0', trading_enabled: false, profile_id: profiles[env] },
+      {
+        id: usdAccount,
+        currency: 'USD',
+        balance: '1200',
+        available: moved ? '999' : '1000',
+        hold: moved ? '201' : '200',
+        pending_deposit: '5',
+        trading_enabled: true,
+        profile_id: profiles[env],
+      },
+      {
+        id: '70000000-1111-2222-3333-444444444445',
+        currency: 'ETH',
+        balance: '0.5',
+        available: '0.5',
+        hold: '0',
+        trading_enabled: true,
+        profile_id: profiles[env],
+      },
+      {
+        id: '70000000-1111-2222-3333-444444444446',
+        currency: 'BTC',
+        balance: '0.123',
+        available: '0.123',
+        hold: '0',
+        trading_enabled: false,
+        profile_id: profiles[env],
+      },
     ]);
   }
   if (route === '/accounts/' + usdAccount + '/holds') {
@@ -98,12 +124,33 @@ const fixtureFetch = async (input, options = {}) => {
     assert.equal(target.searchParams.get('limit'), '100');
     const after = target.searchParams.get('after');
     holdRequests.push(after);
-    if (after === holdCursor) return respond([{ id: '71000000-1111-2222-3333-444444444446', type: 'transfer', ref: 'fixture-private-transfer', amount: fundingMode === 'mismatch' ? '24' : '25' }]);
+    if (after === holdCursor)
+      return respond([
+        {
+          id: '71000000-1111-2222-3333-444444444446',
+          type: 'transfer',
+          ref: 'fixture-private-transfer',
+          amount: fundingMode === 'mismatch' ? '24' : '25',
+        },
+      ]);
     assert.equal(after, null);
-    return new Response(JSON.stringify([
-      { id: '71000000-1111-2222-3333-444444444444', type: 'order', ref: venueId, amount: '150.9' },
-      { id: '71000000-1111-2222-3333-444444444445', type: 'order', ref: externalOrder, amount: '24.1' },
-    ]), { headers: { 'CB-AFTER': holdCursor } });
+    return new Response(
+      JSON.stringify([
+        {
+          id: '71000000-1111-2222-3333-444444444444',
+          type: 'order',
+          ref: venueId,
+          amount: '150.9',
+        },
+        {
+          id: '71000000-1111-2222-3333-444444444445',
+          type: 'order',
+          ref: externalOrder,
+          amount: '24.1',
+        },
+      ]),
+      { headers: { 'CB-AFTER': holdCursor } },
+    );
   }
   if (route === '/fees') return respond({ maker_fee_rate: '0.004', taker_fee_rate: estimated });
   if (method === 'GET' && route === '/fills') {
@@ -408,25 +455,53 @@ async function main() {
   assert.equal(verified.venueId, venueId);
   assert.equal((await exchange('list')).watch.recoveryPending, 0);
   const funds = await exchange('funding');
-  assert.deepEqual(funds.assets.map(({ currency }) => currency), ['BTC', 'ETH', 'USD']);
-  assert.deepEqual(funds.assets[2], { currency: 'USD', balance: '1200', available: '1000', hold: '200', pendingDeposit: '5', difference: '0', tradingEnabled: true });
+  assert.deepEqual(
+    funds.assets.map(({ currency }) => currency),
+    ['BTC', 'ETH', 'USD'],
+  );
+  assert.deepEqual(funds.assets[2], {
+    currency: 'USD',
+    balance: '1200',
+    available: '1000',
+    hold: '200',
+    pendingDeposit: '5',
+    difference: '0',
+    tradingEnabled: true,
+  });
   assert.ok(!JSON.stringify(funds).includes(usdAccount));
   const heldFunds = await exchange('funding', { currency: 'USD' });
   assert.deepEqual(holdRequests, [null, holdCursor]);
   assert.equal(heldFunds.status, 'verified');
-  assert.deepEqual(heldFunds.totals, { trackedOrder: '150.9', unattributedOrder: '24.1', nonOrder: '25' });
+  assert.deepEqual(heldFunds.totals, {
+    trackedOrder: '150.9',
+    unattributedOrder: '24.1',
+    nonOrder: '25',
+  });
   assert.equal(heldFunds.items[0].orderId, result.clientId);
-  const asAgent = (extra = {}, agentContext = context) => host.runtime.quantService.request('exchange.funding',
-    { id: project.id, env: 'sandbox', ...extra }, { agentContext });
+  const asAgent = (extra = {}, agentContext = context) =>
+    host.runtime.quantService.request(
+      'exchange.funding',
+      { id: project.id, env: 'sandbox', ...extra },
+      { agentContext },
+    );
   const fundingPair = await asAgent();
-  assert.deepEqual(fundingPair.assets.map(({ currency }) => currency), ['ETH', 'USD']);
+  assert.deepEqual(
+    fundingPair.assets.map(({ currency }) => currency),
+    ['ETH', 'USD'],
+  );
   const agentHolds = await asAgent({ currency: 'USD' });
-  assert.deepEqual(agentHolds.items.map(({ orderId }) => orderId), [result.clientId]);
+  assert.deepEqual(
+    agentHolds.items.map(({ orderId }) => orderId),
+    [result.clientId],
+  );
   assert.ok(!JSON.stringify(agentHolds).includes(externalOrder));
   assert.ok(!JSON.stringify(agentHolds).includes('fixture-private-transfer'));
   assert.deepEqual(holdRequests, [null, holdCursor]);
   await assert.rejects(asAgent({ currency: 'BTC' }), /EXCHANGE_FUNDING_ASSET/);
-  await assert.rejects(asAgent({}, { ...context, nodes: [...context.nodes, { subject: 'child' }] }), /EXCHANGE_FUNDING_SCOPE/);
+  await assert.rejects(
+    asAgent({}, { ...context, nodes: [...context.nodes, { subject: 'child' }] }),
+    /EXCHANGE_FUNDING_SCOPE/,
+  );
   for (const mode of ['mismatch', 'moved']) {
     fundingMode = mode;
     accountReads = 0;

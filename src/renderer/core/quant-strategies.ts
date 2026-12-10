@@ -7,6 +7,7 @@ import type {
   NativeStrategyDecision,
 } from '../../shared/quant-strategy-types';
 import { openNativePaper } from './quant-native-paper';
+import { attachFormWizard, closeIconSvg, wizardLocale, wizardText } from './wizard-dialog';
 type Key = keyof typeof labels.zh;
 type Options = {
   id: string;
@@ -67,9 +68,11 @@ export function openStrategies(options: Options): void {
     escape(t('nsTitle')) +
     '</h2><p>' +
     escape(t('nsHint')) +
-    '</p></div>' +
-    button('nsClose', 'close') +
-    '</header><p class="quant-hint">' +
+    '</p></div><button type="button" class="quant-close-btn" data-ns="close" aria-label="' +
+    escape(t('nsClose')) +
+    '">' +
+    closeIconSvg +
+    '</button></header><p class="quant-hint">' +
     escape(t('nsScope')) +
     '</p><p data-ns-error role="alert" hidden></p><div class="ns-toolbar">' +
     button('nsConnect', 'connect') +
@@ -238,9 +241,11 @@ export function openStrategies(options: Options): void {
       el('[data-ns-run]').innerHTML = run
         ? '<header><div><h3>' +
           escape(t('nsCurrent')) +
-          ' · ' +
+          ' <span class="le-status" data-phase="' +
+          escape(run.phase) +
+          '">' +
           escape(phase(run.phase)) +
-          '</h3><small>' +
+          '</span></h3><small>' +
           escape(t('nsPinned')) +
           ' v' +
           run.run.revision +
@@ -301,8 +306,11 @@ export function openStrategies(options: Options): void {
                   p.intents
                     .map(
                       (i) =>
+                        '<span class="' +
+                        (i.side === 'buy' ? 'quant-positive' : 'quant-negative') +
+                        '">' +
                         escape(t(i.side === 'buy' ? 'nsBuy' : 'nsSell')) +
-                        ' ' +
+                        '</span> ' +
                         escape(i.quantity) +
                         ' @ ' +
                         escape(i.price),
@@ -368,11 +376,19 @@ export function openStrategies(options: Options): void {
     operation = crypto.randomUUID();
     const d = current?.definition,
       m = d?.maker;
-    el('[data-ns-editor]').hidden = false;
-    el('[data-ns-editor]').innerHTML =
-      '<form><h3>' +
+    const loc = wizardLocale(options.language());
+    const editorSteps =
+      loc === 'en'
+        ? ['Strategy & market', 'Quoting & risk limits']
+        : loc === 'de'
+          ? ['Strategie & Markt', 'Quotes & Risikolimits']
+          : ['策略与市场', '报价参数与风控'];
+    const host = el('[data-ns-editor]');
+    host.hidden = false;
+    host.innerHTML =
+      '<form class="qw-form qw-section-card"><h3>' +
       escape(t(current ? 'nsEdit' : 'nsNew')) +
-      '</h3><div class="ns-fields"><label>' +
+      '</h3><div data-wizard-stepper></div><section class="qw-step" data-wizard-step="0"><div class="ns-fields"><label>' +
       escape(t('nsName')) +
       '<input name="name" maxlength="80" value="' +
       escape(d?.name || 'Maker') +
@@ -408,7 +424,7 @@ export function openStrategies(options: Options): void {
             '</option>',
         )
         .join('') +
-      '</select></label></div><h4>' +
+      '</select></label></div></section><section class="qw-step" data-wizard-step="1" hidden><h4>' +
       escape(t('nsTiming')) +
       '</h4><div class="ns-fields">' +
       fields
@@ -427,11 +443,21 @@ export function openStrategies(options: Options): void {
             ' required></label>',
         )
         .join('') +
-      '</div><footer><button type="submit" class="quant-primary">' +
-      escape(t('nsSave')) +
-      '</button>' +
+      '</div></section><footer class="qw-footer"><span class="qw-progress" data-wizard-progress></span><div class="qw-footer-actions">' +
       button('nsBack', 'cancel-edit') +
-      '</footer></form>';
+      '<button type="button" data-wizard-prev hidden>' +
+      escape(wizardText(options.language(), 'prev')) +
+      '</button><button type="button" class="quant-primary" data-wizard-next>' +
+      escape(wizardText(options.language(), 'next')) +
+      '</button><button type="submit" class="quant-primary" data-wizard-submit hidden>' +
+      escape(t('nsSave')) +
+      '</button></div></footer></form>';
+    attachFormWizard({
+      form: host.querySelector('form')!,
+      language: options.language(),
+      steps: editorSteps,
+      errorElement: el('[data-ns-error]'),
+    });
   };
   dialog.addEventListener('submit', (event) => {
     if (!(event.target instanceof HTMLFormElement)) return;
@@ -516,8 +542,10 @@ export function openStrategies(options: Options): void {
           node.innerHTML =
             '<header><h2>' +
             escape(t('nsVersions')) +
-            '</h2><button type="button">' +
+            '</h2><button type="button" class="quant-close-btn" aria-label="' +
             escape(t('nsClose')) +
+            '">' +
+            closeIconSvg +
             '</button></header>' +
             page.items
               .map(

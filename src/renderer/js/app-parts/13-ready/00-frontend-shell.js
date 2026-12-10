@@ -1,3 +1,4 @@
+  installRendererErrorLogging();
   const frontendShell = new FrontendShell({
     mode: () => currentMode,
     context: () => {
@@ -111,4 +112,14 @@
     request: (action,input) => window.api.backendRequest('firmware:request',action,input),
     language: () => i18nGetLanguage(),
     confirm: message => window.api.confirmSensitive(message),
+  });
+  window.CibypLogs = new LogsPanel({
+    request: (action, input) => window.api.backendRequest('logs:request', action, input),
+    language: () => i18nGetLanguage(),
+    notify: (message, type) => showToast(message, type || 'info'),
+  });
+  window.CibypAppData = new AppDataPanel({
+    request: (action, input) => window.api.backendRequest('appdata:request', action, input),
+    language: () => i18nGetLanguage(),
+    notify: (message, type) => showToast(message, type || 'info'),
   });

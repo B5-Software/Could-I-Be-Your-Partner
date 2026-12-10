@@ -340,6 +340,11 @@ Object.assign(module.exports.en, {
   'ui.tui.claudeLoginPending':
     'Complete Claude sign-in in the host browser, then use /claude model.',
   'ui.tui.claudeReady': 'Signed in to Claude; choose a model with /claude model.',
+  'ui.tui.cmd.logs': 'View, configure, clear, and export application logs',
+  'ui.tui.cmd.appdata': 'Inspect Agent storage breakdown, clean caches, or relocate data directory',
+  'ui.tui.configAction.logsPanel': 'Open log viewer & status',
+  'ui.tui.configAction.logsExport': 'Export diagnostic logs',
+  'ui.tui.configAction.logsClear': 'Clear old logs',
 });
 
 Object.assign(module.exports.de, {
@@ -349,4 +354,10 @@ Object.assign(module.exports.de, {
   'ui.tui.claudeLoginPending':
     'Claude-Anmeldung im Host-Browser abschließen, dann /claude model verwenden.',
   'ui.tui.claudeReady': 'Bei Claude angemeldet; Modell mit /claude model wählen.',
+  'ui.tui.cmd.logs': 'Anwendungsprotokolle anzeigen, konfigurieren, leeren und exportieren',
+  'ui.tui.cmd.appdata':
+    'Agent-Speicheraufteilung prüfen, Caches leeren oder Datenordner verschieben',
+  'ui.tui.configAction.logsPanel': 'Protokollansicht & Status öffnen',
+  'ui.tui.configAction.logsExport': 'Diagnoseprotokolle exportieren',
+  'ui.tui.configAction.logsClear': 'Alte Protokolle leeren',
 });

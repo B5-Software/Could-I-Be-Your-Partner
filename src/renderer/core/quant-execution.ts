@@ -17,6 +17,7 @@ import {
   type ExecutionWallet,
 } from '../../shared/quant-execution-types';
 import { walletStatus } from './wallet-panel';
+import { attachFormWizard, closeIconSvg, wizardLocale, wizardText } from './wizard-dialog';
 type Key = keyof typeof labels.zh;
 type Options = {
   id: string;
@@ -48,6 +49,13 @@ export function openLiveExecution(options: Options): HTMLDialogElement {
     '" ' +
     attrs +
     '></label>';
+  const wizLocale = wizardLocale(options.language());
+  const stepNames =
+    wizLocale === 'en'
+      ? ['Funds & side', 'Schedule & slices', 'Protection & review']
+      : wizLocale === 'de'
+        ? ['Mittel & Seite', 'Zeitplan & Tranchen', 'Schutz & Prüfung']
+        : ['资金与方向', '拆单与调度', '触发保护与核对'];
   const dialog = document.createElement('dialog');
   dialog.className = 'quant-dialog le-dialog';
   dialog.innerHTML =
@@ -57,9 +65,11 @@ export function openLiveExecution(options: Options): HTMLDialogElement {
     esc(t('leTitle')) +
     '</h2><p>' +
     esc(t('leBackground')) +
-    '</p></div>' +
-    button('leClose', 'close') +
-    '</header>' +
+    '</p></div><button type="button" class="quant-close-btn" data-le="close" aria-label="' +
+    esc(t('leClose')) +
+    '">' +
+    closeIconSvg +
+    '</button></header>' +
     '<p class="le-notice">' +
     esc(t('leHint')) +
     '</p><p data-le-error class="le-error" role="alert" hidden></p>' +
@@ -68,9 +78,10 @@ export function openLiveExecution(options: Options): HTMLDialogElement {
     button('leWallet', 'wallet') +
     button('leRefresh', 'refresh') +
     '</div>' +
-    '<form data-le-form hidden><fieldset><legend>' +
+    '<form data-le-form class="qw-form" hidden><fieldset><legend>' +
     esc(t('leReview')) +
-    '</legend><div class="le-fields">' +
+    '</legend><div data-wizard-stepper></div>' +
+    '<section class="qw-step" data-wizard-step="0"><div class="le-fields">' +
     '<label>' +
     esc(t('leChooseWallet')) +
     '<select name="walletId" required></select></label>' +
@@ -83,7 +94,10 @@ export function openLiveExecution(options: Options): HTMLDialogElement {
     '</option></select></label>' +
     field('leInput', 'totalInput', '100', 'inputmode="decimal" required') +
     field('leMinimumTotal', 'minimumTotalOutput', '', 'inputmode="decimal" maxlength="39"') +
-    field('leArrivalLimit', 'maxArrivalCostBps', '', 'type="number" min="0" max="9999" step="1"') +
+    '</div><p class="le-subtle">' +
+    esc(t('leMinimumHint')) +
+    '</p></section>' +
+    '<section class="qw-step" data-wizard-step="1" hidden><div class="le-fields">' +
     field('leSlices', 'slices', '2', 'type="number" min="1" max="1000" required') +
     '<label>' +
     esc(t('leSchedule')) +
@@ -95,8 +109,17 @@ export function openLiveExecution(options: Options): HTMLDialogElement {
     esc(t('leVwap')) +
     '</option></select></label>' +
     field('leInterval', 'seconds', '60', 'type="number" min="1" max="86400" required') +
+    '</div><p class="le-subtle" data-fixed-hint hidden>' +
+    esc(t('leFixedScope')) +
+    '</p><div data-vwap-fields hidden><p class="le-subtle">' +
+    esc(t('leVwapScope')) +
+    '</p>' +
+    button('leProfileCapture', 'capture') +
+    '<p role="status" data-vwap-status hidden></p><div data-vwap-preview></div></div></section>' +
+    '<section class="qw-step" data-wizard-step="2" hidden><div class="le-fields">' +
     field('leSlippage', 'slippage', '0.50', 'inputmode="decimal" required') +
     field('leFeeBudget', 'maxEstimatedFeeEth', '0.01', 'inputmode="decimal" required') +
+    field('leArrivalLimit', 'maxArrivalCostBps', '', 'type="number" min="0" max="9999" step="1"') +
     '<label>' +
     esc(t('lePriceMode')) +
     '<select name="entryRelation" aria-describedby="le-entry-hint"><option value="">' +
@@ -121,24 +144,19 @@ export function openLiveExecution(options: Options): HTMLDialogElement {
     '</p><p class="le-subtle" id="le-exit-hint" hidden>' +
     esc(t('leExitHint')) +
     '</p><p class="le-subtle">' +
-    esc(t('leMinimumHint')) +
-    '</p><p class="le-subtle" data-fixed-hint hidden>' +
-    esc(t('leFixedScope')) +
-    '</p><div data-vwap-fields hidden><p class="le-subtle">' +
-    esc(t('leVwapScope')) +
-    '</p>' +
-    button('leProfileCapture', 'capture') +
-    '<p role="status" data-vwap-status hidden></p><div data-vwap-preview></div></div>' +
-    '<p class="le-subtle">' +
     esc(t('leFeeHint')) +
-    '</p><p class="le-subtle">' +
+    '</p><div class="qw-review-card" data-le-review></div><p class="le-subtle">' +
     esc(t('leDraftHint')) +
-    '</p>' +
-    '<footer><button type="submit" class="quant-primary">' +
-    esc(t('leSave')) +
-    '</button>' +
+    '</p></section>' +
+    '<footer class="qw-footer"><span class="qw-progress" data-wizard-progress></span><div class="qw-footer-actions">' +
     button('leCancel', 'cancel') +
-    '</footer></fieldset></form>' +
+    '<button type="button" data-wizard-prev hidden>' +
+    esc(wizardText(options.language(), 'prev')) +
+    '</button><button type="button" class="quant-primary" data-wizard-next>' +
+    esc(wizardText(options.language(), 'next')) +
+    '</button><button type="submit" class="quant-primary" data-wizard-submit hidden>' +
+    esc(t('leSave')) +
+    '</button></div></footer></fieldset></form>' +
     '<div class="le-shell"><aside><div data-le-list>' +
     esc(t('leLoading')) +
     '</div><footer>' +
@@ -158,6 +176,45 @@ export function openLiveExecution(options: Options): HTMLDialogElement {
   const entryPrice = q<HTMLInputElement>('[name=entryPrice]');
   const stopLoss = q<HTMLInputElement>('[name=stopLossPrice]');
   const takeProfit = q<HTMLInputElement>('[name=takeProfitPrice]');
+  const updatePlanSummary = () => {
+    const data = new FormData(form);
+    const val = (k: string) => String(data.get(k) || '');
+    const walletLabel = select.selectedOptions[0]?.textContent || '—';
+    const sideLabel = val('side') === 'sell' ? t('leSell') : t('leBuy');
+    const unitLabel = val('side') === 'sell' ? 'WETH' : 'USDC';
+    const schedLabel =
+      val('schedule') === 'vwap'
+        ? t('leVwap')
+        : val('schedule') === 'fixed-window'
+          ? t('leFixed')
+          : t('leAfterFinality');
+    q('[data-le-review]').innerHTML =
+      `<strong>${esc(wizardText(options.language(), 'reviewTitle'))}</strong><dl class="qw-review-grid">` +
+      `<div><dt>${esc(t('leChooseWallet'))}</dt><dd>${esc(walletLabel)}</dd></div>` +
+      `<div><dt>${esc(t('leSide'))}</dt><dd>${esc(sideLabel)} · ${esc(val('totalInput') || '—')} ${unitLabel}</dd></div>` +
+      `<div><dt>${esc(t('leSchedule'))}</dt><dd>${esc(schedLabel)} · ${esc(val('slices'))} × ${esc(val('seconds'))}s</dd></div>` +
+      `<div><dt>${esc(t('leSlippage'))}</dt><dd>${esc(val('slippage'))}% · ${esc(val('maxEstimatedFeeEth'))} ETH</dd></div></dl>`;
+  };
+  const planWizard = attachFormWizard({
+    form,
+    language: options.language(),
+    steps: stepNames,
+    errorElement: q('[data-le-error]'),
+    validateStep: (step) => {
+      if (step === 1 && schedule.value === 'vwap' && !profile)
+        return status('EXECUTION_PROFILE_REQUIRED');
+      return null;
+    },
+    onStepChange: (step) => {
+      if (step === 2) updatePlanSummary();
+    },
+  });
+  form.addEventListener('input', () => {
+    if (planWizard.step() === 2) updatePlanSummary();
+  });
+  form.addEventListener('change', () => {
+    if (planWizard.step() === 2) updatePlanSummary();
+  });
   const syncPriceMode = () => {
     const protective = entryRelation.value === 'protective-exit';
     const entry = !protective && Boolean(entryRelation.value);
@@ -307,7 +364,9 @@ export function openLiveExecution(options: Options): HTMLDialogElement {
               run.completed_slices +
               ' / ' +
               run.plan.slices +
-              '</small></button>',
+              '</small><div class="le-plan-bar" aria-hidden="true"><span style="width:' +
+              executionPercent(run.allocated_input_atoms, run.plan.total_input_atoms) +
+              '%"></span></div></button>',
           )
           .join('')
       : '<p class="le-subtle">' + esc(t('leEmpty')) + '</p>';
@@ -689,7 +748,7 @@ export function openLiveExecution(options: Options): HTMLDialogElement {
     }
     if (action === 'new') {
       form.hidden = false;
-      form.querySelector<HTMLInputElement>('input')?.focus();
+      planWizard.goTo(0);
       return;
     }
     if (action === 'cancel') {

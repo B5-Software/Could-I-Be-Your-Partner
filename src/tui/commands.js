@@ -56,6 +56,13 @@ const COMMANDS = [
   { name: 'undo', args: '', desc: '停止并撤回最近一条用户消息及对应回复', group: 'message' },
   { name: 'cwd', args: '', desc: '用系统文件管理器打开当前工作区', group: 'general' },
   { name: 'config', args: '[搜索]', desc: '搜索和编辑共享设置', group: 'general' },
+  { name: 'logs', args: '', desc: '查看、配置、清理与导出运行日志', group: 'general' },
+  {
+    name: 'appdata',
+    args: '',
+    desc: '查看 Agent 存储占用分类、清理缓存或移动数据位置',
+    group: 'general',
+  },
   { name: 'theme', args: '[on|off]', desc: '切换是否沿用 GUI 色系（持久化）', group: 'general' },
   { name: 'minimal', args: '[on|off]', desc: '切换极简模式（保存到当前会话）', group: 'session' },
   { name: 'help', args: '', desc: '显示帮助', group: 'general' },

@@ -1,16 +1,19 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
 const crypto = require('node:crypto');
-const OSC_PATTERN = /\x1b\](?:[^\x07\x1b]|\x1b(?!\\))*(?:\x07|\x1b\\|$)/g;
+const OSC_PATTERN = /\x1b\](?:[^\x07\x1b\r\n]|\x1b(?!\\))*(?:\x07|\x1b\\|\r?\n|$)/g;
 const CSI_PATTERN = /\x1b\[[0-?]*[ -/]*[@-~]/g;
+const CHARSET_PATTERN = /\x1b(?:\([A-Z0-9]|[=>])/g;
 const IGNORED = '(?: |\\x1b\\[[0-?]*[ -/]*[@-~])*';
 
 function wrappedLiteral(text) {
   return [...text]
     .map((character) => {
       const literal = character.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      // ConPTY redraws the last column before emitting the next wrapped row.
-      return literal + IGNORED + '(?:\\r?\\n\\x1b\\[\\d+;\\d+H' + literal + IGNORED + ')?';
+      // Handle both ConPTY cursor-reposition last-column redraws and plain soft wraps.
+      return (
+        literal + IGNORED + '(?:\\r?\\n(?:\\x1b\\[\\d+;\\d+H' + literal + '?)?' + IGNORED + ')?'
+      );
     })
     .join('');
 }
@@ -22,11 +25,50 @@ function wrappedCompletion(marker) {
       wrappedLiteral('-') +
       ')?(?:(\\d)' +
       IGNORED +
-      '(?:\\r?\\n\\x1b\\[\\d+;\\d+H\\2' +
+      '(?:\\r?\\n(?:\\x1b\\[\\d+;\\d+H\\2?)?' +
       IGNORED +
       ')?)+)' +
       wrappedLiteral(':' + marker + '_END'),
   );
+}
+
+function cleanTerminalOutput(raw) {
+  if (!raw) return '';
+  let text = String(raw)
+    .replace(OSC_PATTERN, '')
+    // Preserve line/column separation when ConPTY emits cursor-position instead of newlines.
+    .replace(/\x1b\[\d+;\d+[Hf]/g, '\n')
+    .replace(/\x1b\[\d*[EB]/g, '\n')
+    .replace(/\x1b\[(\d*)C/g, (_, count) =>
+      ' '.repeat(Math.min(80, Math.max(1, Number(count) || 1))),
+    )
+    .replace(CSI_PATTERN, '')
+    .replace(CHARSET_PATTERN, '')
+    .replace(/\r\n/g, '\n');
+  // Resolve standalone carriage returns (progress-bar overwrites) and backspaces per line.
+  text = text
+    .split('\n')
+    .map((line) => {
+      if (line.includes('\r')) {
+        const parts = line.split('\r');
+        let resolved = '';
+        for (const part of parts) {
+          if (part.length) resolved = part;
+        }
+        line = resolved;
+      }
+      if (line.includes('\x08')) {
+        const chars = [];
+        for (const ch of line) {
+          if (ch === '\x08') chars.pop();
+          else chars.push(ch);
+        }
+        line = chars.join('');
+      }
+      return line;
+    })
+    .join('\n');
+  return text;
 }
 
 class TerminalCommand {
@@ -47,6 +89,7 @@ class TerminalCommand {
       suffix = begin.slice(16);
     this.current = {
       marker,
+      prefix,
       output: '',
       running: true,
       offset: 0,
@@ -79,7 +122,18 @@ class TerminalCommand {
         marker +
         "_END'))\r";
     } else if (/(?:^|[/\\])cmd(?:\.exe)?$/i.test(this.shellName))
-      framed = command + '\r@echo ' + marker + ':%errorlevel%:' + marker + '_END\r';
+      framed =
+        '@echo ' +
+        prefix +
+        '%__cibyp_e__%' +
+        suffix +
+        '\r' +
+        command +
+        '\r@echo ' +
+        marker +
+        ':%errorlevel%:' +
+        marker +
+        '_END\r';
     else if (/fish/i.test(this.shellName))
       framed =
         "printf '%s%s\\n' '" +
@@ -158,13 +212,22 @@ class TerminalCommand {
       current.offset = Math.min(current.offset, current.output.length);
       current.exitCode = Number(
         match[1]
+          .replace(/(.)(?:\x1b\[[0-?]*[ -/]*[@-~])*\r?\n\x1b\[\d+;\d+H\1/g, '$1')
           .replace(CSI_PATTERN, '')
-          .replace(/(.)\r?\n\1/g, '$1')
           .replace(/[\r\n ]/g, ''),
       );
       current.running = false;
       for (const finish of [...current.waiters]) finish();
     }
+  }
+
+  interrupt() {
+    const current = this.current;
+    if (!current?.running) return;
+    current.interrupted = true;
+    current.exitCode = 130;
+    current.running = false;
+    for (const finish of [...current.waiters]) finish();
   }
 
   end(error = 'Terminal exited') {
@@ -189,20 +252,37 @@ class TerminalCommand {
         current.waiters.add(finish);
       });
     const canRead = current.begun || !current.requiresBegin;
-    const output = canRead
-      ? current.output.slice(current.offset).replace(OSC_PATTERN, '').replace(CSI_PATTERN, '')
-      : '';
-    if (canRead) current.offset = current.output.length;
+    let output = '';
+    if (canRead) {
+      const slice = current.output.slice(current.offset);
+      const cleaned = cleanTerminalOutput(slice);
+      if (
+        !current.begun &&
+        (cleaned.includes(current.prefix) || cleaned.includes(current.marker))
+      ) {
+        // Strip echoed framing lines if polled before the shell prints BEGIN.
+        const filtered = cleaned
+          .split('\n')
+          .filter((line) => !line.includes(current.prefix) && !line.includes(current.marker))
+          .join('\n');
+        output = filtered;
+        if (filtered) current.offset = current.output.length;
+      } else {
+        output = cleaned;
+        current.offset = current.output.length;
+      }
+    }
     return {
       ok: !current.error && (current.running || current.exitCode === 0),
       output,
       running: current.running,
       timedOut: current.running,
       exitCode: current.exitCode,
+      ...(current.interrupted ? { interrupted: true } : {}),
       error: current.error,
       truncated: current.truncated === true,
     };
   }
 }
 
-module.exports = { TerminalCommand };
+module.exports = { TerminalCommand, cleanTerminalOutput };

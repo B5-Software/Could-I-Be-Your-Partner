@@ -958,7 +958,8 @@ body.no-tarot .setting-label-tarot + .toggle-switch + .setting-hint {
 
 /* 「回到底部」浮动按钮（Chat/Code/Babe 通用，位置由 JS 计算） */
 .tool-call-disclosure,
-.tool-call-group {
+.tool-call-group,
+.tool-call-summary {
   display: none;
 }
 
@@ -983,16 +984,16 @@ body.no-tarot .setting-label-tarot + .toggle-switch + .setting-hint {
 
 .request-jump-anchor {
   position: relative;
-  --request-jump-preview-width: 196px;
+  --request-jump-preview-width: 288px;
 }
 
 .request-jump {
   position: absolute;
-  inset-inline-start: 3px;
-  z-index: 5;
+  inset-inline-start: 4px;
+  z-index: 25;
   display: flex;
   align-items: center;
-  inline-size: 24px;
+  inline-size: 20px;
   pointer-events: none;
 }
 
@@ -1008,37 +1009,44 @@ body.no-tarot .setting-label-tarot + .toggle-switch + .setting-hint {
   overflow: auto;
   scrollbar-width: none;
   pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding-block: 4px;
 }
 
 .request-jump-stop {
   display: flex;
   align-items: center;
-  inline-size: 100%;
-  block-size: 12px;
-  padding: 0 2px;
+  justify-content: center;
+  inline-size: 18px;
+  block-size: 13px;
+  padding: 0;
   border: 0;
-  border-radius: 3px;
+  border-radius: 999px;
   background: transparent;
   cursor: pointer;
 }
 
 .request-jump-stop::before {
   content: '';
-  inline-size: 7px;
-  block-size: 2px;
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--text-primary) 28%, transparent);
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text-primary) 24%, transparent);
+  transition: transform 0.14s ease, background-color 0.14s ease;
 }
 
 .request-jump-stop:is(:hover, :focus-visible)::before {
-  inline-size: 14px;
-  background: var(--text-secondary);
+  transform: scale(1.22);
+  background: color-mix(in srgb, var(--text-primary) 62%, transparent);
 }
 
 .request-jump-stop[aria-current='true']::before {
-  inline-size: 19px;
-  block-size: 3px;
-  background: var(--accent);
+  inline-size: 7px;
+  block-size: 7px;
+  background: var(--text-primary);
 }
 
 .request-jump-stop:focus-visible {
@@ -1047,17 +1055,18 @@ body.no-tarot .setting-label-tarot + .toggle-switch + .setting-hint {
 
 .request-jump-preview {
   position: absolute;
-  inset-inline-start: calc(100% + 7px);
+  inset-inline-start: calc(100% + 10px);
   inline-size: var(--request-jump-preview-width);
   max-block-size: 100%;
   overflow: hidden;
-  padding: 9px 11px;
+  padding: 12px 14px;
   border: 1px solid var(--border-light);
-  border-radius: 10px;
-  background: var(--bg-secondary);
-  box-shadow: 0 4px 12px #0002;
+  border-radius: 12px;
+  background: var(--bg-primary, var(--bg-secondary));
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.06);
   color: var(--text-primary);
   box-sizing: border-box;
+  pointer-events: none;
 }
 
 .request-jump-preview strong,
@@ -1067,26 +1076,45 @@ body.no-tarot .setting-label-tarot + .toggle-switch + .setting-hint {
   overflow: hidden;
   overflow-wrap: anywhere;
   margin: 0;
-  font-size: 12px;
+}
+
+.request-jump-preview strong {
+  font-size: 13.5px;
+  font-weight: 600;
   line-height: 1.45;
   -webkit-line-clamp: 2;
 }
 
-.request-jump-preview p:not([hidden]) {
-  margin-top: 5px;
+.request-jump-preview p {
+  font-size: 12.5px;
+  line-height: 1.5;
   color: var(--text-secondary);
   -webkit-line-clamp: 3;
 }
 
-.request-jump-preview p[hidden] {
+.request-jump-preview p:not([hidden]) {
+  margin-top: 6px;
+}
+
+.request-jump-preview p[hidden],
+.request-jump-time[hidden] {
   display: none;
 }
 
-.request-jump:not([hidden]) + :is(#chat-messages, #code-chat-messages, #babe-chat-messages) {
-  --request-jump-gutter: 34px;
+.request-jump-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 9px;
+  font-size: 11.5px;
+  line-height: 1.2;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
-.request-jump:has(.request-jump-preview:not([hidden])) + :is(#chat-messages, #code-chat-messages, #babe-chat-messages) {
-  --request-jump-gutter: calc(48px + var(--request-jump-preview-width));
+
+.request-jump:not([hidden]) + :is(#chat-messages, #code-chat-messages, #babe-chat-messages) {
+  --request-jump-gutter: 30px;
 }
 
 .scroll-to-bottom-btn {

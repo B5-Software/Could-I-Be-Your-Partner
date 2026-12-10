@@ -108,6 +108,14 @@ async function createNodeRuntime({
       iterationSettings.migrate(initial),
     );
     settings.runtime = { ...settings.runtime, location: 'host' };
+    try {
+      const appLog = require('../main/app-log');
+      if (!appLog.getLogDir()) {
+        appLog.initLogging({ logDir: path.join(dataDir, 'logs'), config: settings.logging });
+      }
+    } catch {
+      /* ignore */
+    }
     const netProxy = require('../main/net-proxy');
     const networkPrivacy = new (require('../main/services/network-privacy').NetworkPrivacy)({
       app: { getPath: () => dataDir },
@@ -709,6 +717,7 @@ async function createNodeRuntime({
       bridge,
       eventBus,
       storageDir: dataDir,
+      workspacesBaseDir: workspaceBase,
       shutdown: () => {
         setTimeout(() => publish('host:shutdown', {}), 100);
         return { ok: true };

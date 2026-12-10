@@ -2,6 +2,7 @@
 import labels from '../../shared/quant-native-paper-labels.json';
 import { nativeVenueLabel, nativeVenueOptions, nativeSourceMatches } from './quant-native-venue';
 import sourceLabels from '../../shared/quant-source-labels.json';
+import { attachFormWizard, closeIconSvg, wizardLocale, wizardText } from './wizard-dialog';
 import type {
   NativePaperStatus,
   NativePaperOrder,
@@ -25,18 +26,25 @@ export function openNativePaper(options: Options): void {
   const t = (key: Key) => labels[language()][key];
   const dialog = document.createElement('dialog');
   dialog.className = 'quant-dialog quant-native-paper';
-  const button = (key: Key, action: string) =>
-    `<button type="button" data-np="${action}">${escape(t(key))}</button>`;
+  const button = (key: Key, action: string, extra = '') =>
+    `<button type="button" data-np="${action}" ${extra}>${escape(t(key))}</button>`;
   const field = (key: Key, name: string, value = '', extra = '') =>
     `<label>${escape(t(key))}<input name="${name}" value="${escape(value)}" ${extra}></label>`;
   const timeInForce = { gtc: 'npGtc', ioc: 'npIoc', fok: 'npFok' } as const;
-  dialog.innerHTML = `<header><div><h2>${escape(t('npTitle'))}</h2><p>${escape(t('npHint'))}</p></div>${button('npClose', 'close')}</header><p class="quant-hint">${escape(t('npShare'))}</p><p data-np-error role="alert" hidden></p><section class="np-toolbar">${button('npStart', 'start')}<label>${escape(t('npSelect'))}<select data-np-accounts><option value="">${escape(t('npNone'))}</option></select></label>${button('npCreate', 'create')}${button('npRefresh', 'refresh')}</section><section data-np-account aria-live="polite"></section><form data-np-create hidden><h3>${escape(t('npCreate'))}</h3><div class="np-grid">${field('npName', 'name', 'Paper')}${field('npCash', 'cash', '10000', 'inputmode="decimal"')}${field('npMaxOrder', 'maxOrder', '1000', 'inputmode="decimal"')}${field('npMaxOrders', 'maxOrders', '20', 'type="number" min="1" max="10000"')}</div><details><summary>${escape(t('npAdvanced'))}</summary><div class="np-grid">${['ETH', 'BTC', 'SOL'].map((asset, i) => `<label>${escape(t('npInitial'))} · ${asset}<input name="fund${asset}" value="0" inputmode="decimal"></label><label>${escape(t('npPositionLimit'))} · ${asset}<input name="cap${asset}" value="${[10, 1, 100][i]}" inputmode="decimal"></label>`).join('')}</div></details><footer><button type="submit" class="quant-primary">${escape(t('npCreate'))}</button>${button('npBack', 'create-back')}</footer></form><form data-np-order><div class="np-grid"><label>${escape(sourceLabels[language()].sourceVenue)}<select name="venue">${nativeVenueOptions()}</select></label><label>${escape(t('npProduct'))}<select name="product"><option>ETH-USD</option><option>BTC-USD</option><option>SOL-USD</option></select></label><label>${escape(t('npSide'))}<select name="side"><option value="buy">${escape(t('npBuy'))}</option><option value="sell">${escape(t('npSell'))}</option></select></label>${field('npPrice', 'price', '', 'inputmode="decimal" required')}<label>${escape(t('npTimeInForce'))}<select name="timeInForce">${Object.entries(
+  const wizLocale = wizardLocale(options.language());
+  const createSteps =
+    wizLocale === 'en'
+      ? ['Account & risk limits', 'Initial holdings & caps']
+      : wizLocale === 'de'
+        ? ['Konto & Limits', 'Bestände & Positionslimits']
+        : ['账户与全局限额', '初始持仓与币种上限'];
+  dialog.innerHTML = `<header><div><h2>${escape(t('npTitle'))}</h2><p>${escape(t('npHint'))}</p></div><button type="button" class="quant-close-btn" data-np="close" aria-label="${escape(t('npClose'))}">${closeIconSvg}</button></header><p class="quant-hint">${escape(t('npShare'))}</p><p data-np-error role="alert" hidden></p><section class="np-toolbar">${button('npStart', 'start')}<label>${escape(t('npSelect'))}<select data-np-accounts><option value="">${escape(t('npNone'))}</option></select></label>${button('npCreate', 'create', 'class="quant-primary"')}${button('npRefresh', 'refresh')}</section><section data-np-account aria-live="polite"></section><form data-np-create class="qw-form qw-section-card" hidden><h3>${escape(t('npCreate'))}</h3><div data-wizard-stepper></div><section class="qw-step" data-wizard-step="0"><div class="np-grid">${field('npName', 'name', 'Paper')}${field('npCash', 'cash', '10000', 'inputmode="decimal"')}${field('npMaxOrder', 'maxOrder', '1000', 'inputmode="decimal"')}${field('npMaxOrders', 'maxOrders', '20', 'type="number" min="1" max="10000"')}</div></section><section class="qw-step" data-wizard-step="1" hidden><p class="quant-hint">${escape(t('npAdvanced'))}</p><div class="np-grid">${['ETH', 'BTC', 'SOL'].map((asset, i) => `<label>${escape(t('npInitial'))} · ${asset}<input name="fund${asset}" value="0" inputmode="decimal"></label><label>${escape(t('npPositionLimit'))} · ${asset}<input name="cap${asset}" value="${[10, 1, 100][i]}" inputmode="decimal"></label>`).join('')}</div></section><footer class="qw-footer"><span class="qw-progress" data-wizard-progress></span><div class="qw-footer-actions">${button('npBack', 'create-back')}<button type="button" data-wizard-prev hidden>${escape(wizardText(options.language(), 'prev'))}</button><button type="button" class="quant-primary" data-wizard-next>${escape(wizardText(options.language(), 'next'))}</button><button type="submit" class="quant-primary" data-wizard-submit hidden>${escape(t('npCreate'))}</button></div></footer></form><form data-np-order class="qw-section-card"><div class="np-grid"><label>${escape(sourceLabels[language()].sourceVenue)}<select name="venue">${nativeVenueOptions()}</select></label><label>${escape(t('npProduct'))}<select name="product"><option>ETH-USD</option><option>BTC-USD</option><option>SOL-USD</option></select></label><label>${escape(t('npSide'))}<select name="side"><option value="buy">${escape(t('npBuy'))}</option><option value="sell">${escape(t('npSell'))}</option></select></label>${field('npPrice', 'price', '', 'inputmode="decimal" required')}<label>${escape(t('npTimeInForce'))}<select name="timeInForce">${Object.entries(
     timeInForce,
   )
     .map(([value, key]) => `<option value="${value}">${escape(t(key))}</option>`)
     .join(
       '',
-    )}</select></label>${field('npQuantity', 'quantity', '', 'inputmode="decimal" required')}</div><p class="quant-hint" data-np-source></p><footer>${button('npConnect', 'source')}<button type="submit" class="quant-primary">${escape(t('npSubmit'))}</button></footer><p class="quant-hint">${escape(t('npLimitHint'))}</p></form><section class="np-reconcile" hidden><p>${escape(t('npUncertain'))}</p>${button('npReconcile', 'reconcile')}</section><section class="np-history"><header>${button('npOrders', 'orders')}${button('npFills', 'executions')}<span data-np-count></span></header><div data-np-history></div><footer>${button('npPrevious', 'previous')}${button('npNext', 'next')}</footer></section>`;
+    )}</select></label>${field('npQuantity', 'quantity', '', 'inputmode="decimal" required')}</div><p class="quant-hint" data-np-source></p><footer>${button('npConnect', 'source')}<button type="submit" class="quant-primary">${escape(t('npSubmit'))}</button></footer><p class="quant-hint">${escape(t('npLimitHint'))}</p></form><section class="np-reconcile np-alert-warn" hidden><p>${escape(t('npUncertain'))}</p>${button('npReconcile', 'reconcile')}</section><section class="np-history"><header><div class="np-tabs">${button('npOrders', 'orders', 'aria-pressed="true"')}${button('npFills', 'executions', 'aria-pressed="false"')}</div><span class="np-count-pill" data-np-count></span></header><div data-np-history></div><footer>${button('npPrevious', 'previous')}${button('npNext', 'next')}</footer></section>`;
   document.body.append(dialog);
   dialog
     .querySelector('[data-np-accounts]')!
@@ -49,17 +57,23 @@ export function openNativePaper(options: Options): void {
     .querySelector('[data-np-account]')!
     .insertAdjacentHTML(
       'afterend',
-      '<section class="np-reconcile" data-np-safety hidden><strong data-np-safety-title></strong><p data-np-safety-text></p>' +
+      '<section class="np-reconcile np-alert-danger" data-np-safety hidden><strong data-np-safety-title></strong><p data-np-safety-text></p>' +
         button('npHalt', 'halt') +
         button('npResetHalt', 'reset-halt') +
-        '</section><section class="np-reconcile" data-np-confirm hidden><p>' +
+        '</section><section class="np-reconcile np-alert-danger" data-np-confirm hidden><p>' +
         escape(t('npConfirmReset')) +
         '</p>' +
         button('npStayHalted', 'reset-cancel') +
-        button('npResetHalt', 'reset-confirm') +
+        button('npResetHalt', 'reset-confirm', 'class="quant-danger"') +
         '</section>',
     );
   const el = <T extends HTMLElement>(selector: string) => dialog.querySelector<T>(selector)!;
+  const createWizard = attachFormWizard({
+    form: el<HTMLFormElement>('[data-np-create]'),
+    language: options.language(),
+    steps: createSteps,
+    errorElement: el('[data-np-error]'),
+  });
   const call = <T = unknown>(action: string, input: Record<string, unknown> = {}) =>
     options.request(
       action === 'native.start' || action === 'native.source.start'
@@ -196,7 +210,7 @@ export function openNativePaper(options: Options): void {
           )
             .map(
               ([asset, b]) =>
-                `<article><strong>${escape(asset)}</strong><div>${escape(t('npTotal'))}<b>${escape(b.total)}</b></div><div>${escape(t('npReserved'))}<b>${escape(b.reserved)}</b></div><div>${escape(t('npAvailable'))}<b>${escape(b.available)}</b></div></article>`,
+                `<article><strong>${escape(asset)}</strong><div>${escape(t('npTotal'))}<b>${escape(b.total)}</b></div><div>${escape(t('npReserved'))}<b>${escape(b.reserved)}</b></div><div class="np-balance-avail">${escape(t('npAvailable'))}<b>${escape(b.available)}</b></div></article>`,
             )
             .join('')}</div>`
         : `<p>${escape(t(status.connected ? 'npNone' : 'npNotRunning'))}</p>`;
@@ -229,6 +243,14 @@ export function openNativePaper(options: Options): void {
       el<HTMLButtonElement>('[data-np-order] [type=submit]').disabled =
         !a?.active || phase !== 'ready' || busy || !!status.pendingOrder;
       el<HTMLButtonElement>('[data-np=source]').disabled = !status.connected || busy;
+      el<HTMLButtonElement>('[data-np=orders]').setAttribute(
+        'aria-pressed',
+        String(tab === 'orders'),
+      );
+      el<HTMLButtonElement>('[data-np=executions]').setAttribute(
+        'aria-pressed',
+        String(tab === 'executions'),
+      );
       if (a) {
         const page = status.historyPage!;
         next = page.next;
@@ -243,13 +265,13 @@ export function openNativePaper(options: Options): void {
             ? (page.items as NativePaperOrder[])
                 .map(
                   (o) =>
-                    `<tr><td>${escape(t(o.request.side === 'buy' ? 'npBuy' : 'npSell'))}<small>${escape(o.request.instrument.split(':')[1])} · ${escape((o.request.time_in_force ?? 'gtc').toUpperCase())} · ${escape(t('npAccount'))} ${escape(o.request.account.slice(-6))}</small></td><td>${escape(o.request.price)}</td><td>${escape(o.request.quantity)}</td><td>${escape(o.filled)}</td><td>${escape(o.fees)}</td><td>${escape(state(o))}${['open', 'partially-filled'].includes(o.status) ? `<button type="button" data-cancel="${escape(o.request.id)}">${escape(t('npCancel'))}</button>` : ''}<small>${escape(o.request.id.slice(-12))}</small></td></tr>`,
+                    `<tr><td><span class="${o.request.side === 'buy' ? 'quant-positive' : 'quant-negative'}">${escape(t(o.request.side === 'buy' ? 'npBuy' : 'npSell'))}</span><small>${escape(o.request.instrument.split(':')[1])} · ${escape((o.request.time_in_force ?? 'gtc').toUpperCase())} · ${escape(t('npAccount'))} ${escape(o.request.account.slice(-6))}</small></td><td>${escape(o.request.price)}</td><td>${escape(o.request.quantity)}</td><td>${escape(o.filled)}</td><td>${escape(o.fees)}</td><td>${escape(state(o))}${['open', 'partially-filled'].includes(o.status) ? `<button type="button" data-cancel="${escape(o.request.id)}">${escape(t('npCancel'))}</button>` : ''}<small>${escape(o.request.id.slice(-12))}</small></td></tr>`,
                 )
                 .join('')
             : (page.items as NativePaperExecution[])
                 .map(
                   (e) =>
-                    `<tr><td>${escape(ns(e.recorded_at_ns))}</td><td>${escape(t(e.side === 'buy' ? 'npBuy' : 'npSell'))}</td><td>${escape(e.fill.price)}</td><td>${escape(e.fill.quantity)}</td><td>${escape(e.fees)}</td><td><details><summary>${escape(e.fill.source?.event_id || e.fill.id)}</summary><small>${escape(e.fill.source?.venue)} · ${escape(e.fill.source?.provider_time_ns || e.fill.source?.time_ns)}</small></details></td></tr>`,
+                    `<tr><td>${escape(ns(e.recorded_at_ns))}</td><td><span class="${e.side === 'buy' ? 'quant-positive' : 'quant-negative'}">${escape(t(e.side === 'buy' ? 'npBuy' : 'npSell'))}</span></td><td>${escape(e.fill.price)}</td><td>${escape(e.fill.quantity)}</td><td>${escape(e.fees)}</td><td><details><summary>${escape(e.fill.source?.event_id || e.fill.id)}</summary><small>${escape(e.fill.source?.venue)} · ${escape(e.fill.source?.provider_time_ns || e.fill.source?.time_ns)}</small></details></td></tr>`,
                 )
                 .join('');
         const html = rows
@@ -352,7 +374,10 @@ export function openNativePaper(options: Options): void {
     if (action === 'close') return dialog.close();
     if (action === 'create' || action === 'create-back') {
       el('[data-np-create]').hidden = action === 'create-back';
-      if (action === 'create') createOperation = crypto.randomUUID();
+      if (action === 'create') {
+        createOperation = crypto.randomUUID();
+        createWizard.goTo(0);
+      }
       return;
     }
     if (action === 'orders' || action === 'executions') {

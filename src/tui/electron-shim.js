@@ -100,8 +100,8 @@ function createAppPaths({
   // CIBYP_USER_DATA 显式指定（测试/多配置隔离）优先；
   // 否则与 Electron 完全一致取 <appData>/<package.json name>；
   // 仅当该目录不存在而另一候选（打包名）已有设置时，才用后者（兼容旧安装）。
-  let userData = env.CIBYP_USER_DATA || '';
-  if (!userData) {
+  let defaultUserData = '';
+  {
     const candidates = [...new Set(names.map((name) => path.join(appData, name)))];
     const withSettings = candidates.filter((dir) => {
       try {
@@ -110,8 +110,13 @@ function createAppPaths({
         return false;
       }
     });
-    userData = withSettings[0] || candidates[0];
+    defaultUserData = withSettings[0] || candidates[0];
   }
+  const resolved = require('../main/core/data-dir-config').resolveAndMigrateUserData({
+    defaultDir: defaultUserData,
+    env,
+  });
+  const userData = resolved.userDataDir;
 
   return {
     home,

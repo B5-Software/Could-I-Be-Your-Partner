@@ -283,10 +283,17 @@ function createRoutedHandler(channel, original, deps) {
  * 兼容接口：在处理器注册完成后统一覆盖（测试与旧调用点用）。
  * 生产路径改用 createRoutedHandler 在 main.js 的 ipcMain.handle 包装里就地安装。
  */
-function installVmToolRouting({ ipcMain, handlers, getVmService, isLocationVm, originalHandle }) {
+function installVmToolRouting({
+  ipcMain,
+  handlers,
+  getVmService,
+  isLocationVm,
+  getSettings,
+  originalHandle,
+}) {
   if (typeof isLocationVm !== 'function')
     throw new Error('installVmToolRouting 需要 isLocationVm()');
-  const deps = { getVmService, isLocationVm };
+  const deps = { getVmService, isLocationVm, getSettings };
   const installed = [];
   for (const channel of ROUTE_CHANNELS) {
     const original = handlers.get(channel);

@@ -106,7 +106,7 @@
                 try { args = JSON.parse(tc.function?.arguments || '{}'); } catch {}
                 const toolDef = TOOL_DEFINITIONS.find(t => t.name === toolName);
                 const displayName = toolDef?.desc || toolName;
-                const card = addBabeToolCall({ name: displayName, args, callId: tc.id });
+                const card = addBabeToolCall({ name: displayName, toolName, args, callId: tc.id });
                 if (tc.id && card) toolCallMap[tc.id] = { card, name: toolName };
               }
             }
@@ -120,6 +120,7 @@
               const statusEl = entry.card.querySelector('.tool-call-status');
               const resultStr = typeof result === 'string' ? result : JSON.stringify(result);
               const ok = (result && typeof result === 'object') ? result.ok !== false : true;
+              markToolCard(entry.card, !ok);
               if (statusEl) {
                 statusEl.innerHTML = (ok ? '<i class="fa-solid fa-check"></i> 完成' : '<i class="fa-solid fa-xmark"></i> 失败') +
                   (resultStr ? `<pre class="tool-call-result">${escapeHtml(resultStr.slice(0, 800))}</pre>` : '');

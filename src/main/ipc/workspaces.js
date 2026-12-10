@@ -61,11 +61,20 @@ module.exports = function registerWorkspacesIpc({
       try {
         const result = await workspaceLifecycle[action](...args);
         if (
-          result.method === 'initial-rename' &&
-          getSettings().workspace?.lastWorkspace === args[0]
+          (result?.method === 'initial-rename' || result?.method === 'direct-rename') &&
+          result.path &&
+          result.path !== args[0]
         ) {
-          getSettings().workspace.lastWorkspace = result.path;
-          scheduleSettingsPersist();
+          let changed = false;
+          if (getSettings().workspace?.lastWorkspace === args[0]) {
+            getSettings().workspace.lastWorkspace = result.path;
+            changed = true;
+          }
+          if (getSettings().codeMode?.lastWorkspace === args[0]) {
+            getSettings().codeMode.lastWorkspace = result.path;
+            changed = true;
+          }
+          if (changed) scheduleSettingsPersist();
         }
         return result;
       } catch (error) {

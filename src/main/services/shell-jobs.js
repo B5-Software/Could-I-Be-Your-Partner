@@ -95,10 +95,18 @@ class ShellJobs {
     const file = path.join(directory, process.platform === 'win32' ? 'run.ps1' : 'run.sh');
     job.directory = directory;
     try {
-      await fs.promises.writeFile(file, script, 'utf8');
+      const payload =
+        process.platform === 'win32'
+          ? '\uFEFF' +
+            '[Console]::InputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding\r\n' +
+            script
+          : script;
+      await fs.promises.writeFile(file, payload, 'utf8');
       const shell = process.platform === 'win32' ? 'powershell.exe' : '/bin/bash';
       const args =
-        process.platform === 'win32' ? ['-NoProfile', '-NonInteractive', '-File', file] : [file];
+        process.platform === 'win32'
+          ? ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file]
+          : [file];
       const wrapped = this.confine(sandboxMode, cwd, [shell, ...args]);
       if (wrapped.error) {
         wrapped.error.sandboxUnavailable = true;
@@ -211,7 +219,13 @@ class ShellJobs {
         });
         for await (const chunk of stream) chunks.push(chunk);
       }
-      job[key] = Buffer.concat(chunks).toString('utf8');
+      let buf = Buffer.concat(chunks);
+      if (stat.size > OUTPUT_LIMIT) {
+        let trim = 0;
+        while (trim < buf.length && (buf[trim] & 0xc0) === 0x80) trim++;
+        if (trim > 0) buf = buf.subarray(trim);
+      }
+      job[key] = buf.toString('utf8');
     }
     if (job.status !== 'running' && !job.synced && job.service.runtime.workspaceMode === 'shared') {
       job.synced = true;

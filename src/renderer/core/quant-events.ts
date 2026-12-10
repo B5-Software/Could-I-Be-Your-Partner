@@ -2,6 +2,7 @@
 import { nativeVenueLabel, nativeSourceLanguage, nativeVenueOptions } from './quant-native-venue';
 import labels from '../../shared/quant-event-labels.json';
 import { openNativePaper } from './quant-native-paper';
+import { closeIconSvg } from './wizard-dialog';
 import type { NativeStrategyVersion } from '../../shared/quant-strategy-types';
 type Options = {
   id: string;
@@ -99,12 +100,14 @@ export function openEventData(options: Options): void {
     esc(t('qeTitle')) +
     '</h2><p>' +
     esc(t('qeHint')) +
-    '</p></div>' +
-    b('qeClose', 'close') +
-    '</header><p role="alert" data-qe-error hidden></p><div class="qe-toolbar">' +
+    '</p></div><button type="button" class="quant-close-btn" data-qe="close" aria-label="' +
+    esc(t('qeClose')) +
+    '">' +
+    closeIconSvg +
+    '</button></header><p role="alert" data-qe-error hidden></p><div class="qe-toolbar">' +
     b('qeAccount', 'account') +
     b('qeRefresh', 'refresh') +
-    '</div><div class="qe-columns"><section><h3>' +
+    '</div><div class="qe-columns"><section class="qw-section-card"><h3>' +
     esc(t('qeRecordings')) +
     '</h3><form data-qe-form><label>' +
     esc(t('qeName')) +
@@ -118,10 +121,10 @@ export function openEventData(options: Options): void {
     ['ETH-USD', 'BTC-USD', 'SOL-USD'].map((p) => '<option>' + p + '</option>').join('') +
     '</select></label><button type="submit" class="quant-primary">' +
     esc(t('qeRecord')) +
-    '</button></form><div data-qe-recordings></div>' +
+    '</button></form><div data-qe-recordings></div><div class="qe-pager">' +
     b('qePrevious', 'record-prev') +
     b('qeNext', 'record-next') +
-    '</section><section><h3>' +
+    '</div></section><section class="qw-section-card"><h3>' +
     esc(t('qeReplays')) +
     '</h3><p data-qe-selected>' +
     esc(t('qeSelect')) +
@@ -139,10 +142,10 @@ export function openEventData(options: Options): void {
       <label>${esc(t('qeTrainMs'))}<input type="number" data-qe-train min="500" value="60000" required></label>
       <label>${esc(t('qeTestMs'))}<input type="number" data-qe-test min="500" value="30000" required></label>
       <label>${esc(t('qeFolds'))}<input type="number" data-qe-folds min="1" max="4" value="2" required></label></div>${b('qeValidation', 'validate')}</details>` +
-    '<div data-qe-replays></div>' +
+    '<div data-qe-replays></div><div class="qe-pager">' +
     b('qePrevious', 'replay-prev') +
     b('qeNext', 'replay-next') +
-    '</section></div><p class="quant-hint">' +
+    '</div></section></div><p class="quant-hint">' +
     esc(t('qeModel')) +
     '</p><section data-qe-result></section><section><h3>' +
     esc(t('qeHistory')) +
@@ -157,10 +160,10 @@ export function openEventData(options: Options): void {
           '</option>',
       )
       .join('') +
-    '</select><div data-qe-history></div>' +
+    '</select><div data-qe-history></div><div class="qe-pager">' +
     b('qePrevious', 'history-prev') +
     b('qeNext', 'history-next') +
-    '</section>';
+    '</div></section>';
   document.body.append(dialog);
   dialog.showModal();
   const el = <T extends HTMLElement = HTMLElement>(q: string) => dialog.querySelector<T>(q)!;
@@ -279,8 +282,11 @@ export function openEventData(options: Options): void {
             actions
               .map(
                 (a) =>
+                  '<span class="' +
+                  (a.side === 'buy' ? 'quant-positive' : 'quant-negative') +
+                  '">' +
                   esc(t(a.side === 'buy' ? 'qeBuy' : 'qeSell')) +
-                  ' ' +
+                  '</span> ' +
                   esc(a.quantity) +
                   ' @ ' +
                   esc(a.price),
@@ -334,9 +340,11 @@ export function openEventData(options: Options): void {
               esc(r.name) +
               '</strong><small>' +
               esc(nativeVenueLabel(r.venue) + ' · ' + r.product) +
-              ' · ' +
+              ' · <span class="qe-state-pill" data-qe-state="' +
+              esc(r.status) +
+              '">' +
               esc(state(r.status)) +
-              ' · ' +
+              '</span> · ' +
               esc(r.events) +
               ' ' +
               esc(t('qeEvents')) +
@@ -399,13 +407,17 @@ export function openEventData(options: Options): void {
         replays
           .map(
             (j) =>
-              '<article class="qe-item"><button type="button" data-qe-replay="' +
+              '<article class="qe-item" aria-current="' +
+              (selectedReplay === j.replayId) +
+              '"><button type="button" data-qe-replay="' +
               esc(j.replayId) +
               '"><strong>' +
               esc(j.name) +
-              '</strong><small>' +
+              '</strong><small><span class="qe-state-pill" data-qe-state="' +
+              esc(j.status) +
+              '">' +
               esc(state(j.status)) +
-              ' · ' +
+              '</span> · ' +
               esc(
                 j.validationProgress
                   ? `${t('qeValidation')} · ${j.validationProgress.completed}/${j.validationProgress.total}`

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 import labels from '../../shared/quant-exchange-labels.json';
 import { walletStatus } from './wallet-panel';
+import { closeIconSvg } from './wizard-dialog';
 
 type Draft = {
   reviewId: string;
@@ -222,10 +223,18 @@ export function openExchange(options: {
   d.className = 'quant-dialog le-dialog quant-exchange-dialog';
   const button = (key: keyof typeof labels.en, action: string, attrs = '') =>
     '<button type="button" data-ex="' + action + '" ' + attrs + '>' + t(key) + '</button>';
-  d.innerHTML = `<header class="le-head"><div><h2>${t('title')}</h2><p data-ex-product></p></div>${button('close', 'close')}</header>
+  const closeButton = () =>
+    '<button type="button" class="quant-close-btn" data-ex="close" aria-label="' +
+    t('close') +
+    '">' +
+    closeIconSvg +
+    '</button>';
+  d.dataset.exMode = 'sandbox';
+  d.innerHTML = `<header class="le-head"><div><h2>${t('title')}</h2><p data-ex-product></p></div>${closeButton()}</header>
     <div class="le-toolbar"><select aria-label="${t('title')}" data-ex-env>
       <option value="sandbox">${t('sandbox')}</option><option value="live">${t('live')}</option></select>
       ${button('refresh', 'refresh')}${button('exchangePerformance', 'performance')}${button('exchangeFunding', 'funding', 'hidden')}${button('disconnect', 'disconnect', 'hidden')}</div>
+    <p class="quant-exchange-live-banner" data-ex-env-banner hidden>${t('live')} · ${t('title')}</p>
     <p role="alert" data-ex-message hidden></p>
     <section class="quant-exchange-watch" data-ex-watch hidden>
       <div role="status"><p data-ex-watch-status></p><small data-ex-watch-notice></small></div>
@@ -272,6 +281,7 @@ export function openExchange(options: {
       </fieldset></form>
       <div data-ex-authority-review hidden></div>
     </details>
+    <div class="quant-exchange-workspace"><div class="quant-exchange-trade">
     <form data-ex-order hidden><fieldset><legend>${t('order')}</legend><div class="le-fields">
       <label>${t('side')}<select name="side"><option value="buy">${t('buy')}</option><option value="sell">${t('sell')}</option></select></label>
       <label>${t('size')}<input name="size" inputmode="decimal" maxlength="37" required></label>
@@ -286,8 +296,9 @@ export function openExchange(options: {
       <button data-ex-preview class="quant-primary">${t('preview')}</button></div></fieldset></form>
     <section class="le-history" data-ex-drafts hidden></section>
     <section class="le-history quant-exchange-replacement" data-ex-replacement hidden></section>
-    <section class="le-history"><header><h3>${t('history')}</h3></header><div data-ex-history></div>
-      <footer data-ex-pagination hidden>${button('previous', 'previous')}${button('next', 'next')}</footer></section>`;
+    </div>
+    <section class="le-history quant-exchange-history-col"><header><h3>${t('history')}</h3></header><div data-ex-history></div>
+      <footer data-ex-pagination hidden>${button('previous', 'previous')}${button('next', 'next')}</footer></section></div>`;
   document.body.append(d);
   d.showModal();
   const q = <T extends HTMLElement = HTMLElement>(selector: string) =>
@@ -365,7 +376,7 @@ export function openExchange(options: {
   const showFunding = () => {
     const dialog = document.createElement('dialog');
     dialog.className = 'quant-dialog le-dialog quant-exchange-dialog quant-exchange-funding';
-    dialog.innerHTML = `<header class="le-head"><div><h2>${t('exchangeFunding')}</h2><p>${status(env)} · ${t('fundingScope')}</p></div>${button('close', 'close')}</header>
+    dialog.innerHTML = `<header class="le-head"><div><h2>${t('exchangeFunding')}</h2><p>${status(env)} · ${t('fundingScope')}</p></div>${closeButton()}</header>
       <p class="le-subtle" data-funding-summary></p><p role="alert" class="le-error" data-funding-error hidden></p>
       <section data-funding-body aria-live="polite"></section><footer>${button('fundingAssets', 'back', 'hidden')}
         ${button('previous', 'previous', 'hidden')}${button('next', 'next', 'hidden')}${button('refresh', 'refresh', 'class="quant-primary"')}
@@ -490,7 +501,7 @@ export function openExchange(options: {
   const showPerformance = () => {
     const dialog = document.createElement('dialog');
     dialog.className = 'quant-dialog le-dialog quant-exchange-dialog quant-exchange-performance';
-    dialog.innerHTML = `<header class="le-head"><div><h2>${t('exchangePerformance')}</h2><p>${status(env)} · ${t('performanceScope')}</p></div>${button('close', 'close')}</header>
+    dialog.innerHTML = `<header class="le-head"><div><h2>${t('exchangePerformance')}</h2><p>${status(env)} · ${t('performanceScope')}</p></div>${closeButton()}</header>
       <section data-ex-performance aria-live="polite"></section><footer>
         ${button('previous', 'previous', 'hidden')}${button('next', 'next', 'hidden')}${button('refresh', 'refresh')}
       </footer>`;
@@ -555,7 +566,7 @@ export function openExchange(options: {
   const showFills = (order: Order, configured: boolean) => {
     const fills = document.createElement('dialog');
     fills.className = 'quant-dialog le-dialog quant-exchange-dialog quant-exchange-fills';
-    fills.innerHTML = `<header class="le-head"><div><h2>${t('fillHistory')}</h2><p>${esc(order.product)} · ${esc(order.venueId)}</p></div>${button('close', 'close')}</header>
+    fills.innerHTML = `<header class="le-head"><div><h2>${t('fillHistory')}</h2><p>${esc(order.product)} · ${esc(order.venueId)}</p></div>${closeButton()}</header>
       <p role="status" class="le-subtle" data-fills-summary></p><p role="alert" data-fills-error hidden></p>
       <div data-fills-rows></div><footer>${button('previous', 'previous', 'hidden')}${button('next', 'next', 'hidden')}${configured ? button('fetchFills', 'refresh', 'class="quant-primary"') : ''}</footer>`;
     const summary = fills.querySelector<HTMLElement>('[data-fills-summary]')!;
@@ -739,6 +750,8 @@ export function openExchange(options: {
     if (!d.open || token !== renderToken) return;
     historyItems = history.items;
     next = history.next;
+    d.dataset.exMode = env;
+    q('[data-ex-env-banner]').hidden = env !== 'live';
     q('[data-ex-product]').textContent =
       history.product + ' · ' + (history.configured ? dictionary.configured : dictionary.connect);
     orderForm.hidden = !history.configured || !replacementPanel.hidden;

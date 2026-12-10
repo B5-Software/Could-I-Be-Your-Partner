@@ -11,7 +11,11 @@ const { app, BrowserWindow, ipcMain: electronIpcMain, nativeTheme, dialog, clipb
 require('./services/tls-trust').enforceNodeTrust();
 require('./services/tls-trust').enforceElectronTrust(app);
 require('./services/account-vault').setAccountStorage(safeStorage);
-if (process.env.CIBYP_USER_DATA) app.setPath('userData', process.env.CIBYP_USER_DATA);
+const defaultUserDataPath = app.getPath('userData');
+const resolvedUserData = require('./core/data-dir-config').resolveAndMigrateUserData({ defaultDir: defaultUserDataPath, env: process.env });
+if (resolvedUserData.userDataDir && resolvedUserData.userDataDir !== defaultUserDataPath) {
+  app.setPath('userData', resolvedUserData.userDataDir);
+}
 const backgroundMode = process.argv.includes('--cibyp-headless') || process.argv.includes('--headless');
 // --headless is also a Chromium switch. Keep the public legacy CLI spelling,
 // but never let Chromium suppress windows subsequently opened by a TUI owner.
@@ -772,6 +776,7 @@ if (needsSettingsWrite || !fs.existsSync(settingsPath)) {
   try { saveJSON(settingsPath, settings, false); } catch (e) { console.warn('[settings] initial write failed:', e && e.message); }
 }
 
+try { appLog.configure(settings.logging); } catch (e) { console.warn('[app-log] configure failed:', e && e.message); }
 let memory = loadJSON(memoryPath, []);
 let knowledge = loadJSON(knowledgePath, []);
 
@@ -1044,6 +1049,17 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       backgroundThrottling: false
+    }
+  });
+  mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    if (level >= 2 && settings?.logging?.captureRenderer !== false) {
+      appLog.appendClientLog({
+        source: 'electron-renderer',
+        level: level >= 3 ? 'error' : 'warn',
+        message,
+        url: sourceId,
+        line,
+      });
     }
   });
   mainWindowShownOnce = false;
@@ -1904,6 +1920,7 @@ function updateAppSettings(newSettings) {
   // 托盘菜单勾选状态与设置保持联动（语音唤醒开关）
   rebuildTrayMenu();
   networkPrivacy.configure();
+  try { if (newSettings && newSettings.logging) appLog.configure(settings.logging); } catch (e) { console.warn('[app-log] live configure:', e && e.message); }
   // P2：语音能力状态同步到 WebUI
   try {
     if (voiceIpc && webControlService) {
@@ -4070,11 +4087,17 @@ ipcMain.handle('fs:saveUploadedFile', (_, fileName, data) => {
     if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
     const targetPath = path.join(targetDir, `${Date.now()}_${fileName}`);
     let buffer;
-    if (data instanceof ArrayBuffer) {
+    if (Buffer.isBuffer(data)) {
+      buffer = data;
+    } else if (data instanceof ArrayBuffer) {
       buffer = Buffer.from(data);
-    } else {
+    } else if (ArrayBuffer.isView(data)) {
+      buffer = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+    } else if (typeof data === 'string') {
       const base64 = data.replace(/^data:[^;]+;base64,/, '');
       buffer = Buffer.from(base64, 'base64');
+    } else {
+      return { ok: false, error: 'Unsupported upload data type' };
     }
     fs.writeFileSync(targetPath, buffer);
     return { ok: true, path: targetPath, isImage };
@@ -4586,9 +4609,47 @@ app.whenReady().then(async () => {
     const inst = vmService.status().inst || {};
     return { required: !!vmRuntimeGate.required, ready: !!vmRuntimeGate.ready, failed: !!vmRuntimeGate.failed, progress: Number(inst.progress) || 0, detail: inst.detail || inst.state || '' };
   };
-  backendDispatch = require('./core/backend-dispatch').createBackendDispatch({ runtime: agentRuntime, ipcMain, eventBus, bootState, storageDir: app.getPath('userData'),
+  backendDispatch = require('./core/backend-dispatch').createBackendDispatch({
+    runtime: agentRuntime,
+    ipcMain,
+    eventBus,
+    bootState,
+    storageDir: app.getPath('userData'),
+    defaultStorageDir: defaultUserDataPath,
+    workspacesBaseDir,
+    desktopDialogs: {
+      chooseDirectory: async ({ defaultPath } = {}) => {
+        const res = await dialog.showOpenDialog(mainWindow || undefined, {
+          defaultPath: defaultPath || undefined,
+          properties: ['openDirectory', 'createDirectory'],
+        });
+        if (res.canceled || !res.filePaths?.[0]) return { canceled: true };
+        return { canceled: false, path: res.filePaths[0] };
+      },
+      saveFileDialog: async ({ defaultName, content } = {}) => {
+        const res = await dialog.showSaveDialog(mainWindow || undefined, {
+          defaultPath: defaultName || 'cibyp-logs.log',
+          filters: [{ name: 'Log Files', extensions: ['log', 'txt'] }, { name: 'All Files', extensions: ['*'] }],
+        });
+        if (res.canceled || !res.filePath) return { canceled: true };
+        fs.writeFileSync(res.filePath, String(content ?? ''), 'utf8');
+        return { canceled: false, filePath: res.filePath };
+      },
+      openPath: async (target) => {
+        const err = await shell.openPath(target);
+        if (err) throw new Error(err);
+        return true;
+      },
+      relaunchApp: () => {
+        isQuitting = true;
+        pendingSaveDone = true;
+        app.relaunch();
+        app.quit();
+      },
+    },
     desktop: openDesktopView,
-    shutdown: () => { setTimeout(() => app.quit(), 100); return { ok: true }; } });
+    shutdown: () => { setTimeout(() => app.quit(), 100); return { ok: true }; },
+  });
   ipcMain.handle('backend:request', (_, method, ...args) => backendDispatch({ method, args }));
   ipcMain.handle('remote:invoke', async (_, method, params) => {
     const result = await backendDispatch.remote.handle({jsonrpc: '2.0', id: require('node:crypto').randomUUID(), method, params}, {id: 'local-owner', scopes: ['*']});

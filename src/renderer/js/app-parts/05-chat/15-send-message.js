@@ -1,9 +1,64 @@
   // ---- Send Message ----
+  async function preprocessChatAttachments(attachments, targetAgent) {
+    if (!attachments || attachments.length === 0) return [];
+    await copyAttachmentsToWorkspace(attachments, targetAgent.workspacePath);
+    for (const att of attachments) {
+      if (att && 'pendingSave' in att) delete att.pendingSave;
+      if (att.isImage && att.path) {
+        try {
+          const ocrResult = await window.api.ocrRecognize(att.path);
+          if (ocrResult.ok && ocrResult.text) {
+            att.ocrText = ocrResult.text;
+          }
+        } catch (e) { console.error('OCR error:', e); }
+      } else if (att.path) {
+        const ext = String(att.name || '').split('.').pop().toLowerCase();
+        const officeFormats = ['docx', 'xlsx', 'pptx', 'doc', 'xls', 'ppt', 'pdf', 'odt', 'ods', 'odp'];
+        if (officeFormats.includes(ext)) {
+          try {
+            const importResult = await window.api.knowledgeImportFile(att.path, targetAgent.workspacePath);
+            if (importResult.ok && importResult.content) {
+              const workspacePath = targetAgent.workspacePath;
+              if (workspacePath) {
+                const textFileName = att.name.replace(/\.\w+$/, '.txt');
+                const textFilePath = typeof joinWorkspacePath === 'function'
+                  ? joinWorkspacePath(workspacePath, textFileName)
+                  : `${workspacePath}/${textFileName}`;
+                const saveResult = await window.api.writeFile(textFilePath, importResult.content);
+                if (saveResult.ok) {
+                  att.convertedPath = textFilePath;
+                  att.extractedText = `已转换为文本文件：${textFilePath}`;
+                } else {
+                  att.extractedText = importResult.content;
+                }
+              } else {
+                att.extractedText = importResult.content;
+              }
+              if (importResult.images && importResult.images.length > 0) {
+                att.extractedImages = importResult.images;
+              }
+            }
+          } catch (e) { console.error('Document extraction error:', e); }
+        }
+      }
+    }
+    return typeof sanitizeAttachmentsForSend === 'function'
+      ? sanitizeAttachmentsForSend(attachments)
+      : attachments;
+  }
+
   async function sendMessage() {
     const text = chatInput.value.trim();
     if (!text && currentAttachments.length === 0) return;
+
+    const targetAgent = agent;
+    if (targetAgent._preparingMessage) return;
+
     const pendingAttachments = [...currentAttachments];
     await Promise.all(pendingAttachments.map(att => att.pendingSave).filter(Boolean));
+    for (const att of pendingAttachments) {
+      if (att && 'pendingSave' in att) delete att.pendingSave;
+    }
     if (pendingAttachments.some(att => att.error)) {
       showToast(t('ui.attachments.failed', '附件导入失败，请移除后重新选择。'), 'error');
       return;
@@ -11,12 +66,13 @@
 
     // Remote 模式：转发到远程 WS，不在本地执行 Agent
     if (isRemoteMode && remoteWs && remoteWs.readyState === WebSocket.OPEN) {
-      const attachments = [...currentAttachments];
+      const attachments = typeof sanitizeAttachmentsForSend === 'function'
+        ? sanitizeAttachmentsForSend(currentAttachments)
+        : [...currentAttachments];
       clearAttachments();
       chatInput.value = '';
       chatInput.style.height = 'auto';
 
-      // 上传附件到远端，构建带附件路径的消息（与 WebUI 协议一致）
       let fullMsg = text;
       if (attachments.length > 0) {
         const uploadedPaths = [];
@@ -36,7 +92,6 @@
       return;
     }
 
-    const targetAgent = agent;
     const chatSession = sessionManager?.getByAgent(targetAgent);
     const isTargetActive = () => !chatSession || chatSession.active;
 
@@ -46,58 +101,32 @@
       chatInput.style.height = 'auto';
       WebUIMirror.pushDomEvent({ type: 'dom_value', selector: '#chat-input', value: '' });
 
-      // Process attachments
-      const attachments = [...currentAttachments];
+      const rawAttachments = [...currentAttachments];
       clearAttachments();
+      const previewAttachments = typeof sanitizeAttachmentsForSend === 'function'
+        ? sanitizeAttachmentsForSend(rawAttachments)
+        : rawAttachments;
 
-      if (isTargetActive()) addMessageToChat('user', text, attachments);
+      if (isTargetActive()) addMessageToChat('user', text, previewAttachments);
 
-      await copyAttachmentsToWorkspace(attachments);
-
-      // Process attachments: OCR for images, text extraction for documents
-      for (const att of attachments) {
-        if (att.isImage && att.path) {
-          try {
-            const ocrResult = await window.api.ocrRecognize(att.path);
-            if (ocrResult.ok && ocrResult.text) att.ocrText = ocrResult.text;
-          } catch (e) { console.error('OCR error:', e); }
-        } else if (att.path) {
-          const ext = att.name.split('.').pop().toLowerCase();
-          const officeFormats = ['docx', 'xlsx', 'pptx', 'doc', 'xls', 'ppt', 'pdf', 'odt', 'ods', 'odp'];
-          if (officeFormats.includes(ext)) {
-            try {
-              const importResult = await window.api.knowledgeImportFile(att.path, targetAgent.workspacePath);
-              if (importResult.ok && importResult.content) {
-                const workspacePath = targetAgent.workspacePath;
-                if (workspacePath) {
-                  const textFileName = att.name.replace(/\.\w+$/, '.txt');
-                  const textFilePath = `${workspacePath}\\${textFileName}`;
-                  const saveResult = await window.api.writeFile(textFilePath, importResult.content);
-                  if (saveResult.ok) {
-                    att.convertedPath = textFilePath;
-                    att.extractedText = `已转换为文本文件：${textFilePath}`;
-                  } else {
-                    att.extractedText = importResult.content;
-                  }
-                } else {
-                  att.extractedText = importResult.content;
-                }
-                if (importResult.images && importResult.images.length > 0) {
-                  att.extractedImages = importResult.images;
-                }
-              }
-            } catch (e) { console.error('Document extraction error:', e); }
-          }
-        }
+      try {
+        const cleanAttachments = await preprocessChatAttachments(rawAttachments, targetAgent);
+        await targetAgent.injectHotMessage(text, cleanAttachments);
+      } catch (err) {
+        console.error('[chat-send] hot message injection failed:', err);
+        showToast(err?.message || t('ui.chat.sendFailed', '消息发送失败'), 'error');
+        if (isTargetActive()) addSystemMessage(`消息发送失败：${err?.message || String(err)}`, { persist: false });
       }
-
-      targetAgent.injectHotMessage(text, attachments);
       return;
     }
 
     if (chatSession && !targetAgent.running && !sessionManager.requestStart(chatSession)) {
-      const queuedAttachments = [...currentAttachments];
+      const queuedAttachments = typeof sanitizeAttachmentsForSend === 'function'
+        ? sanitizeAttachmentsForSend(currentAttachments)
+        : [...currentAttachments];
       clearAttachments();
+      chatInput.value = '';
+      chatInput.style.height = 'auto';
       if (isTargetActive()) addMessageToChat('user', text, queuedAttachments);
       sessionManager.queue(chatSession, { text, attachments: queuedAttachments });
       if (isTargetActive()) addSystemMessage('当前并发会话较多，本消息已排队，有空闲槽位后会自动开始。', { persist: false });
@@ -105,83 +134,68 @@
     }
 
     // 正常发送（Agent空闲时）
-
-    // Show stop button immediately
-    if (isTargetActive()) setSendButtons(true);
-
-    const limitCheck = await window.api.budgetCheck();
-    if (limitCheck.exceeded && limitCheck.action !== 'warn') {
-      if (isTargetActive()) {
-        addSystemMessage(limitCheck.kind === 'tokens' ? '今日 Token 用量已达上限；请到设置 → 消费与用量上限调整。' : 'LLM 消费已达预算上限；请到设置 → 消费与用量上限调整。');
-        setSendButtons(false);
-      }
-      return;
-    }
-
-    chatInput.value = '';
-    chatInput.style.height = 'auto';
-    // 推送输入框清空到 WebUI
-    WebUIMirror.pushDomEvent({ type: 'dom_value', selector: '#chat-input', value: '' });
-
-    // Process attachments
-    const attachments = [...currentAttachments];
-    clearAttachments();
-
-    // Show message with attachment indicators
+    targetAgent._preparingMessage = true;
     if (isTargetActive()) {
-      addMessageToChat('user', text, attachments);
-      addThinkingIndicator();
-    }
-    window.api.webControlPushMessage('user', text);
-
-    await copyAttachmentsToWorkspace(attachments);
-
-    // Process attachments: OCR for images, text extraction for documents
-    for (const att of attachments) {
-      if (att.isImage && att.path) {
-        // OCR for images
-        try {
-          const ocrResult = await window.api.ocrRecognize(att.path);
-          if (ocrResult.ok && ocrResult.text) {
-            att.ocrText = ocrResult.text;
-          }
-        } catch (e) { console.error('OCR error:', e); }
-      } else if (att.path) {
-        // Extract text from Office/PDF files
-        const ext = att.name.split('.').pop().toLowerCase();
-        const officeFormats = ['docx', 'xlsx', 'pptx', 'doc', 'xls', 'ppt', 'pdf', 'odt', 'ods', 'odp'];
-        if (officeFormats.includes(ext)) {
-          try {
-            const importResult = await window.api.knowledgeImportFile(att.path, targetAgent.workspacePath);
-            if (importResult.ok && importResult.content) {
-              // 将转换后的文本保存到工作目录
-              const workspacePath = targetAgent.workspacePath;
-              if (workspacePath) {
-                const textFileName = att.name.replace(/\.\w+$/, '.txt');
-                const textFilePath = `${workspacePath}\\${textFileName}`;
-                const saveResult = await window.api.writeFile(textFilePath, importResult.content);
-                if (saveResult.ok) {
-                  att.convertedPath = textFilePath;
-                  att.extractedText = `已转换为文本文件：${textFilePath}`;
-                } else {
-                  att.extractedText = importResult.content;
-                }
-              } else {
-                att.extractedText = importResult.content;
-              }
-              // 如果有图片，也提取出来
-              if (importResult.images && importResult.images.length > 0) {
-                att.extractedImages = importResult.images;
-              }
-            }
-          } catch (e) { console.error('Document extraction error:', e); }
+      if (chatSession && typeof syncSessionControls === 'function') {
+        syncSessionControls('chat', chatSession);
+      } else {
+        setSendButtons(true);
+        if (agentStatus) {
+          agentStatus.innerHTML = `<i class="fa-solid fa-circle"></i> ${escapeHtml(t('ui.chat.preparing', '准备附件中...'))}`;
+          agentStatus.className = 'agent-status working';
         }
       }
     }
 
     try {
-      await targetAgent.sendMessage(text, attachments);
+      const limitCheck = await window.api.budgetCheck();
+      if (limitCheck.exceeded && limitCheck.action !== 'warn') {
+        if (isTargetActive()) {
+          addSystemMessage(limitCheck.kind === 'tokens' ? '今日 Token 用量已达上限；请到设置 → 消费与用量上限调整。' : 'LLM 消费已达预算上限；请到设置 → 消费与用量上限调整。');
+        }
+        return;
+      }
+
+      chatInput.value = '';
+      chatInput.style.height = 'auto';
+      WebUIMirror.pushDomEvent({ type: 'dom_value', selector: '#chat-input', value: '' });
+
+      const rawAttachments = [...currentAttachments];
+      clearAttachments();
+      const previewAttachments = typeof sanitizeAttachmentsForSend === 'function'
+        ? sanitizeAttachmentsForSend(rawAttachments)
+        : rawAttachments;
+
+      if (isTargetActive()) {
+        addMessageToChat('user', text, previewAttachments);
+        if (!document.getElementById('thinking-indicator')) addThinkingIndicator();
+      }
+      window.api.webControlPushMessage('user', text);
+
+      const cleanAttachments = await preprocessChatAttachments(rawAttachments, targetAgent);
+      await targetAgent.sendMessage(text, cleanAttachments);
+    } catch (err) {
+      console.error('[chat-send] sendMessage failed:', err);
+      const msg = err?.message || String(err);
+      showToast(msg || t('ui.chat.sendFailed', '消息发送失败'), 'error');
+      if (isTargetActive()) {
+        addSystemMessage(`消息发送失败：${msg}`, { persist: false });
+      }
     } finally {
-      if (isTargetActive()) removeThinkingIndicator();
+      targetAgent._preparingMessage = false;
+      if (isTargetActive()) {
+        if (!targetAgent.running) {
+          removeThinkingIndicator();
+          if (chatSession && typeof syncSessionControls === 'function') {
+            syncSessionControls('chat', chatSession);
+          } else {
+            setSendButtons(false);
+            if (agentStatus) {
+              agentStatus.innerHTML = `<i class="fa-solid fa-circle"></i> ${escapeHtml(t('ui.chat.standby', '待命中'))}`;
+              agentStatus.className = 'agent-status';
+            }
+          }
+        }
+      }
     }
   }

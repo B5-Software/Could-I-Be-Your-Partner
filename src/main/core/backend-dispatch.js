@@ -16,6 +16,9 @@ function createBackendDispatch({
   shutdown,
   bootState,
   storageDir,
+  defaultStorageDir,
+  workspacesBaseDir,
+  desktopDialogs,
   product,
 }) {
   const channels = new Set(require('../../shared/ipc-capabilities.json'));
@@ -258,8 +261,37 @@ function createBackendDispatch({
       /* Initialization errors surface on the next request. */
     }
   }
+  let logManager;
+  const getLogManager = () => {
+    logManager ||= require('../services/log-manager').createLogManager({
+      getSettings: () => runtime.getSettings(),
+      saveSettings: (patch) => runtime.saveSettings(patch),
+      chooseDirectory: desktopDialogs?.chooseDirectory,
+      saveFileDialog: desktopDialogs?.saveFileDialog,
+      openPath: desktopDialogs?.openPath,
+    });
+    return logManager;
+  };
+  let appDataManager;
+  const getAppDataManager = () => {
+    if (!storageDir) throw new Error('APPDATA_UNAVAILABLE');
+    appDataManager ||= require('../services/app-data-manager').createAppDataManager({
+      userDataDir: storageDir,
+      defaultUserDataDir: defaultStorageDir || storageDir,
+      workspacesBaseDir,
+      getSettings: () => runtime.getSettings(),
+      isBusy: () => runtime.listSessions().some((s) => s.busy),
+      reserveTradingRestart: () => dispatch.reserveTradingRestart(),
+      chooseDirectory: desktopDialogs?.chooseDirectory,
+      openPath: desktopDialogs?.openPath,
+      relaunchApp: desktopDialogs?.relaunchApp,
+    });
+    return appDataManager;
+  };
   const dispatch = async function dispatch({ method, args = [] } = {}) {
     if (!Array.isArray(args) || args.length > 30) throw new Error('Invalid arguments');
+    if (method === 'logs:request') return getLogManager().request(args[0], args[1]);
+    if (method === 'appdata:request') return getAppDataManager().request(args[0], args[1]);
     if (method === 'firmware:request') {
       runtime.firmwareService ||= new (require('../services/firmware').FirmwareService)({
         publish: (event) => eventBus.publish('agent:session-event', event),

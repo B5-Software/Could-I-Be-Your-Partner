@@ -2,6 +2,66 @@
   const updateToolGroup = new WeakMap();
   const toolCardSelector = '.tool-call, .tool-call-card';
 
+  function compactPathLabel(value) {
+    const clean = String(value || '').trim().replace(/[\\/]+$/, '');
+    if (!clean) return '';
+    const parts = clean.split(/[\\/]/).filter(Boolean);
+    if (parts.length <= 2) return clean;
+    return parts.slice(-2).join('/');
+  }
+
+  function compactTextLabel(value, max = 64) {
+    const oneLine = String(value || '').replace(/\r?\n[\s\S]*/, '').replace(/\s+/g, ' ').trim();
+    if (!oneLine) return '';
+    return oneLine.length > max ? oneLine.slice(0, max - 1) + '…' : oneLine;
+  }
+
+  function summarizeToolTarget(toolName, args) {
+    if (!args || typeof args !== 'object') return '';
+    const name = String(toolName || '');
+    if (args.path) return compactPathLabel(args.path);
+    if (Array.isArray(args.paths) && args.paths.length) {
+      const first = compactPathLabel(args.paths[0]);
+      return args.paths.length > 1 ? `${first} +${args.paths.length - 1}` : first;
+    }
+    if (args.source && args.destination) {
+      return `${compactPathLabel(args.source)} → ${compactPathLabel(args.destination)}`;
+    }
+    if (args.pattern) {
+      const dir = args.directory ? compactPathLabel(args.directory) : (Array.isArray(args.paths) && args.paths[0] ? compactPathLabel(args.paths[0]) : '');
+      const pat = compactTextLabel(args.pattern, 36);
+      return dir ? `${pat} · ${dir}` : pat;
+    }
+    if (args.directory) return compactPathLabel(args.directory);
+    if (args.script) return compactTextLabel(args.script, 64);
+    if (args.command) return compactTextLabel(args.command, 64);
+    if (args.query) return compactTextLabel(args.query, 60);
+    if (args.url) {
+      try {
+        const parsed = new URL(String(args.url));
+        return compactTextLabel(parsed.hostname + parsed.pathname, 56);
+      } catch {
+        return compactTextLabel(args.url, 56);
+      }
+    }
+    if (args.jobId) return `${args.action || 'poll'} #${String(args.jobId).slice(0, 8)}`;
+    if (args.terminalId != null && /terminal/i.test(name)) return `#${args.terminalId}`;
+    for (const key of ['name', 'title', 'filePath', 'filename', 'id', 'expression', 'code']) {
+      if (typeof args[key] === 'string' && args[key].trim()) return compactTextLabel(args[key], 56);
+    }
+    for (const value of Object.values(args)) {
+      if (typeof value === 'string' && value.trim()) return compactTextLabel(value, 56);
+    }
+    return '';
+  }
+
+  function cleanupToolGroups(transcript) {
+    for (const node of [...transcript.children]) {
+      if (node.classList.contains('tool-call-group')) node.remove();
+      else if (node.matches(toolCardSelector)) delete node.dataset.toolGroup;
+    }
+  }
+
   function renderToolGroups(transcript) {
     const children = [...transcript.children];
     const summaries = new Set(children.filter(node => node.classList.contains('tool-call-group')));
@@ -19,7 +79,7 @@
         summary.className = 'tool-call-group';
         summary.type = 'button';
         summary.setAttribute('aria-expanded', 'false');
-        summary.innerHTML = '<i class="fa-solid fa-layer-group" aria-hidden="true"></i><span></span><i class="fa-solid fa-chevron-right" aria-hidden="true"></i>';
+        summary.innerHTML = '<i class="fa-solid fa-layer-group tool-group-icon" aria-hidden="true"></i><span class="tool-group-caption"></span><code class="tool-group-live" hidden></code><i class="fa-solid fa-chevron-right tool-group-chevron" aria-hidden="true"></i>';
         group = { summary, cards: [] };
         summary.addEventListener('click', () => {
           const expanded = summary.getAttribute('aria-expanded') !== 'true';
@@ -31,18 +91,34 @@
       const { summary } = group;
       group.cards = consecutive;
       const expanded = summary.getAttribute('aria-expanded') === 'true';
-      let success = 0, failed = 0;
+      let success = 0, failed = 0, activeCard = null;
       for (const card of consecutive) {
         card.dataset.toolGroup = expanded ? 'expanded' : 'collapsed';
         if (card.dataset.toolState === 'complete') success++;
-        if (card.dataset.toolState === 'failed') failed++;
+        else if (card.dataset.toolState === 'failed') failed++;
+        else activeCard = card;
       }
       const count = consecutive.length;
       const pending = count - success - failed;
+      const state = pending > 0 ? 'running' : (failed > 0 ? 'failed' : 'complete');
+      summary.dataset.toolGroupState = state;
+      const leadIcon = summary.querySelector('.tool-group-icon');
+      if (leadIcon) {
+        leadIcon.className = pending > 0
+          ? 'fa-solid fa-spinner fa-spin tool-group-icon'
+          : (failed > 0 ? 'fa-solid fa-triangle-exclamation tool-group-icon' : 'fa-solid fa-layer-group tool-group-icon');
+      }
       const label = t('ui.tools.group', '调用了 {total} 个工具，{success} 个成功，{failed} 个失败', { total: count, success, failed }) +
         (pending ? t('ui.tools.groupPending', '，{count} 个执行中', { count: pending }) : '');
-      const caption = summary.querySelector('span');
-      if (caption.textContent !== label) caption.textContent = label;
+      const caption = summary.querySelector('.tool-group-caption');
+      if (caption && caption.textContent !== label) caption.textContent = label;
+      const liveEl = summary.querySelector('.tool-group-live');
+      if (liveEl) {
+        const liveTarget = activeCard?.querySelector('.tool-call-summary')?.textContent ||
+          activeCard?.querySelector('.tool-call-header > span')?.textContent || '';
+        liveEl.textContent = pending > 0 ? liveTarget : '';
+        liveEl.hidden = !(pending > 0 && liveTarget);
+      }
       if (summary.nextElementSibling !== first) transcript.insertBefore(summary, first);
       summaries.delete(summary);
       consecutive = [];
@@ -66,6 +142,7 @@
       requestAnimationFrame(() => {
         queued = false;
         if (document.documentElement.dataset.frontend === 'v2') renderToolGroups(transcript);
+        else cleanupToolGroups(transcript);
       });
     };
     updateToolGroup.set(transcript, schedule);
@@ -81,9 +158,16 @@
     updateToolGroup.get(card.parentElement)?.();
   }
 
-  function wireToolDisclosure(card) {
+  function wireToolDisclosure(card, toolName, args) {
     const header = card.querySelector('.tool-call-header');
     if (!header) return;
+    const summaryText = summarizeToolTarget(toolName || card.dataset.toolName, args);
+    if (summaryText && !header.querySelector('.tool-call-summary')) {
+      const code = document.createElement('code');
+      code.className = 'tool-call-summary';
+      code.textContent = summaryText;
+      header.append(code);
+    }
     const description = header.querySelector('span')?.textContent || '';
     const button = document.createElement('button');
     button.type = 'button';
@@ -129,7 +213,7 @@
       </div>
       ${argsStr ? `<div class="tool-call-args">${escapeHtml(argsStr)}</div>` : ''}
       <div class="tool-call-result" style="display:none"></div>`;
-    wireToolDisclosure(el);
+    wireToolDisclosure(el, toolName, args);
     rememberInteractiveData(el, toolName, args);
     appendChatElement(el);
     // Ensure complete scroll to bottom

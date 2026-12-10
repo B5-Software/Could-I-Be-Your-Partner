@@ -99,12 +99,13 @@
     const div = document.createElement('div');
     div.className = 'tool-call-card';
     div.id = 'code-tool-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+    if (data.toolName || data.name) div.dataset.toolName = data.toolName || data.name;
     if (data.callId) div.dataset.callId = data.callId;
     const argsStr = data.args ? JSON.stringify(data.args, null, 2).slice(0, 500) : '';
     div.innerHTML = `<div class="tool-call-header"><i class="fa-solid fa-wrench"></i> <span>${escapeHtml(i18nGetToolDesc(data.name, data.name || t('ui.tools.unknown', '工具')))}</span></div>` +
       (argsStr ? `<pre class="tool-call-args">${escapeHtml(argsStr)}</pre>` : '') +
       `<div class="tool-call-status"><i class="fa-solid fa-spinner fa-spin"></i> ${escapeHtml(t('ui.tools.running', '执行中…'))}</div>`;
-    wireToolDisclosure(div);
+    wireToolDisclosure(div, data.toolName || data.name, data.args);
     rememberInteractiveData(div, data.name, data.args);
     msgsEl.appendChild(div);
     // 增量推送：工具调用卡片追加到 WebUI

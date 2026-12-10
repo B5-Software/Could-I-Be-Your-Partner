@@ -42,29 +42,43 @@ test('new empty workspaces use the chat title, disambiguate collisions, and skip
   fs.writeFileSync(path.join(linked, 'report.txt'), 'published artifact');
   assert.equal((await service.rename(linked, 'Other title', { beforeUse: true })).ok, false);
   assert.equal(fs.readFileSync(path.join(linked, 'report.txt'), 'utf8'), 'published artifact');
+  const withAttach = create('first-turn-attach');
+  fs.writeFileSync(path.join(withAttach, 'photo.png'), 'img');
+  const renamedAttach = await service.rename(withAttach, 'Photo review', {
+    beforeUse: true,
+    allowInitialAttachments: true,
+  });
+  assert.equal(renamedAttach.ok, true);
+  assert.equal(renamedAttach.method, 'initial-rename');
+  assert.equal(fs.existsSync(withAttach), false);
+  assert.equal(fs.readFileSync(path.join(renamedAttach.path, 'photo.png'), 'utf8'), 'img');
 });
-test('workspace physical renames keep stable paths readable across repeated names and restarts', async (t) => {
+test('workspace explicit renames rename directories directly without creating symlinks', async (t) => {
   const { service, create, root, workspaces } = fixture(t),
-    stable = create('deadbeef01234567');
-  fs.writeFileSync(path.join(stable, 'report.txt'), 'artifact');
-  assert.equal((await service.inspect(stable)).needsNaming, true);
-  const first = await service.rename(stable, '月度分析');
-  assert.equal(first.method, 'rename-with-stable-alias');
-  assert.notEqual(first.displayPath, stable);
-  assert.equal(fs.readFileSync(path.join(stable, 'report.txt'), 'utf8'), 'artifact');
-  assert.ok(fs.lstatSync(stable).isSymbolicLink());
-  const second = await service.rename(stable, '预算规划');
-  assert.equal(fs.readFileSync(path.join(first.displayPath, 'report.txt'), 'utf8'), 'artifact');
-  fs.writeFileSync(path.join(stable, 'next.txt'), 'second');
-  assert.equal(fs.readFileSync(path.join(second.displayPath, 'next.txt'), 'utf8'), 'second');
+    original = create('deadbeef01234567');
+  fs.writeFileSync(path.join(original, 'report.txt'), 'artifact');
+  assert.equal((await service.inspect(original)).needsNaming, true);
+  const first = await service.rename(original, '月度分析');
+  assert.equal(first.method, 'direct-rename');
+  assert.equal(first.path, path.join(workspaces, '月度分析'));
+  assert.equal(first.displayPath, first.path);
+  assert.equal(fs.existsSync(original), false);
+  assert.equal(fs.lstatSync(first.path).isSymbolicLink(), false);
+  assert.equal(fs.readFileSync(path.join(first.path, 'report.txt'), 'utf8'), 'artifact');
+  const second = await service.rename(first.path, '预算规划');
+  assert.equal(second.method, 'direct-rename');
+  assert.equal(second.path, path.join(workspaces, '预算规划'));
+  assert.equal(fs.existsSync(first.path), false);
+  assert.equal(fs.lstatSync(second.path).isSymbolicLink(), false);
+  assert.equal(fs.readFileSync(path.join(second.path, 'report.txt'), 'utf8'), 'artifact');
   const restart = new WorkspaceLifecycle({
     root: workspaces,
     file: path.join(root, 'registry.json'),
   });
-  assert.equal((await restart.inspect(stable)).name, '预算规划');
+  assert.equal((await restart.inspect(second.path)).name, '预算规划');
   assert.equal((await restart.cleanup({ shutdown: true })).removed.length, 0);
   assert.equal((await service.rename(root, 'outside')).ok, false);
-  await assert.rejects(service.rename(stable, 'CON'), /descriptive/);
+  await assert.rejects(service.rename(second.path, 'CON'), /descriptive/);
 });
 test('cleanup removes only owned empty directories, protecting active work, chats, hidden files and external paths', async (t) => {
   const { service, create, root } = fixture(t);
@@ -92,7 +106,7 @@ test('cleanup removes only owned empty directories, protecting active work, chat
     new Set([active, chat]),
   );
 });
-test('rename persistence failure rolls storage and aliases back without losing artifacts', async (t) => {
+test('rename persistence failure rolls storage back without losing artifacts', async (t) => {
   const { service, create } = fixture(t),
     stable = create('rollback');
   fs.writeFileSync(path.join(stable, 'keep.txt'), 'keep');
@@ -138,31 +152,38 @@ test('legacy cleanup requires readable history and never touches a referenced or
   assert.ok(fs.existsSync(user));
 });
 
-test('startup recovers a crash between directory rename and stable alias creation', async (t) => {
+test('startup recovers a crash between directory rename and registry persistence without creating symlinks', async (t) => {
   const { service, create, root, workspaces } = fixture(t),
-    stable = create('recover');
-  fs.writeFileSync(path.join(stable, 'keep.txt'), 'safe');
+    original = create('recover');
+  fs.writeFileSync(path.join(original, 'keep.txt'), 'safe');
   const destination = path.join(workspaces, 'Recovered-123456');
-  service.record(stable).pendingRename = { from: stable, to: destination, name: 'Recovered' };
+  service.record(original).pendingRename = {
+    from: original,
+    to: destination,
+    name: 'Recovered',
+    direct: true,
+  };
   service.save();
-  fs.renameSync(stable, destination);
+  fs.renameSync(original, destination);
   const restarted = new WorkspaceLifecycle({
     root: workspaces,
     file: path.join(root, 'registry.json'),
   });
   await restarted.recover();
-  assert.equal(fs.readFileSync(path.join(stable, 'keep.txt'), 'utf8'), 'safe');
-  assert.equal((await restarted.inspect(stable)).name, 'Recovered');
-  assert.ok(!restarted.record(stable).pendingRename);
+  assert.equal(fs.existsSync(original), false);
+  assert.equal(fs.readFileSync(path.join(destination, 'keep.txt'), 'utf8'), 'safe');
+  assert.equal((await restarted.inspect(destination)).name, 'Recovered');
+  assert.ok(!restarted.record(destination).pendingRename);
 });
 
-test('VM imported automatic workspaces rename host storage without changing the guest tool path or external mapping', async (t) => {
+test('VM imported automatic workspaces directly rename host storage and update VM mount mapping without symlinks', async (t) => {
   const { service, create } = fixture(t),
     host = create('host-import');
   delete service.records[host];
   const guest = '/workspace/_external/host-import';
   let guestFiles = [{ filename: 'artifact.md' }];
   service.vm = {
+    _externMounts: new Map([[host, guest]]),
     instance: {
       state: 'ready',
       sftp: async () => ({
@@ -176,12 +197,19 @@ test('VM imported automatic workspaces rename host storage without changing the 
   service.register(guest, 'vm', host);
   assert.equal((await service.inspect(guest)).needsNaming, true);
   const named = await service.rename(guest, '研究笔记');
+  assert.equal(named.method, 'direct-rename');
   assert.equal(named.path, guest);
-  assert.ok(fs.lstatSync(host).isSymbolicLink());
-  fs.writeFileSync(path.join(host, 'artifact.md'), 'VM pull writes through stable host mapping');
+  assert.equal(fs.existsSync(host), false);
+  assert.equal(fs.lstatSync(named.displayPath).isSymbolicLink(), false);
+  assert.equal(service.vm._externMounts.get(named.displayPath), guest);
+  assert.equal(service.vm._externMounts.has(host), false);
+  fs.writeFileSync(
+    path.join(named.displayPath, 'artifact.md'),
+    'VM pull writes directly to renamed host dir',
+  );
   assert.equal(
     fs.readFileSync(path.join(named.displayPath, 'artifact.md'), 'utf8'),
-    'VM pull writes through stable host mapping',
+    'VM pull writes directly to renamed host dir',
   );
   assert.equal((await service.cleanup({ shutdown: true })).removed.length, 0);
   guestFiles = [];
@@ -197,7 +225,7 @@ test('empty Code history indexes do not keep a never-used automatic workspace al
   assert.ok(!fs.existsSync(workspace));
 });
 
-test('direct guest storage uses the two-argument SFTP symlink contract and preserves guest path aliases', async (t) => {
+test('direct guest storage renames directly without creating guest symlinks', async (t) => {
   const { service, root } = fixture(t),
     guestRoot = path.join(root, 'guest');
   fs.mkdirSync(guestRoot);
@@ -215,13 +243,8 @@ test('direct guest storage uses the two-argument SFTP symlink contract and prese
       process.platform === 'win32'
         ? fs.promises.rmdir(physical(remote))
         : fs.promises.unlink(physical(remote)),
-    symlink: async (...args) => {
-      assert.equal(args.length, 2);
-      return fs.promises.symlink(
-        physical(args[0]),
-        physical(args[1]),
-        process.platform === 'win32' ? 'junction' : 'dir',
-      );
+    symlink: async () => {
+      throw new Error('direct rename must not create symlinks');
     },
   };
   service.vm = {
@@ -230,10 +253,13 @@ test('direct guest storage uses the two-argument SFTP symlink contract and prese
   };
   service.register(guest, 'vm');
   const named = await service.rename(guest, '报告');
-  assert.equal(named.method, 'rename-with-stable-alias');
-  assert.equal(fs.readFileSync(path.join(actual, 'report.md'), 'utf8'), 'guest artifact');
-  assert.equal((await service.inspect(guest)).name, '报告');
-  const again = await service.rename(guest, '最终报告');
-  assert.equal(again.path, guest);
-  assert.equal(fs.readFileSync(path.join(actual, 'report.md'), 'utf8'), 'guest artifact');
+  assert.equal(named.method, 'direct-rename');
+  assert.equal(named.path, '/workspace/报告');
+  assert.equal(fs.existsSync(actual), false);
+  assert.equal(fs.readFileSync(physical(named.path + '/report.md'), 'utf8'), 'guest artifact');
+  assert.equal((await service.inspect(named.path)).name, '报告');
+  const again = await service.rename(named.path, '最终报告');
+  assert.equal(again.path, '/workspace/最终报告');
+  assert.equal(fs.existsSync(physical(named.path)), false);
+  assert.equal(fs.readFileSync(physical(again.path + '/report.md'), 'utf8'), 'guest artifact');
 });

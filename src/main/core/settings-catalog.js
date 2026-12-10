@@ -32,6 +32,7 @@ const rootCategories = {
   entropy: 'entropy',
   babe: 'babe',
   ime: 'osk',
+  logging: 'logs',
 };
 const title = (value) =>
   String(value)

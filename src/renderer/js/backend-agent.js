@@ -71,17 +71,28 @@
   };
   proto.init = async function () { const attach = first; first = false; await this._ensureBackend(attach); };
   proto.setSessionKey = function (key) { this.sessionKey = this.backendKey || key; };
+  function sanitizeAttachments(attachments) {
+    return (Array.isArray(attachments) ? attachments : []).filter(Boolean).map((att) => {
+      const clean = {};
+      for (const [k, v] of Object.entries(att)) {
+        if (k === 'pendingSave' || v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+        if (v && typeof v === 'object' && typeof v.then === 'function') continue;
+        clean[k] = v;
+      }
+      return clean;
+    });
+  }
   proto.sendMessage = async function (text, attachments = []) {
     await this._ensureBackend();
     const values = { llmOverride: this.llmOverride, modelRevision: this._backendModelRevision || 0, workspacePath: this.codeWorkspacePath, editorContext: this.contextManager._contextSources?.get('当前编辑器') || '' };
     hydrate(this, await request('configureSession', this.backendKey, values));
     this.running = true; this.stopped = false; this._sending = true;
-    try { const result = await request('sendMessage', this.backendKey, text, attachments); if (!result.ok) throw new Error(result.error); return result; }
+    try { const result = await request('sendMessage', this.backendKey, text, sanitizeAttachments(attachments)); if (!result.ok) throw new Error(result.error); return result; }
     finally { this._sending = false; if (!this._backendClosed) hydrate(this, await request('getView', this.backendKey)); }
   };
   proto.injectHotMessage = async function (text, attachments = []) {
     await this._ensureBackend(); this._sending = true;
-    try { return await request('inject', this.backendKey, text, attachments); }
+    try { return await request('inject', this.backendKey, text, sanitizeAttachments(attachments)); }
     finally { this._sending = false; }
   };
   proto.stop = function () { this.stopped = true; if (this._backendClosed) return Promise.resolve({ ok: true }); return this._ensureBackend().then(() => this._backendClosed ? { ok: true } : request('stop', this.backendKey)); };

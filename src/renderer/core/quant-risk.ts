@@ -2,6 +2,7 @@
 import labels from '../../shared/quant-risk-labels.json';
 import exchangeLabels from '../../shared/quant-exchange-labels.json';
 import { walletStatus } from './wallet-panel';
+import { closeIconSvg } from './wizard-dialog';
 
 type Status = {
   limit: number | null;
@@ -54,21 +55,41 @@ export function openTradingRisk(
   const dialog = document.createElement('dialog');
   dialog.className = 'quant-dialog le-dialog quant-risk-dialog';
   dialog.setAttribute('aria-label', t.title);
-  dialog.innerHTML = `<header class="le-head"><h2>${t.title}</h2><button type="button" data-risk-close>${t.close}</button></header>
-    <div class="quant-risk-usage">${(['total', 'wallets', 'exchange', 'remaining'] as const)
-      .map(
-        (key) =>
-          `<div class="le-command"><span>${t[key]}</span><output data-risk-value="${key}">—</output></div>`,
+  const countHeading =
+    lang === 'en'
+      ? 'Open operations quota'
+      : lang === 'de'
+        ? 'Offene Vorgänge'
+        : '在途操作数量配额';
+  const usdHeading =
+    lang === 'en'
+      ? 'USD exposure quota'
+      : lang === 'de'
+        ? 'USD-Volumenlimit'
+        : '美元敞口配额 (USD)';
+  dialog.innerHTML = `<header class="le-head"><h2>${t.title}</h2><button type="button" class="quant-close-btn" data-risk-close aria-label="${t.close}">${closeIconSvg}</button></header>
+    <div class="quant-risk-group">
+      <div class="quant-risk-group-head"><span>${countHeading}</span><output data-risk-bar-label="count">—</output></div>
+      <div class="quant-risk-bar" data-risk-bar="count" data-level="ok"><span style="width:0%"></span></div>
+      <div class="quant-risk-usage">${(['total', 'wallets', 'exchange', 'remaining'] as const)
+        .map(
+          (key) =>
+            `<div class="le-command"><span>${t[key]}</span><output data-risk-value="${key}">—</output></div>`,
+        )
+        .join('')}</div>
+    </div>
+    <div class="quant-risk-group">
+      <div class="quant-risk-group-head"><span>${usdHeading}</span><output data-risk-bar-label="usd">—</output></div>
+      <div class="quant-risk-bar" data-risk-bar="usd" data-level="ok"><span style="width:0%"></span></div>
+      <div class="quant-risk-usage" aria-label="USD">${(
+        ['knownTotal', 'wallets', 'exchange', 'remaining'] as const
       )
-      .join('')}</div>
-    <div class="quant-risk-usage" aria-label="USD">${(
-      ['knownTotal', 'wallets', 'exchange', 'remaining'] as const
-    )
-      .map(
-        (key) =>
-          `<div class="le-command"><span>${key === 'knownTotal' ? t.usdKnown : key === 'remaining' ? t.usdRemaining : t[key]}</span><output data-risk-usd="${key}">—</output></div>`,
-      )
-      .join('')}</div>
+        .map(
+          (key) =>
+            `<div class="le-command"><span>${key === 'knownTotal' ? t.usdKnown : key === 'remaining' ? t.usdRemaining : t[key]}</span><output data-risk-usd="${key}">—</output></div>`,
+        )
+        .join('')}</div>
+    </div>
     <p data-risk-unpriced class="le-subtle" hidden></p>
     <form><div class="le-fields"><label>${t.limit}<input type="number" name="limit" min="1" max="8000" step="1" aria-describedby="quant-risk-hint"></label>
       <label>${t.usdLimit}<input name="usdLimit" inputmode="decimal" maxlength="25" aria-describedby="quant-risk-usd-hint"></label></div>
@@ -115,6 +136,17 @@ export function openTradingRisk(
       : walletStatus(language, value);
   }
 
+  function updateQuotaBar(kind: 'count' | 'usd', used: number, cap: number | null, text: string) {
+    const bar = dialog.querySelector<HTMLElement>(`[data-risk-bar="${kind}"]`);
+    const out = dialog.querySelector<HTMLElement>(`[data-risk-bar-label="${kind}"]`);
+    if (out) out.textContent = text;
+    if (!bar) return;
+    const pct = cap && cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 0;
+    bar.dataset.level = cap === null ? 'ok' : pct >= 95 ? 'full' : pct >= 75 ? 'warn' : 'ok';
+    const fill = bar.querySelector<HTMLElement>('span');
+    if (fill) fill.style.width = `${pct}%`;
+  }
+
   function displayUsage(status: Status) {
     for (const key of ['total', 'wallets', 'exchange', 'remaining'] as const)
       dialog.querySelector(`[data-risk-value="${key}"]`)!.textContent =
@@ -124,6 +156,24 @@ export function openTradingRisk(
       dialog.querySelector(`[data-risk-usd="${key}"]`)!.textContent =
         value === null ? (status.usdLimit === null ? t.unlimited : t.usdUnknown) : `$${value}`;
     }
+    updateQuotaBar(
+      'count',
+      status.total,
+      status.limit,
+      status.limit === null
+        ? `${status.total} / ${t.unlimited}`
+        : `${status.total} / ${status.limit}`,
+    );
+    const usdUsed = Number(status.usd.knownTotal);
+    const usdCap = status.usdLimit === null ? null : Number(status.usdLimit);
+    updateQuotaBar(
+      'usd',
+      Number.isFinite(usdUsed) ? usdUsed : 0,
+      usdCap !== null && Number.isFinite(usdCap) ? usdCap : null,
+      status.usdLimit === null
+        ? `$${status.usd.knownTotal} / ${t.unlimited}`
+        : `$${status.usd.knownTotal} / $${status.usdLimit}`,
+    );
     unpriced.hidden = status.usd.unpriced === 0;
     unpriced.textContent = `${t.usdUnpriced} · ${status.usd.unpriced}`;
     operations.querySelector('[data-risk-operation-count]')!.textContent = String(status.total);

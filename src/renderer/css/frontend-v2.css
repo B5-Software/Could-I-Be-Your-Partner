@@ -2231,24 +2231,73 @@ html[data-frontend='v2'] body.code-immersive .code-toolbar {
     padding: 6px 12px 12px;
   }
 }
+html[data-frontend='v2'] .request-jump-preview {
+  background: var(--v2-canvas);
+  border-color: var(--border);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+html[data-frontend='v2'][data-theme='dark'] .request-jump-preview {
+  background: var(--v2-surface);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.44);
+}
+html[data-frontend='v2'] .request-jump-stop[aria-current='true']::before {
+  background: var(--text-primary);
+}
+
 html[data-frontend='v2'] :is(.tool-call, .tool-call-card):has(.tool-call-disclosure) {
-  margin-block: 3px;
+  margin-block: 2px;
   padding: 0;
   background: transparent;
-  border: 1px solid color-mix(in srgb, var(--border, currentColor) 34%, transparent);
-  border-radius: 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
   box-shadow: none;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+html[data-frontend='v2'] :is(.tool-call, .tool-call-card):has(.tool-call-disclosure):hover,
+html[data-frontend='v2'] :is(.tool-call, .tool-call-card):has(.tool-call-disclosure).tool-call-expanded {
+  background: color-mix(in srgb, var(--v2-surface) 82%, transparent);
+  border-color: var(--border-light);
 }
 
 html[data-frontend='v2'] :is(.tool-call, .tool-call-card):has(.tool-call-disclosure) .tool-call-header {
   position: relative;
-  min-height: 29px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
   margin: 0;
-  padding: 3px 31px 3px 9px;
+  padding: 3px 30px 3px 8px;
   border: 0;
-  border-radius: 7px;
-  font-size: 0.82rem;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
   font-weight: 500;
+}
+html[data-frontend='v2'] :is(.tool-call, .tool-call-card):has(.tool-call-disclosure) .tool-call-header > i {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+html[data-frontend='v2'] :is(.tool-call, .tool-call-card)[data-tool-state='complete'] .tool-call-header > i {
+  color: var(--success, #2f9e44);
+}
+html[data-frontend='v2'] :is(.tool-call, .tool-call-card):has(.tool-call-disclosure) .tool-call-header > span {
+  flex: none;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+html[data-frontend='v2'] .tool-call-summary {
+  display: inline-block;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  color: var(--text-tertiary);
+  background: transparent;
+  padding: 0;
 }
 
 html[data-frontend='v2'] .tool-call-disclosure {
@@ -2257,16 +2306,17 @@ html[data-frontend='v2'] .tool-call-disclosure {
   position: absolute;
   inset: 0;
   width: 100%;
-  padding: 0 11px;
+  padding: 0 9px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
-  color: inherit;
+  color: var(--text-tertiary);
   cursor: pointer;
 }
 
 html[data-frontend='v2'] .tool-call-disclosure:hover {
-  background: color-mix(in srgb, currentColor 7%, transparent);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  color: var(--text-primary);
 }
 
 html[data-frontend='v2']:not([data-focus-outlines='off']) :is(.tool-call-group, .tool-call-disclosure):focus-visible {
@@ -2277,30 +2327,61 @@ html[data-frontend='v2']:not([data-focus-outlines='off']) :is(.tool-call-group, 
 html[data-frontend='v2'] .tool-call-group {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   min-width: 0;
   width: 100%;
-  padding: 7px 10px;
+  margin: 3px 0 2px;
+  padding: 5px 9px;
   text-align: start;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--text-secondary);
-  background: var(--bg-secondary);
+  background: color-mix(in srgb, var(--v2-surface) 75%, transparent);
   border: 1px solid var(--border-light);
-  border-radius: 8px;
+  border-radius: 7px;
   cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
 html[data-frontend='v2'] .tool-call-group:is(:hover, :focus-visible) {
   background: var(--v2-hover);
+  border-color: var(--border);
   color: var(--text-primary);
 }
 
-html[data-frontend='v2'] .tool-call-group > span {
-  flex: 1;
+html[data-frontend='v2'] .tool-call-group[data-tool-group-state='failed'] .tool-group-icon {
+  color: var(--error-color, #b3424b);
+}
+html[data-frontend='v2'] .tool-call-group[data-tool-group-state='running'] .tool-group-icon {
+  color: var(--accent);
+}
+
+html[data-frontend='v2'] .tool-call-group > .tool-group-caption {
+  flex: 0 1 auto;
   min-width: 0;
   overflow-wrap: anywhere;
 }
+html[data-frontend='v2'] .tool-call-group > .tool-group-live {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+html[data-frontend='v2'] .tool-call-group > .tool-group-live[hidden] {
+  display: none;
+}
+html[data-frontend='v2'] .tool-call-group > .tool-group-chevron {
+  margin-inline-start: auto;
+  font-size: 10px;
+  color: var(--text-tertiary);
+  transition: transform 140ms ease;
+}
 
-html[data-frontend='v2'] .tool-call-group[aria-expanded='true'] > i:last-child {
+html[data-frontend='v2'] .tool-call-group[aria-expanded='true'] > .tool-group-chevron {
   transform: rotate(90deg);
 }
 
@@ -2308,7 +2389,15 @@ html[data-frontend='v2'] :is(.tool-call, .tool-call-card)[data-tool-group='colla
   display: none !important;
 }
 
-html[data-animations='off'] .tool-call-disclosure i {
+html[data-frontend='v2'] :is(.tool-call, .tool-call-card)[data-tool-group='expanded'] {
+  margin-inline-start: 11px;
+  padding-inline-start: 8px;
+  border-radius: 0 6px 6px 0;
+  border-inline-start: 1.5px solid var(--border-light);
+}
+
+html[data-animations='off'] .tool-call-disclosure i,
+html[data-animations='off'] .tool-call-group > .tool-group-chevron {
   transition: none;
 }
 
@@ -2325,12 +2414,126 @@ html[data-frontend='v2'] :is(.tool-call, .tool-call-card):has(.tool-call-disclos
   display: none !important;
 }
 
-html[data-frontend='v2'] :is(.tool-call, .tool-call-card)[data-tool-state='failed'] .tool-call-header {
+html[data-frontend='v2'] :is(.tool-call, .tool-call-card)[data-tool-state='failed'] .tool-call-header,
+html[data-frontend='v2'] :is(.tool-call, .tool-call-card)[data-tool-state='failed'] .tool-call-header > i,
+html[data-frontend='v2'] :is(.tool-call, .tool-call-card)[data-tool-state='failed'] .tool-call-header > span {
   color: var(--error-color, #b3424b);
 }
 
 html[data-frontend='v2'] :is(.tool-call, .tool-call-card).tool-call-expanded :is(.tool-call-args, .tool-call-result) {
   max-height: 220px;
-  margin: 3px 8px 7px;
+  margin: 2px 8px 6px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+  line-height: 1.45;
   overflow: auto;
+}
+html[data-frontend='v2'] :is(.tool-call, .tool-call-card).tool-call-expanded .tool-call-status {
+  margin: 0 8px 6px;
+  font-size: 11.5px;
+}
+
+/* ── Quant & Wallet Workbench + Modals + Wizards (V2 Precision Engineering) ── */
+html[data-frontend='v2'] #page-quant {
+  background: var(--v2-canvas);
+  --quant-panel: var(--v2-surface);
+  --quant-frame: var(--border-light);
+}
+html[data-frontend='v2'] .quant-topbar {
+  background: var(--v2-canvas);
+  border-bottom-color: var(--border-light);
+}
+html[data-frontend='v2'] .quant-projects,
+html[data-frontend='v2'] .quant-chart-card,
+html[data-frontend='v2'] .quant-bottom,
+html[data-frontend='v2'] .quant-conversation {
+  border-radius: 10px;
+  background: var(--v2-surface);
+  border-color: var(--border-light);
+}
+html[data-frontend='v2'] .quant-dialog {
+  background: var(--v2-canvas);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 24px 68px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+html[data-frontend='v2'][data-theme='dark'] .quant-dialog {
+  box-shadow: 0 26px 76px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+html[data-frontend='v2'] .quant-dialog:not(.wallet-message-dialog) > header,
+html[data-frontend='v2'] .quant-dialog:not(.wallet-message-dialog) > form > header {
+  background: var(--v2-canvas);
+  border-bottom-color: var(--border-light);
+}
+html[data-frontend='v2'] .quant-dialog button:not(.quant-close-btn):not(.qw-stepper-btn):not(.qw-choice-card):not(.quant-primary):not(.quant-danger):not(.wallet-live-button) {
+  border-radius: 7px;
+  background: var(--v2-surface);
+  border-color: var(--border-light);
+}
+html[data-frontend='v2'] .quant-dialog button:not(.quant-close-btn):not(.qw-stepper-btn):not(.qw-choice-card):not(.quant-primary):not(.quant-danger):not(.wallet-live-button):hover:not(:disabled) {
+  background: var(--v2-hover);
+  border-color: var(--border);
+}
+html[data-frontend='v2'] .quant-dialog .quant-close-btn:hover:not(:disabled) {
+  background: var(--v2-hover);
+  border-color: var(--border-light);
+}
+html[data-frontend='v2'] .quant-dialog .qw-choice-card.is-selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--v2-canvas));
+}
+html[data-frontend='v2'] .quant-dialog .quant-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--text-inverse);
+}
+html[data-frontend='v2'] .quant-dialog .quant-primary:hover:not(:disabled) {
+  background: var(--accent);
+  filter: brightness(1.07);
+}
+html[data-frontend='v2'] .quant-dialog :is(input:not([type='checkbox']):not([type='radio']), select, textarea) {
+  background: var(--v2-surface);
+  border-color: var(--border);
+  border-radius: 7px;
+}
+html[data-frontend='v2'] .quant-dialog thead th {
+  background: var(--v2-canvas);
+}
+html[data-frontend='v2'] .qw-stepper {
+  background: var(--v2-surface);
+  border-color: var(--border-light);
+}
+html[data-frontend='v2'] .qw-choice-card,
+html[data-frontend='v2'] .qw-section-card,
+html[data-frontend='v2'] .qw-review-card,
+html[data-frontend='v2'] .qw-mnemonic-box,
+html[data-frontend='v2'] .le-dialog form,
+html[data-frontend='v2'] .le-metrics > div,
+html[data-frontend='v2'] .le-command,
+html[data-frontend='v2'] .quant-native-paper .np-balances article,
+html[data-frontend='v2'] .quant-event-dialog .qe-metrics > div,
+html[data-frontend='v2'] .quant-strategy-dialog .ns-stats article {
+  background: var(--v2-surface);
+  border-color: var(--border-light);
+  border-radius: 9px;
+}
+html[data-frontend='v2'] .qw-mnemonic-grid li {
+  background: var(--v2-canvas);
+  border-color: var(--border-light);
+}
+html[data-frontend='v2'] .sys-kpi-card,
+html[data-frontend='v2'] .sys-form-card,
+html[data-frontend='v2'] .sys-viewer-card,
+html[data-frontend='v2'] .sys-location-card,
+html[data-frontend='v2'] .sys-storage-overview,
+html[data-frontend='v2'] .sys-category-row {
+  background: var(--v2-surface);
+  border-color: var(--border-light);
+  border-radius: 10px;
+}
+html[data-frontend='v2'] .sys-log-viewer {
+  background: var(--v2-canvas);
+  border-color: var(--border-light);
 }

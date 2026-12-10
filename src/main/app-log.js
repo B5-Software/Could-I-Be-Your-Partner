@@ -4,61 +4,188 @@
  *
  * This file is part of Could I Be Your Partner.
  *
- * 持久化日志 + 崩溃记录：GUI 启动时 stdout 会丢失，所有运行日志同步落盘，
- * 上次异常退出时供崩溃报告窗口读取。
+ * 持久化日志 + 崩溃记录：支持日志级别过滤、自定义目录、单文件/总量上限、
+ * 自动轮转覆盖、敏感凭据脱敏、渲染进程日志采集与诊断包导出。
  */
 
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
-const MAX_LOG_BYTES = 8 * 1024 * 1024;
-const KEEP_LOG_FILES = 14;
 const MAX_CRASH_RECORDS = 20;
+const LEVEL_RANK = { debug: 10, info: 20, warn: 30, error: 40 };
 
+const DEFAULT_LOGGING_CONFIG = {
+  enabled: true,
+  level: 'info',
+  dir: '',
+  maxFileSizeMB: 10,
+  maxTotalSizeMB: 100,
+  maxFiles: 20,
+  autoOverwrite: true,
+  captureRenderer: true,
+};
+
+let defaultLogDir = '';
 let logDir = '';
 let crashDir = '';
 let currentLogFile = '';
 let currentBytes = 0;
 let installed = false;
 let originals = null;
+let pausedByLimit = false;
+let config = { ...DEFAULT_LOGGING_CONFIG };
+let clientWriteWindowStart = 0;
+let clientWriteCount = 0;
 
 function ensureDir(dir) {
   try { fs.mkdirSync(dir, { recursive: true }); } catch { /* ignore */ }
 }
 
+function clampInt(value, min, max, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function normalizeLoggingConfig(raw = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const level = String(src.level || DEFAULT_LOGGING_CONFIG.level).toLowerCase();
+  const dirStr = typeof src.dir === 'string' ? src.dir.trim() : '';
+  return {
+    enabled: src.enabled !== false,
+    level: Object.hasOwn(LEVEL_RANK, level) ? level : DEFAULT_LOGGING_CONFIG.level,
+    dir: dirStr ? path.resolve(dirStr) : '',
+    maxFileSizeMB: clampInt(src.maxFileSizeMB, 1, 200, DEFAULT_LOGGING_CONFIG.maxFileSizeMB),
+    maxTotalSizeMB: clampInt(src.maxTotalSizeMB, 10, 2048, DEFAULT_LOGGING_CONFIG.maxTotalSizeMB),
+    maxFiles: clampInt(src.maxFiles, 1, 200, DEFAULT_LOGGING_CONFIG.maxFiles),
+    autoOverwrite: src.autoOverwrite !== false,
+    captureRenderer: src.captureRenderer !== false,
+  };
+}
+
 function dateStamp() {
   const d = new Date();
   const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  const ms = String(d.getMilliseconds()).padStart(3, '0');
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}-${ms}`;
 }
 
-function cleanupOldLogs() {
+function redactText(input) {
+  let text = String(input ?? '');
+  text = text
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, '$1***')
+    .replace(/\b(sk-[A-Za-z0-9_-]{12,})\b/g, 'sk-***')
+    .replace(/([?&](?:api[_-]?key|token|access_token|key|password|passphrase|secret)=)[^&\s"']+/gi, '$1***')
+    .replace(/("(?:api[_-]?key|apiKey|password|passphrase|secret|privateKey|mnemonic|accessToken|refreshToken)"\s*:\s*")[^"]+(")/gi, '$1***$2');
+  return text;
+}
+
+function listDirLogFiles(targetDir = logDir) {
+  if (!targetDir) return [];
+  let names = [];
+  try { names = fs.readdirSync(targetDir); } catch { return []; }
+  const out = [];
+  for (const name of names) {
+    if (!name.endsWith('.log')) continue;
+    const full = path.join(targetDir, name);
+    try {
+      const st = fs.lstatSync(full);
+      if (!st.isFile()) continue;
+      const kind = name.startsWith('main-')
+        ? 'main'
+        : name.startsWith('tui-')
+          ? 'tui'
+          : name === 'backend.log'
+            ? 'backend'
+            : 'other';
+      out.push({
+        name,
+        path: full,
+        size: st.size,
+        mtimeMs: st.mtimeMs,
+        active: full === currentLogFile,
+        kind,
+      });
+    } catch { /* ignore */ }
+  }
+  out.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return out;
+}
+
+function enforceRetention() {
+  if (!logDir) return;
   try {
-    const files = fs.readdirSync(logDir)
-      .filter((f) => f.startsWith('main-') && f.endsWith('.log'))
-      .map((f) => ({ f, t: fs.statSync(path.join(logDir, f)).mtimeMs }))
-      .sort((a, b) => b.t - a.t);
-    for (const item of files.slice(KEEP_LOG_FILES)) {
-      try { fs.unlinkSync(path.join(logDir, item.f)); } catch { /* ignore */ }
+    const maxTotalBytes = config.maxTotalSizeMB * 1024 * 1024;
+    const allFiles = listDirLogFiles(logDir);
+    const mainFiles = allFiles.filter((f) => f.kind === 'main');
+    let totalBytes = allFiles.reduce((sum, f) => sum + f.size, 0);
+
+    if (!config.autoOverwrite) {
+      pausedByLimit = totalBytes >= maxTotalBytes;
+      return;
+    }
+
+    pausedByLimit = false;
+    // Remove excess main log files beyond maxFiles (oldest first, never active)
+    if (mainFiles.length > config.maxFiles) {
+      for (const item of mainFiles.slice(config.maxFiles)) {
+        if (item.active) continue;
+        try {
+          fs.unlinkSync(item.path);
+          totalBytes = Math.max(0, totalBytes - item.size);
+        } catch { /* ignore */ }
+      }
+    }
+
+    // Remove oldest inactive log files if total directory size still exceeds cap
+    if (totalBytes > maxTotalBytes) {
+      const oldestFirst = listDirLogFiles(logDir)
+        .filter((f) => !f.active)
+        .sort((a, b) => a.mtimeMs - b.mtimeMs);
+      for (const item of oldestFirst) {
+        if (totalBytes <= maxTotalBytes) break;
+        try {
+          fs.unlinkSync(item.path);
+          totalBytes = Math.max(0, totalBytes - item.size);
+        } catch { /* ignore */ }
+      }
     }
   } catch { /* ignore */ }
 }
 
 function openLogFile(reason) {
+  if (!logDir) return;
+  ensureDir(logDir);
   currentLogFile = path.join(logDir, `main-${dateStamp()}.log`);
   try {
     currentBytes = fs.existsSync(currentLogFile) ? fs.statSync(currentLogFile).size : 0;
   } catch { currentBytes = 0; }
-  if (reason) {
-    writeLine('INFO', [`[app-log] log opened (${reason})`]);
+  enforceRetention();
+  if (reason && config.enabled && !pausedByLimit) {
+    writeRawLine('INFO', `[app-log] log opened (${reason})`);
   }
 }
 
 function rotateIfNeeded() {
-  if (!currentLogFile) { openLogFile('reopen'); return; }
-  if (currentBytes >= MAX_LOG_BYTES) openLogFile('rotate');
+  if (!currentLogFile) {
+    openLogFile('reopen');
+    return;
+  }
+  const maxFileBytes = config.maxFileSizeMB * 1024 * 1024;
+  if (currentBytes >= maxFileBytes) {
+    if (!config.autoOverwrite) {
+      const files = listDirLogFiles(logDir);
+      const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+      if (files.filter((f) => f.kind === 'main').length >= config.maxFiles || totalBytes >= config.maxTotalSizeMB * 1024 * 1024) {
+        pausedByLimit = true;
+        return;
+      }
+    }
+    openLogFile('rotate');
+  }
 }
 
 function formatArg(a) {
@@ -72,21 +199,57 @@ function formatArg(a) {
   return String(a);
 }
 
-function formatLine(level, args) {
-  const ts = new Date().toISOString();
-  let msg = '';
-  try { msg = args.map(formatArg).join(' '); } catch { msg = '[unformattable]'; }
-  return `[${ts}] [${level}] ${msg}\n`;
-}
-
-function writeLine(level, args) {
-  if (!logDir) return;
+function writeRawLine(level, text) {
+  if (!logDir || !currentLogFile) return;
   try {
-    rotateIfNeeded();
-    const line = formatLine(level, args);
+    const ts = new Date().toISOString();
+    const safe = redactText(text).replace(/\r\n/g, '\n');
+    const line = `[${ts}] [${level}] ${safe}\n`;
     fs.appendFileSync(currentLogFile, line, 'utf8');
     currentBytes += Buffer.byteLength(line);
   } catch { /* never break logging callers */ }
+}
+
+function shouldLog(level) {
+  if (!config.enabled || pausedByLimit) return false;
+  const rank = LEVEL_RANK[String(level || 'info').toLowerCase()] ?? LEVEL_RANK.info;
+  const minRank = LEVEL_RANK[config.level] ?? LEVEL_RANK.info;
+  return rank >= minRank;
+}
+
+function writeLine(level, args) {
+  if (!logDir || !shouldLog(level)) return;
+  try {
+    rotateIfNeeded();
+    if (pausedByLimit) return;
+    let msg = '';
+    try { msg = args.map(formatArg).join(' '); } catch { msg = '[unformattable]'; }
+    writeRawLine(String(level).toUpperCase(), msg);
+    if (currentBytes >= config.maxFileSizeMB * 1024 * 1024) {
+      enforceRetention();
+    }
+  } catch { /* never break logging callers */ }
+}
+
+function appendClientLog(entry = {}) {
+  if (!logDir || !config.enabled || !config.captureRenderer || pausedByLimit) {
+    return { ok: true, skipped: true };
+  }
+  const now = Date.now();
+  if (now - clientWriteWindowStart > 1000) {
+    clientWriteWindowStart = now;
+    clientWriteCount = 0;
+  }
+  if (++clientWriteCount > 120) return { ok: true, throttled: true };
+
+  const level = String(entry.level || 'error').toLowerCase();
+  if (!shouldLog(level)) return { ok: true, filtered: true };
+  const source = String(entry.source || 'renderer').slice(0, 40).replace(/[^\w.-]/g, '_');
+  const message = String(entry.message || '').slice(0, 4000);
+  const stack = entry.stack ? `\n${String(entry.stack).slice(0, 4000)}` : '';
+  const loc = entry.url ? ` (${String(entry.url).slice(0, 200)}${entry.line ? `:${entry.line}` : ''})` : '';
+  writeLine(level.toUpperCase(), [`[${source}] ${message}${loc}${stack}`]);
+  return { ok: true };
 }
 
 function install() {
@@ -109,37 +272,203 @@ function install() {
 function initLogging(options = {}) {
   const baseDir = options.logDir || (options.app ? path.join(options.app.getPath('userData'), 'logs') : '');
   if (!baseDir) return;
-  logDir = baseDir;
-  crashDir = options.crashDir || path.join(path.dirname(baseDir), 'data', 'crash');
+  defaultLogDir = path.resolve(baseDir);
+  config = normalizeLoggingConfig(options.config || {});
+  pausedByLimit = false;
+  logDir = config.dir || defaultLogDir;
+  crashDir = options.crashDir || path.join(path.dirname(defaultLogDir), 'data', 'crash');
   ensureDir(logDir);
   ensureDir(crashDir);
-  cleanupOldLogs();
   install();
   openLogFile('boot');
   writeLine('INFO', ['[app-log] logging initialized', `pid=${process.pid}`, `platform=${process.platform}`, `electron=${process.versions.electron || '-'}`]);
+}
+
+function configure(nextRaw = {}) {
+  const prevDir = logDir;
+  config = normalizeLoggingConfig({ ...config, ...(nextRaw && typeof nextRaw === 'object' ? nextRaw : {}) });
+  const targetDir = config.dir || defaultLogDir;
+  if (targetDir && targetDir !== prevDir) {
+    ensureDir(targetDir);
+    logDir = targetDir;
+    pausedByLimit = false;
+    openLogFile('reconfigure-dir');
+  } else {
+    enforceRetention();
+  }
+  return getStatus();
 }
 
 function currentLogPath() {
   return currentLogFile;
 }
 
-function tailLines(count = 400) {
-  const n = Math.max(1, Math.min(5000, Number(count) || 400));
-  const out = [];
-  try {
-    const files = fs.readdirSync(logDir)
-      .filter((f) => f.startsWith('main-') && f.endsWith('.log'))
-      .map((f) => ({ f, t: fs.statSync(path.join(logDir, f)).mtimeMs }))
-      .sort((a, b) => a.t - b.t);
-    for (const item of files.slice(-3)) {
-      let text = '';
-      try { text = fs.readFileSync(path.join(logDir, item.f), 'utf8'); } catch { continue; }
-      for (const line of text.split('\n')) {
-        if (line) out.push(line);
-      }
+function getConfig() {
+  return { ...config };
+}
+
+function getDefaultLogDir() {
+  return defaultLogDir;
+}
+
+function isPausedByLimit() {
+  return pausedByLimit;
+}
+
+function getStatus() {
+  const files = listDirLogFiles(logDir);
+  const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+  return {
+    config: { ...config },
+    effectiveDir: logDir,
+    defaultDir: defaultLogDir,
+    currentLogFile,
+    totalBytes,
+    fileCount: files.length,
+    pausedByLimit,
+    files,
+  };
+}
+
+function readTail({ file = '', lines = 250, level = 'all', search = '' } = {}) {
+  const n = Math.max(1, Math.min(2000, Number(lines) || 250));
+  const wantedLevel = String(level || 'all').toLowerCase();
+  const minRank = wantedLevel !== 'all' && Object.hasOwn(LEVEL_RANK, wantedLevel) ? LEVEL_RANK[wantedLevel] : 0;
+  const query = String(search || '').trim().toLowerCase();
+
+  let targetPaths = [];
+  if (file) {
+    const safeName = path.basename(String(file));
+    const resolved = path.join(logDir, safeName);
+    if (path.dirname(resolved) === logDir && fs.existsSync(resolved)) {
+      targetPaths = [resolved];
     }
-  } catch { /* ignore */ }
-  return out.slice(-n).join('\n');
+  } else {
+    targetPaths = listDirLogFiles(logDir)
+      .filter((f) => f.kind === 'main')
+      .slice(0, 3)
+      .reverse()
+      .map((f) => f.path);
+  }
+
+  const out = [];
+  for (const filePath of targetPaths) {
+    let text = '';
+    try {
+      const st = fs.statSync(filePath);
+      const maxRead = 2 * 1024 * 1024;
+      if (st.size > maxRead) {
+        const fd = fs.openSync(filePath, 'r');
+        try {
+          const buf = Buffer.alloc(maxRead);
+          const bytes = fs.readSync(fd, buf, 0, maxRead, st.size - maxRead);
+          text = buf.slice(0, bytes).toString('utf8');
+        } finally {
+          fs.closeSync(fd);
+        }
+      } else {
+        text = fs.readFileSync(filePath, 'utf8');
+      }
+    } catch { continue; }
+    for (const rawLine of text.split('\n')) {
+      if (!rawLine) continue;
+      if (minRank > 0) {
+        const m = /^\[[^\]]+\]\s+\[(DEBUG|INFO|WARN|ERROR)\]/i.exec(rawLine);
+        const lineRank = m ? (LEVEL_RANK[m[1].toLowerCase()] || LEVEL_RANK.info) : LEVEL_RANK.info;
+        if (lineRank < minRank) continue;
+      }
+      if (query && !rawLine.toLowerCase().includes(query)) continue;
+      out.push(rawLine);
+    }
+  }
+  return {
+    lines: out.slice(-n),
+    totalMatched: out.length,
+    file: file ? path.basename(String(file)) : path.basename(currentLogFile || ''),
+  };
+}
+
+function tailLines(count = 400) {
+  return readTail({ lines: count }).lines.join('\n');
+}
+
+function clearLogs({ keepActive = true } = {}) {
+  if (!logDir) return { removedFiles: 0, freedBytes: 0 };
+  let removedFiles = 0;
+  let freedBytes = 0;
+  for (const item of listDirLogFiles(logDir)) {
+    if (item.active && keepActive) continue;
+    try {
+      fs.unlinkSync(item.path);
+      removedFiles++;
+      freedBytes += item.size;
+    } catch { /* ignore */ }
+  }
+  if (currentLogFile && fs.existsSync(currentLogFile)) {
+    try {
+      const prevSize = fs.statSync(currentLogFile).size;
+      fs.truncateSync(currentLogFile, 0);
+      freedBytes += prevSize;
+      currentBytes = 0;
+      writeRawLine('INFO', '[app-log] logs cleared by user');
+    } catch { /* ignore */ }
+  }
+  pausedByLimit = false;
+  return { removedFiles, freedBytes };
+}
+
+function buildExportPayload({ file = '', maxBytes = 8 * 1024 * 1024 } = {}) {
+  const header = [
+    '=== Could I Be Your Partner Diagnostic Logs ===',
+    `Exported At: ${new Date().toISOString()}`,
+    `Platform: ${process.platform} (${os.release()}) / ${process.arch}`,
+    `Node: ${process.versions.node} | Electron: ${process.versions.electron || '-'}`,
+    `Log Dir: ${logDir}`,
+    `Config: ${JSON.stringify({ ...config, dir: config.dir || '(default)' })}`,
+    '',
+  ].join('\n');
+
+  const chunks = [header];
+  let budget = Math.max(64 * 1024, maxBytes - Buffer.byteLength(header));
+  const files = file
+    ? listDirLogFiles(logDir).filter((f) => f.name === path.basename(String(file)))
+    : listDirLogFiles(logDir).slice(0, 10);
+
+  for (const item of files) {
+    if (budget <= 0) break;
+    chunks.push(`\n----- FILE: ${item.name} (${item.size} bytes) -----\n`);
+    try {
+      let content = '';
+      if (item.size > budget) {
+        const fd = fs.openSync(item.path, 'r');
+        try {
+          const buf = Buffer.alloc(budget);
+          const bytes = fs.readSync(fd, buf, 0, budget, item.size - budget);
+          content = '[...truncated older lines...]\n' + buf.slice(0, bytes).toString('utf8');
+        } finally {
+          fs.closeSync(fd);
+        }
+      } else {
+        content = fs.readFileSync(item.path, 'utf8');
+      }
+      const safe = redactText(content);
+      chunks.push(safe);
+      budget -= Buffer.byteLength(safe);
+    } catch (err) {
+      chunks.push(`[Failed to read ${item.name}: ${err.message}]\n`);
+    }
+  }
+
+  const crashes = readCrashRecords(0);
+  if (crashes.length) {
+    chunks.push('\n----- RECENT CRASH RECORDS -----\n');
+    chunks.push(redactText(JSON.stringify(crashes.slice(-10), null, 2)) + '\n');
+  }
+
+  return {
+    filename: `cibyp-logs-${dateStamp()}.log`,
+    content: chunks.join(''),
+  };
 }
 
 function writeCrashRecord(record = {}) {
@@ -207,13 +536,23 @@ function listDumpFiles(dumpDir) {
 
 function getLogDir() { return logDir; }
 function getCrashDir() { return crashDir; }
-
-function flush() {
-  /* appendFileSync 已即时落盘，无需 flush */
-}
+function flush() { /* appendFileSync flushes synchronously */ }
 
 module.exports = {
+  DEFAULT_LOGGING_CONFIG,
+  normalizeLoggingConfig,
+  redactText,
   initLogging,
+  configure,
+  getConfig,
+  getDefaultLogDir,
+  getStatus,
+  isPausedByLimit,
+  listLogFiles: () => listDirLogFiles(logDir),
+  readTail,
+  clearLogs,
+  buildExportPayload,
+  appendClientLog,
   currentLogPath,
   tailLines,
   writeCrashRecord,

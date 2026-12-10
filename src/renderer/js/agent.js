@@ -783,9 +783,21 @@ ${customPrompt ? '\n用户自定义提示词:\n' + customPrompt : ''}${skillsSec
       }
       if (action === 'interrupt') return this.host.api.pressTerminalKey(this._minimalTerminalId, 'CtrlC');
       if (action === 'run' && !String(args.command || '').trim()) return { ok: false, error: 'command is required' };
-      const result = await this.host.api.awaitTerminalCommand(this._minimalTerminalId,
+      const runMinimalOnce = () => this.host.api.awaitTerminalCommand(this._minimalTerminalId,
         action === 'poll' ? null : args.command, Math.max(1, Math.min(60000, Number(args.yieldMs) || 10000)));
-      if (!result.ok && /does not exist|不存在/.test(result.error || '')) this._minimalTerminalId = null;
+      let result = await runMinimalOnce();
+      if (!result.ok && (result.code === 'TERMINAL_GONE' || /does not exist|不存在/.test(result.error || ''))) {
+        this._minimalTerminalId = null;
+        if (action === 'run') {
+          const recreated = await this._execWithSandboxEscalation('makeTerminal', (mode) =>
+            this.host.api.makeTerminal(this._scriptCwd(), this.sessionKey, mode), { terminalOnly: true });
+          if (recreated.ok) {
+            this._minimalTerminalId = recreated.terminalId;
+            this.terminals.set(recreated.terminalId, true);
+            result = await runMinimalOnce();
+          }
+        }
+      }
       return result;
     }
     if (name !== 'str_replace_editor') return { ok: false, error: 'This tool is not available in Minimal mode' };
@@ -1888,7 +1900,7 @@ Use the latest relationship dossier and shared memories provided with this reque
   async sendMessage(userMessage, attachments = [], inputOptions = {}) {
     const preparationRunId = this.runId;
     const firstWorkspaceUse = !this.ephemeral && !this.isSubagent && !this.workspaceExplicit && !this.conversationTitle &&
-      !attachments.length && this.workspacePath && this.host.api.workspaceRename &&
+      this.workspacePath && this.host.api.workspaceRename &&
       !this.contextManager.getHistoryMessages().some(message => message.role === 'user' || message.role === 'assistant');
     if (!firstWorkspaceUse && !this.ephemeral && this.workspacePath && this.host.api.workspaceRetain)
       await this.host.api.workspaceRetain(this.workspacePath, true);
@@ -1919,12 +1931,35 @@ Use the latest relationship dossier and shared memories provided with this reque
       this.conversationTitle = this.minimalMode ? String(userMessage).replace(/\s+/g, ' ').trim().slice(0, 60) : await this.generateConversationTitle(userMessage);
       if (firstWorkspaceUse && preparationRunId + 1 === this.runId && this.conversationTitle) {
         const previous = this.workspacePath;
-        const renamed = await this.host.api.workspaceRename(previous, this.conversationTitle, { beforeUse: true }).catch(() => null);
+        const previousHost = this.hostWorkspacePath;
+        const renamed = await this.host.api.workspaceRename(previous, this.conversationTitle, {
+          beforeUse: true,
+          allowInitialAttachments: attachments.length > 0,
+        }).catch(() => null);
         if (renamed?.method === 'initial-rename' && renamed.path) {
           this.workspacePath = renamed.path;
           if (this.codeWorkspacePath === previous) this.codeWorkspacePath = renamed.path;
+          if (renamed.hostPath && (this.hostWorkspacePath === previousHost || this.hostWorkspacePath === previous)) {
+            this.hostWorkspacePath = renamed.hostPath;
+          }
           this.workspaceName = renamed.name;
           this.host.api.webControlSetWorkDir(renamed.path);
+          if (attachments.length && renamed.path !== previous) {
+            const rewritePath = (value) => {
+              if (typeof value !== 'string' || !value) return value;
+              if (value === previous) return renamed.path;
+              if (value.startsWith(previous + '\\') || value.startsWith(previous + '/'))
+                return renamed.path + value.slice(previous.length);
+              return value;
+            };
+            for (const att of attachments) {
+              if (att.path) att.path = rewritePath(att.path);
+              if (att.hostPath) att.hostPath = rewritePath(att.hostPath);
+              if (att.convertedPath) att.convertedPath = rewritePath(att.convertedPath);
+              if (typeof att.extractedText === 'string' && att.extractedText.includes(previous))
+                att.extractedText = att.extractedText.split(previous).join(renamed.path);
+            }
+          }
         }
       }
       if (this.onTitleChange) this.onTitleChange(this.conversationTitle);
@@ -3552,8 +3587,21 @@ Use the latest relationship dossier and shared memories provided with this reque
         }
         case 'renameWorkspace': {
           if (!this.workspacePath) return { ok: false, error: 'No workspace is available' };
-          const result = await this.host.api.workspaceRename(this.workspacePath, args.name);
-          if (result.ok) { this.workspaceName = result.name; await this.saveToHistory(); }
+          const previous = this.workspacePath;
+          const result = await this.host.api.workspaceRename(previous, args.name);
+          if (result.ok) {
+            if (result.path && result.path !== previous) {
+              this.workspacePath = result.path;
+              if (this.codeWorkspacePath === previous) this.codeWorkspacePath = result.path;
+              if (this.hostWorkspacePath === previous) this.hostWorkspacePath = result.hostPath || result.path;
+              if (this.host.api.webControlSetWorkDir) this.host.api.webControlSetWorkDir(result.path);
+              if (typeof this.resetMinimalShell === 'function') await this.resetMinimalShell().catch(() => {});
+            } else if (result.hostPath && this.hostWorkspacePath === previous) {
+              this.hostWorkspacePath = result.hostPath;
+            }
+            this.workspaceName = result.name;
+            await this.saveToHistory();
+          }
           return result;
         }
         case 'webSearch': return await this.host.api.webSearch({ ...args, workspacePath: this.workspacePath });

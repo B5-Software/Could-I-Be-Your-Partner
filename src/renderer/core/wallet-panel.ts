@@ -26,6 +26,17 @@ import emergencyLabels from '../../shared/wallet-emergency-labels.json';
 import exchangeLabels from '../../shared/quant-exchange-labels.json';
 import type { WalletEmergency } from '../../shared/wallet-emergency-types';
 import { executionAmount } from '../../shared/quant-execution-format';
+import {
+  attachFormWizard,
+  attachPasswordMeter,
+  closeIconSvg,
+  renderMnemonicCards,
+  renderStepperHtml,
+  updateStepper,
+  wireMnemonicControls,
+  wizardLocale,
+  wizardText,
+} from './wizard-dialog';
 const statuses: Record<string, Record<string, string>> = rawStatuses;
 const exchangeStatuses: Record<string, Record<string, string>> = exchangeLabels;
 export function walletStatus(language: string, status: string): string {
@@ -1509,7 +1520,7 @@ export class WalletPanel {
   private dialog(title: string, html: string): HTMLDialogElement {
     const dialog = document.createElement('dialog');
     dialog.className = 'quant-dialog wallet-dialog';
-    dialog.innerHTML = `<header><h2>${esc(title)}</h2><button type="button" data-close aria-label="${esc(this.t('close'))}">×</button></header>${html}`;
+    dialog.innerHTML = `<header><h2>${esc(title)}</h2><button type="button" class="quant-close-btn" data-close aria-label="${esc(this.t('close'))}">${closeIconSvg}</button></header>${html}`;
     document.body.append(dialog);
     dialog
       .querySelectorAll('[data-close]')
@@ -1530,9 +1541,19 @@ export class WalletPanel {
     return dialog;
   }
   private resetEmergency(): void {
+    const lang = this.options.language();
+    const loc = wizardLocale(lang);
+    const resetSteps =
+      loc === 'en'
+        ? ['Review halt scope', 'Confirm RESET LIVE']
+        : loc === 'de'
+          ? ['Stopp-Bereich prüfen', 'RESET LIVE bestätigen']
+          : ['核查停机与残余风险', '输入 RESET LIVE 确认'];
     const dialog = this.dialog(
       this.t('esReset'),
-      '<form><p class="wallet-warning">' +
+      '<form class="qw-form">' +
+        renderStepperHtml(resetSteps, 0) +
+        '<div class="qw-section-card"><p class="wallet-warning wallet-warning-danger">' +
         esc(this.t('esScope')) +
         '</p><p>' +
         esc(this.t('esResetHint')) +
@@ -1541,14 +1562,15 @@ export class WalletPanel {
         (this.emergency?.exchangeCancel?.phase === 'attention'
           ? '</p><p>' + esc(this.t('esExchangeResidual'))
           : '') +
-        '</p><label data-second hidden>' +
+        '</p></div><div class="qw-section-card" data-second hidden><label>' +
         esc(this.t('esAck')) +
-        '<input name="ack" autocomplete="off" spellcheck="false" placeholder="RESET LIVE"></label><p data-error role="alert" hidden></p><footer><button type="button" data-close>' +
+        '<input name="ack" autocomplete="off" spellcheck="false" placeholder="RESET LIVE"></label></div><p data-error role="alert" hidden></p><footer><button type="button" data-close>' +
         esc(this.t('cancel')) +
-        '</button><button type="submit" data-continue>' +
+        '</button><button type="submit" class="quant-danger" data-continue>' +
         esc(this.t('esRead')) +
         '</button></footer></form>',
     );
+    dialog.classList.add('wallet-wizard-dialog');
     dialog.dataset.emergencyReset = 'true';
     const form = dialog.querySelector('form')!,
       button = dialog.querySelector<HTMLButtonElement>('[data-continue]')!,
@@ -1563,6 +1585,7 @@ export class WalletPanel {
             challenge = await this.call<{ id: string }>('emergency.challenge');
             dialog.querySelector<HTMLElement>('[data-second]')!.hidden = false;
             button.textContent = this.t('esConfirm');
+            updateStepper(form, 1, 1);
             ack.focus();
           } else {
             await this.call('emergency.reset', {
@@ -1578,6 +1601,7 @@ export class WalletPanel {
           node.hidden = false;
           node.textContent = walletStatus(this.options.language(), (error as Error).message);
           challenge = undefined;
+          updateStepper(form, 0, 0);
         } finally {
           button.disabled = Boolean(challenge) && ack.value !== 'RESET LIVE';
         }
@@ -1604,58 +1628,336 @@ export class WalletPanel {
       this.error(new Error(this.t('insecure')));
       return;
     }
+    const lang = this.options.language();
+    const loc = wizardLocale(lang);
+    const pwdField = (label: string, name: string, attrs: string) =>
+      `<label>${esc(label)}<div class="qw-password-wrap"><input type="password" name="${name}" data-secret-input ${attrs}><button type="button" class="qw-password-toggle" data-toggle-pwd="${name}">${esc(wizardText(lang, 'showPassword'))}</button></div></label>`;
+
+    let bodyHtml = '';
+    if (action === 'create') {
+      const securityBullets =
+        loc === 'en'
+          ? [
+              'Private keys are generated locally and encrypted on disk.',
+              'Signing runs inside an isolated signing process — keys never enter AI model context.',
+              'Your recovery phrase will be displayed once in Step 3 for offline backup.',
+            ]
+          : loc === 'de'
+            ? [
+                'Private Schlüssel werden lokal erzeugt und verschlüsselt gespeichert.',
+                'Signaturen laufen in einem isolierten Prozess — Schlüssel gelangen nie in den Modellkontext.',
+                'Ihre Wiederherstellungsphrase wird in Schritt 3 einmalig für das Offline-Backup angezeigt.',
+              ]
+            : [
+                '私钥与助记词完全在本地生成并采用强加密存储。',
+                '签名由独立签名进程完成，私钥永远不会进入 AI 模型上下文。',
+                '创建完成后将在第 3 步一次性展示助记词卡片，便于离线抄写备份。',
+              ];
+      bodyHtml = `<form class="qw-form">
+        <div data-wizard-stepper></div>
+        <section class="qw-step" data-wizard-step="0">
+          <p class="quant-hint">${esc(this.t('noSecrets'))}</p>
+          <ul class="qw-security-list">${securityBullets.map((item) => `<li><span>${esc(item)}</span></li>`).join('')}</ul>
+          <label>${esc(this.t('name'))}<input name="name" maxlength="100" autocomplete="off" placeholder="${loc === 'en' ? 'e.g. Base Main Wallet' : loc === 'de' ? 'z. B. Haupt-Wallet' : '例如：Base 主钱包'}"></label>
+        </section>
+        <section class="qw-step" data-wizard-step="1" hidden>
+          ${pwdField(this.t('password'), 'password', 'minlength="12" required autocomplete="new-password"')}
+          <div class="qw-strength" data-password-meter></div>
+          ${pwdField(wizardText(lang, 'confirmPassword'), 'confirmPassword', 'autocomplete="new-password"')}
+        </section>
+        <section class="qw-step" data-wizard-step="2" data-backup-step hidden></section>
+        <p data-error role="alert" hidden></p>
+        <footer class="qw-footer"><span class="qw-progress" data-wizard-progress></span><div class="qw-footer-actions">
+          <button type="button" data-close data-wizard-cancel>${esc(this.t('cancel'))}</button>
+          <button type="button" data-wizard-prev hidden>${esc(wizardText(lang, 'prev'))}</button>
+          <button type="button" class="quant-primary" data-wizard-next>${esc(wizardText(lang, 'next'))}</button>
+          <button type="submit" class="quant-primary" data-wizard-submit hidden>${esc(this.t('create'))}</button>
+          <button type="button" class="quant-primary" data-wizard-done hidden disabled>${esc(wizardText(lang, 'done'))}</button>
+        </div></footer>
+      </form>`;
+    } else if (action === 'import') {
+      const kindCards = [
+        {
+          value: 'privateKey',
+          tag: 'HEX',
+          title: this.t('key'),
+          desc:
+            loc === 'en'
+              ? '64-hex raw EVM private key'
+              : loc === 'de'
+                ? '64-stelliger EVM-Schlüssel'
+                : '0x 开头的 64 位十六进制私钥',
+        },
+        {
+          value: 'mnemonic',
+          tag: 'BIP-39',
+          title: this.t('phrase'),
+          desc:
+            loc === 'en'
+              ? '12 or 24-word recovery phrase'
+              : loc === 'de'
+                ? '12- oder 24-Wort-Phrase'
+                : '12 或 24 个英文单词助记词',
+        },
+        {
+          value: 'keystore',
+          tag: 'V3 JSON',
+          title: this.t('keystore'),
+          desc:
+            loc === 'en'
+              ? 'Encrypted Ethereum Keystore JSON'
+              : loc === 'de'
+                ? 'Verschlüsselte Keystore-JSON-Datei'
+                : '标准加密 Keystore JSON 文件内容',
+        },
+      ];
+      bodyHtml = `<form class="qw-form">
+        <div data-wizard-stepper></div>
+        <section class="qw-step" data-wizard-step="0">
+          <p class="quant-hint">${esc(this.t('noSecrets'))}</p>
+          <p class="quant-hint">${esc(this.t('watchUpgradeHint'))}</p>
+          ${watch ? `<div class="wallet-address-pill"><strong>${esc(watch.name)}</strong><code>${esc(watch.address)}</code></div>` : `<label>${esc(this.t('name'))}<input name="name" maxlength="100" autocomplete="off"></label>`}
+          <div class="qw-choice-grid">${kindCards
+            .map(
+              (card, idx) =>
+                `<button type="button" class="qw-choice-card${idx === 0 ? ' is-selected' : ''}" data-kind-card="${card.value}" aria-pressed="${idx === 0}"><span class="qw-choice-tag">${card.tag}</span><strong>${esc(card.title)}</strong><small>${esc(card.desc)}</small></button>`,
+            )
+            .join('')}</div>
+          <label>${esc(this.t('kind'))}<select name="kind"><option value="privateKey">${esc(this.t('key'))}</option><option value="mnemonic">${esc(this.t('phrase'))}</option><option value="keystore">${esc(this.t('keystore'))}</option></select></label>
+        </section>
+        <section class="qw-step" data-wizard-step="1" hidden>
+          <label>${esc(this.t('secret'))}<textarea name="secret" rows="4" required spellcheck="false" autocomplete="off"></textarea></label>
+          <div data-keystore-pass hidden>${pwdField(this.t('sourcePassword'), 'sourcePassword', 'autocomplete="off"')}</div>
+        </section>
+        <section class="qw-step" data-wizard-step="2" hidden>
+          ${pwdField(this.t('password'), 'password', 'minlength="12" required autocomplete="new-password"')}
+          <div class="qw-strength" data-password-meter></div>
+          <div class="qw-review-card" data-import-review></div>
+        </section>
+        <p data-error role="alert" hidden></p>
+        <footer class="qw-footer"><span class="qw-progress" data-wizard-progress></span><div class="qw-footer-actions">
+          <button type="button" data-close>${esc(this.t('cancel'))}</button>
+          <button type="button" data-wizard-prev hidden>${esc(wizardText(lang, 'prev'))}</button>
+          <button type="button" class="quant-primary" data-wizard-next>${esc(wizardText(lang, 'next'))}</button>
+          <button type="submit" class="quant-primary" data-wizard-submit hidden>${esc(this.t(watch ? 'watchImport' : 'import'))}</button>
+        </div></footer>
+      </form>`;
+    } else if (action === 'password-change') {
+      bodyHtml = `<form class="qw-form">
+        <div data-wizard-stepper></div>
+        <section class="qw-step" data-wizard-step="0">
+          <p class="quant-hint">${esc(this.t('changePasswordHint'))}</p>
+          ${pwdField(this.t('currentPassword'), 'password', 'minlength="1" required autocomplete="current-password"')}
+        </section>
+        <section class="qw-step" data-wizard-step="1" hidden>
+          ${pwdField(this.t('newPassword'), 'newPassword', 'minlength="12" maxlength="1024" required autocomplete="new-password"')}
+          <div class="qw-strength" data-password-meter></div>
+          ${pwdField(this.t('repeatPassword'), 'repeatPassword', 'minlength="12" maxlength="1024" required autocomplete="new-password"')}
+        </section>
+        <p data-error role="alert" hidden></p>
+        <footer class="qw-footer"><span class="qw-progress" data-wizard-progress></span><div class="qw-footer-actions">
+          <button type="button" data-close>${esc(this.t('cancel'))}</button>
+          <button type="button" data-wizard-prev hidden>${esc(wizardText(lang, 'prev'))}</button>
+          <button type="button" class="quant-primary" data-wizard-next>${esc(wizardText(lang, 'next'))}</button>
+          <button type="submit" class="quant-primary" data-wizard-submit hidden>${esc(this.t('changePassword'))}</button>
+        </div></footer>
+      </form>`;
+    } else {
+      bodyHtml = `<form>
+        <p class="quant-hint">${esc(this.t('noSecrets'))}</p>
+        <div class="qw-section-card">
+          ${pwdField(this.t('password'), 'password', 'minlength="1" required autocomplete="current-password"')}
+          <label>${esc(this.t('duration'))}<select name="minutes"><option value="15">${esc(this.t('minutes'))}</option><option value="60">${esc(this.t('hour'))}</option><option value="0">${esc(this.t('session'))}</option></select></label>
+        </div>
+        <p data-error role="alert" hidden></p>
+        <footer><button type="button" data-close>${esc(this.t('cancel'))}</button><button type="submit" class="quant-primary">${esc(this.t('unlock'))}</button></footer>
+      </form>`;
+    }
+
     const dialog = this.dialog(
       this.t(watch ? 'watchImport' : action === 'password-change' ? 'changePassword' : action),
-      `<form><p class="quant-hint">${esc(this.t('noSecrets'))}</p>${action === 'import' ? `<p>${esc(this.t('watchUpgradeHint'))}</p>` : ''}${watch ? `<p>${esc(watch.name)}<br><code>${esc(watch.address)}</code></p>` : action !== 'unlock' && action !== 'password-change' ? `<label>${esc(this.t('name'))}<input name="name" maxlength="100" autocomplete="off"></label>` : ''}
-      <label>${esc(this.t(action === 'password-change' ? 'currentPassword' : 'password'))}<input type="password" name="password" minlength="${action === 'unlock' || action === 'password-change' ? 1 : 12}" required autocomplete="${action === 'unlock' || action === 'password-change' ? 'current-password' : 'new-password'}"></label>
-      ${action === 'password-change' ? `<p>${esc(this.t('changePasswordHint'))}</p><label>${esc(this.t('newPassword'))}<input name="newPassword" type="password" minlength="12" maxlength="1024" required autocomplete="new-password"></label><label>${esc(this.t('repeatPassword'))}<input name="repeatPassword" type="password" minlength="12" maxlength="1024" required autocomplete="new-password"></label>` : ''}
-      ${action === 'import' ? `<label>${esc(this.t('kind'))}<select name="kind"><option value="privateKey">${esc(this.t('key'))}</option><option value="mnemonic">${esc(this.t('phrase'))}</option><option value="keystore">${esc(this.t('keystore'))}</option></select></label><label>${esc(this.t('secret'))}<textarea name="secret" rows="4" required spellcheck="false" autocomplete="off"></textarea></label><label>${esc(this.t('sourcePassword'))}<input name="sourcePassword" type="password" autocomplete="off"></label>` : ''}
-      ${action === 'unlock' ? `<label>${esc(this.t('duration'))}<select name="minutes"><option value="15">${esc(this.t('minutes'))}</option><option value="60">${esc(this.t('hour'))}</option><option value="0">${esc(this.t('session'))}</option></select></label>` : ''}<p data-error role="alert" hidden></p><footer><button type="button" data-close>${esc(this.t('cancel'))}</button><button type="submit" class="quant-primary">${esc(this.t(action === 'password-change' ? 'changePassword' : action))}</button></footer></form>`,
+      bodyHtml,
     );
+    if (action !== 'unlock') dialog.classList.add('wallet-wizard-dialog');
     dialog
       .querySelectorAll('[data-close]')
       .forEach((button) => button.addEventListener('click', () => dialog.close()));
     const form = dialog.querySelector('form')!;
+    const errorNode = form.querySelector<HTMLElement>('[data-error]')!;
+
+    form.addEventListener('click', (event) => {
+      const btn = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-toggle-pwd]');
+      if (!btn) return;
+      const target = form.querySelector<HTMLInputElement>(`input[name="${btn.dataset.togglePwd}"]`);
+      if (!target) return;
+      const showing = target.type === 'text';
+      target.type = showing ? 'password' : 'text';
+      btn.textContent = wizardText(lang, showing ? 'showPassword' : 'hidePassword');
+    });
+
+    const meterRoot = form.querySelector<HTMLElement>('[data-password-meter]');
+    const meteredInput = form.querySelector<HTMLInputElement>(
+      action === 'password-change' ? 'input[name="newPassword"]' : 'input[name="password"]',
+    );
+    if (meterRoot && meteredInput) attachPasswordMeter(meteredInput, meterRoot, lang);
+
+    let createWizard: ReturnType<typeof attachFormWizard> | undefined;
+    if (action === 'create') {
+      const steps =
+        loc === 'en'
+          ? ['Security & name', 'Local password', 'Backup phrase']
+          : loc === 'de'
+            ? ['Sicherheit & Name', 'Lokales Passwort', 'Phrase sichern']
+            : ['安全须知与命名', '设置本地加密密码', '备份助记词'];
+      createWizard = attachFormWizard({
+        form,
+        language: lang,
+        steps,
+        submitStep: 1,
+        errorElement: errorNode,
+      });
+    } else if (action === 'import') {
+      const steps =
+        loc === 'en'
+          ? ['Format & account', 'Key material', 'Local password']
+          : loc === 'de'
+            ? ['Format & Konto', 'Schlüsselmaterial', 'Lokales Passwort']
+            : ['选择格式与账户', '输入密钥材料', '设置本地加密密码'];
+      const kindSelect = form.querySelector<HTMLSelectElement>('select[name="kind"]')!;
+      const kindCards = form.querySelectorAll<HTMLButtonElement>('[data-kind-card]');
+      const secretArea = form.querySelector<HTMLTextAreaElement>('textarea[name="secret"]')!;
+      const keystorePass = form.querySelector<HTMLElement>('[data-keystore-pass]')!;
+      const reviewNode = form.querySelector<HTMLElement>('[data-import-review]')!;
+      const syncKind = () => {
+        const kind = kindSelect.value;
+        kindCards.forEach((card) => {
+          const active = card.dataset.kindCard === kind;
+          card.classList.toggle('is-selected', active);
+          card.setAttribute('aria-pressed', String(active));
+        });
+        keystorePass.hidden = kind !== 'keystore';
+        secretArea.placeholder =
+          kind === 'privateKey'
+            ? '0x...'
+            : kind === 'mnemonic'
+              ? 'word1 word2 word3 ... (12 / 24 words)'
+              : '{"version":3,"crypto":{...}}';
+        const kindText = kindSelect.selectedOptions[0]?.textContent || kind;
+        const nameText = watch
+          ? `${watch.name} (${watch.address.slice(0, 8)}…)`
+          : form.querySelector<HTMLInputElement>('input[name="name"]')?.value || '—';
+        reviewNode.innerHTML = `<strong>${esc(wizardText(lang, 'reviewTitle'))}</strong><dl class="qw-review-grid"><div><dt>${esc(this.t('kind'))}</dt><dd>${esc(kindText)}</dd></div><div><dt>${esc(this.t('name'))}</dt><dd>${esc(nameText)}</dd></div></dl>`;
+      };
+      kindCards.forEach((card) =>
+        card.addEventListener('click', () => {
+          kindSelect.value = card.dataset.kindCard || 'privateKey';
+          kindSelect.dispatchEvent(new Event('change'));
+        }),
+      );
+      kindSelect.addEventListener('change', syncKind);
+      syncKind();
+      attachFormWizard({
+        form,
+        language: lang,
+        steps,
+        errorElement: errorNode,
+        onStepChange: (step) => {
+          if (step === 2) syncKind();
+        },
+      });
+    } else if (action === 'password-change') {
+      const steps =
+        loc === 'en'
+          ? ['Current password', 'Set new password']
+          : loc === 'de'
+            ? ['Aktuelles Passwort', 'Neues Passwort']
+            : ['验证当前密码', '设置新密码'];
+      attachFormWizard({
+        form,
+        language: lang,
+        steps,
+        errorElement: errorNode,
+      });
+    }
+
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       const values = Object.fromEntries(new FormData(form));
+      if (
+        action === 'create' &&
+        (event.submitter !== null || String(values.confirmPassword || '').length > 0) &&
+        values.password !== values.confirmPassword
+      ) {
+        errorNode.hidden = false;
+        errorNode.textContent = wizardText(lang, 'confirmMismatch');
+        return;
+      }
       if (action === 'password-change' && values.newPassword !== values.repeatPassword) {
-        const error = form.querySelector<HTMLElement>('[data-error]')!;
-        error.hidden = false;
-        error.textContent = this.t('passwordMismatch');
+        errorNode.hidden = false;
+        errorNode.textContent = this.t('passwordMismatch');
         return;
       }
       const input: Record<string, unknown> = { ...values, id };
       delete input.repeatPassword;
+      delete input.confirmPassword;
       if (action === 'unlock') input.minutes = Number(values.minutes);
       const submit = form.querySelector<HTMLButtonElement>('[type="submit"]')!;
       submit.disabled = true;
+      errorNode.hidden = true;
       form
-        .querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[type="password"],textarea')
+        .querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+          '[type="password"],[data-secret-input],textarea',
+        )
         .forEach((node) => {
           node.value = '';
         });
-      void this.call<{ mnemonic?: string }>(
+      void this.call<{ mnemonic?: string; address?: string }>(
         watch ? 'watch.import' : action === 'password-change' ? 'password.change' : action,
         input,
       )
         .then(async (result) => {
+          if (action === 'create' && result.mnemonic && dialog.isConnected && createWizard) {
+            await this.refresh();
+            if (!dialog.isConnected) return;
+            const backupHost = form.querySelector<HTMLElement>('[data-backup-step]')!;
+            backupHost.innerHTML = `<span class="qw-backup-badge">${esc(wizardText(lang, 'backupCreatedBadge'))}</span>
+              ${result.address ? `<div class="wallet-address-pill"><strong>${esc(wizardText(lang, 'walletAddress'))}</strong><code>${esc(result.address)}</code></div>` : ''}
+              <p class="wallet-warning">${esc(this.t('backupHint'))}</p>
+              ${renderMnemonicCards(result.mnemonic, lang)}
+              <label class="qw-check-row"><input type="checkbox" data-backup-ack><span>${esc(wizardText(lang, 'backupSavedCheck'))}</span></label>`;
+            wireMnemonicControls(backupHost, result.mnemonic, lang);
+            const doneBtn = form.querySelector<HTMLButtonElement>('[data-wizard-done]')!;
+            const cancelBtn = form.querySelector<HTMLButtonElement>('[data-wizard-cancel]');
+            if (cancelBtn) cancelBtn.hidden = true;
+            doneBtn.hidden = false;
+            doneBtn.disabled = true;
+            backupHost
+              .querySelector<HTMLInputElement>('[data-backup-ack]')!
+              .addEventListener('change', (e) => {
+                doneBtn.disabled = !(e.target as HTMLInputElement).checked;
+              });
+            doneBtn.addEventListener('click', () => dialog.close());
+            createWizard.goTo(2);
+            createWizard.setLocked(true);
+            return;
+          }
           dialog.close();
           await this.refresh();
           if (result.mnemonic) {
             const backup = this.dialog(
               this.t('backupTitle'),
-              `<p>${esc(this.t('backupHint'))}</p><code class="wallet-phrase">${esc(result.mnemonic)}</code><footer><button type="button" data-close>${esc(this.t('close'))}</button></footer>`,
+              `<p class="wallet-warning">${esc(this.t('backupHint'))}</p>${renderMnemonicCards(result.mnemonic, lang)}<footer><button type="button" class="quant-primary" data-close>${esc(this.t('close'))}</button></footer>`,
             );
+            backup.classList.add('wallet-wizard-dialog');
+            wireMnemonicControls(backup, result.mnemonic, lang);
             backup.querySelector('[data-close]')?.addEventListener('click', () => backup.close());
             backup.showModal();
           }
         })
         .catch((error) => {
           if (!dialog.isConnected) return;
-          const node = form.querySelector<HTMLElement>('[data-error]')!;
-          node.hidden = false;
-          node.textContent =
+          errorNode.hidden = false;
+          errorNode.textContent =
             this.t('error') +
             ' · ' +
             walletStatus(this.options.language(), String(error.message || error));
@@ -1678,9 +1980,17 @@ export class WalletPanel {
       }[];
     }>('network.list');
     const networks = items.filter((p) => !p.archived && p.capabilities.autonomous);
+    const lang = this.options.language();
+    const loc = wizardLocale(lang);
+    const authSteps =
+      loc === 'en'
+        ? ['Risk, scope & limits', 'Freeze & type ALLOW LIVE']
+        : loc === 'de'
+          ? ['Risiko, Bereich & Limits', 'Prüfen & ALLOW LIVE']
+          : ['风险告知、范围与限额', '锁定核对并输入 ALLOW LIVE'];
     const dialog = this.dialog(
       this.t('warningTitle'),
-      `<form><code>${esc(wallet.address)}</code><p class="wallet-warning">${esc(this.t('warning'))}</p><label>${esc(this.t('scope'))}<select name="chains">${networks.map((p) => `<option value="${p.id}">${esc(p.name)} · ${p.id}</option>`).join('')}<option value="8453,84532">${esc(this.t('both'))}</option></select></label><label>${esc(this.t('expiry'))}<select name="hours"><option value="24">${esc(this.t('day'))}</option><option value="1">${esc(this.t('oneHour'))}</option><option value="0">${esc(this.t('forever'))}</option></select></label><label>${esc(this.t('fee'))}<input name="maxFeeEth" inputmode="decimal" value="0.01"></label><div data-second hidden><label>${esc(this.t('type'))}<input name="ack" autocomplete="off" spellcheck="false" placeholder="ALLOW LIVE"></label></div><p data-error role="alert" hidden></p><footer><button type="button" data-close>${esc(this.t('cancel'))}</button><button type="submit" class="wallet-live-button" data-continue>${esc(this.t('read'))}</button></footer></form>`,
+      `<form class="qw-form">${renderStepperHtml(authSteps, 0)}<div class="wallet-address-pill"><code>${esc(wallet.address)}</code></div><p class="wallet-warning wallet-warning-danger">${esc(this.t('warning'))}</p><div class="qw-section-card"><label>${esc(this.t('scope'))}<select name="chains">${networks.map((p) => `<option value="${p.id}">${esc(p.name)} · ${p.id}</option>`).join('')}<option value="8453,84532">${esc(this.t('both'))}</option></select></label><label>${esc(this.t('expiry'))}<select name="hours"><option value="24">${esc(this.t('day'))}</option><option value="1">${esc(this.t('oneHour'))}</option><option value="0">${esc(this.t('forever'))}</option></select></label><label>${esc(this.t('fee'))}<input name="maxFeeEth" inputmode="decimal" value="0.01"></label></div><div class="qw-section-card" data-second hidden><label>${esc(this.t('type'))}<input name="ack" autocomplete="off" spellcheck="false" placeholder="ALLOW LIVE"></label></div><p data-error role="alert" hidden></p><footer><button type="button" data-close>${esc(this.t('cancel'))}</button><button type="submit" class="wallet-live-button" data-continue>${esc(this.t('read'))}</button></footer></form>`,
     );
     dialog.classList.add('wallet-policy-dialog');
     dialog.querySelector('[data-close]')?.addEventListener('click', () => dialog.close());
@@ -1723,6 +2033,7 @@ export class WalletPanel {
               input.disabled = true;
             });
           button.textContent = this.t('confirm');
+          updateStepper(form, 1, 1);
           form.querySelector<HTMLInputElement>('[name="ack"]')!.focus();
           return;
         }

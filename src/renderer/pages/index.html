@@ -773,11 +773,15 @@
             <div class="settings-tab-group" data-i18n="ui.settings.groups.maintenance">维护</div>
             <button class="settings-tab" data-tab="resources"><i class="fa-solid fa-download"></i> 资源下载</button>
             <button class="settings-tab" data-tab="environment"><i class="fa-solid fa-stethoscope"></i> 环境检测</button>
+            <button class="settings-tab" data-tab="logs"><i class="fa-solid fa-file-lines"></i> <span data-i18n="ui.settings.tabs.logs">日志</span></button>
+            <button class="settings-tab" data-tab="app-data"><i class="fa-solid fa-hard-drive"></i> <span data-i18n="ui.settings.tabs.appData">应用数据</span></button>
             <button class="settings-tab" data-tab="updates"><i class="fa-solid fa-arrows-rotate"></i> 更新</button>
           </div>
           <div class="settings-panels">
             <div class="settings-panel active" data-tab="overview"><div class="settings-group"><h3>常用设置</h3><p class="setting-hint">从这里查看配置状态，或搜索具体设置。普通字段修改后自动保存；连接、安装和维护操作使用各页按钮。</p><div id="settings-overview-cards" class="settings-overview-grid"></div></div><div class="settings-group"><h3>限额分别控制什么</h3><div class="settings-limit-guide"><p><strong>Token 与上下文</strong><br>单次请求容量、输出预留、工具加载和历史压缩。</p><p><strong>消费与用量上限</strong><br>每天累计 Token、生成图片张数、System One 调用次数，以及按价格表估算的日／周／月 LLM 费用。</p><p><strong>任务目标预算</strong><br>只作用于当前目标任务，在任务界面设置，保留独立的任务范围。</p></div><button class="btn-secondary" type="button" data-settings-open="context">调整 Token 分配</button> <button class="btn-secondary" type="button" data-settings-open="budget">调整累计限额</button></div></div>
             <div class="settings-panel" data-tab="wallet"><div id="settings-wallet" class="settings-group wallet-settings"></div></div>
+            <div class="settings-panel" data-tab="logs"><div id="settings-logs" class="settings-group logs-settings"></div></div>
+            <div class="settings-panel" data-tab="app-data"><div id="settings-app-data" class="settings-group app-data-settings"></div></div>
             <div class="settings-panel automatic-memory-settings" data-tab="automatic-memory">
               <div class="settings-group">
                 <h3><i class="fa-solid fa-brain"></i> 自动记忆</h3>
