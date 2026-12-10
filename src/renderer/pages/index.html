@@ -769,7 +769,7 @@
             <button class="settings-tab" data-tab="network"><i class="fa-solid fa-network-wired"></i> 网络</button>
             <button class="settings-tab" data-tab="network-privacy"><i class="fa-solid fa-user-shield"></i> <span data-i18n="ui.networkPrivacy.title">网络隐私</span></button>
             <button class="settings-tab" data-tab="entropy"><i class="fa-solid fa-dice"></i> 熵源</button>
-            <button class="settings-tab" data-tab="firmware"><i class="fa-solid fa-microchip"></i> TRNG固件</button>
+            <button class="settings-tab" data-tab="firmware"><i class="fa-solid fa-microchip"></i> Micro 固件</button>
             <div class="settings-tab-group" data-i18n="ui.settings.groups.maintenance">维护</div>
             <button class="settings-tab" data-tab="resources"><i class="fa-solid fa-download"></i> 资源下载</button>
             <button class="settings-tab" data-tab="environment"><i class="fa-solid fa-stethoscope"></i> 环境检测</button>
@@ -1719,7 +1719,7 @@
                 </div>
                 <div class="setting-item">
                   <label>外观模式</label>
-                  <div class="theme-mode-selector">
+                  <div class="theme-mode-selector" id="setting-theme-mode">
                     <button class="theme-mode-btn active" data-mode="system">
                       <i class="fa-solid fa-display"></i> 跟随系统
                     </button>
@@ -3293,7 +3293,7 @@
             </div>
 
 
-            <div class="settings-panel" data-tab="firmware"><div class="settings-group" id="firmware-panel-root"></div></div>
+            <div class="settings-panel" data-tab="firmware"><div class="settings-group" id="firmware-panel-root" data-i18n-skip></div></div>
 
             <div class="settings-panel" data-tab="resources">
               <div class="settings-group">
@@ -4072,7 +4072,6 @@
   <script src="../../data/bundled-skills.js"></script>
   <script src="../js/title-utils.js"></script>
   <script src="../../shared/provider-limits.js"></script>
-  <script src="../../shared/settings-assistant-tools.js"></script>
   <script src="../../shared/token-policy.js"></script>
   <script src="../../shared/token-usage.js"></script>
   <script src="../../shared/attachments.js"></script>

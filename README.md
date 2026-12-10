@@ -181,7 +181,7 @@ VM 模式的文件工具、Shell、终端及工作区扩展在 VM 执行；**LLM
 - **知识与记忆**：持久化知识库、长期记忆、技能与跨会话待办。另有独立的[自动记忆](docs/AUTOMATIC_MEMORY.md)：从聊天中提取长期偏好与持续事项，跨会话按需引用；设置 → 自动记忆中可暂停、搜索、编辑或删除。GUI、TUI 与 WebUI 共享数据，Code 项目与 Babe 记忆分别隔离。
 - **MCP 与插件**：管理连接、修改配置及连接状态；DeepSeek Harness 能力 SDK 通过 CIBYP 后台运行，见 [MCP](docs/mcp-connections.md)、[插件兼容说明](docs/deepseek-compatibility.md) 和 [第三方插件实测](docs/deepseek-plugin-tests.md)。
 - **自动化**：定时或事件触发任务，连接共享 Agent 后台，见 [自动化文档](docs/automation.md)。
-- **设置助手**：临时会话中查找、定位和调整设置，敏感字段引导用户自行配置。
+- **设置助手**：无需配置模型即可搜索并定位到具体设置控件。对话支持流式回复、模型提供的可读推理、工具调用记录，以及批量修改或恢复默认设置。会话不保存，敏感字段在对应页面手动配置。
 
 ### 上下文与界面
 
@@ -272,6 +272,8 @@ npm run test:codeoss        # Code-OSS 工作台检查
 ## Remote / SBC / MCU
 
 [CIBYP Remote](https://github.com/B5-Software/CIBYP-Remote) 提供 v2 协议和 SDK；[CIBYP Mini](https://github.com/B5-Software/CIBYP-Mini) 在 Node 24 中复用本项目 Agent 内核；[CIBYP Micro](https://github.com/B5-Software/CIBYP-Micro) 提供 C11 设备工具和 ESP32-S3 参考固件。详见 [实施记录](docs/remote-mini-micro-implementation.md)。
+
+Desktop 的「Micro 固件」可为 **ESP32-S3（4 MiB Flash、无 PSRAM）** 安装一体固件。在桌面端选择 **设置 → Micro 固件 → 识别并校验 → 安装 Micro**。使用支持数据传输的 USB 线连接设备，安装器按接口自动选取原生 USB Serial/JTAG 或 USB 转 UART 镜像，写入后逐段读回校验。自动识别失败时，可按面板提示手动进入 BOOT 模式。Micro 的板载 WebUI 将 STA/AP 配网、AI 聊天、GPIO、硬件抽牌和随机接口放在同一台设备上。既有 TRNG 设备仍可作为随机源连接。
 
 [build-badge]: https://img.shields.io/github/actions/workflow/status/B5-Software/Could-I-Be-Your-Partner/release.yml?branch=main&label=build&logo=githubactions&logoColor=white&style=flat-square
 [build-url]: https://github.com/B5-Software/Could-I-Be-Your-Partner/actions/workflows/release.yml

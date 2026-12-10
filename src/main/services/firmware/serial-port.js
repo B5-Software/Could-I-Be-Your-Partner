@@ -23,6 +23,7 @@ class HostSerialPort {
       highWaterMark: 65536,
     });
     this.port = port;
+    this.signals = { dtr: false, rts: false, brk: false };
     await new Promise((resolve, reject) =>
       port.open((error) => (error ? reject(error) : resolve())),
     );
@@ -64,17 +65,20 @@ class HostSerialPort {
         ),
     });
   }
-  setSignals(signals) {
-    const flags = {};
+  async setSignals(signals) {
+    // serialport fills omitted modem flags with its defaults, while Web Serial
+    // leaves them unchanged. Keep both ESP reset lines intact on partial writes.
+    const flags = { ...this.signals };
     for (const [web, native] of [
       ['dataTerminalReady', 'dtr'],
       ['requestToSend', 'rts'],
       ['break', 'brk'],
     ])
       if (typeof signals[web] === 'boolean') flags[native] = signals[web];
-    return new Promise((resolve, reject) =>
+    await new Promise((resolve, reject) =>
       this.port.set(flags, (error) => (error ? reject(error) : resolve())),
     );
+    this.signals = flags;
   }
   setBaudRate(baudRate) {
     return new Promise((resolve, reject) =>

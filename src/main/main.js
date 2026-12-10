@@ -1951,10 +1951,17 @@ ipcMain.handle('settings:set', async (_, newSettings) => {
   flushSettingsPersist();
   return updated;
 });
-const settingsAssistant = new (require('./services/settings-assistant').SettingsAssistant)({ getSettings: () => settings, update: updateAppSettings });
-for (const method of ['catalog', 'patch', 'navigate']) ipcMain.handle('settings-assistant:' + method, (_event, argument) => {
-  try { return settingsAssistant[method](argument); } catch (error) { return { ok: false, error: error.message }; }
-});
+require('./services/settings-assistant').registerSettingsAssistant(
+  (channel, handler) => ipcMain.handle(channel, (_event, argument) => handler(argument)),
+  {
+    getSettings: () => settings,
+    update: (patch) => {
+      const result = updateAppSettings(patch);
+      flushSettingsPersist();
+      return result;
+    },
+  },
+);
 
 // ---- IPC: DeepSeek 插件管理 ----
 const broadcastPluginsChanged = () => {

@@ -186,24 +186,12 @@ module.exports = function registerWorkspacesIpc({
         properties: ['openDirectory', 'createDirectory'],
       });
       if (result.canceled || !result.filePaths.length) return { ok: false, error: '用户取消' };
-      const destDir = path.join(result.filePaths[0], 'CIBYP-TRNG-Rust-IDF-' + Date.now());
-      const srcDir = path.join(app.getAppPath(), 'IoT-Firmware', 'CIBYP-TRNG');
-
-      for (const relative of require('../services/firmware/source-files.json')) {
-        const source = path.join(srcDir, relative),
-          target = path.join(destDir, relative);
-        if (!fs.lstatSync(source).isFile() || fs.lstatSync(source).isSymbolicLink())
-          throw new Error('Invalid firmware source');
-        fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.copyFileSync(source, target);
-      }
-      const artDirectory = path.join(app.getAppPath(), 'assets/trng-firmware');
-      const firmware = require('../services/firmware');
-      const manifest = new firmware.FirmwareService({ directory: artDirectory }).manifest();
-      const archive = firmware.readArtArchive(artDirectory, manifest);
-      fs.mkdirSync(path.join(destDir, 'resources'), { recursive: true });
-      fs.writeFileSync(path.join(destDir, 'resources/tarot-art.bin'), archive);
-      return { ok: true, path: destDir };
+      const { FirmwareService } = require('../services/firmware');
+      const archive = await new FirmwareService().request('sources');
+      const filename = archive.name.replace(/\.zip$/, '-' + Date.now() + '.zip');
+      const destination = path.join(result.filePaths[0], filename);
+      fs.writeFileSync(destination, Buffer.from(archive.base64, 'base64'), { flag: 'wx' });
+      return { ok: true, path: destination };
     } catch (e) {
       return { ok: false, error: e.message };
     }

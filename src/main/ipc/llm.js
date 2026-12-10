@@ -623,6 +623,7 @@ module.exports = function registerLlmIpc({
       const req = LLMProviders.buildLLMRequest(llmForRequest, {
         poolEntryId: options.poolEntryId,
         contextLength: options.contextLength,
+        minimalMode: options.minimalMode === true,
         messages: normalizeMessagesForThinking(messages),
         tools: options.tools,
         tool_choice: options.tool_choice,
@@ -801,6 +802,7 @@ module.exports = function registerLlmIpc({
       const req = LLMProviders.buildLLMRequest(llmForRequest, {
         poolEntryId: options.poolEntryId,
         contextLength: options.contextLength,
+        minimalMode: options.minimalMode === true,
         messages: normalizeMessagesForThinking(messages),
         tools: options.tools,
         tool_choice: options.tool_choice,
@@ -983,6 +985,7 @@ module.exports = function registerLlmIpc({
       const req = LLMProviders.buildLLMRequest(llmForRequest, {
         poolEntryId: options.poolEntryId,
         contextLength: options.contextLength,
+        minimalMode: options.minimalMode === true,
         messages: normalizeMessagesForThinking(messages),
         temperature: options.temperature ?? 0.3,
         max_tokens: options.max_tokens ?? llm.maxResponseTokens ?? 8192,

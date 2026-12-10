@@ -15,7 +15,7 @@
 const buildInfo = require('./build-info');
 
 exports.beforePack = async (context) => {
-  require('./check-trng-firmware.cjs').verify();
+  require('./check-micro-firmware.cjs').verify();
   await require('./lib/quant-engine-runtime.cjs').prepareQuantEngine(
     context.electronPlatformName,
     require('builder-util').Arch[context.arch],

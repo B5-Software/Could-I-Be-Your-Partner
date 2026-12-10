@@ -26,10 +26,11 @@ function buildSettingsCatalog(root) {
   const html = parseDocument(
     fs.readFileSync(path.join(root, 'src/renderer/pages/index.html'), 'utf8'),
   );
-  const text = (node) =>
-    node.type === 'text'
-      ? node.data
-      : (node.children || []).map(text).join(' ').replace(/\s+/g, ' ').trim();
+  const text = (node) => {
+    if (node.type === 'text') return node.data;
+    if (node.attribs?.class?.split(' ').includes('setting-value')) return '';
+    return (node.children || []).map(text).join(' ').replace(/\s+/g, ' ').trim();
+  };
   const all = [];
   const visit = (node) => {
     if (node.attribs) all.push(node);
@@ -48,21 +49,49 @@ function buildSettingsCatalog(root) {
       if (test(current)) return current;
     return null;
   };
+  const explicitLabels = {
+    'setting-theme-mode': '外观模式',
+    'setting-llm-external-vision-url': '外置视觉 API 地址',
+    'setting-llm-external-vision-key': '外置视觉 API Key',
+    'setting-llm-external-vision-model': '外置视觉模型名称',
+    'setting-llm-external-vision-model-select': '外置视觉模型列表',
+  };
   const controls = all
     .filter(
       (node) =>
-        ['input', 'select', 'textarea'].includes(node.name) &&
+        (['input', 'select', 'textarea', 'button', 'summary'].includes(node.name) ||
+          node.attribs.id === 'setting-theme-mode') &&
         ancestor(node, (n) => n.attribs?.class?.includes('settings-panel')),
     )
     .map((node) => {
       const item = ancestor(node, (n) => n.attribs?.class?.split(' ').includes('setting-item'));
       const panel = ancestor(node, (n) => n.attribs?.class?.split(' ').includes('settings-panel'));
       const labels = item?.children?.filter((n) => n.name === 'label') || [];
+      const name =
+        labels.find((n) => n.attribs?.for === node.attribs.id) ||
+        labels.find((n) => text(n)) ||
+        node;
+      const section = ancestor(node, (n) => n.name === 'details');
+      const summary = section?.children?.find((n) => n.name === 'summary');
+      const help = item?.children
+        ?.filter((n) => ['p', 'small'].includes(n.name))
+        .map(text)
+        .join(' ');
       return {
         id: node.attribs.id,
         path: node.attribs['data-setting'],
         category: panel.attribs['data-tab'],
-        label: text(labels[0] || node) || node.attribs.placeholder || node.attribs.id,
+        label:
+          explicitLabels[node.attribs.id] ||
+          (['button', 'summary'].includes(node.name) &&
+            (text(node) || node.attribs['aria-label'] || node.attribs.title)) ||
+          text(name) ||
+          node.attribs['aria-label'] ||
+          node.attribs.title ||
+          node.attribs.placeholder ||
+          node.attribs.id,
+        section: summary ? text(summary).slice(0, 160) : undefined,
+        help: help ? help.slice(0, 280) : undefined,
         type: node.attribs.type || node.name,
         min: node.attribs.min,
         max: node.attribs.max,
@@ -188,9 +217,11 @@ function buildSettingsCatalog(root) {
     'setting-llm-key': 'llm.apiKey',
   };
   for (const [id, value] of Object.entries(extras)) bindings.set(id, value);
+  for (const [path, , id] of FIELDS) if (id) bindings.set(id, path);
   const fields = controls.map((row) => ({
     ...row,
     labels: translations(row.label),
+    sectionLabels: row.section ? translations(row.section) : undefined,
     path: row.path || bindings.get(row.id) || null,
   }));
   const target = path.join(root, 'src/shared/generated/settings-catalog.json');
