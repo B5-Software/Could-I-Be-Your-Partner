@@ -313,7 +313,11 @@ async function run() {
   await tuiApp.settled();
   assert.ok(tuiApp.state.workspace, 'Code must have a workspace before the first message');
   assert.match(path.basename(tuiApp.state.workspace), /^[a-f0-9]{16}$/);
-  assert.ok(fs.statSync(tuiApp.state.workspace).isDirectory());
+  assert.equal(
+    fs.existsSync(tuiApp.state.workspace),
+    false,
+    'Lazy workspace directory must not be created until operated on',
+  );
   typeText(tuiApp, '/workspace ' + CODE_WORKSPACE);
   await tuiApp.handleKey({ name: 'enter' });
   await tuiApp.settled();

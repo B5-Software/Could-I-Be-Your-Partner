@@ -484,8 +484,8 @@ app.on('web-contents-created', (_event, contents) => {
       await web.webContents.executeJavaScript(
         "document.querySelector('#setting-updates-download').checked",
       ),
-      false,
-      'background downloads are opt-in',
+      true,
+      'background downloads are enabled by default (restart remains explicit)',
     );
     assert.equal(
       await web.webContents.executeJavaScript(

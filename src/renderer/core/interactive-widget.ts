@@ -94,6 +94,7 @@ function cleanHtml(html: string) {
     ALLOW_DATA_ATTR: false,
     RETURN_DOM_FRAGMENT: true,
   });
+  if (!sanitized) return '';
   const elements = sanitized.querySelectorAll('*');
   if (elements.length > 420) throw Error('Widget element budget exceeded');
   for (const element of elements) {

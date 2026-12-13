@@ -44,6 +44,7 @@ require('esbuild')
     target: 'node24',
     format: 'cjs',
     external: [
+      '@aws-sdk/client-s3',
       'express',
       'express-ws',
       'ws',

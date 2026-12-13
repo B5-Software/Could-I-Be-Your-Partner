@@ -50,6 +50,7 @@ async function buildGuestToolWorker(root) {
       js: 'const __cibypGuestModuleUrl = require("node:url").pathToFileURL(__filename).href; if (!Promise.withResolvers) Promise.withResolvers = function () { let resolve, reject; const promise = new Promise((a,b) => {resolve=a;reject=b;}); return {promise,resolve,reject}; };',
     },
     external: [
+      '@aws-sdk/client-s3',
       'pdfjs-dist/*',
       'tesseract.js',
       'puppeteer',
