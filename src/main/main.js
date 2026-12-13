@@ -4845,7 +4845,6 @@ app.whenReady().then(async () => {
     catch (error) { console.warn('[plugin-session-event]', error.message); }
     if (['session-created', 'session-closed', 'status', 'title', 'view-changed'].includes(event.type)) syncOwnerAgents().catch(error => console.warn('[plugin-agents]', error.message));
   });
-  await syncOwnerAgents();
   const bootState = () => {
     const inst = vmService.status().inst || {};
     return { required: !!vmRuntimeGate.required, ready: !!vmRuntimeGate.ready, failed: !!vmRuntimeGate.failed, progress: Number(inst.progress) || 0, detail: inst.detail || inst.state || '' };
@@ -4932,6 +4931,9 @@ app.whenReady().then(async () => {
     if (result.error) return {ok: false, error: result.error.message, reason: result.error.data?.reason};
     return {ok: true, result: result.result};
   });
+  // Must stay after backend:request / remote:invoke registration so slow plugin host init
+  // cannot delay core IPC handlers past mainWindow's first renderer boot request.
+  await syncOwnerAgents();
   const token = require('node:crypto').randomBytes(32).toString('hex');
   backendServer = new (require('./core/backend-server').BackendServer)({ dispatch: backendDispatch, eventBus, token, codeoss: codeOSSWeb });
   const address = await backendServer.start();
