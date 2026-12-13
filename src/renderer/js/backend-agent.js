@@ -26,8 +26,10 @@
     a.workspaceName = s.workspaceName || '';
     a.minimalMode = s.minimalMode; a.babeAffection = s.affection;
     a.running = s.busy; a.sessionStatus = s.status === 'running' ? 'working' : s.status;
+    if (s.busy) a._preparingMessage = false;
     a._activeStream = view.activeStream || null;
     a._unadmittedInput = view.unadmittedInput || null;
+    a._pendingHotMessages = Array.isArray(view.pendingHotMessages) ? view.pendingHotMessages : [];
     a._runStartedAt = view.startedAt || null;
     a._pendingInteraction = view.pendingInteraction || null;
     a.contextManager.loadFromHistory(view.messages || []);
@@ -82,18 +84,53 @@
       return clean;
     });
   }
+  function pushLocalUserEcho(a, text) {
+    const now = Date.now();
+    const list = (a._localUserEchoes = (a._localUserEchoes || []).filter(e => now - e.ts < 15000));
+    const token = { text: String(text || ''), ts: now };
+    list.push(token);
+    return token;
+  }
+  function dropLocalUserEcho(a, token) {
+    if (!a._localUserEchoes || !token) return;
+    const idx = a._localUserEchoes.indexOf(token);
+    if (idx >= 0) a._localUserEchoes.splice(idx, 1);
+  }
+  function consumeLocalUserEcho(a, text) {
+    if (!a._localUserEchoes?.length) return false;
+    const now = Date.now();
+    a._localUserEchoes = a._localUserEchoes.filter(e => now - e.ts < 15000);
+    const target = String(text || '');
+    const idx = a._localUserEchoes.findIndex(e => e.text === target);
+    if (idx < 0) return false;
+    a._localUserEchoes.splice(idx, 1);
+    return true;
+  }
   proto.sendMessage = async function (text, attachments = []) {
     await this._ensureBackend();
     const values = { llmOverride: this.llmOverride, modelRevision: this._backendModelRevision || 0, workspacePath: this.codeWorkspacePath, editorContext: this.contextManager._contextSources?.get('当前编辑器') || '' };
     hydrate(this, await request('configureSession', this.backendKey, values));
-    this.running = true; this.stopped = false; this._sending = true;
-    try { const result = await request('sendMessage', this.backendKey, text, sanitizeAttachments(attachments)); if (!result.ok) throw new Error(result.error); return result; }
-    finally { this._sending = false; if (!this._backendClosed) hydrate(this, await request('getView', this.backendKey)); }
+    this.running = true; this.stopped = false; this._preparingMessage = false;
+    const echo = pushLocalUserEcho(this, text);
+    let emitted = false;
+    try { const result = await request('sendMessage', this.backendKey, text, sanitizeAttachments(attachments)); if (!result.ok) throw new Error(result.error); emitted = true; return result; }
+    finally { if (!emitted) dropLocalUserEcho(this, echo); if (!this._backendClosed) hydrate(this, await request('getView', this.backendKey)); }
   };
   proto.injectHotMessage = async function (text, attachments = []) {
-    await this._ensureBackend(); this._sending = true;
-    try { return await request('inject', this.backendKey, text, sanitizeAttachments(attachments)); }
-    finally { this._sending = false; }
+    await this._ensureBackend();
+    const echo = pushLocalUserEcho(this, text);
+    let emitted = false;
+    let injected = false;
+    try {
+      const result = await request('inject', this.backendKey, text, sanitizeAttachments(attachments));
+      if (result && result.ok === false) throw new Error(result.error || '消息发送失败');
+      emitted = true;
+      injected = result?.injected === true;
+      return result;
+    } finally {
+      if (!emitted) dropLocalUserEcho(this, echo);
+      if (!injected && !this._backendClosed) hydrate(this, await request('getView', this.backendKey));
+    }
   };
   proto.stop = function () { this.stopped = true; if (this._backendClosed) return Promise.resolve({ ok: true }); return this._ensureBackend().then(() => this._backendClosed ? { ok: true } : request('stop', this.backendKey)); };
   proto.resolveApproval = function (response) { return request('respond', this.backendKey, response); };
@@ -143,7 +180,7 @@
         if (event.messageType === 'stream-end') window.VoiceUI.feedStreamEnd(event.data?.content || null);
       }
     }
-    else if (event.type === 'message' && event.role === 'user' && !a._sending) a.onMessage?.('user', { content: event.content, attachments: event.attachments });
+    else if (event.type === 'message' && event.role === 'user' && !consumeLocalUserEcho(a, event.content)) a.onMessage?.('user', { content: event.content, attachments: event.attachments });
     else if (event.type === 'tool-call') {
       let result = event.result; try { result = JSON.parse(result); } catch { /* Plain text result. */ }
       a.onToolCall?.(event.name, event.args, event.status === 'running' ? 'calling' : event.status, result, event.callId);
@@ -151,7 +188,7 @@
         refreshView(a).catch(console.error);
       }
     } else if (event.type === 'title') { a.conversationTitle = event.title; a.onTitleChange?.(event.title); }
-    else if (event.type === 'status') { a.running = event.status === 'running'; a.onStatusChange?.(a.running ? 'working' : event.status); }
+    else if (event.type === 'status') { a.running = event.status === 'running'; if (a.running) a._preparingMessage = false; a.onStatusChange?.(a.running ? 'working' : event.status); }
     else if (event.type === 'notification' && event.notificationType === 'toast') window.showToast?.(event.payload?.message, event.payload?.type, event.payload?.duration);
     if (!opts.fromReplay && ['status', 'usage', 'view-changed', 'context-compaction', 'messages-deleted'].includes(event.type)) {
       refreshView(a).then(view => {

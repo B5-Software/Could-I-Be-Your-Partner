@@ -7,7 +7,7 @@ const { pathToFileURL } = require('node:url');
 const { VmFs } = require('../vm/vm-fs');
 
 /** Shared Code-OSS / headless workspace mapping, including external Git projects. */
-async function resolveWorkspaceTarget(vm, directory, { local = false } = {}) {
+async function resolveWorkspaceTarget(vm, directory, { local = false, allowLazy = false } = {}) {
   const location = vm.runtime.location === 'vm' && !vm.emergencyHost ? 'vm' : 'host';
   if (location === 'vm') {
     if (vm.instance?.state !== 'ready') await vm.start();
@@ -26,7 +26,11 @@ async function resolveWorkspaceTarget(vm, directory, { local = false } = {}) {
   }
   if (!directory) return { location, path: '', uri: '' };
   const absolute = path.resolve(directory);
-  if (!fs.statSync(absolute).isDirectory()) throw new Error('Workspace must be a directory');
+  try {
+    if (!fs.statSync(absolute).isDirectory()) throw new Error('Workspace must be a directory');
+  } catch (error) {
+    if (!(allowLazy && error && error.code === 'ENOENT')) throw error;
+  }
   return {
     location,
     path: absolute,

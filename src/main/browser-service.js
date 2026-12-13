@@ -16,7 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const { BrowserWindow, dialog, screen } = require('electron');
 
-module.exports = function registerPlaywrightIpc({ getVmService, ipcMain, getSettings, getMainWindow, getImagesDir, getUserDataPath, getWallet }) {
+module.exports = function registerPlaywrightIpc({ getVmService, ipcMain, getSettings, getMainWindow, getImagesDir, getUserDataPath, getWallet, ensureWorkspaceDir }) {
   _getVmService = typeof getVmService === 'function' ? getVmService : null;
 let _pwBrowser = null; // shared browser instance (chromium.launch 或 launchPersistentContext)
 let _pwDataMode = 'isolated'; // 当前浏览器实例的数据模式（isolated/persistent/profile-copy）
@@ -669,6 +669,9 @@ ipcMain.handle('browser:screenshot', async (_, fullPage, workspacePath) => {
     try {
       // Code 模式：检测 .cibyp-code-history 目录，保存到其 assets/ 子目录
       let saveDir = getImagesDir();
+      if (workspacePath && !fs.existsSync(workspacePath) && typeof ensureWorkspaceDir === 'function') {
+        try { ensureWorkspaceDir(workspacePath); } catch {}
+      }
       if (workspacePath && fs.existsSync(workspacePath)) {
         const codeHistDir = path.join(workspacePath, '.cibyp-code-history');
         if (fs.existsSync(codeHistDir)) {

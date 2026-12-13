@@ -10,6 +10,50 @@ function Update-CibypPathValue {
     return (@($parts) + $Directory) -join ';'
 }
 
+function Remove-CibypNpmConflict {
+    param([string]$NpmGlobalDir = '', [string]$LocalAppDataDir = '', [string]$StartMenuProgramsDir = '')
+    try {
+        if ([string]::IsNullOrEmpty($NpmGlobalDir)) {
+            $NpmGlobalDir = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'npm'
+        }
+        $pkgJson = Join-Path $NpmGlobalDir 'node_modules\cibyp\package.json'
+        if (Test-Path -LiteralPath $pkgJson) {
+            $meta = Get-Content -LiteralPath $pkgJson -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+            if ($meta -and $meta.name -eq 'cibyp') {
+                foreach ($cmd in @('cibyp', 'cibyp-tui', 'cibyp-code', 'cibyp-webui')) {
+                    foreach ($ext in @('', '.cmd', '.ps1')) {
+                        $shim = Join-Path $NpmGlobalDir ($cmd + $ext)
+                        if (Test-Path -LiteralPath $shim) {
+                            Remove-Item -LiteralPath $shim -Force -ErrorAction SilentlyContinue
+                        }
+                    }
+                }
+                Remove-Item -LiteralPath (Join-Path $NpmGlobalDir 'node_modules\cibyp') -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+        if ([string]::IsNullOrEmpty($LocalAppDataDir)) {
+            $LocalAppDataDir = [Environment]::GetFolderPath('LocalApplicationData')
+        }
+        $npmCache = Join-Path $LocalAppDataDir 'cibyp\npm'
+        if (Test-Path -LiteralPath $npmCache) {
+            Remove-Item -LiteralPath $npmCache -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if ([string]::IsNullOrEmpty($StartMenuProgramsDir)) {
+            $StartMenuProgramsDir = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Microsoft\Windows\Start Menu\Programs'
+        }
+        $legacyLnk = Join-Path $StartMenuProgramsDir 'CIBYP.lnk'
+        if (Test-Path -LiteralPath $legacyLnk) {
+            $shell = New-Object -ComObject WScript.Shell
+            $old = $shell.CreateShortcut($legacyLnk)
+            if ($old.Description -eq 'Could I Be Your Partner' -and $old.WorkingDirectory -like '*cibyp\npm*') {
+                Remove-Item -LiteralPath $legacyLnk -Force -ErrorAction SilentlyContinue
+            }
+        }
+    } catch {
+        # Best-effort conflict cleanup; never fail manual installation.
+    }
+}
+
 function Set-CibypCommandPath {
     param([string]$Directory, [ValidateSet('User','Machine')][string]$Scope, [bool]$Remove)
     if ($Scope -eq 'Machine') {

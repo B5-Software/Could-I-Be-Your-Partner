@@ -1,7 +1,29 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
 const { resolveRuntime } = require('./updates.cjs');
 const { registerDesktop } = require('./desktop.cjs');
+const execFileAsync = promisify(execFile);
+
+async function cleanManualPathConflict() {
+  // On Windows, if a previous manual NSIS install added ...\Could I Be Your Partner\resources\cli
+  // to the user PATH, remove that entry so the freshly installed npm global `cibyp` takes effect cleanly.
+  if (process.platform !== 'win32') return;
+  try {
+    const script = [
+      "$ErrorActionPreference='Stop'",
+      "$key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true)",
+      "if($key){try{$val=[string]$key.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames);$kind=$key.GetValueKind('Path');$parts=@($val -split ';' | Where-Object { $_ -and ($_ -notmatch '(?i)Could I Be Your Partner[\\\\/]resources[\\\\/]cli[\\\\/]?\"?$') });$next=$parts -join ';';if($next -ne $val){$key.SetValue('Path',$next,$kind)}}finally{$key.Dispose()}}",
+    ].join('; ');
+    await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+      windowsHide: true,
+      timeout: 10000,
+    });
+  } catch {
+    /* Best-effort PATH conflict cleanup. */
+  }
+}
 
 async function install() {
   if (process.env.CIBYP_SKIP_INSTALL === '1') return;
@@ -22,6 +44,7 @@ async function install() {
     );
     process.env.XDG_DATA_HOME = path.join(home, '.local/share');
   }
+  await cleanManualPathConflict();
   const runtime = await resolveRuntime();
   try {
     const shortcut = await registerDesktop(runtime, {

@@ -709,7 +709,6 @@ class BackendServer {
         'assets/ui-fonts',
         'assets/webfonts',
         'assets/icons',
-        'assets/geogebra',
         'assets/lib/three',
       ])
         app.use('/' + directory, express.static(path.join(ROOT, directory), { dotfiles: 'deny' }));

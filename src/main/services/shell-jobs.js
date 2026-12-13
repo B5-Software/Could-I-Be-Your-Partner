@@ -13,8 +13,20 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A wait budget releases the caller; it never terminates the owned process. */
 class ShellJobs {
-  constructor({ getVmService, isVmOperation, confine, isSandboxDenial = () => false }) {
-    Object.assign(this, { getVmService, isVmOperation, confine, isSandboxDenial });
+  constructor({
+    getVmService,
+    isVmOperation,
+    confine,
+    isSandboxDenial = () => false,
+    ensureWorkspaceDir = null,
+  }) {
+    Object.assign(this, {
+      getVmService,
+      isVmOperation,
+      confine,
+      isSandboxDenial,
+      ensureWorkspaceDir,
+    });
     this.jobs = new Map();
     this.closedOwners = new Set();
     this.disposed = false;
@@ -95,6 +107,13 @@ class ShellJobs {
     const file = path.join(directory, process.platform === 'win32' ? 'run.ps1' : 'run.sh');
     job.directory = directory;
     try {
+      if (cwd && typeof cwd === 'string' && !fs.existsSync(cwd)) {
+        try {
+          this.ensureWorkspaceDir?.(cwd);
+        } catch {
+          /* ignore */
+        }
+      }
       const payload =
         process.platform === 'win32'
           ? '\uFEFF' +

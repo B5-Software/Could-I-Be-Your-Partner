@@ -39,7 +39,9 @@
 .settings-assistant textarea::placeholder { color:var(--text-muted); }
 .settings-assistant form > div { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; }
 .settings-assistant button:disabled { opacity:.55; cursor:default; }
-.settings-assistant-target { outline:2px solid var(--accent); outline-offset:4px; }
+.settings-assistant-target { outline:2px solid var(--accent); outline-offset:2px; box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 16%,transparent); }
+.setting-item.settings-assistant-target { border-radius:8px; }
+.settings-panel.settings-assistant-target { outline-offset:-2px; box-shadow:inset 0 0 0 4px color-mix(in srgb,var(--accent) 16%,transparent); border-radius:var(--radius-lg); }
 .settings-assistant-control { outline:2px solid var(--accent); outline-offset:2px; }
 .chatgpt-reset-credit { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 0; border-top:1px solid var(--border); }
 .chatgpt-quota-row progress { accent-color:var(--accent); }
@@ -160,7 +162,7 @@ html[data-animations="off"] .settings-assistant, html[data-animations="off"] .se
   overflow-x: hidden;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  padding-right: 6px;
+  padding: 6px 8px 8px 6px;
   animation: fadeIn 0.3s ease;
 }
 
@@ -1190,6 +1192,7 @@ input[id^="setting-budget-peak-"][type="text"]:focus {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  margin-bottom: 12px;
   border: 1px solid var(--border-color);
   border-radius: 8px;
   padding: 7px 10px;
@@ -1431,12 +1434,29 @@ input[id^="setting-budget-peak-"][type="text"]:focus {
   flex-direction: column;
   gap: 12px;
 }
-.sys-form-card .setting-item {
+.sys-form-card .setting-item,
+.sys-form-card .setting-item:has(> input[type="checkbox"]) {
   display: flex;
+  flex-direction: row;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   margin: 0;
+}
+.sys-form-card .setting-item:has(> input[type="checkbox"]) > .sys-label-col {
+  grid-column: auto;
+}
+.sys-form-card .setting-item:has(> input[type="checkbox"]) > input[type="checkbox"] {
+  flex-shrink: 0;
+}
+.sys-form-card .setting-item:not(.sys-item-stack) {
+  flex-wrap: wrap;
+}
+.sys-form-card .setting-item:not(.sys-item-stack) select {
+  width: auto;
+  min-width: 220px;
+  max-width: 100%;
+  flex: 0 1 320px;
 }
 .sys-form-card .setting-item.sys-item-stack {
   flex-direction: column;
@@ -1444,8 +1464,8 @@ input[id^="setting-budget-peak-"][type="text"]:focus {
   gap: 6px;
 }
 .sys-label-col {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 200px;
+  min-width: 140px;
 }
 .sys-label-col label {
   display: block;
@@ -1530,6 +1550,11 @@ input[id^="setting-budget-peak-"][type="text"]:focus {
 .sys-viewer-controls input {
   min-height: 30px;
   font-size: 12px;
+}
+.sys-viewer-controls select {
+  --cibyp-select-arrow-inset: 9px;
+  --cibyp-select-arrow-size: 12px;
+  --cibyp-select-padding-right: 28px;
 }
 .sys-log-viewer {
   margin: 0;
@@ -1675,4 +1700,38 @@ input[id^="setting-budget-peak-"][type="text"]:focus {
 @media (max-width:650px) {
   .settings-workspace.assistant-open.assistant-location > .settings-shell { display:grid; }
   .settings-workspace.assistant-location > .settings-assistant { display:none; }
+}
+
+/* ---- 自定义全局 CSS 编辑器 ---- */
+.custom-css-editor-wrap {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-primary);
+}
+.custom-css-monaco-host {
+  width: 100%;
+  height: 260px;
+}
+.custom-css-textarea {
+  width: 100%;
+  min-height: 200px;
+  padding: 12px;
+  border: 0;
+  resize: vertical;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  tab-size: 2;
+}
+.custom-css-textarea:focus {
+  outline: none;
+}
+.custom-css-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }

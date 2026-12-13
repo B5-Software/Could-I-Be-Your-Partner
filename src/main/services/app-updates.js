@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
 const fs = require('node:fs/promises');
+const fss = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { compareVersions } = require('../update-checker');
@@ -10,7 +11,46 @@ const { checksum, cacheDirectory, inside } = require('../../../packages/npm/lib/
 
 const { restartDenial } = require('./update-restart');
 
-function selectInstaller(assets, platform, arch, appImage = false) {
+const CN_UPDATE_MIRRORS = [
+  'https://ghfast.top/',
+  'https://gh-proxy.com/',
+  'https://mirror.ghproxy.com/',
+];
+
+const STALE_UPDATE_RE = /\.(?:exe|pkg|deb|AppImage|zip|part)$/i;
+
+function selectInstaller(assets, platform, arch, appImage = false, { preferMacZip = false } = {}) {
+  const trySuffix = (suffix) => {
+    const label = platform === 'linux' && !appImage && arch === 'x64' ? 'amd64' : arch;
+    const matching = assets.filter(
+      (asset) =>
+        asset.name.endsWith(suffix) &&
+        (platform === 'win32'
+          ? new RegExp('(?:Setup[- ]|' + arch + ')[^/]*\\.exe$', 'i').test(asset.name)
+          : asset.name.includes(label)),
+    );
+    // Windows uses separate architecture assets; never choose the other architecture.
+    const explicit = matching.filter((asset) => asset.name.includes(label));
+    const selected = explicit.length
+      ? explicit
+      : matching.filter((asset) => !/arm64|x64|ia32/.test(asset.name));
+    if (selected.length !== 1) return null;
+    const asset = selected[0];
+    if (
+      !/^sha256:[a-f0-9]{64}$/.test(asset.digest || '') ||
+      !Number.isSafeInteger(asset.size) ||
+      asset.size <= 0
+    ) {
+      throw new Error('The official release does not provide a verified installer digest');
+    }
+    return { ...asset, sha256: asset.digest.slice(7), url: asset.browser_download_url };
+  };
+
+  if (platform === 'darwin' && preferMacZip) {
+    const zipAsset = trySuffix('-mac.zip') || trySuffix('.zip');
+    if (zipAsset) return zipAsset;
+  }
+
   const suffix =
     platform === 'win32'
       ? '.exe'
@@ -19,29 +59,17 @@ function selectInstaller(assets, platform, arch, appImage = false) {
         : appImage
           ? '.AppImage'
           : '.deb';
-  const label = platform === 'linux' && !appImage && arch === 'x64' ? 'amd64' : arch;
-  const matching = assets.filter(
-    (asset) =>
-      asset.name.endsWith(suffix) &&
-      (platform === 'win32'
-        ? new RegExp('(?:Setup[- ]|' + arch + ')[^/]*\\.exe$', 'i').test(asset.name)
-        : asset.name.includes(label)),
-  );
-  // Windows uses separate architecture assets; never choose the other architecture.
-  const explicit = matching.filter((asset) => asset.name.includes(label));
-  const selected = explicit.length
-    ? explicit
-    : matching.filter((asset) => !/arm64|x64|ia32/.test(asset.name));
-  if (selected.length !== 1)
-    throw new Error('No unambiguous installer exists for ' + platform + '-' + arch);
-  const asset = selected[0];
-  if (
-    !/^sha256:[a-f0-9]{64}$/.test(asset.digest || '') ||
-    !Number.isSafeInteger(asset.size) ||
-    asset.size <= 0
-  )
-    throw new Error('The official release does not provide a verified installer digest');
-  return { ...asset, sha256: asset.digest.slice(7), url: asset.browser_download_url };
+  const result = trySuffix(suffix);
+  if (!result) throw new Error('No unambiguous installer exists for ' + platform + '-' + arch);
+  return result;
+}
+
+function detectMacAppBundle(execPath) {
+  const normalized = String(execPath || '').replace(/\\/g, '/');
+  const marker = '.app/Contents/MacOS/';
+  const idx = normalized.indexOf(marker);
+  if (idx < 0) return '';
+  return normalized.slice(0, idx + 4);
 }
 
 class AppUpdates {
@@ -77,6 +105,30 @@ class AppUpdates {
     this.directory = path.join(app.getPath('userData'), 'updates');
     this.state = { phase: 'idle' };
   }
+
+  _resolveMirrors() {
+    if (this.env.CIBYP_MIRRORS === 'off') return [];
+    if (this.env.CIBYP_MIRRORS) {
+      return this.env.CIBYP_MIRRORS.split(',')
+        .map((value) => value.trim())
+        .filter(Boolean);
+    }
+    const mirrorPref = this.settings()?.resources?.mirror;
+    return mirrorPref === 'official' ? [] : CN_UPDATE_MIRRORS;
+  }
+
+  _canMacInPlaceZip() {
+    if (this.platform !== 'darwin') return false;
+    const bundle = detectMacAppBundle(process.execPath);
+    if (!bundle) return false;
+    try {
+      fss.accessSync(path.dirname(bundle), fss.constants.W_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   status() {
     const { file, runtime, ...publicState } = this.state;
     return {
@@ -85,6 +137,7 @@ class AppUpdates {
       installation: this.installation(),
     };
   }
+
   installation() {
     const appPath = this.app.getAppPath?.() || '';
     const relative = appPath && path.relative(cacheDirectory(this.env, this.platform), appPath);
@@ -98,12 +151,38 @@ class AppUpdates {
         : this.platform === 'win32'
           ? 'exe'
           : this.platform === 'darwin'
-            ? 'pkg'
+            ? this._canMacInPlaceZip()
+              ? 'zip'
+              : 'pkg'
             : this.env.APPIMAGE
               ? 'AppImage'
               : 'deb',
     };
   }
+
+  async cleanupStaleUpdates(keepFile = '') {
+    let entries;
+    try {
+      entries = await fs.readdir(this.directory, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    const keepResolved = keepFile ? path.resolve(keepFile) : '';
+    for (const entry of entries) {
+      const full = path.join(this.directory, entry.name);
+      if (keepResolved && path.resolve(full) === keepResolved) continue;
+      if (entry.name === 'pending.json' && keepResolved) continue;
+      const isStale =
+        STALE_UPDATE_RE.test(entry.name) ||
+        entry.name.startsWith('install-') ||
+        entry.name.startsWith('relaunch-') ||
+        entry.name === 'pending.tmp.json' ||
+        (entry.name === 'pending.json' && !keepResolved);
+      if (!isStale) continue;
+      await fs.rm(full, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
   async startAutomatic() {
     const preferences = this.settings().updates || {};
     if (
@@ -115,12 +194,14 @@ class AppUpdates {
       return this.status();
     return this.start();
   }
+
   change(value) {
     this.state = { ...this.state, ...value };
     const state = this.status();
     this.publish('updates:state', state);
     return state;
   }
+
   async start() {
     if (this.installation().source === 'development')
       return this.change({
@@ -139,6 +220,7 @@ class AppUpdates {
     // Downloads live in the shared owner, not in a long-running frontend RPC.
     return this.status();
   }
+
   async prepare() {
     await fs.mkdir(this.directory, { recursive: true });
     const channel = this.settings().updates?.channel === 'all' ? 'preview' : 'stable';
@@ -157,9 +239,12 @@ class AppUpdates {
       .sort((a, b) => compareVersions(b.tag_name, a.tag_name))[0];
     if (!latest) throw new Error('No published release exists on the selected channel');
     const version = latest.tag_name.slice(1);
-    if (compareVersions(version, this.app.getVersion()) <= 0)
+    if (compareVersions(version, this.app.getVersion()) <= 0) {
+      await this.cleanupStaleUpdates();
       return this.change({ phase: 'current', version });
+    }
     this.change({ phase: 'downloading', version });
+    const mirrors = this._resolveMirrors();
     // A verified npm-managed runtime is staged in the launcher's existing cache.
     const managed = this.installation().source === 'launcher';
     if (managed) {
@@ -170,7 +255,12 @@ class AppUpdates {
       const runtime = await this.resolveRuntime({
         force: true,
         channel,
-        env: this.env,
+        env: {
+          ...this.env,
+          ...(mirrors.length && !this.env.CIBYP_MIRRORS
+            ? { CIBYP_MIRRORS: mirrors.join(',') }
+            : {}),
+        },
         platform: this.platform,
         arch: this.arch,
         discover: (options) => releases.discoverRelease({ ...options, version }),
@@ -187,6 +277,7 @@ class AppUpdates {
         this.platform,
         this.arch,
         !!this.env.APPIMAGE,
+        { preferMacZip: this._canMacInPlaceZip() },
       );
       const url = new URL(asset.url);
       if (
@@ -199,14 +290,10 @@ class AppUpdates {
         throw new Error('Unexpected installer download origin');
       await fs.mkdir(this.directory, { recursive: true });
       const file = inside(this.directory, asset.name);
+      await this.cleanupStaleUpdates(file);
       await this.download(asset, file, {
         concurrency: 4,
-        mirrors:
-          this.env.CIBYP_MIRRORS === 'off'
-            ? []
-            : this.env.CIBYP_MIRRORS?.split(',')
-                .map((value) => value.trim())
-                .filter(Boolean),
+        mirrors,
         onProgress: (p) => {
           if (!p.verified && Date.now() - (this.progressAt || 0) < 250) return;
           this.progressAt = Date.now();
@@ -225,20 +312,27 @@ class AppUpdates {
     await fs.rename(temporary, path.join(this.directory, 'pending.json'));
     return this.status();
   }
+
   async restore() {
     try {
       const saved = JSON.parse(
         await fs.readFile(path.join(this.directory, 'pending.json'), 'utf8'),
       );
-      if (saved.phase !== 'ready' || compareVersions(saved.version, this.app.getVersion()) <= 0)
+      if (saved.phase !== 'ready' || compareVersions(saved.version, this.app.getVersion()) <= 0) {
+        // Update already applied (or obsolete): reclaim disk space from old installer immediately.
+        await this.cleanupStaleUpdates();
         return;
+      }
       if (saved.kind === 'installer') {
         if (
           path.dirname(path.resolve(saved.file)) !== path.resolve(this.directory) ||
           !/^[a-f0-9]{64}$/.test(saved.sha256) ||
           (await checksum(saved.file)) !== saved.sha256
-        )
+        ) {
+          await this.cleanupStaleUpdates();
           return;
+        }
+        await this.cleanupStaleUpdates(saved.file);
       } else if (saved.kind === 'launcher') {
         const { usable } = require('../../../packages/npm/lib/runtime.cjs');
         const relation = path.relative(
@@ -251,14 +345,21 @@ class AppUpdates {
           path.isAbsolute(relation) ||
           !saved.runtime ||
           !(await usable(saved.runtime.directory, saved.runtime.asset))
-        )
+        ) {
+          await this.cleanupStaleUpdates();
           return;
-      } else return;
+        }
+      } else {
+        await this.cleanupStaleUpdates();
+        return;
+      }
       this.state = saved;
     } catch {
-      /* No verified pending update. */
+      // No valid pending.json; clean up any leftover installer packages from completed updates.
+      await this.cleanupStaleUpdates();
     }
   }
+
   async install() {
     if (this.state.phase !== 'ready') return { ok: false, error: 'Download an update first' };
     if (this.busy()) return { ok: false, error: 'Stop running tasks before restarting to install' };
@@ -275,25 +376,114 @@ class AppUpdates {
         throw Object.assign(Error(denial.error), { restartIssue: denial.restartIssue });
       }
     };
+    const pendingPath = path.join(this.directory, 'pending.json');
     try {
       if (this.state.kind === 'installer') {
         if ((await checksum(this.state.file)) !== this.state.sha256) {
           this.change({ phase: 'error', error: 'Installer checksum has changed; download again' });
-          await fs.rm(path.join(this.directory, 'pending.json'), { force: true });
+          await fs.rm(pendingPath, { force: true });
           return { ok: false, error: this.state.error };
         }
         if (this.platform === 'linux' && this.env.APPIMAGE) {
           const target = path.resolve(this.env.APPIMAGE);
-          await fs.access(path.dirname(target), require('node:fs').constants.W_OK);
+          await fs.access(path.dirname(target), fss.constants.W_OK);
           const helper = path.join(this.directory, 'install-appimage.cjs');
           await fs.writeFile(
             helper,
-            'const fs=require("node:fs/promises"),cp=require("node:child_process");const [pid,source,target]=process.argv.slice(2);(async()=>{for(let n=0;n<240;n++){try{process.kill(Number(pid),0)}catch{await fs.copyFile(source,target+".cibyp-update");await fs.chmod(target+".cibyp-update",0o755);await fs.rename(target+".cibyp-update",target);cp.spawn(target,[],{detached:true,stdio:"ignore"}).unref();return}await new Promise(r=>setTimeout(r,500))}throw new Error("App did not exit")})().catch(e=>{console.error(e.message);process.exitCode=1});',
+            'const fs=require("node:fs/promises"),cp=require("node:child_process");const [pid,source,target,pending]=process.argv.slice(2);(async()=>{for(let n=0;n<240;n++){try{process.kill(Number(pid),0)}catch{await fs.copyFile(source,target+".cibyp-update");await fs.chmod(target+".cibyp-update",0o755);await fs.rename(target+".cibyp-update",target);await fs.rm(source,{force:true}).catch(()=>{});await fs.rm(pending,{force:true}).catch(()=>{});cp.spawn(target,[],{detached:true,stdio:"ignore"}).unref();return}await new Promise(r=>setTimeout(r,500))}throw new Error("App did not exit")})().catch(e=>{console.error(e.message);process.exitCode=1});',
           );
           reserve();
           const child = this.launch(
             process.execPath,
-            [helper, String(process.pid), this.state.file, target],
+            [helper, String(process.pid), this.state.file, target, pendingPath],
+            { detached: true, stdio: 'ignore', env: { ...this.env, ELECTRON_RUN_AS_NODE: '1' } },
+          );
+          await new Promise((resolve, reject) => {
+            child.once('spawn', resolve);
+            child.once('error', reject);
+          });
+          child.unref();
+        } else if (this.platform === 'win32') {
+          // VS Code-style silent Windows NSIS update: wait for current Electron PID to exit,
+          // run NSIS installer silently (/S), remove the downloaded installer, and relaunch!
+          const helper = path.join(this.directory, 'install-win.cjs');
+          const appExe = this.app.getPath?.('exe') || process.execPath;
+          await fs.writeFile(
+            helper,
+            [
+              'const fs=require("node:fs/promises"),cp=require("node:child_process");',
+              'const [pid,installer,appExe,pending]=process.argv.slice(2);',
+              '(async()=>{',
+              '  for(let n=0;n<240;n++){',
+              '    try{process.kill(Number(pid),0)}catch{break}',
+              '    await new Promise(r=>setTimeout(r,250));',
+              '  }',
+              '  const r=cp.spawnSync(installer,["/S"],{windowsHide:true,timeout:600000});',
+              '  if(r.status===0){',
+              '    await fs.rm(installer,{force:true}).catch(()=>{});',
+              '    await fs.rm(pending,{force:true}).catch(()=>{});',
+              '    const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;',
+              '    cp.spawn(appExe,[],{detached:true,stdio:"ignore",env}).unref();',
+              '  } else {',
+              '    cp.spawn(installer,[],{detached:true,stdio:"ignore"}).unref();',
+              '  }',
+              '})().catch(()=>{});',
+            ].join('\n'),
+          );
+          reserve();
+          const child = this.launch(
+            process.execPath,
+            [helper, String(process.pid), this.state.file, appExe, pendingPath],
+            {
+              detached: true,
+              stdio: 'ignore',
+              windowsHide: true,
+              env: { ...this.env, ELECTRON_RUN_AS_NODE: '1' },
+            },
+          );
+          await new Promise((resolve, reject) => {
+            child.once('spawn', resolve);
+            child.once('error', reject);
+          });
+          child.unref();
+        } else if (
+          this.platform === 'darwin' &&
+          this.state.file.endsWith('.zip') &&
+          this._canMacInPlaceZip()
+        ) {
+          // VS Code-style macOS in-place .app swap & relaunch via ditto
+          const appBundle = detectMacAppBundle(process.execPath);
+          const helper = path.join(this.directory, 'install-mac.cjs');
+          await fs.writeFile(
+            helper,
+            [
+              'const fs=require("node:fs/promises"),path=require("node:path"),cp=require("node:child_process");',
+              'const [pid,zipFile,appBundle,pending]=process.argv.slice(2);',
+              '(async()=>{',
+              '  for(let n=0;n<240;n++){try{process.kill(Number(pid),0)}catch{break}await new Promise(r=>setTimeout(r,250))}',
+              '  const stage=appBundle+".cibyp-update-"+process.pid;',
+              '  const backup=appBundle+".cibyp-old-"+process.pid;',
+              '  await fs.mkdir(stage,{recursive:true});',
+              '  try{',
+              '    const r=cp.spawnSync("/usr/bin/ditto",["-xk",zipFile,stage],{timeout:300000});',
+              '    if(r.status!==0)throw new Error("ditto failed");',
+              '    const entries=await fs.readdir(stage);',
+              '    const found=entries.find(e=>e.endsWith(".app"));',
+              '    if(!found)throw new Error("app bundle missing");',
+              '    await fs.rename(appBundle,backup);',
+              '    try{await fs.rename(path.join(stage,found),appBundle)}catch(e){await fs.rename(backup,appBundle).catch(()=>{});throw e}',
+              '    await fs.rm(backup,{recursive:true,force:true}).catch(()=>{});',
+              '    await fs.rm(zipFile,{force:true}).catch(()=>{});',
+              '    await fs.rm(pending,{force:true}).catch(()=>{});',
+              '    cp.spawn("/usr/bin/open",["-n",appBundle],{detached:true,stdio:"ignore"}).unref();',
+              '  }finally{await fs.rm(stage,{recursive:true,force:true}).catch(()=>{})}',
+              '})().catch(()=>{});',
+            ].join('\n'),
+          );
+          reserve();
+          const child = this.launch(
+            process.execPath,
+            [helper, String(process.pid), this.state.file, appBundle, pendingPath],
             { detached: true, stdio: 'ignore', env: { ...this.env, ELECTRON_RUN_AS_NODE: '1' } },
           );
           await new Promise((resolve, reject) => {
@@ -330,10 +520,55 @@ class AppUpdates {
           child.unref();
         }
       } else {
+        // npm-managed launcher update: wait for current PID exit, relaunch new verified runtime,
+        // and clean up old cached runtime directories automatically!
         const { usable } = require('../../../packages/npm/lib/runtime.cjs');
         if (!(await usable(this.state.runtime.directory, this.state.runtime.asset)))
           throw new Error('The staged runtime is incomplete; download again');
+        const newNode = inside(this.state.runtime.directory, this.state.runtime.asset.node);
+        const newEntry = inside(this.state.runtime.directory, this.state.runtime.asset.entry);
+        const cacheBase = cacheDirectory(this.env, this.platform);
+        const keepName = path.basename(this.state.runtime.directory);
+        const helper = path.join(this.directory, 'relaunch-runtime.cjs');
+        await fs.writeFile(
+          helper,
+          [
+            'const fs=require("node:fs/promises"),path=require("node:path"),cp=require("node:child_process");',
+            'const [pid,newNode,newEntry,cacheBase,keepName,pending]=process.argv.slice(2);',
+            '(async()=>{',
+            '  for(let n=0;n<240;n++){try{process.kill(Number(pid),0)}catch{break}await new Promise(r=>setTimeout(r,250))}',
+            '  await fs.rm(pending,{force:true}).catch(()=>{});',
+            '  const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;',
+            '  cp.spawn(newNode,[newEntry,"gui"],{detached:true,stdio:"ignore",env}).unref();',
+            '  try{',
+            '    const entries=await fs.readdir(cacheBase);',
+            '    const re=/^\\d+\\.\\d+\\.\\d+(?:-[\\w.-]+)?-(?:win32|darwin|linux)-(?:x64|arm64)-[a-f0-9]{12}/;',
+            '    for(const name of entries){',
+            '      if(name===keepName||name.endsWith(".lock"))continue;',
+            '      if(re.test(name)||name.includes(".archive-")||name.includes(".staging-")||name.endsWith(".tar.gz")||name.endsWith(".part")){',
+            '        await fs.rm(path.join(cacheBase,name),{recursive:true,force:true}).catch(()=>{});',
+            '      }',
+            '    }',
+            '  }catch{}',
+            '})().catch(()=>{});',
+          ].join('\n'),
+        );
         reserve();
+        const child = this.launch(
+          process.execPath,
+          [helper, String(process.pid), newNode, newEntry, cacheBase, keepName, pendingPath],
+          {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true,
+            env: { ...this.env, ELECTRON_RUN_AS_NODE: '1' },
+          },
+        );
+        await new Promise((resolve, reject) => {
+          child.once('spawn', resolve);
+          child.once('error', reject);
+        });
+        child.unref();
       }
       // Give all frontends time to show the restart notice before owner shutdown.
       setTimeout(() => this.app.quit(), 500).unref();

@@ -673,10 +673,13 @@ html[data-theme='dark'] .superagent-page {
 }
 .super-composer select[name='mode'] {
   width: auto !important;
-  padding: 5px 10px !important;
+  --cibyp-select-arrow-inset: 9px;
+  --cibyp-select-arrow-size: 12px;
+  --cibyp-select-padding-right: 28px;
+  padding: 5px 28px 5px 10px !important;
   font-size: 12px !important;
   font-weight: 500;
-  background: var(--sa-surface) !important;
+  background-color: var(--sa-surface) !important;
 }
 .super-kbd-hint {
   font-family: var(--sa-mono);
@@ -1315,6 +1318,116 @@ html[data-theme='dark'] .superagent-page {
 .super-queue-card footer button {
   padding: 3px 8px !important;
   font-size: 11px !important;
+}
+
+/* ── Live Sync Indicator, State Banner, Pending Queue Cards & Live Stream ── */
+.super-sync-btn {
+  gap: 6px !important;
+  font-size: 11.5px !important;
+  color: var(--text-secondary) !important;
+}
+.super-sync-dot,
+.super-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sa-ok);
+  display: inline-block;
+  flex: none;
+}
+.super-sync-btn[data-active='true'] .super-sync-dot,
+.super-live-dot {
+  background: var(--sa-accent);
+  animation: super-pulse 1.4s ease-in-out infinite;
+}
+@keyframes super-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.32;
+  }
+}
+
+.super-state-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 9px;
+  border: 1px solid var(--sa-border);
+  background: var(--sa-surface);
+  font-size: 12.5px;
+  color: var(--text-primary);
+  margin-bottom: 12px;
+}
+.super-state-banner[hidden] {
+  display: none !important;
+}
+.super-state-banner[data-kind='warn'] {
+  border-color: color-mix(in srgb, var(--sa-warn) 45%, var(--sa-border));
+  background: color-mix(in srgb, var(--sa-warn) 8%, var(--sa-canvas));
+}
+.super-state-banner[data-kind='routing'] {
+  justify-content: flex-start;
+  border-color: color-mix(in srgb, var(--sa-accent) 45%, var(--sa-border));
+  background: color-mix(in srgb, var(--sa-accent) 8%, var(--sa-canvas));
+}
+
+.super-pending-item {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 11px;
+  border-radius: 9px;
+  border: 1px dashed color-mix(in srgb, var(--sa-accent) 45%, var(--sa-border));
+  background: color-mix(in srgb, var(--sa-accent) 5%, var(--sa-canvas));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.super-pending-item[data-state='needs_attention'] {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--sa-warn) 55%, var(--sa-border));
+  background: color-mix(in srgb, var(--sa-warn) 6%, var(--sa-canvas));
+}
+.super-pending-item p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.super-pending-item footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.super-msg-streaming {
+  border-color: color-mix(in srgb, var(--sa-accent) 45%, var(--sa-border)) !important;
+}
+.super-streaming-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--sa-mono);
+  font-size: 10.5px;
+  color: var(--sa-accent);
+  font-weight: 550;
+}
+.super-live-activity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--sa-accent) 32%, var(--sa-border));
+  background: color-mix(in srgb, var(--sa-accent) 6%, var(--sa-canvas));
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 
 /* ── Responsive Layout ───────────────────────────────────────────────────── */

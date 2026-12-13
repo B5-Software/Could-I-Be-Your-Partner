@@ -95,7 +95,12 @@ const COMMANDS = [
   { name: 'usage', args: '', desc: '查看 Token、消费与订阅额度', group: 'info' },
   { name: 'relationship', args: '', desc: '查看 Babe 跨会话关系与共同记忆', group: 'info' },
   { name: 'mouse', args: '[on|off]', desc: '切换鼠标捕获（持久保存）', group: 'general' },
-  { name: 'model', args: '', desc: '查看当前模型与模型池', group: 'info' },
+  {
+    name: 'model',
+    args: '[名称]',
+    desc: '从模型池选择并切换当前会话模型',
+    group: 'session',
+  },
   { name: 'status', args: '', desc: '查看运行状态', group: 'info' },
   { name: 'thinking', args: '', desc: '切换推理内容折叠/展开', group: 'info' },
   {
@@ -273,6 +278,25 @@ function suggestArgs(name, argPrefix, context = {}) {
             : mode === 'babe'
               ? t('ui.tui.modeOptionBabe', '陪伴模式（好感度）')
               : t('ui.tui.modeOptionCode', '编码模式（工作区为中心）'),
+      });
+    }
+  }
+  if (name === 'model') {
+    for (const entry of context.models || []) {
+      if (!entry || !entry.model || entry.enabled === false) continue;
+      const label = entry.label || entry.model;
+      const hay = [label, entry.model, entry.id, entry.provider]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      if (prefix && !hay.includes(prefix)) continue;
+      const value = /\s/.test(label) ? entry.model : label;
+      items.push({
+        label,
+        value,
+        description: [entry.model !== label ? entry.model : '', entry.provider || '']
+          .filter(Boolean)
+          .join(' · '),
       });
     }
   }

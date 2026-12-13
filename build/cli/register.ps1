@@ -4,4 +4,7 @@ param([Parameter(Mandatory)][ValidateSet('Install','Remove')][string]$Action,
       [ValidateSet('User','Machine')][string]$Scope = 'User')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\path-management.ps1"
+if ($Action -eq 'Install') {
+    Remove-CibypNpmConflict
+}
 Set-CibypCommandPath -Directory $Directory -Scope $Scope -Remove ($Action -eq 'Remove')

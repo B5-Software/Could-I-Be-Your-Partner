@@ -14,6 +14,7 @@ module.exports = function registerFilesIpc({
   readTextWithEncoding,
   getSettings = () => ({}),
   searchWorkerEntry,
+  isLazyWorkspace = null,
 }) {
   const fileSearchService = new FileSearchService(searchWorkerEntry);
   // ---- IPC: File Operations ----
@@ -53,6 +54,8 @@ module.exports = function registerFilesIpc({
   });
   ipcMain.handle('fs:writeFile', (_, filePath, content, options = {}) => {
     try {
+      const dir = path.dirname(filePath);
+      if (dir && !fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       const meta = writeTextFileWithEncoding(filePath, content, options);
       return { ok: true, encoding: meta.encoding, eol: meta.eol };
     } catch (e) {
@@ -128,6 +131,8 @@ module.exports = function registerFilesIpc({
   });
   ipcMain.handle('fs:moveFile', (_, src, dest) => {
     try {
+      const dir = path.dirname(dest);
+      if (dir && !fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       fs.renameSync(src, dest);
       return { ok: true };
     } catch (e) {
@@ -136,6 +141,8 @@ module.exports = function registerFilesIpc({
   });
   ipcMain.handle('fs:copyFile', (_, src, dest) => {
     try {
+      const dir = path.dirname(dest);
+      if (dir && !fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       fs.copyFileSync(src, dest);
       return { ok: true };
     } catch (e) {
@@ -154,6 +161,14 @@ module.exports = function registerFilesIpc({
         })),
       };
     } catch (e) {
+      if (
+        e &&
+        e.code === 'ENOENT' &&
+        typeof isLazyWorkspace === 'function' &&
+        isLazyWorkspace(dirPath)
+      ) {
+        return { ok: true, entries: [] };
+      }
       return { ok: false, error: e.message };
     }
   });

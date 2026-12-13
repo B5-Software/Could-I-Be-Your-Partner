@@ -296,16 +296,61 @@ function writeJs(file, content) {
   console.log(`[IME] 写入 ${path.relative(ROOT, out)} (${(fs.statSync(out).size / 1024 / 1024).toFixed(2)} MB)`);
 }
 
+function writeGzJson(file, jsonString) {
+  const out = path.join(OUT_DIR, file);
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+  const compressed = zlib.gzipSync(Buffer.from(jsonString, 'utf8'), { level: 9 });
+  fs.writeFileSync(out, compressed);
+  console.log(`[IME] 写入 ${path.relative(ROOT, out)} (${(fs.statSync(out).size / 1024 / 1024).toFixed(2)} MB)`);
+}
+
+function compressExistingZhDict() {
+  const jsPath = path.join(OUT_DIR, 'ime-dict-zh.js');
+  const gzPath = path.join(OUT_DIR, 'ime-dict-zh.json.gz');
+  if (!fs.existsSync(jsPath)) {
+    console.warn('[IME] 未找到 assets/ime/ime-dict-zh.js，无法生成压缩词库');
+    return false;
+  }
+  if (
+    fs.existsSync(gzPath) &&
+    fs.statSync(gzPath).size > 1024 * 1024 &&
+    fs.statSync(gzPath).mtimeMs >= fs.statSync(jsPath).mtimeMs
+  ) {
+    console.log(`[IME] 已存在最新压缩词库 ${path.relative(ROOT, gzPath)} (${(fs.statSync(gzPath).size / 1024 / 1024).toFixed(2)} MB)`);
+    return true;
+  }
+  const src = fs.readFileSync(jsPath, 'utf8');
+  const prefixIdx = src.indexOf('window.ImeZhDict = ');
+  if (prefixIdx < 0) throw new Error('ime-dict-zh.js 格式无法识别');
+  let jsonStr = src.slice(prefixIdx + 'window.ImeZhDict = '.length).trim();
+  if (jsonStr.endsWith(';')) jsonStr = jsonStr.slice(0, -1).trim();
+  // Quick sanity check that JSON parses cleanly
+  JSON.parse(jsonStr);
+  writeGzJson('ime-dict-zh.json.gz', jsonStr);
+  return true;
+}
+
 async function main() {
+  if (process.argv.includes('--compress-existing')) {
+    try {
+      compressExistingZhDict();
+      return;
+    } catch (e) {
+      console.error('[IME] 压缩失败:', e.message);
+      process.exit(1);
+    }
+  }
   const mirror = process.argv.includes('--mirror') ? process.argv[process.argv.indexOf('--mirror') + 1] : null;
   if (mirror) process.env.IME_MIRROR = mirror;
 
   try {
     const [zh, en, de] = await Promise.all([buildZh(), buildEn(), buildDe()]);
+    const zhJson = JSON.stringify(zh);
 
     writeJs('ime-dict-zh.js',
       '/* 中文拼音词库 —— 数据来源：雾凇拼音 iDvel/rime-ice (GPL-3.0)。由 scripts/build-ime-dicts.js 自动生成，请勿手改。 */\n' +
-      'window.ImeZhDict = ' + JSON.stringify(zh) + ';\n');
+      'window.ImeZhDict = ' + zhJson + ';\n');
+    writeGzJson('ime-dict-zh.json.gz', zhJson);
 
     writeJs('ime-dict-en.js',
       '/* 英文预测词库 —— 数据来源：雾凇拼音 iDvel/rime-ice en_dicts/en.dict.yaml (GPL-3.0)。自动生成。 */\n' +

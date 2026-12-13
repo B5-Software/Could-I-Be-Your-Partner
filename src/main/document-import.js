@@ -125,7 +125,7 @@ async function extractXlsxText(filePath) {
 }
 
 /**
- * PDF → 文本。使用 pdf-parse v2（基于 pdf.js 的成熟解析，支持中文）。
+ * PDF → 文本。直接使用纯 JS pdfjs-dist 提取，无需 @napi-rs/canvas 原生依赖，支持中文 CMap。
  */
 async function extractPdfText(filePath) {
   if (process.env.CIBYP_VM_TOOL_WORKER === '1') {
@@ -133,21 +133,73 @@ async function extractPdfText(filePath) {
       encoding: 'utf8', timeout: 120000, maxBuffer: 32 * 1024 * 1024,
     });
   }
-  const { PDFParse } = require('pdf-parse');
-  const data = await fs.promises.readFile(filePath);
-  const parser = new PDFParse({ data });
+  if (typeof globalThis.DOMMatrix === 'undefined') {
+    globalThis.DOMMatrix = class DOMMatrix {
+      constructor(init) {
+        const v = Array.isArray(init) && init.length === 6 ? init : [1, 0, 0, 1, 0, 0];
+        [this.a, this.b, this.c, this.d, this.e, this.f] = v;
+      }
+      multiplySelf(o) {
+        const { a, b, c, d, e, f } = this;
+        this.a = a * o.a + c * o.b; this.b = b * o.a + d * o.b;
+        this.c = a * o.c + c * o.d; this.d = b * o.c + d * o.d;
+        this.e = a * o.e + c * o.f + e; this.f = b * o.e + d * o.f + f;
+        return this;
+      }
+      scaleSelf(sx = 1, sy = sx) { return this.multiplySelf(new globalThis.DOMMatrix([sx, 0, 0, sy, 0, 0])); }
+      translateSelf(tx = 0, ty = 0) { return this.multiplySelf(new globalThis.DOMMatrix([1, 0, 0, 1, tx, ty])); }
+    };
+  }
+  const { pathToFileURL } = require('node:url');
+  const pkgRoot = path.dirname(require.resolve('pdfjs-dist/package.json'));
+  const pdfjs = await import(pathToFileURL(path.join(pkgRoot, 'build', 'pdf.mjs')).href);
+  const raw = await fs.promises.readFile(filePath);
+  const cMapDir = path.join(pkgRoot, 'cmaps');
+  const stdFontDir = path.join(pkgRoot, 'standard_fonts');
+  const loadingTask = pdfjs.getDocument({
+    data: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
+    isEvalSupported: false,
+    useWorkerFetch: false,
+    useSystemFonts: false,
+    disableFontFace: true,
+    verbosity: 0,
+    ...(fs.existsSync(cMapDir) ? { cMapUrl: pathToFileURL(cMapDir).href + '/', cMapPacked: true } : {}),
+    ...(fs.existsSync(stdFontDir) ? { standardFontDataUrl: pathToFileURL(stdFontDir).href + '/' } : {}),
+  });
+  const doc = await loadingTask.promise;
   try {
-    const result = await parser.getText();
-    const text = result && typeof result === 'object' ? (result.text || '') : String(result || '');
+    const pages = [];
+    for (let p = 1; p <= doc.numPages; p++) {
+      const page = await doc.getPage(p);
+      try {
+        const content = await page.getTextContent();
+        let pageText = '';
+        let lastY = null;
+        for (const item of content.items || []) {
+          if (!item || typeof item.str !== 'string') continue;
+          const y = Array.isArray(item.transform) ? item.transform[5] : null;
+          if (lastY !== null && y !== null && Math.abs(y - lastY) > 2 && pageText && !pageText.endsWith('\n')) {
+            pageText += '\n';
+          }
+          pageText += item.str;
+          if (item.hasEOL) pageText += '\n';
+          if (y !== null) lastY = y;
+        }
+        const trimmed = pageText.trim();
+        if (trimmed) pages.push(trimmed);
+      } finally {
+        page.cleanup();
+      }
+    }
+    const text = pages.join('\n\n');
     return text || '(该 PDF 未提取到可选择的文本，扫描件请先 OCR)';
   } finally {
-    await parser.destroy();
+    await doc.destroy();
   }
 }
 
 /**
- * PPTX / ODT / ODS / ODP / RTF → 文本。使用 officeparser（MIT、活跃维护、
- * 产出结构化 AST），覆盖 XML 命名空间、顺序、表格等细节，不用手写正则。
+ * PPTX / ODT / ODS / ODP / RTF → 文本。使用内置轻量解析器（adm-zip + fast-xml-parser + iconv-lite）。
  */
 async function extractViaOfficeParser(filePath) {
   return extractOfficeText(filePath);

@@ -124,6 +124,7 @@
     const hasLiveActivity = Boolean(
       conv?.activeStream ||
       conv?.unadmittedInput ||
+      (Array.isArray(conv?.pendingHotMessages) && conv.pendingHotMessages.length > 0) ||
       opts.running
     );
     if (!conv?.messages?.length && !conv?.subAgents?.length && !hasLiveActivity) {
@@ -154,6 +155,12 @@
     }
     if (conv?.activeStream && typeof restoreChatStreamBubble === 'function') {
       restoreChatStreamBubble(conv.activeStream);
+    }
+    if (Array.isArray(conv?.pendingHotMessages) && conv.pendingHotMessages.length > 0) {
+      for (const pendingHot of conv.pendingHotMessages) {
+        if (!pendingHot || (!pendingHot.text && !pendingHot.attachments?.length)) continue;
+        addMessageToChat('user', pendingHot.text || '', pendingHot.attachments || []);
+      }
     }
     if (typeof window.forceScrollToBottom === 'function') window.forceScrollToBottom(chatMessages);
     return true;

@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const lock = require('../../integrations/tor/runtime-lock.json');
 const { downloadVerified } = require('../../packages/npm/lib/download.cjs');
-function torSources(asset) {
+function torSources(asset, { mirror = '' } = {}) {
   const url = new URL(asset.url);
   if (
     url.origin !== 'https://dist.torproject.org' ||
@@ -17,7 +17,15 @@ function torSources(asset) {
     throw new Error('Invalid official Tor runtime URL');
   // dist only keeps recent releases. The official archive preserves identical
   // pinned bytes after rotation; the same trusted size and SHA-256 apply.
-  return [url.href, 'https://archive.torproject.org/tor-package-archive' + url.pathname];
+  const official = [url.href, 'https://archive.torproject.org/tor-package-archive' + url.pathname];
+  if (mirror === 'cn') {
+    return [
+      'https://mirrors.tuna.tsinghua.edu.cn/torproject' + url.pathname,
+      'https://mirror.oldsql.cc/tor' + url.pathname,
+      ...official,
+    ];
+  }
+  return official;
 }
 async function prepareTor(
   platform = process.platform,
@@ -44,7 +52,7 @@ async function prepareTor(
     return directory;
   await fs.mkdir(directory, { recursive: true });
   const archive = path.join(directory, 'bundle.tar.gz');
-  const candidates = torSources(asset);
+  const candidates = torSources(asset, { mirror: options.mirror });
   try {
     await downloadVerified(asset, archive, {
       candidates,
@@ -58,6 +66,12 @@ async function prepareTor(
     });
     if (!(await fs.stat(binary)).isFile()) throw new Error('Tor executable is missing');
     if (platform !== 'win32') await fs.chmod(binary, 0o755);
+    // Prune unused tor-gencert binary (~5.9 MB)
+    await fs
+      .rm(path.join(directory, 'tor', platform === 'win32' ? 'tor-gencert.exe' : 'tor-gencert'), {
+        force: true,
+      })
+      .catch(() => {});
     await fs.writeFile(path.join(directory, '.cibyp-ready'), asset.sha256);
     return directory;
   } finally {

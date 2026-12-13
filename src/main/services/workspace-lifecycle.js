@@ -42,7 +42,7 @@ class WorkspaceLifecycle {
     fs.writeFileSync(temp, JSON.stringify(this.records, null, 2));
     fs.renameSync(temp, this.file);
   }
-  register(directory, location = 'host', hostPath = null) {
+  register(directory, location = 'host', hostPath = null, options = {}) {
     if (!directory || this.records[directory]) return;
     const hostOwned =
       location === 'vm' && hostPath && path.dirname(path.resolve(hostPath)) === this.root;
@@ -53,11 +53,62 @@ class WorkspaceLifecycle {
       vmPath: hostOwned ? directory : null,
       hostPath,
       location: hostOwned ? 'host' : location,
+      materialized: options.materialized === true,
       created: Date.now(),
       hasChat: false,
       name: '',
     };
     this.save();
+  }
+  isOwnedHostPath(targetPath) {
+    if (!targetPath || typeof targetPath !== 'string') return false;
+    const resolved = path.resolve(targetPath);
+    const rootResolved = path.resolve(this.root);
+    const cmp = (v) => (process.platform === 'win32' ? v.toLowerCase() : v);
+    const rel = path.relative(cmp(rootResolved), cmp(resolved));
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return true;
+    const rec = this.record(targetPath) || this.record(resolved);
+    return !!(rec && rec.location === 'host');
+  }
+  ensureMaterializedSync(targetPath) {
+    if (!targetPath || typeof targetPath !== 'string') return false;
+    if (fs.existsSync(targetPath)) return true;
+    if (!this.isOwnedHostPath(targetPath)) return false;
+    fs.mkdirSync(targetPath, { recursive: true });
+    const rec = this.record(targetPath) || this.record(path.resolve(targetPath));
+    if (rec && !rec.materialized) {
+      rec.materialized = true;
+      try {
+        this.save();
+      } catch {
+        /* ignore */
+      }
+    }
+    return true;
+  }
+  async ensureMaterialized(targetPath) {
+    if (!targetPath || typeof targetPath !== 'string') return false;
+    const rec = this.record(targetPath);
+    if (rec && rec.location === 'vm') {
+      if (this.vm?.instance?.state !== 'ready') return false;
+      const { VmFs } = require('../vm/vm-fs');
+      const io = new VmFs({ vmService: this.vm });
+      const vmPath = rec.vmPath || rec.actual;
+      if (!(await io.exists(vmPath))) {
+        const res = await io.makeDirectory(vmPath);
+        if (!res.ok) return false;
+      }
+      if (!rec.materialized) {
+        rec.materialized = true;
+        try {
+          this.save();
+        } catch {
+          /* ignore */
+        }
+      }
+      return true;
+    }
+    return this.ensureMaterializedSync(targetPath);
   }
   retain(directory, hasChat = true) {
     const record = this.records[directory];
@@ -74,6 +125,43 @@ class WorkspaceLifecycle {
           r.actual === directory || r.displayPath === directory || r.aliases?.includes(directory),
       )
     );
+  }
+  relocateRoot(fromRoot, toRoot) {
+    if (!toRoot || typeof toRoot !== 'string') return;
+    const prev = path.resolve(fromRoot || this.root);
+    const next = path.resolve(toRoot);
+    this.root = next;
+    const cmp = (v) => (process.platform === 'win32' ? v.toLowerCase() : v);
+    const rewrite = (value) => {
+      if (typeof value !== 'string' || !value) return value;
+      const resolved = path.resolve(value);
+      const rel = path.relative(cmp(prev), cmp(resolved));
+      if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) {
+        const exactRel = path.relative(prev, resolved);
+        return exactRel ? path.join(next, exactRel) : next;
+      }
+      return value;
+    };
+    const nextRecords = {};
+    for (const [key, rec] of Object.entries(this.records || {})) {
+      if (!rec || typeof rec !== 'object') continue;
+      const updated = {
+        ...rec,
+        path: rewrite(rec.path),
+        actual: rewrite(rec.actual),
+        storage: rewrite(rec.storage),
+        hostPath: rec.hostPath ? rewrite(rec.hostPath) : rec.hostPath,
+        displayPath: rec.displayPath ? rewrite(rec.displayPath) : rec.displayPath,
+        aliases: Array.isArray(rec.aliases) ? rec.aliases.map(rewrite) : rec.aliases,
+      };
+      nextRecords[rewrite(key)] = updated;
+    }
+    this.records = nextRecords;
+    try {
+      this.save();
+    } catch {
+      /* ignore */
+    }
   }
   async adoptLegacy(historyDirectories = []) {
     // One-time migration is conservative: only old generated names, empty
@@ -100,7 +188,14 @@ class WorkspaceLifecycle {
       }
     };
     for (const directory of historyDirectories) await scan(directory);
-    for (const entry of await fs.promises.readdir(this.root, { withFileTypes: true })) {
+    let rootEntries = [];
+    try {
+      rootEntries = await fs.promises.readdir(this.root, { withFileTypes: true });
+    } catch (error) {
+      if (error.code === 'ENOENT') return;
+      throw error;
+    }
+    for (const entry of rootEntries) {
       if (
         !entry.isDirectory() ||
         !/^(?:[a-z0-9]{8,}_[a-z0-9]{3,8}|[a-f0-9]{16,64})$/.test(entry.name)
@@ -140,7 +235,25 @@ class WorkspaceLifecycle {
             .pop() || '',
       };
     const io = await this.io(record.vmPath ? { location: 'vm' } : record);
-    const entries = (await io.readdir(record.vmPath || record.actual)).filter(
+    let rawEntries;
+    try {
+      rawEntries = await io.readdir(record.vmPath || record.actual);
+    } catch (error) {
+      if (['ENOENT', 2].includes(error.code)) {
+        return {
+          ok: true,
+          managed: true,
+          path: record.path,
+          displayPath: record.displayPath || record.actual,
+          name: record.name,
+          needsNaming: false,
+          empty: true,
+          materialized: false,
+        };
+      }
+      throw error;
+    }
+    const entries = rawEntries.filter(
       (entry) => (typeof entry === 'string' ? entry : entry.filename) !== '.cibyp-code-history',
     );
     return {
@@ -151,6 +264,7 @@ class WorkspaceLifecycle {
       name: record.name,
       needsNaming: !record.name && entries.length > 0,
       empty: entries.length === 0,
+      materialized: true,
     };
   }
   async removeLink(io, record, target) {
@@ -169,10 +283,16 @@ class WorkspaceLifecycle {
   }
   async reserveDestination(io, parser, from, name) {
     const suffix = crypto.createHash('sha256').update(from).digest('hex').slice(0, 6);
+    const reservedKeys = new Set(
+      Object.values(this.records).flatMap((r) =>
+        [r.path, r.actual, r.displayPath].filter(Boolean).map((p) => this.targetKey(p)),
+      ),
+    );
+    reservedKeys.delete(this.targetKey(from));
     for (const candidate of [name, name + '-' + suffix]) {
       const destination = parser.join(parser.dirname(from), candidate);
       const key = this.targetKey(destination);
-      if (this.renameTargets.has(key)) continue;
+      if (this.renameTargets.has(key) || reservedKeys.has(key)) continue;
       this.renameTargets.add(key);
       try {
         await io.lstat(destination);
@@ -291,7 +411,29 @@ class WorkspaceLifecycle {
     try {
       io = await this.io(record);
       destination = await this.reserveDestination(io, parser, old, name);
-      const stat = await io.lstat(old);
+      let stat = null;
+      try {
+        stat = await io.lstat(old);
+      } catch (statErr) {
+        if (!['ENOENT', 2].includes(statErr.code)) throw statErr;
+      }
+      if (!stat) {
+        // Unmaterialized lazy workspace: pure metadata rename without creating an empty folder.
+        this.finishDirectRename(record, destination, name);
+        this.save();
+        return {
+          ok: true,
+          method: 'direct-rename',
+          virtual: true,
+          previousPath,
+          path: record.path,
+          name,
+          displayPath: destination,
+          actualPath: record.actual,
+          hostPath: record.hostPath || (record.location === 'host' ? destination : null),
+          note: 'Workspace path renamed cleanly (directory will be created on first use).',
+        };
+      }
       if (stat.isSymbolicLink() || !stat.isDirectory())
         throw new Error('Workspace storage is not an owned directory');
       record.pendingRename = { from: old, to: destination, name, direct: true };
@@ -351,7 +493,29 @@ class WorkspaceLifecycle {
     const allowAttachments = options?.allowInitialAttachments === true;
     try {
       io = await this.io(record);
-      const stat = await io.lstat(old);
+      let stat = null;
+      try {
+        stat = await io.lstat(old);
+      } catch (statErr) {
+        if (!['ENOENT', 2].includes(statErr.code)) throw statErr;
+      }
+      if (!stat) {
+        // Unmaterialized lazy workspace: rename path metadata only (never creates an empty dir).
+        destination = await this.reserveDestination(io, parser, old, name);
+        this.finishDirectRename(record, destination, name);
+        this.save();
+        return {
+          ok: true,
+          method: 'initial-rename',
+          virtual: true,
+          previousPath: lockKey,
+          path: record.path,
+          actualPath: record.actual,
+          displayPath: destination,
+          hostPath: record.hostPath || (record.location === 'host' ? destination : null),
+          name,
+        };
+      }
       if (!stat.isDirectory() || stat.isSymbolicLink())
         return { ok: false, code: 'WORKSPACE_ALREADY_IN_USE' };
       if (!allowAttachments && (await io.readdir(old)).length)

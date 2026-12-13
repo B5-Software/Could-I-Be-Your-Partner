@@ -126,7 +126,8 @@
         } catch { /* ignore */ }
       }
     } else if (mode === 'code') {
-      document.getElementById('btn-code-send')?.classList.toggle('hidden', ag?.running === true || ag?.codeTaskPending === true);
+      // 热对话：运行期间保留发送按钮，允许在任务执行中追加指令
+      document.getElementById('btn-code-send')?.classList.remove('hidden');
       const status = document.getElementById('code-agent-status');
       if (status) status.textContent = session?.attention?.label || (ag?.running || ag?.codeTaskPending ? '处理中…' : '待命中');
       if (typeof refreshCodeStopButton === 'function') refreshCodeStopButton();

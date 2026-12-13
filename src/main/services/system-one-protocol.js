@@ -1,15 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
 
-// Presets select the typed decision endpoint, never a chat-completions endpoint.
-// A custom endpoint supports any server implementing state + questions -> answers.
+// Presets select typed System One / Decisions endpoints, never chat-completions.
+// Default is 'compatible' (user-configured custom endpoint & parameters).
 const PROVIDERS = Object.freeze({
-  zen: {
-    url: 'https://opencode.ai/zen/v1/systemone',
-    modelsUrl: 'https://opencode.ai/zen/v1/models',
-    model: 'jev-1.13-free',
-    keyRequired: false,
-  },
+  compatible: { url: '', modelsUrl: '', model: '', keyRequired: false },
   typesafe: {
     url: 'https://api.typesafe.ai/v1/systemone',
     modelsUrl: 'https://api.typesafe.ai/v1/models',
@@ -19,7 +14,7 @@ const PROVIDERS = Object.freeze({
   openrouter: {
     url: 'https://openrouter.ai/api/alpha/decisions',
     modelsUrl: 'https://openrouter.ai/api/v1/models?output_modalities=decisions',
-    model: '',
+    model: 'typesafe/jev-1.14',
     keyRequired: true,
   },
   perplexity: {
@@ -35,9 +30,9 @@ const PROVIDERS = Object.freeze({
     keyRequired: true,
   },
   cloudflare: { url: '', modelsUrl: '', model: 'clef', keyRequired: true },
-  compatible: { url: '', modelsUrl: '', model: '', keyRequired: false },
 });
-const TYPES = ['noul', 'choice', 'score'];
+
+const TYPES = ['noul', 'choice', 'score', 'box'];
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const probability = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1;
 
@@ -56,8 +51,8 @@ function resolveConnection(cfg, { discovery = false } = {}) {
   url = httpUrl(url, 'API URL');
   let model = String(cfg.model || preset.model).trim();
   if (cfg.provider === 'cloudflare') {
-    const path = new URL(url).pathname;
-    const match = path.match(/\/ai\/run\/@cf\/cloudflare\/(clef(?:-flash)?)(?:\/)?$/);
+    const pathname = new URL(url).pathname;
+    const match = pathname.match(/\/ai\/run\/@cf\/cloudflare\/(clef(?:-flash)?)(?:\/)?$/);
     if (match && !cfg.model) model = match[1];
     model = model.replace(/^@cf\/cloudflare\//, '');
   }
@@ -79,16 +74,17 @@ function resolveConnection(cfg, { discovery = false } = {}) {
   return { url, model, modelsUrl };
 }
 
-function validateQuestions(state, questions, capabilities) {
+function validateQuestions(state, questions, capabilities, assets) {
   if (!['string', 'object', 'number', 'boolean'].includes(typeof state))
     throw new Error('state must be JSON data');
   if (state == null || (typeof state === 'string' && !state.trim()))
     throw new Error('state must contain context');
   if (!isObject(questions) || !Object.keys(questions).length) throw new Error('missing questions');
+  if (assets != null && !isObject(assets)) throw new Error('assets must be an object map');
   // JSON state is passed intact, without stringifying it as [object Object] or truncating it.
   if (typeof state === 'number' && !Number.isFinite(state))
     throw new Error('state must be finite JSON data');
-  JSON.stringify({ state, questions });
+  JSON.stringify({ state, questions, ...(assets ? { assets } : {}) });
   for (const [id, q] of Object.entries(questions)) {
     if (['__proto__', 'constructor', 'prototype'].includes(id))
       throw new Error(`Invalid question ID: ${id}`);
@@ -101,6 +97,10 @@ function validateQuestions(state, questions, capabilities) {
       throw new Error(`Invalid System One question: ${id}`);
     if (capabilities[q.type] === false)
       throw new Error(`This System One model has ${q.type} disabled`);
+    if (q.type === 'noul' && q.criteria != null) {
+      if (!isObject(q.criteria) || Object.values(q.criteria).some((v) => typeof v !== 'string'))
+        throw new Error(`noul criteria must map labels to strings: ${id}`);
+    }
     if (
       q.type === 'choice' &&
       (!isObject(q.criteria) ||
@@ -139,6 +139,19 @@ function unwrapResponse(data) {
   return result;
 }
 
+function validBox(box) {
+  if (!isObject(box)) return false;
+  const { top, left, bottom, right } = box;
+  return (
+    probability(top) &&
+    probability(left) &&
+    probability(bottom) &&
+    probability(right) &&
+    top <= bottom &&
+    left <= right
+  );
+}
+
 function validateAnswers(answers, questions) {
   const selected = {};
   for (const [id, q] of Object.entries(questions)) {
@@ -160,11 +173,20 @@ function validateAnswers(answers, questions) {
         a.score > q.criteria.length - 1)
     )
       throw new Error(`Score outside its criteria: ${id}`);
+    if (q.type === 'box') {
+      const coords = isObject(a.box) ? a.box : a;
+      if (!validBox(coords)) throw new Error(`Invalid box coordinates: ${id}`);
+    }
     // Do not invent confidence from probabilities: vendors use different calibration.
     if (q.type !== 'noul' && !probability(a.confidence))
       throw new Error(`Missing or invalid confidence: ${id}`);
     if (a.probabilities != null) {
-      if (!isObject(a.probabilities) || Object.values(a.probabilities).some((v) => !probability(v)))
+      if (
+        Array.isArray(a.probabilities)
+          ? a.probabilities.some((v) => !probability(v))
+          : !isObject(a.probabilities) ||
+            Object.values(a.probabilities).some((v) => !probability(v))
+      )
         throw new Error(`Invalid probability distribution: ${id}`);
     }
     selected[id] = a;
@@ -181,12 +203,6 @@ function parseModels(data, provider) {
   for (const entry of entries) {
     const id = typeof entry === 'string' ? entry : entry?.id || entry?.name || entry?.model;
     if (typeof id !== 'string' || !id || seen.has(id)) continue;
-    if (
-      provider === 'zen' &&
-      !/^jev-|systemone|decid|clef|laya/i.test(id) &&
-      !entry?.architecture?.output_modalities?.includes('decisions')
-    )
-      continue;
     if (
       provider === 'openrouter' &&
       entry?.architecture?.output_modalities &&

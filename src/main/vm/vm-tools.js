@@ -115,9 +115,9 @@ const DIRECT_ROUTES = Object.fromEntries(
 Object.assign(DIRECT_ROUTES, {
   'cipypcad:agentClose': {},
   'pcbeda:agentClose': {},
-  'geogebra:exportPNG': { writeDir: [0] },
-  'geogebra:save': { writeDir: [0] },
-  'geogebra:load': { read: [0] },
+  'cas:export': { writeDir: [0] },
+  'cas:save': { writeDir: [0] },
+  'cas:load': { read: [0] },
 });
 
 function isPathLike(s) {

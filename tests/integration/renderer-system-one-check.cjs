@@ -30,7 +30,7 @@ module.exports = async function checkSystemOne(contents) {
         await window.navigatePage('settings');
         window.activateSettingsTab('decision');
         await until(() => field('setting-decision-provider').value === 'typesafe');
-        check(field('setting-decision-provider').options.length === 7, 'provider presets missing');
+        check(field('setting-decision-provider').options.length === 6, 'provider presets mismatch');
         check(document.querySelector('.settings-tab[data-tab="decision"]').textContent.includes('System One'), 'generic feature name missing');
         change('setting-decision-provider', 'compatible');
         await until(async () => (await window.api.getSettings()).decision.provider === 'compatible' && field('setting-decision-key').value === '');

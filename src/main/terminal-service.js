@@ -17,7 +17,7 @@ const { TerminalCommand, cleanTerminalOutput } = require('./services/terminal-co
 const { resolveTerminalShell } = require('./core/terminal-shell');
 const { releaseExitedPty } = require('./core/terminal-pty-cleanup');
 
-module.exports = function registerTerminalIpc({ ipcMain, getMainWindow, getSettings, getVmService, selectShellBinary, publishEvent }) {
+module.exports = function registerTerminalIpc({ ipcMain, getMainWindow, getSettings, getVmService, selectShellBinary, publishEvent, ensureWorkspaceDir }) {
 const terminals = new Map();
 const exitedTerminals = new Map();
 let terminalIdCounter = 0;
@@ -185,7 +185,10 @@ ipcMain.handle('terminal:make', async (_, cwd, opts = {}) => {
     const shell = await resolveTerminalShell(getSettings(), 'host');
     const shellName = shell.file;
     const shellArgs = shell.args;
-    // 优先使用传入的工作目录（Chat 模式工作目录 / Code 模式工作区），回退到家目录
+    // 优先使用传入的工作目录（Chat 模式工作目录 / Code 模式工作区）；若为惰性未物化目录则先物化，防止误回退到家目录
+    if (cwd && typeof cwd === 'string' && !fs.existsSync(cwd) && typeof ensureWorkspaceDir === 'function') {
+      try { ensureWorkspaceDir(cwd); } catch { /* ignore */ }
+    }
     const effectiveCwd = (cwd && typeof cwd === 'string' && fs.existsSync(cwd)) ? cwd : os.homedir();
     // macOS 打包后 process.env 可能被精简（从 Finder 启动时 PATH 只有 /usr/bin:/bin），
     // 显式补充关键环境变量，确保 shell 内命令（如 git、node）可正常工作。

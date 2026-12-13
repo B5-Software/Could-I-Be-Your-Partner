@@ -11,9 +11,38 @@ const { app, BrowserWindow, ipcMain: electronIpcMain, nativeTheme, dialog, clipb
 require('./services/tls-trust').enforceNodeTrust();
 require('./services/tls-trust').enforceElectronTrust(app);
 require('./services/account-vault').setAccountStorage(safeStorage);
-const defaultUserDataPath = app.getPath('userData');
-const resolvedUserData = require('./core/data-dir-config').resolveAndMigrateUserData({ defaultDir: defaultUserDataPath, env: process.env });
-if (resolvedUserData.userDataDir && resolvedUserData.userDataDir !== defaultUserDataPath) {
+const rawDefaultUserDataPath = app.getPath('userData');
+const fallbackDefaultUserDataDirs = (() => {
+  try {
+    const nodePath = require('node:path');
+    const appDataDir = app.getPath('appData');
+    const pkg = require('../../package.json');
+    const knownNames = [...new Set([
+      pkg?.name,
+      pkg?.build?.productName,
+      'could-i-be-your-partner',
+      'Could I Be Your Partner',
+    ].filter((name) => typeof name === 'string' && name.length > 0))];
+    const norm = (value) => {
+      const resolved = nodePath.resolve(value);
+      return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    };
+    const matchesKnown = knownNames.some(
+      (name) => norm(nodePath.join(appDataDir, name)) === norm(rawDefaultUserDataPath),
+    );
+    if (!matchesKnown) return [];
+    return knownNames.map((name) => nodePath.join(appDataDir, name));
+  } catch {
+    return [];
+  }
+})();
+const resolvedUserData = require('./core/data-dir-config').resolveAndMigrateUserData({
+  defaultDir: rawDefaultUserDataPath,
+  fallbackDirs: fallbackDefaultUserDataDirs,
+  env: process.env,
+});
+const defaultUserDataPath = resolvedUserData.defaultDir || rawDefaultUserDataPath;
+if (resolvedUserData.userDataDir && resolvedUserData.userDataDir !== rawDefaultUserDataPath) {
   app.setPath('userData', resolvedUserData.userDataDir);
 }
 const backgroundMode = process.argv.includes('--cibyp-headless') || process.argv.includes('--headless');
@@ -25,8 +54,71 @@ if (process.argv.includes('--cibyp-vm-desktop') && process.send) {
   require('../tui/vm-desktop-entry').startDesktopHost();
   return;
 }
+if (
+  process.versions.electron &&
+  process.argv.includes('--tui') &&
+  !backgroundMode &&
+  !process.argv.includes('--backend-owner')
+) {
+  const tuiArgs = process.argv.slice(app.isPackaged ? 1 : 2).filter((arg) => arg !== '--tui');
+  const interactiveTty = Boolean(
+    process.stdin?.isTTY &&
+      process.stdout?.isTTY &&
+      typeof process.stdin.setRawMode === 'function',
+  );
+  if (interactiveTty) {
+    require('../tui/backend-connect')
+      .launchClient(tuiArgs)
+      .catch((error) => {
+        console.error('[cibyp-tui]', error.message);
+        app.exit(1);
+      });
+    return;
+  }
+  if (process.platform === 'win32' && process.env.CIBYP_NO_GUI !== '1') {
+    const nodePath = require('node:path');
+    const nodeFs = require('node:fs');
+    const { spawn } = require('node:child_process');
+    const packagedNode =
+      process.resourcesPath && nodePath.join(process.resourcesPath, 'node', 'node.exe');
+    const packagedEntry =
+      process.resourcesPath && nodePath.join(process.resourcesPath, 'cli', 'launch.cjs');
+    const usePackaged = Boolean(
+      app.isPackaged &&
+        packagedNode &&
+        packagedEntry &&
+        nodeFs.existsSync(packagedNode) &&
+        nodeFs.existsSync(packagedEntry),
+    );
+    const nodeBin = usePackaged ? packagedNode : 'node';
+    const entryArgs = usePackaged
+      ? [packagedEntry, 'tui', ...tuiArgs]
+      : [nodePath.resolve(__dirname, '../../bin/cibyp-tui.js'), ...tuiArgs];
+    try {
+      const child = spawn(nodeBin, entryArgs, {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false,
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined },
+      });
+      child.unref();
+      app.exit(0);
+      return;
+    } catch (error) {
+      console.error('[cibyp-tui] Failed to launch interactive terminal:', error.message);
+      app.exit(1);
+      return;
+    }
+  }
+  console.error('[cibyp-tui] Interactive TUI requires a terminal. Run `cibyp-tui` or `npm run tui`.');
+  app.exit(1);
+  return;
+}
 if (process.versions.electron && !backgroundMode && !process.argv.includes('--tui')) {
-  const existing = require('./core/backend-discovery').readBackend(app.getPath('userData'));
+  const discovery = require('./core/backend-discovery');
+  const existing =
+    discovery.readBackend(app.getPath('userData')) ||
+    (resolvedUserData.source === 'custom' ? discovery.readBackend(defaultUserDataPath) : null);
   if (existing && (existing.native === false || existing.desktopCapable !== true)) {
     require('./frontend-window').startFrontend(existing).catch(error => { console.error('[frontend]',error.message); app.exit(1); });
     return;
@@ -134,8 +226,8 @@ const registerPlaywrightIpc = require('./browser-service');
 const { registerFfmpegIpc } = require('./ffmpeg-tools');
 const { AutomationManager, normalizeAutomationSettings } = require('./automation/automation-manager');
 const { getAutomationGuide } = require('./automation/guide');
-const { registerGeogebraProtocol } = require('./geogebra-protocol');
 const { VoiceModelManager } = require('./voice-model-manager');
+const { RuntimeComponentsManager } = require('./services/runtime-components');
 const { VmService } = require('./vm/vm-service');
 const { aria2Manager } = require('./aria2-manager');
 const { DecisionService, DEFAULT_DECISION_SETTINGS, normalizeDecisionSettings, prepareDecisionPatch, DEFAULT_MODEL } = require('./decision-service');
@@ -218,6 +310,31 @@ voiceModelManager.on('done', (e) => {
 voiceModelManager.on('error', (e) => {
   try { mainWindow?.webContents.send('resources:voiceModels:progress', { modelId: e?.modelId, phase: 'error', error: e?.error || '下载失败' }); } catch (_) {}
 });
+// 可选运行时组件按需下载管理器（Code-OSS / FFmpeg / OCR / Tor / CJK 字体，支持中国高速镜像）
+const runtimeComponents = new RuntimeComponentsManager({
+  app,
+  getSettings: () => settings,
+  aria2Manager,
+  onInstalled: (id) => {
+    if (id === 'ffmpeg') {
+      try { require('./ffmpeg-tools').resetBinaryCache(); } catch (_) {}
+    } else if (id === 'ocr') {
+      try { require('./ocr').resetOcrEngineCaches(); } catch (_) {}
+    } else if (id === 'codeoss') {
+      try { codeOSSService?.refreshRuntime(); } catch (_) {}
+    }
+  },
+});
+try { require('./ffmpeg-tools').setManagedFfmpegDir(runtimeComponents.ffmpegDir()); } catch (_) {}
+runtimeComponents.on('progress', (p) => {
+  try { publishEvent('resources:components:progress', p); } catch (_) {}
+});
+runtimeComponents.on('done', (e) => {
+  try { publishEvent('resources:components:progress', { componentId: e?.componentId, phase: 'done', percent: 100 }); } catch (_) {}
+});
+runtimeComponents.on('error', (e) => {
+  try { publishEvent('resources:components:progress', { componentId: e?.componentId, phase: 'error', error: e?.error || '下载失败' }); } catch (_) {}
+});
 // 虚拟机沙盒（CIBYP-VM-OS / QEMU）：资源按需下载（aria2），不进安装包
 const vmService = new VmService({
   app,
@@ -277,32 +394,40 @@ app.on('second-instance', (_event, argv) => {
   }
 });
 
-// GeoGebra 离线包经自定义特权协议 ggb:// 提供（必须在 app ready 之前声明）。
-// standard+secure 使 URL 解析/相对路径符合 Web 标准；supportFetchAPI 让 GWT 的
-// deferredjs 分片通过 XHR/fetch 拉取；corsEnabled 允许 file:// 页面跨源读取。
-protocol.registerSchemesAsPrivileged([
-  {
-    scheme: 'ggb',
-    privileges: {
-      standard: true,
-      secure: true,
-      supportFetchAPI: true,
-      corsEnabled: true,
-      stream: true,
-    },
-  },
-]);
-
 const userDataPath = app.getPath('userData');
 const dataDir = path.join(userDataPath, 'data');
 const imagesDir = path.join(userDataPath, 'images');
 const skillsDir = path.join(userDataPath, 'skills');
 const historyDir = path.join(dataDir, 'history');
 const babeHistoryDir = path.join(dataDir, 'babe-history'); // Babe mode 独立历史目录
-const workspacesBaseDir = path.join(app.getPath('documents'), 'Could-I-Be-Your-Partner');
+const defaultWorkspacesBaseDir = path.join(app.getPath('documents'), 'Could-I-Be-Your-Partner');
+let workspacesBaseDir = defaultWorkspacesBaseDir;
 vmService.addHostRoot(workspacesBaseDir);
 
-[dataDir, imagesDir, skillsDir, historyDir, babeHistoryDir, workspacesBaseDir].forEach(d => { if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true }); });
+let workspaceLifecycle = null;
+function ensureWorkspaceDirSync(dirPath) {
+  if (!dirPath || typeof dirPath !== 'string') return false;
+  if (fs.existsSync(dirPath)) return true;
+  if (workspaceLifecycle) return workspaceLifecycle.ensureMaterializedSync(dirPath);
+  const cmp = (v) => (process.platform === 'win32' ? v.toLowerCase() : v);
+  const rel = path.relative(cmp(path.resolve(workspacesBaseDir)), cmp(path.resolve(dirPath)));
+  if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+    fs.mkdirSync(dirPath, { recursive: true });
+    return true;
+  }
+  return false;
+}
+function isLazyWorkspacePath(dirPath) {
+  if (!dirPath || typeof dirPath !== 'string') return false;
+  if (workspaceLifecycle) {
+    return !!(workspaceLifecycle.record(dirPath) || workspaceLifecycle.isOwnedHostPath(dirPath));
+  }
+  const cmp = (v) => (process.platform === 'win32' ? v.toLowerCase() : v);
+  const rel = path.relative(cmp(path.resolve(workspacesBaseDir)), cmp(path.resolve(dirPath)));
+  return !!(rel && !rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+[dataDir, imagesDir, skillsDir, historyDir, babeHistoryDir].forEach(d => { if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true }); });
 
 const todoService = new (require('./services/todo-service').TodoService)({
   file: path.join(dataDir, 'todos.json'),
@@ -627,6 +752,19 @@ const { DEFAULT_SETTINGS } = require('./settings/defaults')({
 });
 
 let settings = loadSettings(DEFAULT_SETTINGS, loadJSON(settingsPath, {}), loadJSON(path.join(path.dirname(settingsPath), 'tui-preferences.json'), {}));
+if (settings.workspace?.baseDir && typeof settings.workspace.baseDir === 'string' && settings.workspace.baseDir.trim()) {
+  const customWsDir = path.resolve(settings.workspace.baseDir.trim());
+  if (!require('./core/data-dir-config').hasSymlinkInChain(customWsDir)) {
+    workspacesBaseDir = customWsDir;
+    vmService.addHostRoot(workspacesBaseDir);
+  }
+}
+if (process.argv.includes('--reset-css') && settings.theme) {
+  settings.theme.customCss = '';
+  settings.theme.customCssEnabled = false;
+  try { saveJSON(settingsPath, settings); } catch { /* ignore */ }
+  console.log('[theme] Custom global CSS reset via --reset-css');
+}
 netProxy.setPrivacy({ enabled: settings.networkPrivacy?.tor?.enabled === true });
 netProxy.install();
 // Migrate: if provider field missing, default to openai-compat (preserves existing config).
@@ -787,6 +925,7 @@ codeOSSService = new (require('./services/codeoss-service').CodeOSSService)({
   getVmService: () => vmService,
   dataDirectory: dataDir,
   publishEvent,
+  ensureWorkspaceDir: (dir) => (workspaceLifecycle ? workspaceLifecycle.ensureMaterialized(dir) : ensureWorkspaceDirSync(dir)),
   onWorkspaceChanged: (target) => {
     settings.codeMode = { ...settings.codeMode, lastWorkspace: target.path || null };
     saveJSON(settingsPath, settings, false);
@@ -796,6 +935,7 @@ const codeOSSWeb = new (require('./services/codeoss-web').CodeOSSWebService)({ b
 app.on('before-quit', () => { codeOSSWeb.stop().catch(console.error); });
 ipcMain.handle('codeoss:open-web', (_, directory) => codeOSSWeb.open(directory));
 ipcMain.handle('codeoss:open', (_, directory) => codeOSSService.open(directory));
+ipcMain.handle('codeoss:status', () => codeOSSService.status());
 ipcMain.handle('codeoss:layout', (_, layout) => codeOSSService.setLayout(layout));
 ipcMain.handle('codeoss:command', (_, command) => codeOSSService.request('ide.command', { command }));
 ipcMain.handle('codeoss:agent-response', (_, response) => codeOSSService.agentResponse(response));
@@ -889,6 +1029,37 @@ function raiseMainWindowOnWin32() {
   } catch { /* ignore */ }
 }
 
+let splashHeldByUser = false;
+let splashCssGracePending = false;
+let splashCssGraceTimer = null;
+
+function releaseSplashCssGrace() {
+  splashCssGracePending = false;
+  if (splashCssGraceTimer) {
+    clearTimeout(splashCssGraceTimer);
+    splashCssGraceTimer = null;
+  }
+}
+
+function resetCustomGlobalCss() {
+  settings.theme = { ...(settings.theme || {}), customCss: '', customCssEnabled: false };
+  try { saveJSON(settingsPath, settings); } catch { /* ignore */ }
+  broadcastThemeChanged();
+  broadcastSettingsChanged();
+  releaseSplashCssGrace();
+  splashHeldByUser = false;
+  setImmediate(() => tryShowMainWindow());
+  return { ok: true };
+}
+
+ipcMain.handle('app:reset-custom-css', () => resetCustomGlobalCss());
+ipcMain.on('app:splash-hold', (_, hold) => {
+  splashHeldByUser = !!hold;
+  if (!splashHeldByUser && !splashCssGracePending) {
+    tryShowMainWindow();
+  }
+});
+
 /** 尝试显示主窗口；VM 门控未放行时返回 false（调用方无需处理） */
 function tryShowMainWindow() {
   if (!vmRuntimeGate.required || vmRuntimeGate.ready) {
@@ -899,6 +1070,7 @@ function tryShowMainWindow() {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindowShownOnce) return false;
   if (!mainRendererReady) return false;
   if (vmRuntimeGate.required && !vmRuntimeGate.ready) return false;
+  if (splashWindow && !splashWindow.isDestroyed() && (splashHeldByUser || splashCssGracePending)) return false;
   mainWindowShownOnce = true;
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
@@ -987,6 +1159,7 @@ function createSplashWindow(forWeb = false) {
   const fontFamily = SPLASH_FONT_WHITELIST.includes(fonts[lang]) ? fonts[lang]
     : SPLASH_FONT_WHITELIST.includes(fonts.zh) ? fonts.zh : '';
   try { splashWindow.setBackgroundColor(bg); } catch { /* ignore */ }
+  const hasCustomCss = !!(th.customCssEnabled && typeof th.customCss === 'string' && th.customCss.trim());
   const params = {
     dark: dark ? '1' : '0',
     accent: accent.slice(1),
@@ -994,9 +1167,19 @@ function createSplashWindow(forWeb = false) {
     version: app.getVersion(),
     gitHash: getGitShortHash(),
     language: settings.language || 'zh',
+    hasCustomCss: hasCustomCss ? '1' : '0',
     // 启动画面不加载体积巨大的自定义字体，避免与主窗口重复解析（主窗口仍正常应用）
     font: ''
   };
+  releaseSplashCssGrace();
+  splashHeldByUser = false;
+  if (hasCustomCss && !forWeb) {
+    splashCssGracePending = true;
+    splashCssGraceTimer = setTimeout(() => {
+      releaseSplashCssGrace();
+      if (!splashHeldByUser) tryShowMainWindow();
+    }, 2000);
+  }
   if (forWeb) { params.web = '1'; params.language = settings.language || 'zh'; }
   splashWindow.loadFile(path.join(__dirname, '../renderer/pages/splash.html'), { query: params });
   splashWindow.webContents.once('did-finish-load', () => {
@@ -1010,7 +1193,7 @@ function createSplashWindow(forWeb = false) {
     splashWindow.center();
     splashWindow.show();
   });
-  splashWindow.on('closed', () => { splashWindow = null; webStartupSplash = false; });
+  splashWindow.on('closed', () => { releaseSplashCssGrace(); splashHeldByUser = false; splashWindow = null; webStartupSplash = false; });
 }
 
 function closeSplash() {
@@ -1051,14 +1234,18 @@ function createWindow() {
       backgroundThrottling: false
     }
   });
-  mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
-    if (level >= 2 && settings?.logging?.captureRenderer !== false) {
+  mainWindow.webContents.on('console-message', (event) => {
+    const rawLevel = event?.level;
+    const mappedLevel = rawLevel === 'error' || rawLevel === 3
+      ? 'error'
+      : (rawLevel === 'warning' || rawLevel === 'warn' || rawLevel === 2 ? 'warn' : null);
+    if (mappedLevel && settings?.logging?.captureRenderer !== false) {
       appLog.appendClientLog({
         source: 'electron-renderer',
-        level: level >= 3 ? 'error' : 'warn',
-        message,
-        url: sourceId,
-        line,
+        level: mappedLevel,
+        message: event.message,
+        url: event.sourceId,
+        line: event.lineNumber,
       });
     }
   });
@@ -1505,7 +1692,11 @@ function createAppTray() {
 }
 
 function buildTrayMenu() {
-  const labels = settings.language === 'de' ? ['GUI öffnen', 'WebUI öffnen', 'Sprachaktivierung', 'Beenden'] : settings.language === 'en' ? ['Open GUI', 'Open WebUI', 'Voice wake-up', 'Quit'] : ['打开 GUI', '打开 WebUI', '语音唤醒', '退出'];
+  const labels = settings.language === 'de'
+    ? ['GUI öffnen', 'WebUI öffnen', 'Sprachaktivierung', 'Beenden', 'Standard-CSS wiederherstellen']
+    : settings.language === 'en'
+      ? ['Open GUI', 'Open WebUI', 'Voice wake-up', 'Quit', 'Reset default CSS']
+      : ['打开 GUI', '打开 WebUI', '语音唤醒', '退出', '恢复默认 CSS'];
   return Menu.buildFromTemplate([
     { label: labels[0], click: () => openDesktopView() },
     { label: labels[1], enabled: webControlService.running, click: () => { const status = webControlService.status(); if (status.running) shell.openExternal(status.url.replace('0.0.0.0', '127.0.0.1').replace('[::]', '127.0.0.1')).catch(console.error); } },
@@ -1524,6 +1715,7 @@ function buildTrayMenu() {
         broadcastSettingsChanged();
       }
     },
+    { label: labels[4], click: () => resetCustomGlobalCss() },
     { type: 'separator' },
     {
       label: labels[3],
@@ -1672,8 +1864,6 @@ app.whenReady().then(async () => {
   try { _migrateAvatarsToFiles(); } catch (e) { console.warn('[avatars] migration failed:', e && e.message); }
   // CIBYP-IM：ready 后解封 vault（safeStorage 需要 ready），服务状态常驻内存
   cibypImConfigureFromSettings();
-  // 注册 GeoGebra 离线静态服务（ggb://app/... → assets/geogebra-app/GeoGebra/HTML5/5.0/...）
-  registerGeogebraProtocol();
   const appPath = app.getAppPath();
   // 检测 .no-tarot 标志文件（由 build --no-tarot 脚本写入）：若存在则屏蔽所有塔罗牌元素/工具/UI
   const NO_TAROT_BUILD = fs.existsSync(path.join(appPath, '.no-tarot'));
@@ -2357,7 +2547,8 @@ const filesIpc = require('./ipc/files')({
   writeTextFileWithEncoding,
   path,
   readTextWithEncoding,
-  getSettings: () => settings
+  getSettings: () => settings,
+  isLazyWorkspace: isLazyWorkspacePath
 });
 app.on('will-quit', () => filesIpc.dispose());
 
@@ -2375,6 +2566,7 @@ registerTerminalIpc({
   getSettings: () => settings,
   // 运行位置=虚拟机时，终端改由 VM 内 PTY 承载（vm-pty 适配器）
   getVmService: () => vmService,
+  ensureWorkspaceDir: ensureWorkspaceDirSync,
   selectShellBinary: (location) => {
     const title = ({ en: 'Choose Shell executable', de: 'Shell-Programm auswählen' })[settings.language] || '选择 Shell 二进制';
     const options = { title, properties: ['openFile'], defaultPath: location === 'vm' ? '/usr/bin' : undefined };
@@ -2425,7 +2617,8 @@ registerComputerUseIpc({
   getSettings: () => settings,
   persistSettings,
   getImagesDir: () => imagesDir,
-  getVmService: () => vmService
+  getVmService: () => vmService,
+  ensureWorkspaceDir: ensureWorkspaceDirSync
 });
 
 // Host handlers; VM routing executes the same service inside the Linux guest.
@@ -2617,6 +2810,8 @@ function runJSConfinedWin32(runnerPath, code, cwd, sandboxMode, workspacePath) {
     } catch (e) {
       return resolve({ ok: false, error: e.message });
     }
+    if (cwd && typeof cwd === 'string' && !fs.existsSync(cwd)) ensureWorkspaceDirSync(cwd);
+    if (workspacePath && typeof workspacePath === 'string' && !fs.existsSync(workspacePath)) ensureWorkspaceDirSync(workspacePath);
     const wrapped = sandboxConfineFor(sandboxMode, workspacePath, [process.execPath, runnerPath, codeFile]);
     if (wrapped.error) {
       try { fs.unlinkSync(codeFile); } catch {}
@@ -2704,6 +2899,7 @@ ipcMain.handle('code:runJS', (_, code, cwd, sandboxMode) => {
   return new Promise((resolve) => {
     const { fork } = require('child_process');
     const forkOpts = { silent: true, timeout: 30000 };
+    if (cwd && typeof cwd === 'string' && !fs.existsSync(cwd)) ensureWorkspaceDirSync(cwd);
     if (cwd && typeof cwd === 'string' && fs.existsSync(cwd)) forkOpts.cwd = cwd;
     const runnerPath = path.join(__dirname, '../tools/js-runner.js');
     const wrapped = sandboxConfineFor(sandboxMode, cwd, [process.execPath, runnerPath]);
@@ -2740,6 +2936,7 @@ ipcMain.handle('code:runNodeJS', (_, code, cwd, sandboxMode) => {
   return new Promise((resolve) => {
     const { fork } = require('child_process');
     const forkOpts = { silent: true, timeout: 30000 };
+    if (cwd && typeof cwd === 'string' && !fs.existsSync(cwd)) ensureWorkspaceDirSync(cwd);
     if (cwd && typeof cwd === 'string' && fs.existsSync(cwd)) forkOpts.cwd = cwd;
     const runnerPath = path.join(__dirname, '../tools/js-runner-node.js');
     const wrapped = sandboxConfineFor(sandboxMode, cwd, [process.execPath, runnerPath]);
@@ -2771,6 +2968,7 @@ const shellJobs = new (require('./services/shell-jobs').ShellJobs)({
   isVmOperation: vmLocationActive,
   confine: sandboxConfineFor,
   isSandboxDenial: (confined, stderr) => sandboxRunner.isSandboxDenial(confined, stderr),
+  ensureWorkspaceDir: ensureWorkspaceDirSync,
 });
 const shellJobWindows = new WeakSet();
 ipcMain.handle('code:runShell', (event, script, cwd, sandboxMode, options) => {
@@ -2812,6 +3010,7 @@ ipcMain.handle('code:runPython', (_, script, cwd, sandboxMode) => {
       }
       const bin = candidates[idx++];
       const execOpts = { timeout: 120000, maxBuffer: 8 * 1024 * 1024, windowsHide: true };
+      if (cwd && typeof cwd === 'string' && !fs.existsSync(cwd)) ensureWorkspaceDirSync(cwd);
       if (cwd && typeof cwd === 'string' && fs.existsSync(cwd)) execOpts.cwd = cwd;
       let execBin = bin;
       let execArgs = ['-u', tmpFile];
@@ -2934,6 +3133,7 @@ require('./ipc/resources')({
   tryShowMainWindow,
   openVmDesktopWindow,
   voiceModelManager,
+  runtimeComponents,
   persistSettings,
   getVoiceIpc: () => voiceIpc
 });
@@ -2942,7 +3142,11 @@ require('./ipc/resources')({
 ipcMain.handle('decision:call', async (_, payload = {}) => {
   try {
     if (payload.usage && !decisionService.enabledFor(payload.usage)) return { ok: false, error: '该用途未启用' };
-    return await decisionService.call(payload.state, payload.questions, { sessionKey: payload.sessionKey });
+    return await decisionService.call(payload.state, payload.questions, {
+      sessionKey: payload.sessionKey,
+      assets: payload.assets,
+      usage: payload.usage,
+    });
   } catch (e) { return { ok: false, error: e.message }; }
 });
 ipcMain.handle('decision:noul', async (_, payload = {}) => {
@@ -2961,6 +3165,12 @@ ipcMain.handle('decision:score', async (_, payload = {}) => {
   try {
     if (payload.usage && !decisionService.enabledFor(payload.usage)) return { value: null, error: '该用途未启用' };
     return await decisionService.score(payload.state, payload.instructions, payload.criteria, payload);
+  } catch (e) { return { value: null, error: e.message }; }
+});
+ipcMain.handle('decision:box', async (_, payload = {}) => {
+  try {
+    if (payload.usage && !decisionService.enabledFor(payload.usage)) return { value: null, error: '该用途未启用' };
+    return await decisionService.box(payload.state, payload.instructions, payload.assets, payload);
   } catch (e) { return { value: null, error: e.message }; }
 });
 ipcMain.handle('decision:test', async () => {
@@ -3096,6 +3306,7 @@ ipcMain.handle('web:offscreenSnapshotOCR', async (_, options = {}) => {
       await offscreenWindow.webContents.loadURL(targetUrl, { userAgent: OFFSCREEN_UA });
       if (waitMs > 0) await new Promise(r => setTimeout(r, waitMs));
 
+      if (workspacePath && !fs.existsSync(workspacePath)) ensureWorkspaceDirSync(workspacePath);
       const targetDir = workspacePath && fs.existsSync(workspacePath) ? workspacePath : imagesDir;
       const imgPath = await saveOffscreenShot(offscreenWindow, () => targetDir, 'offscreen');
 
@@ -3160,6 +3371,7 @@ ipcMain.handle('web:offscreenRenderedContent', async (_, options = {}) => {
       let screenshotPath = '';
       let screenshotUrl = '';
       if (captureScreenshot) {
+        if (workspacePath && !fs.existsSync(workspacePath)) ensureWorkspaceDirSync(workspacePath);
         const targetDir = workspacePath && fs.existsSync(workspacePath) ? workspacePath : imagesDir;
         screenshotPath = await saveOffscreenShot(offscreenWindow, () => targetDir, 'offscreen_content');
         screenshotUrl = screenshotPath ? `file://${screenshotPath}` : '';
@@ -4008,7 +4220,8 @@ ipcMain.handle('babeHistory:rename', (_, id, title) => {
   return { ok: false };
 });
 
-const { getCodeHistoryDir, workspaceLifecycle } = require('./ipc/workspaces')({
+let getCodeHistoryDir;
+({ getCodeHistoryDir, workspaceLifecycle } = require('./ipc/workspaces')({
   ipcMain,
   dialog,
   getMainWindow: () => mainWindow,
@@ -4018,6 +4231,7 @@ const { getCodeHistoryDir, workspaceLifecycle } = require('./ipc/workspaces')({
   getSettings: () => settings,
   vmService,
   workspacesBaseDir,
+  getWorkspacesBaseDir: () => workspacesBaseDir,
   activeWorkspaces: () => agentRuntime?.listSessions().map(session => session.workspacePath).filter(Boolean) || [],
   busyWorkspaces: () => agentRuntime?.listSessions().filter(session => session.busy).map(session => session.workspacePath).filter(Boolean) || [],
   scheduleSettingsPersist,
@@ -4033,7 +4247,7 @@ const { getCodeHistoryDir, workspaceLifecycle } = require('./ipc/workspaces')({
   _putHistoryIndexEntry,
   _removeHistoryIndexEntry,
   _deleteHistoryImages
-});
+}));
 
 // ---- IPC: Playwright (built-in browser) ----
 // Uses the official Playwright npm package for full browser automation.
@@ -4066,6 +4280,7 @@ ipcMain.handle('system:fullInfo', () => ({
 // 办公文档/PDF 使用对应库，二进制与旧版 Office 明确拒绝。
 ipcMain.handle('knowledge:importFile', async (_, filePath, workspacePath) => {
   try {
+    if (workspacePath && !fs.existsSync(workspacePath)) ensureWorkspaceDirSync(workspacePath);
     const targetDir = workspacePath && fs.existsSync(workspacePath) ? workspacePath : imagesDir;
     return await importKnowledgeFile(filePath, { readText: readTextWithEncoding, targetDir });
   } catch (e) { return { ok: false, error: e.message }; }
@@ -4111,15 +4326,30 @@ ipcMain.handle('fs:saveUploadedFile', (_, fileName, data) => {
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
-// geogebra: explicit dependencies; mutable app state is read through getters.
-require('./ipc/geogebra')({
-  getMainWindow: () => mainWindow,
+// CIBYP-CAS：内建符号/数值计算代数与 2D/3D 绘图引擎（替代 GeoGebra）
+require('./ipc/cas')({
   ipcMain,
+  getMainWindow: () => mainWindow,
+  publishEvent,
   fs,
-  imagesDir,
   path,
-  getVmService: () => vmService
+  imagesDir,
+  getVmService: () => vmService,
+  ensureWorkspaceDir: ensureWorkspaceDirSync,
 });
+
+// Lean 4：内建高性能沙箱形式化验证服务（本机 / 虚拟机双模式）
+const lean4Ipc = require('./ipc/lean4')({
+  ipcMain,
+  getSettings: () => settings,
+  updateSettings: (patch) => updateAppSettings(patch),
+  getUserDataPath: () => app.getPath('userData'),
+  getVmService: () => vmService,
+  sandboxRunner,
+  publishEvent,
+  ensureWorkspaceDir: ensureWorkspaceDirSync,
+});
+app.on('will-quit', () => { lean4Ipc.service.dispose(); });
 
 // ---- IPC: Skills Update ----
 ipcMain.handle('skills:update', (_, id, data) => skillStore.update(id, data));
@@ -4162,7 +4392,9 @@ ipcMain.handle('qr:generate', async (_, text, workspacePath, filename) => {
   try {
     const QRCode = require('qrcode');
     const fname = filename || ('qrcode_' + Date.now() + '.png');
-    const outputPath = path.join(workspacePath || workspacesBaseDir, fname);
+    const outDir = workspacePath || workspacesBaseDir;
+    if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
+    const outputPath = path.join(outDir, fname);
     await QRCode.toFile(outputPath, text, { width: 400, margin: 2 });
     return { ok: true, path: outputPath, filename: fname };
   } catch (e) {
@@ -4256,6 +4488,7 @@ const pwService = registerPlaywrightIpc({
   getMainWindow: () => mainWindow,
   getImagesDir: () => imagesDir,
   getUserDataPath: () => app.getPath('userData'),
+  ensureWorkspaceDir: ensureWorkspaceDirSync,
   getWallet: async () => {
     if (!backendDispatch || !agentRuntime) throw Error('WALLET_APP_OWNER_UNAVAILABLE');
     await backendDispatch({method: 'wallet:request', args: ['list']});
@@ -4297,7 +4530,8 @@ app.whenReady().then(async () => {
     getSettings: () => settings,
     nativeTheme,
     importSpreadsheetFile,
-    exportSpreadsheetFile
+    exportSpreadsheetFile,
+    ensureWorkspaceDir: ensureWorkspaceDirSync
   });
 
   require('./ipc/email')({
@@ -4616,6 +4850,37 @@ app.whenReady().then(async () => {
     const inst = vmService.status().inst || {};
     return { required: !!vmRuntimeGate.required, ready: !!vmRuntimeGate.ready, failed: !!vmRuntimeGate.failed, progress: Number(inst.progress) || 0, detail: inst.detail || inst.state || '' };
   };
+  function applyWorkspacesBaseDir(nextDir, fromDir) {
+    const dataDirCfg = require('./core/data-dir-config');
+    const prev = path.resolve(fromDir || workspacesBaseDir);
+    const next = path.resolve(nextDir);
+    workspacesBaseDir = next;
+    try { vmService.addHostRoot(workspacesBaseDir); } catch { /* ignore */ }
+    try { workspaceLifecycle?.relocateRoot?.(prev, next); } catch { /* ignore */ }
+    if (webControlService?.workDir && path.isAbsolute(webControlService.workDir) && dataDirCfg.isSameOrInside(prev, webControlService.workDir)) {
+      webControlService.workDir = dataDirCfg.replacePathPrefix(webControlService.workDir, prev, next);
+    }
+    if (agentRuntime?.sessions) {
+      for (const session of agentRuntime.sessions.values()) {
+        if (!session || session.busy) continue;
+        let changed = false;
+        const ag = session.agent;
+        for (const field of ['workspacePath', 'hostWorkspacePath', 'codeWorkspacePath']) {
+          if (ag && typeof ag[field] === 'string' && path.isAbsolute(ag[field]) && dataDirCfg.isSameOrInside(prev, ag[field])) {
+            ag[field] = dataDirCfg.replacePathPrefix(ag[field], prev, next);
+            changed = true;
+          }
+        }
+        if (typeof session.hostWorkspacePath === 'string' && path.isAbsolute(session.hostWorkspacePath) && dataDirCfg.isSameOrInside(prev, session.hostWorkspacePath)) {
+          session.hostWorkspacePath = dataDirCfg.replacePathPrefix(session.hostWorkspacePath, prev, next);
+          changed = true;
+        }
+        if (changed) {
+          eventBus.publish('agent:session-event', { type: 'view-changed', key: session.key });
+        }
+      }
+    }
+  }
   backendDispatch = require('./core/backend-dispatch').createBackendDispatch({
     runtime: agentRuntime,
     ipcMain,
@@ -4624,6 +4889,10 @@ app.whenReady().then(async () => {
     storageDir: app.getPath('userData'),
     defaultStorageDir: defaultUserDataPath,
     workspacesBaseDir,
+    getWorkspacesBaseDir: () => workspacesBaseDir,
+    defaultWorkspacesBaseDir,
+    onWorkspacesRelocated: ({ from, to }) => applyWorkspacesBaseDir(to, from),
+    lean4Handler: lean4Ipc.handleRequest,
     desktopDialogs: {
       chooseDirectory: async ({ defaultPath } = {}) => {
         const res = await dialog.showOpenDialog(mainWindow || undefined, {
@@ -4666,7 +4935,18 @@ app.whenReady().then(async () => {
   const token = require('node:crypto').randomBytes(32).toString('hex');
   backendServer = new (require('./core/backend-server').BackendServer)({ dispatch: backendDispatch, eventBus, token, codeoss: codeOSSWeb });
   const address = await backendServer.start();
-  removeBackendDiscovery = require('./core/backend-discovery').publishBackend(app.getPath('userData'), address, token);
+  const discovery = require('./core/backend-discovery');
+  const activeUserData = app.getPath('userData');
+  const unpublishPrimary = discovery.publishBackend(activeUserData, address, token);
+  const unpublishDefault =
+    resolvedUserData.source === 'custom' &&
+    discovery.fileFor(defaultUserDataPath) !== discovery.fileFor(activeUserData)
+      ? discovery.publishBackend(defaultUserDataPath, address, token)
+      : null;
+  removeBackendDiscovery = () => {
+    unpublishPrimary?.();
+    unpublishDefault?.();
+  };
   webControlService.attach(backendDispatch, eventBus, codeOSSWeb, {
     bootState,
     onStarting: () => { if (HEADLESS && process.versions.electron && vmRuntimeGate.required && !vmRuntimeGate.ready) createSplashWindow(true); },

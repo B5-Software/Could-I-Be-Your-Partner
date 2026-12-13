@@ -289,3 +289,146 @@ test('structuredClone succeeds after stripping non-cloneable pendingSave from at
     { name: 'photo.png', path: '/tmp/photo.png', isImage: true, ocrText: 'hello' },
   ]);
 });
+
+test('app-data-manager relocates Agent workspaces, rewrites persisted references, and supports reset', async () => {
+  const { WorkspaceLifecycle } = require('../../src/main/services/workspace-lifecycle');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cibyp-ws-move-test-'));
+  try {
+    const userData = path.join(root, 'profile');
+    const defaultWs = path.join(root, 'default-workspaces');
+    const movedWs = path.join(root, 'moved-workspaces');
+    const nonEmptyDir = path.join(root, 'non-empty');
+    fs.mkdirSync(path.join(userData, 'data', 'history'), { recursive: true });
+    fs.mkdirSync(path.join(defaultWs, 'proj-alpha', 'src'), { recursive: true });
+    fs.mkdirSync(path.join(defaultWs, 'proj-empty'), { recursive: true });
+    fs.mkdirSync(nonEmptyDir, { recursive: true });
+    fs.writeFileSync(path.join(nonEmptyDir, 'existing.txt'), 'keep');
+
+    const projAlpha = path.join(defaultWs, 'proj-alpha');
+    const srcFile = path.join(projAlpha, 'src', 'index.js');
+    fs.writeFileSync(srcFile, 'console.log("hello");\n');
+
+    const lifecycleFile = path.join(userData, 'data', 'workspaces.json');
+    const lifecycle = new WorkspaceLifecycle({ root: defaultWs, file: lifecycleFile });
+    lifecycle.register(projAlpha, 'host', null, { materialized: true });
+
+    fs.writeFileSync(
+      path.join(userData, 'data', 'history', 'h1.json'),
+      JSON.stringify({ id: 'h1', workspacePath: projAlpha, hostWorkspacePath: projAlpha }),
+    );
+    fs.writeFileSync(
+      path.join(userData, 'data', 'history-index.json'),
+      JSON.stringify([{ id: 'h1', workspacePath: projAlpha }]),
+    );
+    fs.writeFileSync(
+      path.join(userData, 'data', 'presented-artifacts.jsonl'),
+      JSON.stringify({ id: 'a1', path: srcFile }) + '\n',
+    );
+
+    let liveSettings = {
+      workspace: { lastWorkspace: projAlpha },
+      codeMode: { lastWorkspace: projAlpha },
+      runtime: { vm: { workspaceRoot: '' } },
+    };
+    let currentWs = defaultWs;
+    let busy = false;
+    const relocatedCalls = [];
+
+    const mgr = createAppDataManager({
+      userDataDir: userData,
+      defaultUserDataDir: userData,
+      workspacesBaseDir: defaultWs,
+      defaultWorkspacesBaseDir: defaultWs,
+      getWorkspacesBaseDir: () => currentWs,
+      getSettings: async () => liveSettings,
+      saveSettings: async (patch) => {
+        liveSettings = {
+          ...liveSettings,
+          ...(patch.workspace
+            ? { workspace: { ...(liveSettings.workspace || {}), ...patch.workspace } }
+            : {}),
+          ...(patch.codeMode
+            ? { codeMode: { ...(liveSettings.codeMode || {}), ...patch.codeMode } }
+            : {}),
+          ...(patch.runtime
+            ? {
+                runtime: {
+                  ...(liveSettings.runtime || {}),
+                  vm: { ...(liveSettings.runtime?.vm || {}), ...(patch.runtime.vm || {}) },
+                },
+              }
+            : {}),
+        };
+      },
+      onWorkspacesRelocated: ({ from, to }) => {
+        currentWs = to;
+        lifecycle.relocateRoot(from, to);
+        relocatedCalls.push({ from, to });
+      },
+      isBusy: () => busy,
+    });
+
+    const before = await mgr.request('inspect');
+    assert.equal(before.workspacesDir, path.resolve(defaultWs));
+    assert.equal(before.isCustomWorkspaces, false);
+    assert.equal(before.workspacesFiles, 1);
+
+    // Reject busy session
+    busy = true;
+    await assert.rejects(
+      () => mgr.request('moveWorkspaces', { targetDir: movedWs }),
+      /活跃的 Agent 会话/,
+    );
+    busy = false;
+
+    // Reject non-empty target & nested target
+    await assert.rejects(() => mgr.request('moveWorkspaces', { targetDir: nonEmptyDir }), /空目录/);
+    await assert.rejects(
+      () => mgr.request('moveWorkspaces', { targetDir: path.join(defaultWs, 'nested') }),
+      /互相包含/,
+    );
+
+    // Move to new custom directory with removeSource=true
+    const moved = await mgr.request('moveWorkspaces', { targetDir: movedWs, removeSource: true });
+    assert.equal(moved.ok, true);
+    assert.equal(moved.filesCopied, 1);
+    assert.equal(moved.sourceRemoved, true);
+    assert.equal(moved.snapshot.workspacesDir, path.resolve(movedWs));
+    assert.equal(moved.snapshot.isCustomWorkspaces, true);
+    assert.equal(relocatedCalls.length, 1);
+    assert.equal(fs.existsSync(defaultWs), false);
+    assert.equal(fs.existsSync(path.join(movedWs, 'proj-alpha', 'src', 'index.js')), true);
+    assert.equal(fs.existsSync(path.join(movedWs, 'proj-empty')), true);
+
+    const movedProjAlpha = path.join(movedWs, 'proj-alpha');
+    assert.equal(liveSettings.workspace.baseDir, path.resolve(movedWs));
+    assert.equal(liveSettings.workspace.lastWorkspace, movedProjAlpha);
+    assert.equal(liveSettings.codeMode.lastWorkspace, movedProjAlpha);
+    assert.equal(lifecycle.root, path.resolve(movedWs));
+    assert.ok(lifecycle.record(movedProjAlpha));
+
+    const hist = JSON.parse(
+      fs.readFileSync(path.join(userData, 'data', 'history', 'h1.json'), 'utf8'),
+    );
+    assert.equal(hist.workspacePath, movedProjAlpha);
+    const idx = JSON.parse(
+      fs.readFileSync(path.join(userData, 'data', 'history-index.json'), 'utf8'),
+    );
+    assert.equal(idx[0].workspacePath, movedProjAlpha);
+    const art = JSON.parse(
+      fs.readFileSync(path.join(userData, 'data', 'presented-artifacts.jsonl'), 'utf8').trim(),
+    );
+    assert.equal(art.path, path.join(movedProjAlpha, 'src', 'index.js'));
+
+    // Reset back to default workspace location
+    const reset = await mgr.request('resetWorkspaceLocation', { removeSource: true });
+    assert.equal(reset.ok, true);
+    assert.equal(reset.snapshot.workspacesDir, path.resolve(defaultWs));
+    assert.equal(reset.snapshot.isCustomWorkspaces, false);
+    assert.equal(liveSettings.workspace.baseDir, '');
+    assert.equal(fs.existsSync(path.join(defaultWs, 'proj-alpha', 'src', 'index.js')), true);
+    assert.equal(fs.existsSync(movedWs), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -21,6 +21,19 @@ type AppDataSnapshot = {
   userDataDir: string;
   defaultUserDataDir: string;
   workspacesDir: string;
+  defaultWorkspacesDir?: string;
+  isCustomWorkspaces?: boolean;
+  workspacesBytes?: number;
+  workspacesFiles?: number;
+  workspacesDiskFreeBytes?: number | null;
+  lastWorkspaceMigration?: {
+    ok: boolean;
+    from: string;
+    to: string;
+    bytesCopied?: number;
+    filesCopied?: number;
+    completedAt: number;
+  } | null;
   envOverride: boolean;
   isCustomLocation: boolean;
   pendingMigration: { from: string; to: string; removeSource: boolean; requestedAt: number } | null;
@@ -163,6 +176,10 @@ export class AppDataPanel {
         ? `<span class="sys-badge is-ok">${esc(this.t('badgeCustom'))}</span>`
         : `<span class="sys-badge is-muted">${esc(this.t('badgeDefault'))}</span>`;
 
+    const wsLocBadge = snap.isCustomWorkspaces
+      ? `<span class="sys-badge is-ok">${esc(this.t('badgeCustom'))}</span>`
+      : `<span class="sys-badge is-muted">${esc(this.t('badgeDefault'))}</span>`;
+
     const pendingBanner = snap.pendingMigration
       ? `<div class="sys-notice-banner is-warn"><span>${esc(
           this.t('pendingMoveBanner', {
@@ -253,6 +270,22 @@ export class AppDataPanel {
         </div>
       </div>
 
+      <div class="sys-location-card">
+        <div class="sys-location-head">
+          <div>
+            <span class="sys-location-label">${esc(this.t('workspaceLocation'))}</span>
+            ${wsLocBadge}
+          </div>
+          <span class="setting-hint">${esc(formatBytes(snap.workspacesBytes || 0))} · ${esc(this.t('filesCount', { count: snap.workspacesFiles || 0 }))}</span>
+        </div>
+        <code class="sys-path-code" title="${esc(snap.workspacesDir)}">${esc(snap.workspacesDir)}</code>
+        <div class="sys-action-bar">
+          ${snap.canOpenDir ? `<button type="button" class="btn-secondary" data-ad-open="workspaces"><i class="fa-solid fa-folder-open"></i> ${esc(this.t('openDir'))}</button>` : ''}
+          <button type="button" class="btn-secondary" data-ad-action="moveWorkspaces"><i class="fa-solid fa-folder-tree"></i> ${esc(this.t('moveWorkspaceLocation'))}</button>
+          ${snap.isCustomWorkspaces ? `<button type="button" class="btn-secondary" data-ad-action="resetWorkspaces">${esc(this.t('resetWorkspaceLocation'))}</button>` : ''}
+        </div>
+      </div>
+
       <div class="sys-category-section">
         <h4>${esc(this.t('breakdownTitle'))}</h4>
         <div class="sys-category-list">
@@ -293,7 +326,9 @@ export class AppDataPanel {
                   ${
                     cat.cleanable
                       ? `<button type="button" class="btn-secondary ${cat.safety === 'caution' ? 'sys-btn-danger' : ''}" data-ad-clean="${esc(cat.id)}" ${cat.bytes <= 0 ? 'disabled' : ''}>${esc(this.t('clean'))}</button>`
-                      : `<button type="button" class="btn-secondary" disabled><i class="fa-solid fa-lock"></i> ${esc(this.t('locked'))}</button>`
+                      : cat.id === 'workspaces'
+                        ? `<button type="button" class="btn-secondary" data-ad-action="moveWorkspaces"><i class="fa-solid fa-folder-tree"></i> ${esc(this.t('moveActionShort'))}</button>`
+                        : `<button type="button" class="btn-secondary" disabled><i class="fa-solid fa-lock"></i> ${esc(this.t('locked'))}</button>`
                   }
                 </div>
               </article>`;
@@ -396,6 +431,14 @@ export class AppDataPanel {
       }
       if (action === 'resetLocation') {
         this.openMoveWizard(true);
+        return;
+      }
+      if (action === 'moveWorkspaces') {
+        this.openWorkspaceMoveWizard(false);
+        return;
+      }
+      if (action === 'resetWorkspaces') {
+        this.openWorkspaceMoveWizard(true);
       }
     } catch (error) {
       this.showError(error);
@@ -553,6 +596,142 @@ export class AppDataPanel {
         })
         .finally(() => {
           submitBtn.disabled = false;
+        });
+    });
+  }
+
+  private openWorkspaceMoveWizard(resetToDefault: boolean): void {
+    const snap = this.snapshot;
+    if (!snap) return;
+    const lang = this.options.language();
+    const defaultWs = snap.defaultWorkspacesDir || snap.workspacesDir;
+    const d = document.createElement('dialog');
+    d.className = 'quant-dialog wallet-dialog wallet-wizard-dialog';
+    d.innerHTML = `<header><h2>${esc(resetToDefault ? this.t('resetWorkspaceLocation') : this.t('moveWorkspaceTitle'))}</h2><button type="button" class="quant-close-btn" data-close aria-label="Close">${closeIconSvg}</button></header>
+      <form class="qw-form">
+        <div data-wizard-stepper></div>
+        <section class="qw-step" data-wizard-step="0">
+          <p class="wallet-warning">${esc(this.t('moveWorkspaceWarning'))}</p>
+          <label>${esc(this.t('moveTargetLabel'))}
+            <div class="sys-path-row">
+              <input type="text" name="targetDir" value="${esc(resetToDefault ? defaultWs : '')}" placeholder="${esc(this.t('moveWorkspaceTargetPlaceholder'))}" ${resetToDefault ? 'readonly' : ''} required spellcheck="false" autocomplete="off">
+              ${!resetToDefault && snap.canChooseDir ? `<button type="button" data-move-browse>${esc(this.t('moveBrowse'))}</button>` : ''}
+            </div>
+          </label>
+          <p class="quant-hint" data-move-free hidden></p>
+        </section>
+        <section class="qw-step" data-wizard-step="1" hidden>
+          <div class="qw-review-card" data-move-review></div>
+          <label class="qw-check-row"><input type="checkbox" name="removeSource"><span>${esc(this.t('moveRemoveSource'))}</span></label>
+        </section>
+        <p data-move-error role="alert" hidden></p>
+        <footer class="qw-footer">
+          <span class="qw-progress" data-wizard-progress></span>
+          <div class="qw-footer-actions">
+            <button type="button" data-close>${esc(this.t('cancel'))}</button>
+            <button type="button" data-wizard-prev hidden>${esc(wizardText(lang, 'prev'))}</button>
+            <button type="button" class="quant-primary" data-wizard-next>${esc(wizardText(lang, 'next'))}</button>
+            <button type="submit" class="quant-primary" data-wizard-submit hidden>${esc(this.t('moveWorkspaceConfirm'))}</button>
+          </div>
+        </footer>
+      </form>`;
+    document.body.append(d);
+    d.showModal();
+
+    const form = d.querySelector('form')!;
+    const targetInput = form.elements.namedItem('targetDir') as HTMLInputElement;
+    const freeEl = form.querySelector<HTMLElement>('[data-move-free]')!;
+    const reviewEl = form.querySelector<HTMLElement>('[data-move-review]')!;
+    const errEl = form.querySelector<HTMLElement>('[data-move-error]')!;
+
+    const updateReview = () => {
+      reviewEl.innerHTML = `<strong>${esc(wizardText(lang, 'reviewTitle'))}</strong><dl class="qw-review-grid">
+        <div><dt>${esc(this.t('workspaceLocation'))}</dt><dd>${esc(snap.workspacesDir)}</dd></div>
+        <div><dt>${esc(this.t('moveTargetLabel'))}</dt><dd>${esc(targetInput.value.trim())}</dd></div>
+        <div><dt>${esc(this.t('workspacesUsed'))}</dt><dd>${esc(formatBytes(snap.workspacesBytes || 0))} · ${esc(this.t('filesCount', { count: snap.workspacesFiles || 0 }))}</dd></div>
+      </dl>`;
+    };
+
+    attachFormWizard({
+      form,
+      language: lang,
+      steps: [this.t('moveWorkspaceStep1'), this.t('moveWorkspaceStep2')],
+      errorElement: errEl,
+      onStepChange: (step) => {
+        if (step === 1) updateReview();
+      },
+    });
+
+    form.querySelector('[data-move-browse]')?.addEventListener('click', () => {
+      void this.call<{
+        canceled?: boolean;
+        path?: string;
+        valid?: boolean;
+        error?: string;
+        freeBytes?: number | null;
+      }>('chooseWorkspaceMoveTarget')
+        .then((res) => {
+          if (res.canceled || !res.path) return;
+          targetInput.value = res.path;
+          if (res.freeBytes != null) {
+            freeEl.hidden = false;
+            freeEl.textContent = this.t('moveFreeInfo', { size: formatBytes(res.freeBytes) });
+          }
+          if (res.valid === false && res.error) {
+            errEl.hidden = false;
+            errEl.textContent = res.error;
+          } else {
+            errEl.hidden = true;
+          }
+        })
+        .catch((err) => {
+          errEl.hidden = false;
+          errEl.textContent = err instanceof Error ? err.message : String(err);
+        });
+    });
+
+    d.querySelectorAll('[data-close]').forEach((btn) =>
+      btn.addEventListener('click', () => d.close()),
+    );
+    d.addEventListener('close', () => d.remove(), { once: true });
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const submitBtn = form.querySelector<HTMLButtonElement>('[type="submit"]')!;
+      const prevLabel = submitBtn.textContent;
+      submitBtn.disabled = true;
+      submitBtn.textContent = this.t('moveWorkspaceMoving');
+      errEl.hidden = true;
+      const removeSource = (form.elements.namedItem('removeSource') as HTMLInputElement).checked;
+      void this.call<{
+        to?: string;
+        bytesCopied?: number;
+        filesCopied?: number;
+        snapshot?: AppDataSnapshot;
+      }>(resetToDefault ? 'resetWorkspaceLocation' : 'moveWorkspaces', {
+        targetDir: targetInput.value.trim(),
+        removeSource,
+      })
+        .then((res) => {
+          d.close();
+          if (res.snapshot) this.snapshot = res.snapshot;
+          this.options.notify?.(
+            this.t('moveWorkspaceDone', {
+              to: res.to || targetInput.value.trim(),
+              size: formatBytes(res.bytesCopied || 0),
+              files: res.filesCopied || 0,
+            }),
+            'success',
+          );
+          this.render();
+        })
+        .catch((err) => {
+          errEl.hidden = false;
+          errEl.textContent = err instanceof Error ? err.message : String(err);
+        })
+        .finally(() => {
+          submitBtn.disabled = false;
+          submitBtn.textContent = prevLabel;
         });
     });
   }

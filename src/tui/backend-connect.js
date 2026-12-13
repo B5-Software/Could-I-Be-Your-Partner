@@ -5,12 +5,14 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { Agent, request } = require('undici');
-const { createAppPaths } = require('./electron-shim');
-const { readBackend } = require('../main/core/backend-discovery');
+const { createAppPaths, candidateUserDataDirs } = require('./electron-shim');
+const { readBackend, fileFor } = require('../main/core/backend-discovery');
 const { BackendClient } = require('../shared/backend-client');
 
 const ownerDispatcher = new Agent({ connections: 8 });
 const retryableSocketErrors = new Set(['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'UND_ERR_SOCKET']);
+const EXISTING_PROBE_TIMEOUT_MS = 10000;
+const CLEAN_EXIT_GRACE_MS = 12000;
 
 async function fetchOwner(url, options) {
   // The owner uses a loopback socket and must never inherit the model/web proxy.
@@ -34,34 +36,62 @@ async function fetchOwner(url, options) {
   }
 }
 
-function clientFor(address) {
+function clientFor(address, { fetchImpl = fetchOwner } = {}) {
   const url = new URL(address.url);
   if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1')
     throw new Error('Invalid local backend address');
   return new BackendClient({
     ...address,
-    fetchImpl: fetchOwner,
+    fetchImpl,
     socketFactory: (url, token) =>
       new (require('ws'))(url, { headers: token ? { Authorization: 'Bearer ' + token } : {} }),
     onError: (error) => console.error('[backend]', error.message),
   });
 }
-async function existingBackend(userData) {
-  const address = readBackend(userData);
-  if (!address) return null;
-  const client = clientFor(address);
+
+async function probeBackend(address) {
+  const probeFetch = (url, options) => {
+    const timeout = AbortSignal.timeout(EXISTING_PROBE_TIMEOUT_MS);
+    const signal =
+      options?.signal && typeof AbortSignal.any === 'function'
+        ? AbortSignal.any([options.signal, timeout])
+        : timeout;
+    return fetchOwner(url, { ...options, signal });
+  };
+  const probeClient = clientFor(address, { fetchImpl: probeFetch });
   try {
-    const snapshot = await client.request('snapshot');
-    return snapshot.pid === address.pid ? client : null;
+    const snapshot = await probeClient.request('snapshot');
+    probeClient.close();
+    return snapshot.pid === address.pid ? clientFor(address) : null;
   } catch {
-    client.close();
+    probeClient.close();
     return null;
   }
 }
 
-async function ensureBackend(args = [], { spawnProcess = spawn } = {}) {
+async function existingBackend(userData, fallbackDirs = []) {
+  const seenFiles = new Set();
+  const dirs = [userData, ...(Array.isArray(fallbackDirs) ? fallbackDirs : [])];
+  for (const dir of dirs) {
+    if (!dir) continue;
+    const discoveryFile = fileFor(dir);
+    if (seenFiles.has(discoveryFile)) continue;
+    seenFiles.add(discoveryFile);
+    const address = readBackend(dir);
+    if (!address) continue;
+    const client = await probeBackend(address);
+    if (client) return client;
+  }
+  return null;
+}
+
+async function ensureBackend(
+  args = [],
+  { spawnProcess = spawn, cleanExitGraceMs = CLEAN_EXIT_GRACE_MS } = {},
+) {
   const userData = createAppPaths().userData;
-  const existing = await existingBackend(userData);
+  const fallbackDirs = process.env.CIBYP_USER_DATA ? [] : candidateUserDataDirs();
+  const existing = await existingBackend(userData, fallbackDirs);
   if (existing) return existing;
   const root = path.resolve(__dirname, '../..');
   fs.mkdirSync(path.join(userData, 'logs'), { recursive: true });
@@ -89,22 +119,41 @@ async function ensureBackend(args = [], { spawnProcess = spawn } = {}) {
     },
   });
   let failure;
+  let cleanExitAt = 0;
   child.once('error', (error) => {
     failure = error;
   });
-  child.once('exit', (code) => {
-    if (code)
+  child.once('exit', (code, signal) => {
+    if (code) {
       failure = new Error(
         'Backend exited with code ' + code + '. See ' + path.join(userData, 'logs/backend.log'),
       );
+    } else if (signal) {
+      failure = new Error(
+        'Backend exited with signal ' + signal + '. See ' + path.join(userData, 'logs/backend.log'),
+      );
+    } else {
+      // Exit code 0 usually means another CIBYP instance (such as an already-open GUI)
+      // holds the single-instance lock. Keep probing briefly in case it is still booting,
+      // then report a clear error instead of hanging silently for 90 seconds.
+      cleanExitAt = Date.now();
+    }
   });
   child.unref();
   fs.closeSync(log);
   const until = Date.now() + 90000;
   while (Date.now() < until) {
     if (failure) throw failure;
-    const client = await existingBackend(userData);
+    const client = await existingBackend(userData, fallbackDirs);
     if (client) return client;
+    if (cleanExitAt && Date.now() - cleanExitAt >= cleanExitGraceMs) {
+      throw new Error(
+        'Another CIBYP instance is already running, but no reachable shared backend was published for ' +
+          userData +
+          '. See ' +
+          path.join(userData, 'logs/backend.log'),
+      );
+    }
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
   throw new Error('Backend startup timed out. See ' + path.join(userData, 'logs/backend.log'));
@@ -112,7 +161,9 @@ async function ensureBackend(args = [], { spawnProcess = spawn } = {}) {
 
 async function launchClient(args, webOnly = false) {
   if (webOnly && args.includes('--stop')) {
-    const existing = await existingBackend(createAppPaths().userData);
+    const userData = createAppPaths().userData;
+    const fallbackDirs = process.env.CIBYP_USER_DATA ? [] : candidateUserDataDirs();
+    const existing = await existingBackend(userData, fallbackDirs);
     if (!existing) {
       console.log('CIBYP backend is not running.');
       return;

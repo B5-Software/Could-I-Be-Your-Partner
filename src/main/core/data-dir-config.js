@@ -206,6 +206,34 @@ function rewriteEmbeddedPaths(fromDir, toDir) {
           changed = true;
         }
       }
+      if (s?.runtime?.vm?.workspaceRoot) {
+        const next = replacePathPrefix(s.runtime.vm.workspaceRoot, fromDir, toDir);
+        if (next !== s.runtime.vm.workspaceRoot) {
+          s.runtime.vm.workspaceRoot = next;
+          changed = true;
+        }
+      }
+      if (s?.workspace?.baseDir) {
+        const next = replacePathPrefix(s.workspace.baseDir, fromDir, toDir);
+        if (next !== s.workspace.baseDir) {
+          s.workspace.baseDir = next;
+          changed = true;
+        }
+      }
+      if (s?.workspace?.lastWorkspace) {
+        const next = replacePathPrefix(s.workspace.lastWorkspace, fromDir, toDir);
+        if (next !== s.workspace.lastWorkspace) {
+          s.workspace.lastWorkspace = next;
+          changed = true;
+        }
+      }
+      if (s?.codeMode?.lastWorkspace) {
+        const next = replacePathPrefix(s.codeMode.lastWorkspace, fromDir, toDir);
+        if (next !== s.codeMode.lastWorkspace) {
+          s.codeMode.lastWorkspace = next;
+          changed = true;
+        }
+      }
       if (changed) {
         fs.writeFileSync(settingsFile, JSON.stringify(s, null, 2), 'utf8');
       }
@@ -365,16 +393,54 @@ function removeSourceDirectoryContents(fromDir, defaultDir) {
   }
 }
 
+function pickEffectiveDefaultDir({ defaultDir, fallbackDirs = [] } = {}) {
+  const seen = new Set();
+  const candidates = [];
+  for (const dir of [defaultDir, ...(Array.isArray(fallbackDirs) ? fallbackDirs : [])]) {
+    if (typeof dir !== 'string' || !dir.trim()) continue;
+    const resolved = path.resolve(dir);
+    const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    candidates.push(resolved);
+  }
+  const primary = candidates[0] || path.resolve(defaultDir);
+  for (const dir of candidates) {
+    const cfg = readDataDirConfig(dir);
+    if (
+      (cfg.pendingMigration && cfg.pendingMigration.from && cfg.pendingMigration.to) ||
+      (typeof cfg.userDataDir === 'string' && cfg.userDataDir.trim())
+    ) {
+      return { effectiveDefaultDir: dir, candidates };
+    }
+  }
+  for (const dir of candidates) {
+    try {
+      if (fs.existsSync(path.join(dir, 'data', 'settings.json'))) {
+        return { effectiveDefaultDir: dir, candidates };
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return { effectiveDefaultDir: primary, candidates };
+}
+
 /**
  * Executes any staged data-directory migration at the very start of boot,
  * BEFORE Electron locks Chromium profile files or initializes any services.
  */
-function resolveAndMigrateUserData({ defaultDir, env = process.env } = {}) {
-  const resolvedDefault = path.resolve(defaultDir);
+function resolveAndMigrateUserData({ defaultDir, fallbackDirs = [], env = process.env } = {}) {
+  const { effectiveDefaultDir, candidates } = pickEffectiveDefaultDir({
+    defaultDir,
+    fallbackDirs,
+  });
+  const resolvedDefault = effectiveDefaultDir;
   if (env.CIBYP_USER_DATA) {
     return {
       userDataDir: path.resolve(env.CIBYP_USER_DATA),
       defaultDir: resolvedDefault,
+      candidateDefaultDirs: candidates,
       source: 'env',
       config: readDataDirConfig(resolvedDefault),
     };
@@ -433,6 +499,7 @@ function resolveAndMigrateUserData({ defaultDir, env = process.env } = {}) {
     return {
       userDataDir: customDir,
       defaultDir: resolvedDefault,
+      candidateDefaultDirs: candidates,
       source: 'custom',
       config: cfg,
     };
@@ -441,6 +508,7 @@ function resolveAndMigrateUserData({ defaultDir, env = process.env } = {}) {
   return {
     userDataDir: resolvedDefault,
     defaultDir: resolvedDefault,
+    candidateDefaultDirs: candidates,
     source: 'default',
     config: cfg,
   };
@@ -488,10 +556,12 @@ module.exports = {
   readDataDirConfig,
   writeDataDirConfig,
   validateMoveTarget,
+  pickEffectiveDefaultDir,
   resolveAndMigrateUserData,
   stageMigration,
   cancelPendingMigration,
   getDefaultAppDataBase,
   isSameOrInside,
   hasSymlinkInChain,
+  replacePathPrefix,
 };

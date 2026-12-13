@@ -33,6 +33,7 @@ const rootCategories = {
   babe: 'babe',
   ime: 'osk',
   logging: 'logs',
+  lean4: 'resources',
 };
 const title = (value) =>
   String(value)

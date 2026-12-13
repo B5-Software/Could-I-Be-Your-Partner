@@ -112,6 +112,223 @@
     });
   });
 
+  // ---- 自定义全局 CSS（主界面 / WebUI / 子窗口生效，始终排除 Splash）----
+  (function initCustomGlobalCssControls() {
+    const toggleEl = document.getElementById('setting-custom-css-enabled');
+    const textareaEl = document.getElementById('setting-custom-css');
+    const monacoHostEl = document.getElementById('custom-css-monaco-host');
+    const applyBtn = document.getElementById('btn-custom-css-apply');
+    const importBtn = document.getElementById('btn-custom-css-import');
+    const exportBtn = document.getElementById('btn-custom-css-export');
+    const resetBtn = document.getElementById('btn-custom-css-reset');
+    const fileInputEl = document.getElementById('custom-css-file-input');
+    const statusEl = document.getElementById('custom-css-status');
+    if (!toggleEl || !textareaEl) return;
+
+    const MAX_CUSTOM_CSS_BYTES = 200 * 1024;
+    let monacoEditor = null;
+    let monacoLoading = false;
+    let syncingValue = false;
+
+    const setStatus = (msg) => {
+      if (statusEl) statusEl.textContent = msg || '';
+    };
+
+    const getEditorValue = () => (monacoEditor ? monacoEditor.getValue() : textareaEl.value);
+
+    const setEditorValue = (val) => {
+      const next = typeof val === 'string' ? val : '';
+      syncingValue = true;
+      try {
+        textareaEl.value = next;
+        if (monacoEditor && monacoEditor.getValue() !== next) {
+          monacoEditor.setValue(next);
+        }
+      } finally {
+        syncingValue = false;
+      }
+    };
+
+    const syncMonacoTheme = () => {
+      if (!monacoEditor || !window.monaco?.editor) return;
+      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      window.monaco.editor.setTheme(isDark ? 'vs-dark' : 'vs');
+    };
+
+    const ensureMonacoCssEditor = () => {
+      if (monacoEditor || monacoLoading || !monacoHostEl) return;
+      monacoLoading = true;
+      const mount = () => {
+        try {
+          if (typeof window.require !== 'function' || typeof window.require.config !== 'function') {
+            monacoLoading = false;
+            return;
+          }
+          const vsBase = new URL('../../../node_modules/monaco-editor/min/vs', location.href).href;
+          window.require.config({ paths: { vs: vsBase } });
+          window.MonacoEnvironment = {
+            getWorkerUrl() {
+              const workerMain = new URL('../../../node_modules/monaco-editor/min/vs/base/worker/workerMain.js', location.href).href;
+              const blob = new Blob([
+                `self.MonacoEnvironment = { baseUrl: ${JSON.stringify(vsBase)} };`,
+                `importScripts(${JSON.stringify(workerMain)});`
+              ], { type: 'application/javascript' });
+              return URL.createObjectURL(blob);
+            }
+          };
+          window.require(['vs/editor/editor.main'], () => {
+            if (!window.monaco?.editor || monacoEditor) { monacoLoading = false; return; }
+            const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+            monacoHostEl.hidden = false;
+            textareaEl.style.display = 'none';
+            monacoEditor = window.monaco.editor.create(monacoHostEl, {
+              value: textareaEl.value || '',
+              language: 'css',
+              theme: isDark ? 'vs-dark' : 'vs',
+              automaticLayout: true,
+              minimap: { enabled: false },
+              lineNumbers: 'on',
+              fontSize: 12.5,
+              tabSize: 2,
+              wordWrap: 'on',
+              scrollBeyondLastLine: false,
+            });
+            monacoEditor.onDidChangeModelContent(() => {
+              if (syncingValue) return;
+              textareaEl.value = monacoEditor.getValue();
+            });
+            monacoEditor.addCommand(
+              window.monaco.KeyMod.CtrlCmd | window.monaco.KeyCode.KeyS,
+              () => { applyCustomCss(true).catch(() => {}); }
+            );
+            monacoLoading = false;
+          }, () => {
+            monacoLoading = false;
+          });
+        } catch {
+          monacoLoading = false;
+        }
+      };
+
+      if (window.monaco?.editor) {
+        mount();
+        return;
+      }
+      if (typeof window.require === 'function' && typeof window.require.config === 'function') {
+        mount();
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = '../../../node_modules/monaco-editor/min/vs/loader.js';
+      script.onload = mount;
+      script.onerror = () => { monacoLoading = false; };
+      document.head.appendChild(script);
+    };
+
+    const applyCustomCss = async (autoEnable = false) => {
+      const raw = getEditorValue();
+      if (raw.length > MAX_CUSTOM_CSS_BYTES) {
+        const msg = t('ui.customCss.tooLarge', '自定义 CSS 超过 200 KB 上限');
+        setStatus(msg);
+        showToast?.(msg, 'error');
+        return;
+      }
+      const enabled = autoEnable && raw.trim() ? true : toggleEl.checked;
+      toggleEl.checked = enabled;
+      await updateAppearance({ customCss: raw, customCssEnabled: enabled });
+      if (typeof pushThemeToWebControl === 'function') pushThemeToWebControl();
+      const msg = enabled
+        ? t('ui.customCss.applied', '已应用并保存自定义全局 CSS')
+        : t('ui.customCss.savedDisabled', '已保存（当前未启用）');
+      setStatus(msg);
+      showToast?.(msg, 'success');
+    };
+
+    toggleEl.addEventListener('change', () => {
+      updateAppearance({
+        customCss: getEditorValue().slice(0, MAX_CUSTOM_CSS_BYTES),
+        customCssEnabled: toggleEl.checked,
+      }).then(() => {
+        if (typeof pushThemeToWebControl === 'function') pushThemeToWebControl();
+        setStatus(toggleEl.checked ? t('ui.customCss.enabledStatus', '已启用自定义全局 CSS') : t('ui.customCss.disabledStatus', '已停用自定义全局 CSS'));
+      }).catch((err) => showToast?.(err.message, 'error'));
+    });
+
+    applyBtn?.addEventListener('click', () => {
+      applyCustomCss(true).catch((err) => showToast?.(err.message, 'error'));
+    });
+
+    textareaEl.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        applyCustomCss(true).catch(() => {});
+      }
+    });
+
+    importBtn?.addEventListener('click', () => fileInputEl?.click());
+    fileInputEl?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        if (text.length > MAX_CUSTOM_CSS_BYTES) {
+          showToast?.(t('ui.customCss.tooLarge', '自定义 CSS 超过 200 KB 上限'), 'error');
+          return;
+        }
+        setEditorValue(text);
+        await applyCustomCss(true);
+      } catch (err) {
+        showToast?.(err?.message || '导入失败', 'error');
+      }
+    });
+
+    exportBtn?.addEventListener('click', () => {
+      const blob = new Blob([getEditorValue() || ''], { type: 'text/css;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'cibyp-custom.css';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setStatus(t('ui.customCss.exported', '已导出 cibyp-custom.css'));
+    });
+
+    resetBtn?.addEventListener('click', async () => {
+      try {
+        if (window.api?.resetCustomCss) {
+          await window.api.resetCustomCss();
+        }
+        setEditorValue('');
+        toggleEl.checked = false;
+        await updateAppearance({ customCss: '', customCssEnabled: false });
+        if (typeof pushThemeToWebControl === 'function') pushThemeToWebControl();
+        const msg = t('ui.customCss.resetDone', '已恢复默认 CSS');
+        setStatus(msg);
+        showToast?.(msg, 'success');
+      } catch (err) {
+        showToast?.(err?.message || '恢复失败', 'error');
+      }
+    });
+
+    window.addEventListener('cibyp:custom-css-applied', (ev) => {
+      const detail = ev?.detail || {};
+      if (typeof detail.customCss === 'string' && !monacoEditor?.hasTextFocus?.()) {
+        if (document.activeElement !== textareaEl) setEditorValue(detail.customCss);
+      }
+      syncMonacoTheme();
+    });
+
+    window.addEventListener('cibyp:settings-tab', (ev) => {
+      if (ev?.detail?.tab === 'theme') {
+        ensureMonacoCssEditor();
+        setTimeout(() => monacoEditor?.layout?.(), 60);
+      }
+    });
+  })();
+
   // Password toggle
   document.querySelectorAll('.btn-toggle-pwd').forEach(btn => {
     btn.addEventListener('click', () => {

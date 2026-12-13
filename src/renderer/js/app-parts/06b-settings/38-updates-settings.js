@@ -84,9 +84,9 @@
     const labels = { launcher: t('ui.update.sourceLauncher', 'npm 启动器'), release: t('ui.update.sourceRelease', 'Release 安装'), development: t('ui.update.sourceDev', '开发环境') };
     document.getElementById('updates-install-source').textContent = labels[source] || '';
     document.getElementById('updates-install-hint').textContent = source === 'launcher'
-      ? t('ui.update.managedHint', '更新应用运行时，无需重新安装 npm 包。下载校验后，退出后台并再次运行原启动命令启用新版。')
+      ? t('ui.update.managedHint', '后台静默下载并校验新版运行时，点击「重启并更新」即可自动切换至新版并清理旧缓存。')
       : source === 'development' ? t('ui.update.devHint', '开发环境只检查版本。请更新源码，或从发行页下载安装包。')
-      : t('ui.update.directHint', '直接下载官方安装包并校验 SHA-256。准备好后确认安装；无需 npm。浏览器中的操作更新的是连接的电脑后台。');
+      : t('ui.update.directHint', '后台通过高速镜像下载官方更新包并校验 SHA-256，点击「重启并更新」自动静默安装并重启。');
     const version = document.getElementById('updates-current-version');
     if (state.currentVersion) version.textContent = 'v' + state.currentVersion + (knownUpdate?.version ? ' → ' + knownUpdate.version : '');
     const active = ['checking', 'downloading', 'installing'].includes(state.phase);
@@ -95,7 +95,7 @@
     download.hidden = source === 'development' || active || state.phase === 'ready' || !(knownUpdate?.updateAvailable || state.phase === 'error');
     const install = document.getElementById('btn-updates-install');
     install.hidden = state.phase !== 'ready';
-    install.textContent = source === 'launcher' ? t('ui.update.exitActivate', '退出并启用新版') : t('ui.update.install', '重启安装');
+    install.textContent = t('ui.update.install', '重启并更新');
     const progress = document.getElementById('updates-download-progress');
     progress.hidden = state.phase !== 'downloading';
     if (state.total) progress.value = Math.min(100, Math.round((state.downloaded || 0) / state.total * 100));
@@ -110,10 +110,10 @@
     else if (phases[state.phase]) status.textContent = phases[state.phase];
     status.style.color = state.phase === 'error' || state.restartIssue ? 'var(--danger)' : 'var(--text-primary)';
   }
-  async function confirmUpdateInstall(button) {
+  async function confirmUpdateInstall(button, skipConfirm = false) {
     const current = await window.api.updatesStatus();
     if (current.phase !== 'ready') { displayDownloadState(current); return; }
-    if (!window.confirm(current.kind === 'launcher' ? t('ui.update.launcherConfirm', '退出当前后台？再次运行原启动命令将启用已下载的新版。') : t('ui.update.confirm', '重启并安装新版？'))) return;
+    if (!skipConfirm && !window.confirm(t('ui.update.confirm', '立即重启并静默安装新版？安装完成后应用将自动重新启动。'))) return;
     button.disabled = true;
     try { const result = await window.api.updatesInstall(); if (!result.ok) throw new Error(updateRestartMessage(result)); }
     catch (error) { window.showToast?.(error.message, 'error'); button.disabled = false; }
@@ -153,10 +153,37 @@
     if (!window.CibypMotion?.enabled()) { notice.remove(); return; }
     notice.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160 }).finished.finally(() => notice.remove());
   }
+  function syncSidebarUpdateBadge(state) {
+    const buttons = document.querySelectorAll('[data-page="settings"], .v2-settings-btn');
+    buttons.forEach((btn) => {
+      let badge = btn.querySelector('.sidebar-update-badge');
+      if (state.phase === 'ready' || state.phase === 'downloading') {
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.className = 'sidebar-update-badge';
+          btn.style.position = btn.style.position || 'relative';
+          btn.append(badge);
+        }
+        if (state.phase === 'ready') {
+          badge.classList.remove('downloading');
+          badge.textContent = '1';
+          badge.title = `新版本 v${state.version || ''} 已就绪，点击前往更新并重启`;
+        } else {
+          badge.classList.add('downloading');
+          badge.textContent = '';
+          const pct = state.total ? Math.round(((state.downloaded || 0) / state.total) * 100) : 0;
+          badge.title = `正在后台下载更新 v${state.version || ''} (${pct}%)`;
+        }
+      } else if (badge) {
+        badge.remove();
+      }
+    });
+  }
   function displayDownloadState(state) {
     if (!state) return;
     updatePanelState = state;
     renderUpdateManagement(state);
+    syncSidebarUpdateBadge(state);
     if (state.phase === 'idle') return;
     const ready = state.phase === 'ready';
     if (ready && dismissedUpdateVersion !== state.version) {
@@ -167,7 +194,7 @@
         updateNotice.setAttribute('aria-live', 'polite');
         const top = document.createElement('div'); top.className = 'app-update-top';
         const icon = document.createElement('span'); icon.className = 'app-update-symbol';
-        icon.innerHTML = '<i class="fa-solid fa-download" aria-hidden="true"></i>';
+        icon.innerHTML = '<i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>';
         const heading = document.createElement('div'); heading.className = 'app-update-heading';
         const title = document.createElement('strong'); title.textContent = t('ui.update.newReady', '新版本已就绪');
         const version = document.createElement('span'); version.className = 'app-update-version';
@@ -181,17 +208,15 @@
         const verified = document.createElement('span'); verified.className = 'app-update-verified';
         verified.innerHTML = '<i class="fa-solid fa-check-double" aria-hidden="true"></i>';
         const safe = document.createElement('span'); safe.textContent = t('ui.update.verified', 'SHA-256 已校验'); verified.append(safe);
-        const button = document.createElement('button'); button.className = 'app-update-install'; button.textContent = t('ui.update.install', '重启安装');
-        button.onclick = () => confirmUpdateInstall(button);
+        const button = document.createElement('button'); button.className = 'app-update-install'; button.textContent = t('ui.update.install', '重启并更新');
+        button.onclick = () => confirmUpdateInstall(button, true);
         footer.append(verified, button);
         updateNotice.append(top, label, footer); document.body.append(updateNotice);
         stopUpdateDock = window.CibypNoticeDock.mount(updateNotice);
         if (window.CibypMotion?.enabled()) updateNotice.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180 });
       }
       updateNotice.querySelector('.app-update-version').textContent = 'v' + state.version;
-      updateNotice.querySelector('.app-update-label').textContent = state.restartIssue ? updateRestartMessage(state) : state.kind === 'launcher'
-        ? t('ui.update.launcherHint', '新版已安全下载。退出后台后，再次运行原启动命令即可启用。')
-        : t('ui.update.restartHint', '下载完成。准备好后重启应用，即可安装新版。');
+      updateNotice.querySelector('.app-update-label').textContent = state.restartIssue ? updateRestartMessage(state) : t('ui.update.restartHint', '已在后台静默下载并校验完毕，点击即可自动安装并重启应用。');
     } else if (!ready) {
       removeUpdateNotice();
       const text = state.phase === 'error' ? t('ui.update.error', '更新失败：') + state.error

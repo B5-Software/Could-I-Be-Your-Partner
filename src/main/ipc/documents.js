@@ -16,6 +16,7 @@ module.exports = function registerDocumentsIpc({
   nativeTheme,
   importSpreadsheetFile,
   exportSpreadsheetFile,
+  ensureWorkspaceDir = null,
 }) {
   function resolveWordDocTarget(pathOrDir) {
     const fsLocal = require('fs');
@@ -466,6 +467,13 @@ module.exports = function registerDocumentsIpc({
   ipcMain.handle('ppt:create', async (_, spec, workspacePath) => {
     try {
       if (!spec || typeof spec !== 'object') return { ok: false, error: '缺少演示文稿定义' };
+      if (workspacePath && !fs.existsSync(workspacePath)) {
+        try {
+          ensureWorkspaceDir?.(workspacePath);
+        } catch {
+          /* ignore */
+        }
+      }
       if (!workspacePath || !fs.existsSync(workspacePath)) {
         return { ok: false, error: '工作区不存在，无法保存演示文稿' };
       }

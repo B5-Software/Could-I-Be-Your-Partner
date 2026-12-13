@@ -128,10 +128,22 @@ module.exports = function registerEnvironmentIpc({
           npm: await probeOne(['npm']),
           bun: await probeOne(['bun']),
           git: await probeOne(['git']),
+          lean: await probeOne(['/opt/cibyp-lean4/bin/lean', 'lean']),
+          lake: await probeOne(['/opt/cibyp-lean4/bin/lake', 'lake']),
         };
         return { ok: true, results, platform: 'linux', location: 'vm' };
       }
       const pathEnv = process.platform === 'darwin' ? getLoginPathEnv() : process.env.PATH;
+      const leanHost = require('../services/lean4/toolchain').detectHostToolchain({
+        userDataPath: (() => {
+          try {
+            return require('electron').app?.getPath('userData') || '';
+          } catch {
+            return '';
+          }
+        })(),
+        customPath: getSettings()?.lean4?.binaryPath || '',
+      });
       const results = {
         python: detectEnvTool(
           process.platform === 'win32' ? ['py', 'python', 'python3'] : ['python3', 'python'],
@@ -141,6 +153,12 @@ module.exports = function registerEnvironmentIpc({
         npm: detectEnvTool(['npm'], pathEnv),
         bun: detectEnvTool(['bun'], pathEnv),
         git: detectEnvTool(['git'], pathEnv),
+        lean: leanHost.available
+          ? { found: true, command: 'lean', version: leanHost.version, path: leanHost.leanBin }
+          : detectEnvTool(['lean'], pathEnv),
+        lake: leanHost.lakeBin
+          ? { found: true, command: 'lake', version: leanHost.version, path: leanHost.lakeBin }
+          : detectEnvTool(['lake'], pathEnv),
       };
       return {
         ok: true,

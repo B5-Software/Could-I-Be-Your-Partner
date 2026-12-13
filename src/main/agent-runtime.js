@@ -149,26 +149,31 @@ function createAgentRuntime({
   }
 
   async function finishAgentRun(session) {
-    if (session.agent.running) {
-      session.agent.running = false;
-      session.agent._emitWorkingStatus('idle');
-    }
-    session.activeStream = null;
-    session.startedAt = null;
-    session.status = session.lastError ? 'error' : session.stopRequested ? 'interrupted' : 'idle';
-    session.agent.sessionStatus = session.status;
-    session.agent.sessionLastError = session.lastError;
-    if (
-      session.agent.contextManager.getHistoryMessages().some((message) => message.role === 'user')
-    ) {
-      try {
-        await session.agent.saveToHistory({ strict: true });
-      } catch (error) {
-        log.warn?.('[agent-runtime] Final session snapshot failed: ' + error.message);
+    session.finishing = true;
+    try {
+      if (session.agent.running) {
+        session.agent.running = false;
+        session.agent._emitWorkingStatus('idle');
       }
+      session.activeStream = null;
+      session.startedAt = null;
+      session.status = session.lastError ? 'error' : session.stopRequested ? 'interrupted' : 'idle';
+      session.agent.sessionStatus = session.status;
+      session.agent.sessionLastError = session.lastError;
+      if (
+        session.agent.contextManager.getHistoryMessages().some((message) => message.role === 'user')
+      ) {
+        try {
+          await session.agent.saveToHistory({ strict: true });
+        } catch (error) {
+          log.warn?.('[agent-runtime] Final session snapshot failed: ' + error.message);
+        }
+      }
+    } finally {
+      session.finishing = false;
+      session.busy = false;
+      session.finish?.();
     }
-    session.busy = false;
-    session.finish?.();
     emit({ type: 'status', key: session.key, status: session.status });
     try {
       runtime.emitUsageStats(session.key);
@@ -1121,6 +1126,15 @@ function createAgentRuntime({
               attachments: session.unadmittedInput.attachments || [],
             }
           : null,
+        pendingHotMessages: (a.hotMessages || [])
+          .filter((m) => m && typeof m === 'object' && m.origin === 'user')
+          .map((m) => ({
+            text:
+              typeof m.displayText === 'string'
+                ? m.displayText
+                : m.metadata?.displayContent || m.content || '',
+            attachments: m.metadata?.attachments || [],
+          })),
         session: sessionSnapshot(session),
         runtimeOverride: session.runtimeOverride || null,
         stats: getStats(key),
@@ -1600,6 +1614,9 @@ function createAgentRuntime({
       const workspace = session.agent.workspacePath;
       let target = uploaded.path;
       if (workspace) {
+        if (typeof api.makeDirectory === 'function') {
+          await api.makeDirectory(workspace).catch(() => {});
+        }
         target =
           workspace.replace(/[\\/]$/, '') +
           '/' +
@@ -1631,6 +1648,10 @@ function createAgentRuntime({
       if (session.loadingHistory) return { ok: false, error: 'Conversation is still loading' };
       if (session.compacting)
         return { ok: false, error: 'Context is being compacted; please retry when it finishes' };
+      if (session.busy && session.finishing && session.finished) {
+        await session.finished;
+        return this.sendMessage(key, message, attachments, options);
+      }
       if (session.busy) {
         session.agent.injectHotMessage(message, attachments || [], options);
         emit({
@@ -1687,6 +1708,21 @@ function createAgentRuntime({
           if (session.stopRequested) return { ok: true, stopped: true };
           const workspaceBefore = session.agent.workspacePath;
           await session.agent.sendMessage(message, attachments || [], options);
+          while (
+            !session.stopRequested &&
+            !session.lastError &&
+            session.agent.hotMessages.some((m) => m && typeof m === 'object' && m.origin === 'user')
+          ) {
+            const idx = session.agent.hotMessages.findIndex(
+              (m) => m && typeof m === 'object' && m.origin === 'user',
+            );
+            if (idx < 0) break;
+            const [nextHot] = session.agent.hotMessages.splice(idx, 1);
+            const nextText =
+              nextHot.displayText ?? nextHot.metadata?.displayContent ?? nextHot.content ?? '';
+            const nextAtts = nextHot.metadata?.attachments || [];
+            await session.agent.sendMessage(nextText, nextAtts);
+          }
           if (workspaceBefore && session.hostWorkspacePath === workspaceBefore)
             session.hostWorkspacePath = session.agent.workspacePath;
           if (

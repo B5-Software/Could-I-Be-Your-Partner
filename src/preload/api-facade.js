@@ -22,6 +22,7 @@ function createApiFacade(ipcRenderer) {
     vmFileDialogCancel: (id) => ipcRenderer.invoke('vmFileDialog:cancel', id),
     codeOSSOpen: (directory) => ipcRenderer.invoke('codeoss:open', directory),
     codeOSSOpenWeb: (directory) => ipcRenderer.invoke('codeoss:open-web', directory),
+    codeOSSStatus: () => ipcRenderer.invoke('codeoss:status'),
     codeOSSVersion: () => ipcRenderer.invoke('codeoss:version'),
     todoGet: () => ipcRenderer.invoke('todo:get'),
     startupRuntime: () => ipcRenderer.invoke('app:startup-runtime'),
@@ -55,6 +56,7 @@ function createApiFacade(ipcRenderer) {
     // Theme
     getTheme: () => ipcRenderer.invoke('theme:get'),
     onThemeChanged: (cb) => onChannel('theme:changed', cb),
+    resetCustomCss: () => ipcRenderer.invoke('app:reset-custom-css'),
 
     // 构建标志：检测是否为 --no-tarot 打包版本
     isNoTarotBuild: () => ipcRenderer.invoke('app:is-no-tarot-build'),
@@ -407,11 +409,21 @@ function createApiFacade(ipcRenderer) {
     voiceModelsSetMirror: (mirror) => ipcRenderer.invoke('resources:voiceModels:setMirror', mirror),
     onVoiceModelsProgress: (cb) => onChannel('resources:voiceModels:progress', cb),
 
+    // ---- 可选运行时组件（中国高速镜像按需下载）----
+    componentsStatus: () => ipcRenderer.invoke('resources:components:status'),
+    componentsDownload: (id) => ipcRenderer.invoke('resources:components:download', id),
+    componentsCancel: (id) => ipcRenderer.invoke('resources:components:cancel', id),
+    componentsDelete: (id) => ipcRenderer.invoke('resources:components:delete', id),
+    componentsFontFaces: () => ipcRenderer.invoke('resources:components:fontFaces'),
+    componentsOpenDir: (id) => ipcRenderer.invoke('resources:components:openDir', id),
+    onComponentsProgress: (cb) => onChannel('resources:components:progress', cb),
+
     // ---- 决策模型（System One）----
     decisionCall: (payload) => ipcRenderer.invoke('decision:call', payload),
     decisionNoul: (payload) => ipcRenderer.invoke('decision:noul', payload),
     decisionChoice: (payload) => ipcRenderer.invoke('decision:choice', payload),
     decisionScore: (payload) => ipcRenderer.invoke('decision:score', payload),
+    decisionBox: (payload) => ipcRenderer.invoke('decision:box', payload),
     decisionTest: () => ipcRenderer.invoke('decision:test'),
     decisionStatus: () => ipcRenderer.invoke('decision:status'),
     decisionModels: () => ipcRenderer.invoke('decision:models'),
@@ -516,23 +528,24 @@ function createApiFacade(ipcRenderer) {
     workspaceOpenInExplorer: (p) => ipcRenderer.invoke('workspace:openInExplorer', p),
     workspaceGetFileTree: (p) => ipcRenderer.invoke('workspace:getFileTree', p),
 
-    // GeoGebra
-    geogebraInit: (options) => ipcRenderer.invoke('geogebra:init', options),
-    geogebraEvalCommand: (cmd) => ipcRenderer.invoke('geogebra:evalCommand', cmd),
-    geogebraEvalCAS: (cmd) => ipcRenderer.invoke('geogebra:evalCAS', cmd),
-    geogebraGetAllObjects: () => ipcRenderer.invoke('geogebra:getAllObjects'),
-    geogebraGetObject: (name) => ipcRenderer.invoke('geogebra:getObject', name),
-    geogebraDeleteObject: (name) => ipcRenderer.invoke('geogebra:deleteObject', name),
-    geogebraExportPNG: (workspacePath) => ipcRenderer.invoke('geogebra:exportPNG', workspacePath),
-    geogebraGetXML: () => ipcRenderer.invoke('geogebra:getXML'),
-    geogebraSetXML: (xml) => ipcRenderer.invoke('geogebra:setXML', xml),
-    geogebraSetStyle: (name, style) => ipcRenderer.invoke('geogebra:setStyle', name, style),
-    geogebraGetError: () => ipcRenderer.invoke('geogebra:getError'),
-    geogebraGetPNGBase64: () => ipcRenderer.invoke('geogebra:getPNGBase64'),
-    geogebraSave: (workspacePath, fileName) =>
-      ipcRenderer.invoke('geogebra:save', workspacePath, fileName),
-    geogebraLoad: (filePath) => ipcRenderer.invoke('geogebra:load', filePath),
-    geogebraGuide: (category) => ipcRenderer.invoke('geogebra:guide', category),
+    // CIBYP-CAS
+    casEval: (expression, options) => ipcRenderer.invoke('cas:eval', expression, options),
+    casPlot: (spec) => ipcRenderer.invoke('cas:plot', spec),
+    casSlider: (slider) => ipcRenderer.invoke('cas:slider', slider),
+    casScene: (action, payload) => ipcRenderer.invoke('cas:scene', action, payload),
+    casSave: (workspacePath, fileName) => ipcRenderer.invoke('cas:save', workspacePath, fileName),
+    casLoad: (filePath) => ipcRenderer.invoke('cas:load', filePath),
+    casExport: (workspacePath, options) => ipcRenderer.invoke('cas:export', workspacePath, options),
+    casGuide: (category) => ipcRenderer.invoke('cas:guide', category),
+    onCasState: (callback) => onChannel('cas:state', callback),
+
+    // Lean 4
+    lean4Request: (action, input) => ipcRenderer.invoke('lean4:request', action, input),
+    lean4Status: () => ipcRenderer.invoke('lean4:status'),
+    lean4Check: (params) => ipcRenderer.invoke('lean4:check', params),
+    lean4Project: (params) => ipcRenderer.invoke('lean4:project', params),
+    lean4Install: (params) => ipcRenderer.invoke('lean4:install', params),
+    onLean4InstallProgress: (callback) => onChannel('lean4:install-progress', callback),
 
     // OCR
     ocrRecognize: (imagePath) => ipcRenderer.invoke('ocr:recognize', imagePath),

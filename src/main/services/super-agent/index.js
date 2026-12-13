@@ -31,6 +31,7 @@ class SuperAgentService {
     this.routerEvents = new Set();
     this.turns = new Map();
     this.config = {};
+    this._changeTimer = null;
     try {
       this.store.change((s) => {
         for (const e of s.events) if (e.status === 'routing') e.status = 'pending';
@@ -63,11 +64,23 @@ class SuperAgentService {
     this.changed();
   }
   changed() {
+    if (this._changeTimer) {
+      clearTimeout(this._changeTimer);
+      this._changeTimer = null;
+    }
     this.publish({
       type: 'superagent',
       revision: this.store.state.revision,
       error: this.error || null,
     });
+  }
+  changedThrottled(delayMs = 160) {
+    if (this.closed || this._changeTimer) return;
+    this._changeTimer = setTimeout(() => {
+      this._changeTimer = null;
+      if (!this.closed) this.changed();
+    }, delayMs);
+    this._changeTimer.unref?.();
   }
   async settings() {
     const value = (await this.runtime.getSettings())?.superAgent || {};
@@ -248,7 +261,19 @@ class SuperAgentService {
         const d = s.deliveries.find((r) => r.id === input.id);
         if (d) d.read = true;
       });
+      this.changed();
       return { ok: true };
+    }
+    if (action === 'delete') {
+      const target = this.find(this.store.state, input.id);
+      if (this.active.has(target.id) || target.status === 'running') throw Error('SUPER_TASK_BUSY');
+      this.store.change((s) => {
+        s.tasks = s.tasks.filter((t) => t.id !== target.id);
+        s.deliveries = s.deliveries.filter((d) => d.taskId !== target.id);
+      });
+      if (target.workerKey) void this.adapter.drop?.(target.workerKey).catch(() => {});
+      this.changed();
+      return { ok: true, id: target.id };
     }
     if (!this.config.enabled) throw Error('SUPER_DISABLED');
     if (action === 'submit' || action === 'observe') {
@@ -348,6 +373,7 @@ class SuperAgentService {
         e.status = 'pending';
       });
       this.error = null;
+      this.changed();
       this.kick();
       return { ok: true };
     }
@@ -635,6 +661,7 @@ class SuperAgentService {
     this.store.change((s) => {
       for (const e of s.events) if (this.routerEvents.has(e.id)) e.status = 'routing';
     });
+    this.changed();
     this.turns.set(key, { role: 'router' });
     try {
       await this.adapter.route(
@@ -688,6 +715,7 @@ class SuperAgentService {
         const t = this.find(s, id);
         if (t.generation !== generation || t.status !== 'running') return;
         const report = t.pendingReport;
+        t.activeTool = '';
         t.consumed = Math.max(t.consumed, task.consumed + events.length);
         t.updatedAt = this.now();
         if (report) {
@@ -730,7 +758,11 @@ class SuperAgentService {
         t.lastProgress = this.now();
         if (event.type === 'model-response')
           t.tokens += Math.max(0, Number(event.usage?.total_tokens) || 0);
+        if (event.type === 'tool-call' && event.status === 'calling') {
+          t.activeTool = String(event.name || '').slice(0, 100);
+        }
         if (event.type === 'tool-call' && event.status === 'done') {
+          t.activeTool = '';
           const signature = digest({ name: event.name, args: event.args });
           t.repeated = t.lastTool === signature ? (t.repeated || 0) + 1 : 1;
           t.lastTool = signature;
@@ -748,6 +780,17 @@ class SuperAgentService {
       if (current.tokens >= this.config.maxTokens) this.fence(t.id, 'SUPER_BUDGET_REACHED');
       else if (this.config.watchdog && current.repeated >= 8)
         this.fence(t.id, 'SUPER_REPEATED_ACTION');
+      else this.changedThrottled();
+    } else if (
+      event.type === 'stream' ||
+      event.type === 'stream-chunk' ||
+      event.type === 'chunk' ||
+      event.type === 'reasoning' ||
+      event.type === 'subagent' ||
+      event.type === 'message' ||
+      event.type === 'hot-message'
+    ) {
+      this.changedThrottled();
     }
     if (event.type === 'interaction' || event.type === 'status') this.changed();
   }
@@ -768,6 +811,10 @@ class SuperAgentService {
     if (this.closed) return;
     this.closed = true;
     clearInterval(this.timer);
+    if (this._changeTimer) {
+      clearTimeout(this._changeTimer);
+      this._changeTimer = null;
+    }
     this.adapter.stop(this.routerKey);
     this.adapter.stop(this.watchKey);
     for (const t of this.store.state.tasks.filter((t) => t.status === 'running'))

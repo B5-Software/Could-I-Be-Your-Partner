@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
 
+const path = require('node:path');
+
 module.exports = function registerResourcesIpc({
   ipcMain,
   getSettings,
@@ -17,6 +19,7 @@ module.exports = function registerResourcesIpc({
   tryShowMainWindow,
   openVmDesktopWindow,
   voiceModelManager,
+  runtimeComponents,
   persistSettings,
   getVoiceIpc,
 }) {
@@ -404,6 +407,49 @@ module.exports = function registerResourcesIpc({
     getSettings().resources.mirror = mirror === 'official' ? 'official' : 'cn';
     persistSettings();
     return { ok: true, mirror: getSettings().resources.mirror };
+  });
+
+  // ---- 可选运行时组件（Code-OSS / FFmpeg / OCR / Tor / CJK 字体，中国高速镜像按需下载）----
+  ipcMain.handle('resources:components:status', () => {
+    try {
+      if (!runtimeComponents) return { ok: false, error: '组件管理器未初始化' };
+      return { ok: true, ...runtimeComponents.status() };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  });
+  ipcMain.handle('resources:components:download', async (_, id) => {
+    if (!runtimeComponents) return { ok: false, error: '组件管理器未初始化' };
+    return runtimeComponents.download(String(id || ''));
+  });
+  ipcMain.handle('resources:components:cancel', (_, id) => {
+    if (!runtimeComponents) return { ok: false, error: '组件管理器未初始化' };
+    return runtimeComponents.cancel(String(id || ''));
+  });
+  ipcMain.handle('resources:components:delete', async (_, id) => {
+    if (!runtimeComponents) return { ok: false, error: '组件管理器未初始化' };
+    return runtimeComponents.deleteComponent(String(id || ''));
+  });
+  ipcMain.handle('resources:components:fontFaces', () => {
+    try {
+      if (!runtimeComponents) return { ok: true, faces: [] };
+      return { ok: true, faces: runtimeComponents.getInstalledFontFaces() };
+    } catch (e) {
+      return { ok: false, error: e.message, faces: [] };
+    }
+  });
+  ipcMain.handle('resources:components:openDir', async (_, id) => {
+    try {
+      const target =
+        id && runtimeComponents
+          ? runtimeComponents.componentDir(String(id))
+          : runtimeComponents?.componentsDir || path.join(app.getPath('userData'), 'components');
+      fs.mkdirSync(target, { recursive: true });
+      const err = await shell.openPath(target);
+      return err ? { ok: false, error: err } : { ok: true };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
   });
 
   return {};

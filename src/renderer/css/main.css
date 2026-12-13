@@ -1162,3 +1162,51 @@ html[data-animations="off"] #sidebar, html[data-animations="off"] #main-content 
 #chat-notice-dock .app-update-notice { position: relative; bottom: auto; right: auto; max-width: 100%; flex-shrink: 0; pointer-events: auto; }
 body:not(:has(#page-chat.active, #page-code.active, #page-babe.active)) #chat-notice-dock .app-update-notice { display: none; }
 #chat-notice-dock #toast-container { position: relative; inset: auto; width: auto; max-width: 100%; flex-shrink: 0; order: -1; }
+
+/* CIBYP-CAS Interactive Panel */
+.cas-panel-body { display: flex; flex-direction: column; min-height: 0; padding: 0 !important; }
+#cas-root, .cas-shell { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.cas-tabs { display: flex; align-items: center; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--border); background: var(--bg-secondary); }
+.cas-tab { border: 1px solid transparent; background: transparent; color: var(--text-secondary); padding: 6px 10px; border-radius: 8px; font-size: 12px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.cas-tab:hover { background: var(--bg-primary); color: var(--text-primary); }
+.cas-tab.active { background: var(--bg-primary); border-color: var(--border); color: var(--accent); font-weight: 600; }
+.cas-tabs-spacer { flex: 1; }
+.cas-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.cas-notebook, .cas-graph-view { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 10px; gap: 8px; }
+.cas-input-bar { display: flex; gap: 6px; align-items: center; }
+.cas-input-bar input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+.cas-quick-bar { display: flex; flex-wrap: wrap; gap: 5px; }
+.cas-chip { border: 1px solid var(--border); background: var(--bg-secondary); color: var(--text-secondary); padding: 3px 8px; border-radius: 999px; font-size: 11px; cursor: pointer; }
+.cas-chip:hover { border-color: var(--accent); color: var(--accent); }
+.cas-history-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
+.cas-entry { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-primary); display: flex; flex-direction: column; gap: 5px; }
+.cas-entry.is-error { border-color: color-mix(in srgb, var(--danger, #dc2626) 45%, var(--border)); }
+.cas-entry-in { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-secondary); }
+.cas-entry-in code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.cas-entry-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.cas-mini-btn { border: 1px solid var(--border); background: var(--bg-secondary); color: var(--text-secondary); border-radius: 6px; padding: 2px 6px; font-size: 11px; cursor: pointer; }
+.cas-mini-btn:hover { color: var(--accent); border-color: var(--accent); }
+.cas-entry-out { font-size: 15px; color: var(--text-primary); overflow-x: auto; padding: 2px 0; }
+.cas-entry-num { font-size: 12px; color: var(--text-secondary); font-family: ui-monospace, monospace; }
+.cas-entry-err { font-size: 12px; color: var(--danger, #dc2626); }
+.cas-steps { font-size: 11.5px; color: var(--text-secondary); }
+.cas-steps summary { cursor: pointer; }
+.cas-steps ul { margin: 4px 0 0 16px; padding: 0; }
+.cas-empty { color: var(--text-tertiary); font-size: 12.5px; text-align: center; padding: 28px 12px; margin: 0; }
+.cas-canvas-wrap { position: relative; flex: 1; min-height: 240px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--bg-primary); }
+.cas-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.cas-canvas:active { cursor: grabbing; }
+.cas-coord-pill { position: absolute; right: 8px; bottom: 8px; padding: 3px 8px; border-radius: 999px; background: color-mix(in srgb, var(--bg-primary) 82%, transparent); border: 1px solid var(--border); font-size: 11px; color: var(--text-secondary); font-family: ui-monospace, monospace; pointer-events: none; }
+.cas-sliders { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-secondary); }
+.cas-slider-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.cas-slider-row span { min-width: 72px; font-family: ui-monospace, monospace; }
+.cas-slider-row input { flex: 1; accent-color: var(--accent); }
+.cas-object-list { max-height: 110px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.cas-obj-row { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg-primary); font-size: 12px; }
+.cas-obj-row i { width: 9px; height: 9px; border-radius: 999px; flex-shrink: 0; }
+.cas-obj-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, monospace; }
+
+/* VS Code-style sidebar update badge (opacity-only pulse, motion-policy compliant) */
+.sidebar-update-badge { position: absolute; top: 4px; right: 6px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--accent); color: var(--text-inverse, #fff); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; pointer-events: none; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22); }
+.sidebar-update-badge.downloading { min-width: 8px; width: 8px; height: 8px; padding: 0; top: 6px; right: 8px; animation: sidebarUpdatePulse 1.4s ease-in-out infinite; }
+@keyframes sidebarUpdatePulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }

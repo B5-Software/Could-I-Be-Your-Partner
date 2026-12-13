@@ -39,6 +39,8 @@ let pausedByLimit = false;
 let config = { ...DEFAULT_LOGGING_CONFIG };
 let clientWriteWindowStart = 0;
 let clientWriteCount = 0;
+let lastClientKey = '';
+let lastClientAt = 0;
 
 function ensureDir(dir) {
   try { fs.mkdirSync(dir, { recursive: true }); } catch { /* ignore */ }
@@ -247,6 +249,12 @@ function appendClientLog(entry = {}) {
   const source = String(entry.source || 'renderer').slice(0, 40).replace(/[^\w.-]/g, '_');
   const message = String(entry.message || '').slice(0, 4000);
   const stack = entry.stack ? `\n${String(entry.stack).slice(0, 4000)}` : '';
+  const dedupKey = `${level}:${message.trim().slice(0, 300)}`;
+  if (!stack && dedupKey === lastClientKey && now - lastClientAt < 250) {
+    return { ok: true, deduplicated: true };
+  }
+  lastClientKey = dedupKey;
+  lastClientAt = now;
   const loc = entry.url ? ` (${String(entry.url).slice(0, 200)}${entry.line ? `:${entry.line}` : ''})` : '';
   writeLine(level.toUpperCase(), [`[${source}] ${message}${loc}${stack}`]);
   return { ok: true };

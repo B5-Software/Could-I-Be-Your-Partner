@@ -96,7 +96,7 @@ test('workspace IPC creates fresh hash directories, browses host folders and exp
     prepareTerminalDirectory: async (selected) => calls.push(['prepare', selected]),
     pullExternalDir: async (selected) => (calls.push(['pull', selected]), { ok: true, pulled: 1 }),
   };
-  register({
+  const registered = register({
     ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
     vmService: vm,
     path,
@@ -104,6 +104,7 @@ test('workspace IPC creates fresh hash directories, browses host folders and exp
     app: { getPath: () => directory },
     workspacesBaseDir: directory,
     getSettings: () => ({ runtime: vm.runtime }),
+    scheduleSettingsPersist: () => {},
   });
   try {
     const one = await handlers.get('workspace:resolve')({}, null);
@@ -112,7 +113,31 @@ test('workspace IPC creates fresh hash directories, browses host folders and exp
     assert.equal(one.hostPath, one.path);
     assert.match(path.basename(one.path), /^[a-f0-9]{16}$/);
     assert.notEqual(one.path, two.path);
-    assert.ok(fs.statSync(one.path).isDirectory());
+    // Lazy materialization: fresh automatic workspaces must NOT create empty folders on disk yet.
+    assert.equal(fs.existsSync(one.path), false);
+    assert.equal(fs.existsSync(two.path), false);
+    // Virtual rename keeps the directory unmaterialized until actually operated on.
+    const renamed = await handlers.get('workspace:rename')({}, one.path, 'Lazy Demo', {
+      beforeUse: true,
+    });
+    assert.equal(renamed.ok, true);
+    assert.equal(renamed.virtual, true);
+    assert.equal(fs.existsSync(renamed.path), false);
+    // ShellJobs materializes the lazy workspace on demand so Agent Shell never hits ENOENT.
+    const { ShellJobs } = require('../../src/main/services/shell-jobs');
+    const jobs = new ShellJobs({
+      isVmOperation: () => false,
+      getVmService: () => null,
+      confine: (_mode, _cwd, argv) => ({ argv, confined: false }),
+      ensureWorkspaceDir: (dirPath) => registered.ensureWorkspaceMaterializedSync(dirPath),
+    });
+    const shellRes = await jobs.run('echo lazy-ok', renamed.path, 'danger-full-access', {
+      mode: 'foreground',
+      timeoutMs: 10000,
+    });
+    assert.equal(shellRes.ok, true, shellRes.error);
+    assert.match(shellRes.output, /lazy-ok/);
+    assert.ok(fs.statSync(renamed.path).isDirectory());
     fs.mkdirSync(path.join(directory, '项目'));
     fs.writeFileSync(path.join(directory, 'file.txt'), 'not a directory');
     const browse = await handlers.get('workspace:listLocalDirectories')({}, directory);

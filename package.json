@@ -1,6 +1,6 @@
 {
   "name": "could-i-be-your-partner",
-  "version": "1.10.0-alpha.9",
+  "version": "1.10.0-alpha.10",
   "description": "全自动AI Agent，帮助完成一切任务",
   "license": "GPL-3.0-or-later",
   "main": "src/main/main.js",
@@ -18,7 +18,8 @@
     "build:quant-engine": "node scripts/lib/quant-engine-runtime.cjs --rebuild",
     "test:quant:native": "npm run build:quant-engine && node --test tests/integration/quant-native-engine.test.cjs tests/integration/quant-strategies.test.cjs tests/integration/quant-event-replay.test.cjs tests/integration/quant-native-safety.test.cjs tests/integration/quant-execution-outbox.test.cjs && node tests/integration/quant-native-backend.cjs",
     "test:quant:native:bundle": "npm run build:quant-engine && npm run build:node-core && node tests/integration/quant-native-backend.cjs --bundled && node tests/integration/quant-event-replay.test.cjs --bundled",
-    "start": "node scripts/prepare-codeoss.js && node scripts/build-macos-computer.js && node scripts/build-app-bundle.js && electron .",
+    "start": "node scripts/build-macos-computer.js && node scripts/build-app-bundle.js && electron .",
+    "start:codeoss": "node scripts/prepare-codeoss.js && node scripts/build-macos-computer.js && node scripts/build-app-bundle.js && electron .",
     "prepare:codeoss": "node scripts/prepare-codeoss.js",
     "test:codeoss": "npm run prepare:codeoss && npm run build-app-bundle && electron tests/integration/codeoss-desktop.cjs",
     "build:computer": "node scripts/build-macos-computer.js",
@@ -27,9 +28,9 @@
     "build:node-core": "node scripts/sync-remote.cjs --check && node scripts/build-node-core.cjs",
     "test:mini-micro": "node tests/integration/mini-micro.cjs",
     "download-voice-models": "node scripts/download-voice-models.js --voice",
-    "download-assets": "node scripts/download-voice-models.js && node scripts/download-ocr-paddle.js",
+    "download-ocr-models": "node scripts/download-ocr-paddle.js",
+    "download-assets": "node scripts/download-voice-models.js",
     "prepare-build-assets": "node scripts/prepare-build-assets.js",
-    "test:geogebra": "electron tests/geogebra-offline-smoke-main.js",
     "test:ocr": "electron tests/ocr-engine-smoke-main.js",
     "build": "npm run build-app-bundle && npm run prepare-build-assets && npm run download-assets && node scripts/package.js",
     "build:win:x64": "npm run build-app-bundle && npm run prepare-build-assets && npm run download-assets && node scripts/package.js --win --x64",
@@ -89,6 +90,12 @@
   "build": {
     "appId": "org.b5-software.cibyp",
     "productName": "Could I Be Your Partner",
+    "compression": "maximum",
+    "electronLanguages": [
+      "en-US",
+      "zh-CN",
+      "de"
+    ],
     "files": [
       "bin/**/*",
       "packages/npm/lib/**/*",
@@ -103,10 +110,19 @@
       "!assets/trng-firmware{,/**/*}",
       "!assets/codeoss{,/**/*}",
       "!assets/tor{,/**/*}",
+      "!assets/ocr{,/**/*}",
+      "!assets/ocr-paddle{,/**/*}",
+      "!assets/ime/ime-dict-zh.js",
+      "!assets/ui-fonts/LXGWWenKai-Regular.ttf",
+      "!assets/ui-fonts/NotoSerifSC*.ttf",
+      "!assets/ui-fonts/NotoSansSC*.ttf",
       "integrations/codeoss/runtime-lock.json",
+      "integrations/codeoss/theme.cjs",
+      "integrations/codeoss/extension/**/*",
       "integrations/tor/runtime-lock.json",
       "scripts/lib/tor-runtime.cjs",
-      "integrations/codeoss/theme.cjs",
+      "scripts/lib/codeoss-patches.cjs",
+      "scripts/lib/codeoss-runtime.cjs",
       "package.json",
       "LICENSE",
       "build-info.json",
@@ -115,14 +131,41 @@
       "!**/*.map",
       "!**/*.ts",
       "!**/assets/voice-models{,/**/*}",
-      "!**/assets/geogebra-src{,/**/*}",
       "!**/assets/aria2{,/**/*}",
       "!**/src/renderer/js/app-parts{,/**/*}",
       "!assets/node{,/**/*}",
       "integrations/quant/runtime-lock.json",
       "!assets/quant-engine{,/**/*}",
       "integrations/wallet/runtime-lock.json",
-      "!assets/wallet-signer{,/**/*}"
+      "!assets/wallet-signer{,/**/*}",
+      "!node_modules/@anthropic-ai/claude-agent-sdk-*/**",
+      "!node_modules/onnxruntime-web/dist/**",
+      "!node_modules/onnxruntime-web/lib/**",
+      "!node_modules/@repeato/ocr/build/browser/**",
+      "!node_modules/@repeato/ocr/build/node/assets/**",
+      "!node_modules/@repeato/ocr/build/node/electron.cjs",
+      "!node_modules/monaco-editor/dev/**",
+      "!node_modules/monaco-editor/esm/**",
+      "!node_modules/monaco-editor/monaco.d.ts",
+      "!node_modules/tesseract.js-core/tesseract-core.wasm*",
+      "!node_modules/tesseract.js-core/tesseract-core.js",
+      "!node_modules/tesseract.js-core/tesseract-core-simd.wasm*",
+      "!node_modules/tesseract.js-core/tesseract-core-simd.js",
+      "!node_modules/tesseract.js-core/tesseract-core-lstm.wasm*",
+      "!node_modules/tesseract.js-core/tesseract-core-lstm.js",
+      "!node_modules/node-pty/build/deps/**",
+      "!node_modules/node-pty/build/Release/*.pdb",
+      "!node_modules/node-pty/build/Release/*.lib",
+      "!node_modules/node-pty/build/Release/*.exp",
+      "!node_modules/node-pty/build/Release/*.iobj",
+      "!node_modules/node-pty/build/Release/*.ipdb",
+      "!node_modules/node-pty/src/**",
+      "!node_modules/node-pty/deps/**",
+      "!node_modules/@napi-rs/canvas*/**",
+      "!node_modules/pdfjs-dist/legacy/**",
+      "!node_modules/pdfjs-dist/web/**",
+      "!node_modules/pdfjs-dist/image_decoders/**",
+      "!node_modules/pdfjs-dist/wasm/**"
     ],
     "asarUnpack": [
       "**/*"
@@ -145,20 +188,6 @@
           "engine.gz",
           "manifest.json",
           "LICENSE"
-        ]
-      },
-      {
-        "from": "assets/tor/${os}-${arch}",
-        "to": "tor",
-        "filter": [
-          "**/*"
-        ]
-      },
-      {
-        "from": "assets/codeoss/${os}-${arch}",
-        "to": "codeoss",
-        "filter": [
-          "app/**/*"
         ]
       },
       {
@@ -419,9 +448,8 @@
     "monaco-editor": "^0.55.1",
     "node-pty": "^1.1.0",
     "nodemailer": "^10.1.4",
-    "officeparser": "^8.1.0",
     "otpauth": "^9.5.1",
-    "pdf-parse": "^2.4.5",
+    "pdfjs-dist": "^5.4.296",
     "pinyin-pro": "^3.28.2",
     "pizzip": "^3.2.0",
     "playwright": "^1.61.1",
@@ -454,12 +482,7 @@
     "onnxruntime-node@1.30.0": true,
     "sharp@0.35.5": true
   },
-  "optionalDependencies": {
-    "@ffmpeg-installer/ffmpeg": "^1.1.0",
-    "@ffmpeg-installer/win32-x64": "^4.1.0",
-    "@ffprobe-installer/ffprobe": "^2.1.2",
-    "@ffprobe-installer/win32-x64": "^5.1.0"
-  },
+  "optionalDependencies": {},
   "homepage": "https://github.com/B5-Software/Could-I-Be-Your-Partner",
   "repository": {
     "type": "git",

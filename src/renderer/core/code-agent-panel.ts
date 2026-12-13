@@ -14,6 +14,12 @@ type API = {
   onCodeOSSState(callback: (state: { state: string }) => void): () => void;
 };
 
+type LiteEditorBridge = {
+  isActive(): boolean;
+  getEditorContext(): EditorContext;
+  onEditorState(listener: (state: EditorState) => void): () => void;
+};
+
 /** CIBYP owns the AI surface; the IDE bridge only supplies editor data and edits. */
 export class CodeAgentPanel {
   private panel = document.getElementById('code-agent-panel')!;
@@ -23,6 +29,8 @@ export class CodeAgentPanel {
   private requestedWidth = 420;
   private open = true;
   private changeRevision = 0;
+  private liteEditor: LiteEditorBridge | null = null;
+  private detachLiteListener: (() => void) | null = null;
   constructor(
     private api: API,
     private notify: (message: string) => void,
@@ -118,8 +126,20 @@ export class CodeAgentPanel {
       : '附带当前编辑器上下文';
     label.title = state.path || '发送时读取当前文件、选中代码和诊断';
   }
+  setLiteEditor(editor: LiteEditorBridge): void {
+    this.detachLiteListener?.();
+    this.liteEditor = editor;
+    this.detachLiteListener = editor.onEditorState((state) => {
+      if (this.liteEditor?.isActive()) this.editorState(state);
+    });
+  }
   async context(): Promise<EditorContext | null> {
     if (!(document.getElementById('code-include-editor') as HTMLInputElement).checked) return null;
+    if (this.liteEditor?.isActive()) {
+      const context = this.liteEditor.getEditorContext();
+      this.editorState(context);
+      return context;
+    }
     const context = await this.api.codeOSSContext();
     this.editorState(context);
     return context;

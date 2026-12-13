@@ -18,7 +18,11 @@ function createBackendDispatch({
   storageDir,
   defaultStorageDir,
   workspacesBaseDir,
+  getWorkspacesBaseDir,
+  defaultWorkspacesBaseDir,
+  onWorkspacesRelocated,
   desktopDialogs,
+  lean4Handler,
   product,
 }) {
   const channels = new Set(require('../../shared/ipc-capabilities.json'));
@@ -279,7 +283,11 @@ function createBackendDispatch({
       userDataDir: storageDir,
       defaultUserDataDir: defaultStorageDir || storageDir,
       workspacesBaseDir,
+      getWorkspacesBaseDir,
+      defaultWorkspacesBaseDir,
       getSettings: () => runtime.getSettings(),
+      saveSettings: (patch) => runtime.saveSettings(patch),
+      onWorkspacesRelocated,
       isBusy: () => runtime.listSessions().some((s) => s.busy),
       reserveTradingRestart: () => dispatch.reserveTradingRestart(),
       chooseDirectory: desktopDialogs?.chooseDirectory,
@@ -297,6 +305,10 @@ function createBackendDispatch({
         publish: (event) => eventBus.publish('agent:session-event', event),
       });
       return runtime.firmwareService.request(args[0], args[1]);
+    }
+    if (method === 'lean4:request') {
+      if (typeof lean4Handler === 'function') return lean4Handler(args[0], args[1]);
+      return ipc.invoke('lean4:request', args[0], args[1]);
     }
     if (method === 'superagent:request') return getSuperAgent().request(args[0], args[1]);
     if (method === 'quant:request') {

@@ -47,10 +47,39 @@
     @keyframes spin { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
     .version {
       position: absolute;
-      bottom: 20px;
+      bottom: 14px;
+      left: 18px;
       font-size: 11px;
       opacity: 0.45;
       letter-spacing: 0.3px;
+    }
+    .splash-css-rescue {
+      position: absolute;
+      bottom: 10px;
+      right: 14px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .splash-css-btn {
+      font: inherit;
+      font-size: 10.5px;
+      padding: 4px 9px;
+      border-radius: 7px;
+      cursor: pointer;
+      border: 1px solid var(--splash-spin-bg);
+      background: transparent;
+      color: inherit;
+      opacity: 0.72;
+      transition: opacity .15s ease, border-color .15s ease;
+    }
+    .splash-css-btn:hover, .splash-css-btn:focus-visible {
+      opacity: 1;
+      border-color: var(--splash-accent);
+    }
+    .splash-css-btn.has-custom {
+      opacity: 1;
+      border-color: var(--splash-accent);
     }
     .top-meta {
       position: absolute;
@@ -150,6 +179,9 @@
     </div>
 
     <div class="version" id="version"></div>
+    <div class="splash-css-rescue">
+      <button type="button" class="splash-css-btn" id="btnResetCustomCss">恢复默认 CSS</button>
+    </div>
   </div>
   <script>
     // 主题参数由主进程经 query 传入（跟随设置中的深浅色/强调色/背景色/自定义字体）
@@ -186,6 +218,39 @@
     if (font) root.style.setProperty('--splash-font', "'" + font + "', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif");
     document.getElementById('version').textContent = version ? 'v' + version.split('+')[0] : '';
     document.getElementById('topMeta').textContent = gitHash || '';
+
+    // 恢复默认 CSS 应急按钮（Splash 始终不加载自定义全局 CSS）
+    (function () {
+      const langKey = String(q.get('language') || 'zh').split('-')[0];
+      const cssCopy = {
+        en: ['Reset default CSS', 'Resetting…', 'Default CSS restored'],
+        de: ['Standard-CSS wiederherstellen', 'Wird zurückgesetzt…', 'Standard-CSS wiederhergestellt'],
+        zh: ['恢复默认 CSS', '正在恢复…', '已恢复默认 CSS']
+      }[langKey] || ['恢复默认 CSS', '正在恢复…', '已恢复默认 CSS'];
+      const btn = document.getElementById('btnResetCustomCss');
+      if (!btn) return;
+      btn.textContent = cssCopy[0];
+      if (q.get('hasCustomCss') === '1') btn.classList.add('has-custom');
+      const hold = (flag) => { try { window.vmSplash?.holdSplash?.(flag); } catch (_) { /* ignore */ } };
+      btn.addEventListener('mouseenter', () => hold(true));
+      btn.addEventListener('mouseleave', () => hold(false));
+      btn.addEventListener('focus', () => hold(true));
+      btn.addEventListener('blur', () => hold(false));
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        btn.textContent = cssCopy[1];
+        try {
+          await window.vmSplash?.resetCustomCss?.();
+          btn.textContent = cssCopy[2];
+          btn.classList.remove('has-custom');
+        } catch (_) {
+          btn.textContent = cssCopy[0];
+          btn.disabled = false;
+        } finally {
+          setTimeout(() => hold(false), 250);
+        }
+      });
+    })();
 
     // ---- 虚拟机启动进度（运行位置=虚拟机）----
     (function () {

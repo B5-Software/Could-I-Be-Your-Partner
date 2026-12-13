@@ -196,8 +196,48 @@ app
       );
       await settle();
       assert.ok(await js(`calls.some(c=>c.action==='pause')`));
+
+      // Verify live auto-refresh on worker session stream events (no manual Refresh click!)
+      await js(`document.querySelector('[data-task=review]').click();true;`);
+      await settle();
+      await js(`
+        window.__liveStreamText = '正在分析测试覆盖并修复回归缺陷…';
+        const origReq = window.panel.options.request;
+        window.panel.options.request = async (action, input = {}) => {
+          const r = await origReq(action, input);
+          if (action === 'get' && input.id === 'review' && r && r.view) {
+            r.view.activeStream = { content: window.__liveStreamText, reasoning: '检查依赖链路', finalized: false };
+          }
+          return r;
+        };
+        listener({ key: 'worker-review', type: 'stream-chunk', content: window.__liveStreamText });
+        true;
+      `);
+      await new Promise((r) => setTimeout(r, 220));
+      assert.ok(
+        (await js(`document.querySelector('.super-msg-streaming')?.textContent || ''`)).includes(
+          '正在分析测试覆盖并修复回归缺陷',
+        ),
+        'Worker stream event must auto-refresh and render live activeStream without manual refresh',
+      );
+
+      // Verify instant auto-save on preference switch toggle (no submit click needed!)
+      const beforeCfgCount = await js(`calls.filter(c => c.action === 'configure').length`);
+      await js(`
+        const sw = document.querySelector('[data-preferences] input[name=proactive]');
+        sw.checked = !sw.checked;
+        sw.dispatchEvent(new Event('change', { bubbles: true }));
+        true;
+      `);
+      await settle();
+      const afterCfgCount = await js(`calls.filter(c => c.action === 'configure').length`);
+      assert.ok(
+        afterCfgCount > beforeCfgCount,
+        'Toggling preference switch must auto-save immediately',
+      );
+
       console.log(
-        'PASS: 3-column Mission Control, filtering/search, templates, live stream unwrapping, subagents, inline once-only approval, draft preservation, deliveries ack, source chips, and pause controls. Screenshots in .cache/previews/superagent-*.png.',
+        'PASS: 3-column Mission Control, filtering/search, templates, live stream unwrapping, subagents, inline once-only approval, draft preservation, deliveries ack, source chips, pause controls, live worker auto-refresh, and instant preference auto-save. Screenshots in .cache/previews/superagent-*.png.',
       );
     } finally {
       win.destroy();

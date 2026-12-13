@@ -36,20 +36,29 @@ class CodeOSSWebService {
     await fsp.mkdir(directory, { recursive: true });
     const archive = path.join(directory, key + '-' + lock.version + '.tar.gz');
     if (fs.existsSync(archive) && (await checksum(archive)) === asset.sha256) return archive;
-    const response = await fetch(asset.url, {
-      signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(600000)]),
-    });
-    if (!response.ok) throw new Error('Code-OSS Web Host download: HTTP ' + response.status);
+    const { buildGithubCandidateUrls } = require('./runtime-components');
+    const mirror =
+      this.bridge?.getSettings?.()?.resources?.mirror === 'official' ? 'official' : 'cn';
+    const candidates = buildGithubCandidateUrls(asset.url, mirror);
+    let lastError = new Error('Code-OSS Web Host download failed');
     const staging = archive + '.partial';
-    try {
-      await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(staging));
-      if ((await checksum(staging)) !== asset.sha256)
-        throw new Error('Code-OSS Web Host checksum mismatch');
-      await fsp.rename(staging, archive);
-    } finally {
-      await fsp.rm(staging, { force: true });
+    for (const candidateUrl of candidates) {
+      try {
+        const response = await fetch(candidateUrl, {
+          signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(600000)]),
+        });
+        if (!response.ok) throw new Error('Code-OSS Web Host download: HTTP ' + response.status);
+        await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(staging));
+        if ((await checksum(staging)) !== asset.sha256)
+          throw new Error('Code-OSS Web Host checksum mismatch');
+        await fsp.rename(staging, archive);
+        return archive;
+      } catch (error) {
+        await fsp.rm(staging, { force: true }).catch(() => {});
+        lastError = error;
+      }
     }
-    return archive;
+    throw lastError;
   }
   async runtime() {
     const key = process.platform + '-' + (process.platform === 'win32' ? 'x64' : process.arch);
@@ -75,9 +84,15 @@ class CodeOSSWebService {
     }
     const extension = path.join(root, 'extensions/cibyp-workbench');
     await fsp.mkdir(extension, { recursive: true });
-    const source = path.join(this.bridge.runtime, 'extensions/cibyp-workbench');
-    if (!fs.existsSync(path.join(source, 'dist/extension.cjs')))
-      throw new Error('CIBYP Code-OSS bridge is missing; prepare the bundled runtime first');
+    const extensionCandidates = [
+      this.bridge?.runtime ? path.join(this.bridge.runtime, 'extensions/cibyp-workbench') : '',
+      path.join(__dirname, '../../../integrations/codeoss/extension'),
+    ].filter(Boolean);
+    const source = extensionCandidates.find((dir) =>
+      fs.existsSync(path.join(dir, 'dist/extension.cjs')),
+    );
+    if (!source)
+      throw new Error('CIBYP Code-OSS bridge is missing; run npm run build-app-bundle first');
     await fsp.cp(source, extension, { recursive: true });
     const packageFile = path.join(extension, 'package.json');
     const manifest = JSON.parse(await fsp.readFile(packageFile, 'utf8'));

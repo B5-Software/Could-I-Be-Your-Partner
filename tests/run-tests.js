@@ -716,149 +716,15 @@ test('preload should expose all required APIs', () => {
   }
 });
 
-// ---- Test GeoGebra Integration ----
-console.log('\nGeoGebra Integration:');
+// ---- Test CIBYP-CAS Integration ----
+console.log('\nCIBYP-CAS Integration:');
 
-const appContent = readRendererSource();
-
-test('initGeoGebra should be async (return Promise)', () => {
-  // 必须返回 Promise（或 ggbInitPromise）—— 修复同步返回导致后续工具调用的 race condition
-  assert.ok(/window\.initGeoGebra\s*=\s*function\s*\([^)]*\)\s*{[\s\S]*?return\s+(Promise\.resolve|ggbInitPromise)/.test(appContent),
-    'initGeoGebra 应返回 Promise/ggbInitPromise');
-});
-
-test('initGeoGebra should register error listener on applet load', () => {
-  // 必须注册 setErrorListener / setClientListener —— 否则命令失败会静默返回 { ok: true, label: null }
-  assert.ok(appContent.includes('setErrorListener'), '未注册 setErrorListener');
-  assert.ok(appContent.includes('setClientListener'), '未注册 setClientListener');
-});
-
-test('initGeoGebra should use local ggbLastError state (not window.__ggbLastError)', () => {
-  // 旧代码读取 window.__ggbLastError 但从未赋值；新代码使用本地 ggbLastError
-  assert.ok(appContent.includes('ggbLastError'), '未使用本地 ggbLastError 状态');
-  assert.ok(!/window\.__ggbLastError\s*=\s*null/.test(appContent), '仍使用旧的 window.__ggbLastError 清空逻辑');
-});
-
-test('initGeoGebra should have a load timeout', () => {
-  // 必须有超时保护（远程加载 web3d 模块可能失败）
-  assert.ok(/timeoutMs\s*=\s*\d+/.test(appContent), '未设置 initGeoGebra 超时');
-  assert.ok(appContent.includes('GeoGebra 加载超时'), '缺少超时错误提示');
-});
-
-test('evalGeoGebraCommand should retry on lazy-module errors with broader pattern', () => {
-  // 新的懒加载正则应覆盖 "正在加载" / "未加载" 等多语言措辞
-  assert.ok(appContent.includes('正在加载'), '懒加载正则未覆盖中文 "正在加载"');
-  assert.ok(appContent.includes('not loaded yet'), '懒加载正则未覆盖英文 "not loaded yet"');
-});
-
-test('evalGeoGebraCommand should detect failed label-producing commands', () => {
-  // 应该对预期产生 label 的命令（赋值/Solve/Roots 等）做非空检查
-  assert.ok(appContent.includes('producesLabel'), '未实现 producesLabel 检查');
-  assert.ok(/producesLabel\s*&&\s*labels\.length\s*===\s*0/.test(appContent), '未对 label 命令做空值检查');
-});
-
-test('evalGeoGebraCommand should await init if applet not ready', () => {
-  // 应该在 ggbApplet 未就绪时 await ggbInitPromise
-  assert.ok(/if\s*\(\s*ggbInitPromise\s*\)\s*{[\s\S]*?await\s+ggbInitPromise/.test(appContent),
-    '未在 applet 未就绪时等待初始化完成');
-});
-
-test('main.js geogebra:evalCommand should use JSON.stringify (not regex replace)', () => {
-  // 修复 IPC 注入漏洞：使用 JSON.stringify 而非 cmd.replace(/"/g, '\\"')
-  const mainGgbSection = mainContent.split('// ---- IPC: GeoGebra')[1] || '';
-  assert.ok(mainGgbSection.includes('JSON.stringify'), 'geogebra IPC 未使用 JSON.stringify 转义');
-  // 不应再使用易受注入的 replace 模式
-  assert.ok(!/geogebra.*?\\.replace\(\s*\/"\/g\\\s*,\s*'\\\\\\"'\s*\)/s.test(mainGgbSection) ||
-            !mainGgbSection.includes('cmd.replace(/"/g'), '仍在使用 cmd.replace 转义双引号');
-});
-
-test('agent.js updateFunctionInGeogebra should validate expression parameter', () => {
-  // 修复 updateFunctionInGeogebra 不再静默忽略 expression 缺失
-  const agentContent = fs.readFileSync(require('path').join(__dirname, '../src/renderer/js/agent.js'), 'utf-8');
-  assert.ok(agentContent.includes("updateFunctionInGeogebra 需要 expression 参数"),
-    'updateFunctionInGeogebra 未对缺失 expression 报错');
-});
-
-test('initGeoGebra should load the complete offline bundle via ggb:// (no www.geogebra.org)', () => {
-  // 完整离线：官方 Math Apps Bundle 经 ggb:// 本地协议加载，不再依赖 CDN
-  assert.ok(appContent.includes('setHTML5Codebase(GGB_OFFLINE_CODEBASE, true)'), '未用本地离线 codebase 初始化');
-  assert.ok(appContent.includes("'ggb://app/GeoGebra/HTML5/5.0/web3d/'"), '离线 codebase 未指向本地 web3d');
-  assert.ok(!/www\.geogebra\.org\/apps\/5\.4\.920\.0/.test(appContent), '仍残留已下架的 5.4.920.0 CDN 地址');
-  assert.ok(!appContent.includes('请检查网络是否能访问 www.geogebra.org'), '超时提示仍指向远程 CDN');
-});
-
-test('initGeoGebra should accept appName/perspective/enableCAS/enable3D and rebuild on switch', () => {
-  // 任意计算器：appName 白名单（与官方 GWT initActivity 的 Activity 集合一致）
-  for (const app of ['classic', 'graphing', 'geometry', '3d', 'cas', 'scientific', 'notes', 'evaluator', 'suite', 'probability']) {
-    assert.ok(appContent.includes(`'${app}'`), `appName 白名单缺少 ${app}`);
-  }
-  assert.ok(appContent.includes('enableCAS'), '未支持 enableCAS');
-  assert.ok(appContent.includes('enable3D'), '未支持 enable3D');
-  assert.ok(appContent.includes('setPerspective'), '未支持 perspective 视图切换');
-  // 配置变化时销毁旧 applet（清空容器）并重建
-  assert.ok(appContent.includes('ggbCurrentConfig'), '缺少配置变化检测状态');
-  assert.ok(/oldHost\.innerHTML\s*=\s*''/.test(appContent), '切换配置未清空旧 applet 容器');
-});
-
-test('initGeoGebra should avoid init-promise infinite recursion and fill the sidebar', () => {
-  // 成功后清空 ggbInitPromise：否则切换 appName 会沿已 settle 的 promise 无限微任务递归 → 渲染器卡死
-  assert.ok(appContent.includes('ggbInitPromise = null'), '成功后未清空 ggbInitPromise（存在无限递归卡死风险）');
-  // 切换时优雅卸载旧实例（GGB applet 自带 remove()），避免新旧实例并存
-  assert.ok(appContent.includes('ggbApplet.remove()'), '切换配置未调用旧 applet 的 remove()');
-  assert.ok(appContent.includes('ggbResizeObserver.disconnect()'), '切换配置未断开旧 ResizeObserver');
-  // 键盘保持默认 auto（随输入焦点弹出、记住用户偏好）；上一轮误用 showKeyboardOnFocus:false 关掉了它
-  assert.ok(!appContent.includes('showKeyboardOnFocus: false'), '不应强制关闭屏幕键盘（showKeyboardOnFocus:false）');
-  // classic 在窄侧边栏 portrait 竖排导致白边：默认 perspective 'AG' 左右并排铺满（可被显式 perspective 覆盖）
-  assert.ok(appContent.includes("appName === 'classic' ? 'AG' : ''"), 'classic 默认未使用 AG 视角铺满');
-  assert.ok(appContent.includes('params.perspective = appPerspective'), 'perspective 未作为 init 参数传入');
-  // 不能用 'G'：它会连代数输入栏一起隐藏，导致屏幕键盘无处弹出
-  assert.ok(!appContent.includes("setPerspective('G')"), '不应默认切到 G（会隐藏输入栏与键盘）');
-});
-
-test('GeoGebra full-API wrappers should be exposed on window', () => {
-  const fns = ['evalGeoGebraCAS', 'getGeoGebraObject', 'getGeoGebraXML', 'setGeoGebraXML',
-    'setGeoGebraStyle', 'getGeoGebraError', 'getGeoGebraPNGBase64', 'getGeoGebraBase64',
-    'setGeoGebraBase64', 'getGeoGebraGuide'];
-  for (const fn of fns) {
-    assert.ok(new RegExp(`window\\.${fn}\\s*=`).test(appContent), `缺少 window.${fn}`);
-  }
-  // CAS 懒加载（Giac）预热 + "?" 重试
-  assert.ok(appContent.includes('evalCommandCAS'), '缺少 evalCommandCAS 调用');
-  assert.ok(appContent.includes("'1+1'"), '缺少 Giac 引擎预热');
-  // 命令目录按需获取，不注入系统提示
-  assert.ok(appContent.includes('GEOGEBRA_GUIDE'), '缺少按需命令目录');
-  assert.ok(appContent.includes('threed'), '命令目录缺少 3D 分类');
-});
-
-test('GeoGebra new tools are registered with schemas and agent routing', () => {
-  const toolsDef = fs.readFileSync(require('path').join(__dirname, '../src/renderer/js/tools-def.js'), 'utf-8');
-  const agentLocal = fs.readFileSync(require('path').join(__dirname, '../src/renderer/js/agent.js'), 'utf-8');
-  const preloadLocal = readPreloadSource();
-  const newTools = ['geogebraEvalCAS', 'geogebraGetObject', 'geogebraGetXML', 'geogebraSetXML',
-    'geogebraSetStyle', 'geogebraGetError', 'geogebraScreenshot', 'geogebraSave', 'geogebraLoad', 'geogebraGuide'];
-  for (const t of newTools) {
-    assert.ok(toolsDef.includes(`name: '${t}'`), `工具 schema 缺少 ${t}`);
-    assert.ok(agentLocal.includes(`case '${t}':`), `agent.js 路由缺少 ${t}`);
-    // geogebraScreenshot 走 geogebraGetPNGBase64（不写文件）；geogebraGuide 走 geogebraGuide
-    const preloadName = t === 'geogebraScreenshot' ? 'geogebraGetPNGBase64' : t;
-    assert.ok(preloadLocal.includes(preloadName), `preload 缺少 ${preloadName}`);
-  }
-});
-
-test('main.js exposes extended GeoGebra IPC and ggb:// protocol module', () => {
-  const ipcs = ['geogebra:evalCAS', 'geogebra:getObject', 'geogebra:getXML', 'geogebra:setXML',
-    'geogebra:setStyle', 'geogebra:getError', 'geogebra:getPNGBase64', 'geogebra:save', 'geogebra:load', 'geogebra:guide'];
-  for (const ipc of ipcs) {
-    assert.ok(mainContent.includes(`ipcMain.handle('${ipc}'`), `main.js 缺少 ${ipc}`);
-  }
-  assert.ok(mainContent.includes("require('./geogebra-protocol')"), 'main.js 未接入 geogebra-protocol 模块');
-  assert.ok(mainContent.includes("scheme: 'ggb'"), '未注册 ggb:// 特权协议');
-});
-
-test('geogebra-panel HTML should exist with ggb-element div', () => {
+test('cas-panel HTML should exist without GeoGebra dependencies', () => {
   const htmlContent = fs.readFileSync(require('path').join(__dirname, '../src/renderer/pages/index.html'), 'utf-8');
-  assert.ok(htmlContent.includes('id="geogebra-panel"'), '缺少 geogebra-panel');
-  assert.ok(htmlContent.includes('id="ggb-element"'), '缺少 ggb-element 容器');
+  assert.ok(htmlContent.includes('id="cas-panel"'), '缺少 cas-panel');
+  assert.ok(htmlContent.includes('id="cas-root"'), '缺少 cas-root 容器');
+  assert.ok(!htmlContent.includes('deployggb.js'), '不应再加载 deployggb.js');
+  assert.ok(!htmlContent.includes('ggb:'), 'CSP 不应再包含 ggb:');
 });
 
 test('Markdown 列表健壮化：重复编号自动递增 + 松散/嵌套/CJK 编号', () => {
@@ -1009,17 +875,13 @@ test('SKILL.md 导入：除元数据外全部正文进 prompt（未知章节不�
   assert.ok(skill.prompt.includes('这是一段正文介绍。'), 'prompt 截断了 intro');
 });
 
-test('CSP should allow ggb: offline protocol for script/style/img/connect', () => {
+test('CSP should remain self-contained without external GeoGebra CDN', () => {
   const htmlContent = fs.readFileSync(require('path').join(__dirname, '../src/renderer/pages/index.html'), 'utf-8');
   const cspMatch = htmlContent.match(/Content-Security-P[^>]*content="([^"]+)"/);
   assert.ok(cspMatch, '未找到 CSP meta 标签');
   const csp = cspMatch[1];
-  // 完整离线：GeoGebra 编译产物经 ggb:// 本地协议加载，不再依赖 www.geogebra.org
-  assert.ok(!csp.includes('https://www.geogebra.org'), 'CSP 不应再依赖 www.geogebra.org');
-  assert.ok(/script-src[^;]*ggb:/.test(csp), 'CSP script-src 未允许 ggb:');
-  assert.ok(/style-src[^;]*ggb:/.test(csp), 'CSP style-src 未允许 ggb:');
-  assert.ok(/img-src[^;]*ggb:/.test(csp), 'CSP img-src 未允许 ggb:');
-  assert.ok(/connect-src[^;]*ggb:/.test(csp), 'CSP connect-src 未允许 ggb:');
+  assert.ok(!csp.includes('https://www.geogebra.org'), 'CSP 不应依赖 www.geogebra.org');
+  assert.ok(!csp.includes('ggb:'), 'CSP 不应再保留已移除的 ggb: 协议');
 });
 
 // ---- Test PCB-EDA ----
@@ -1401,7 +1263,7 @@ test('PCB-EDA: preload exposes pcb APIs (main + sub window)', () => {
 
 test('PCB-EDA: tools registered in tools-def.js', () => {
   const toolsContent = fs.readFileSync(path_.join(__dirname, '../src/renderer/js/tools-def.js'), 'utf-8');
-  for (const t of ['initPcbEda', 'pcbExportGerber', 'pcbAutoroute', 'pcbSchSync', 'pcbRunDRC', 'pcbImportFile']) {
+  for (const t of ['pcbProject', 'pcbSchematic', 'pcbBoard', 'exportGerber', 'autoroute', 'sync', 'runDRC']) {
     assert.ok(toolsContent.includes("'" + t + "'"), 'tools-def missing: ' + t);
   }
   assert.ok(toolsContent.includes("'PCB-EDA'"), 'missing PCB-EDA category');
@@ -1409,12 +1271,11 @@ test('PCB-EDA: tools registered in tools-def.js', () => {
 
 test('PCB-EDA: agent.js routes pcb tools + prompt section', () => {
   const agentContent2 = fs.readFileSync(path_.join(__dirname, '../src/renderer/js/agent.js'), 'utf-8');
-  for (const c of ["case 'initPcbEda'", "case 'pcbExportGerber'", "case 'pcbAutoroute'", "case 'pcbSchSync'"]) {
+  for (const c of ["case 'initPcbEda'", "case 'pcbExportGerber'", "case 'pcbAutoroute'", "case 'pcbSchSync'", "case 'pcbProject'", "case 'pcbSchematic'", "case 'pcbBoard'"]) {
     assert.ok(agentContent2.includes(c), 'agent.js missing route: ' + c);
   }
-  // 工具说明已从系统提示词解耦，PCB 工作流移到 initPcbEda 的 tool description
   const toolsDef = fs.readFileSync(path_.join(__dirname, '../src/renderer/js/tools-def.js'), 'utf-8');
-  assert.ok(toolsDef.includes('initPcbEda') && /pcbNewProject[\s\S]*pcbSaveProject/.test(toolsDef), 'initPcbEda description missing workflow');
+  assert.ok(toolsDef.includes('pcbProject') && /newProject[\s\S]*save/.test(toolsDef), 'pcbProject description missing workflow');
 });
 
 test('PCB-EDA: sub-app page + css exist with CSP', () => {
@@ -2589,7 +2450,7 @@ test('decision-service: 配置归一化与用途开关', () => {
 });
 
 testAsync('decision-service: choice/score/noul 置信回退与解析', async () => {
-  const state = { decision: { enabled: true, provider: 'zen', model: 'jev-1.13-free', confidenceThreshold: 0.5, guardThreshold: 0.85, cache: false } };
+  const state = { decision: { enabled: true, provider: 'compatible', apiUrl: 'http://127.0.0.1:8000/v1/systemone', model: 'jev-latest', confidenceThreshold: 0.5, guardThreshold: 0.85, cache: false } };
   let lastBody = null;
   const mockFetch = async (url, init) => {
     lastBody = JSON.parse(init.body);
@@ -2619,7 +2480,7 @@ testAsync('decision-service: choice/score/noul 置信回退与解析', async () 
   assert.strictEqual(n2.value, null, '0.6 概率在 0.85 阈值下应弃权');
   const sc = await svc.score('s', 'q', ['l1', 'l2', 'l3'], { key: 's' });
   assert.strictEqual(sc.value, 1.2);
-  assert.strictEqual(lastBody.model, 'jev-1.13-free');
+  assert.strictEqual(lastBody.model, 'jev-latest');
   assert.ok(lastBody.state);
 });
 
@@ -3136,10 +2997,13 @@ test('Office 硬解工具改名并新增正规 Word/PPT 工具', () => {
   const fsLocal = require('fs');
   const pathLocal = require('path');
   const toolsDef = fsLocal.readFileSync(pathLocal.join(__dirname, '../src/renderer/js/tools-def.js'), 'utf-8');
-  for (const name of ['officeHardUnpack', 'officeHardRepack', 'wordExtractText', 'wordCreate', 'wordFillTemplate', 'wordGetMetadata', 'wordListStyles', 'pptMakerCreate']) {
+  for (const name of ['officeDocument', 'officeRaw']) {
     assert.ok(toolsDef.includes(`name: '${name}'`), `tools-def 应包含 ${name}`);
   }
-  assert.ok(toolsDef.includes("category: 'Office 硬解'"), '低层工具应归类为 Office 硬解');
+  for (const act of ['unpack', 'repack', 'wordExtract', 'wordCreate', 'wordFillTemplate', 'wordMetadata', 'wordStyles', 'pptCreate']) {
+    assert.ok(toolsDef.includes(`'${act}'`), `tools-def 应支持动作 ${act}`);
+  }
+  assert.ok(toolsDef.includes("category: 'Office'"), 'Office 工具应统一归类为 Office');
   assert.ok(!toolsDef.includes("name: 'officeUnpack'"), '旧 officeUnpack 名称不应再作为工具定义出现');
 });
 
@@ -5881,8 +5745,11 @@ test('Agent 自动化工具集：定义/路由/指导按需获取（不注入系
   const mainContent = readMainSource();
   const preloadContent = readPreloadSource();
   const guideJs = fs.readFileSync(require('path').join(__dirname, '../src/main/automation/guide.js'), 'utf-8');
+  assert.ok(toolsDef.includes("name: 'automation'"), 'tools-def 应有统一 automation 工具');
+  for (const act of ['list', 'getGuide', 'create', 'toggle', 'run', 'test', 'delete']) {
+    assert.ok(toolsDef.includes(`'${act}'`), `automation 应支持动作 ${act}`);
+  }
   for (const name of ['automationList', 'automationGetGuide', 'automationCreate', 'automationToggle', 'automationRun', 'automationTest', 'automationDelete']) {
-    assert.ok(toolsDef.includes(`name: '${name}'`), `tools-def 应有 ${name}`);
     assert.ok(agentJs.includes(`case '${name}'`), `agent.js 应路由 ${name}`);
   }
   assert.ok(toolsDef.includes("'自动化'"), '应有自动化工具分组');
@@ -5891,7 +5758,7 @@ test('Agent 自动化工具集：定义/路由/指导按需获取（不注入系
   assert.ok(guideJs.includes('触发器') && guideJs.includes('标准库'), '指导模块应含完整 DSL 与触发器文档');
   // 系统提示只给指针，不注入 DSL/触发器完整文档
   const rule11 = agentJs.slice(agentJs.indexOf('11. 需要创建/管理自动化触发任务'), agentJs.indexOf('11. 需要创建/管理自动化触发任务') + 400);
-  assert.ok(rule11.includes('automationGetGuide'), '系统提示应有按需获取指导的指针');
+  assert.ok(rule11.includes('getGuide'), '系统提示应有按需获取指导的指针');
   assert.ok(!rule11.includes('cron（分') && !rule11.includes('str.len') && !rule11.includes('标准库'), '系统提示不应注入 DSL 语法细节');
 });
 

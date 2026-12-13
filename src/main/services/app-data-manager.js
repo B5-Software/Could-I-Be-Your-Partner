@@ -128,7 +128,11 @@ function createAppDataManager({
   userDataDir,
   defaultUserDataDir,
   workspacesBaseDir,
+  getWorkspacesBaseDir,
+  defaultWorkspacesBaseDir,
   getSettings,
+  saveSettings,
+  onWorkspacesRelocated,
   isBusy,
   reserveTradingRestart,
   chooseDirectory,
@@ -137,6 +141,200 @@ function createAppDataManager({
 } = {}) {
   const rootDir = path.resolve(userDataDir);
   const defaultDir = path.resolve(defaultUserDataDir || rootDir);
+
+  function sameDirPath(a, b) {
+    const ra = path.resolve(a);
+    const rb = path.resolve(b);
+    return process.platform === 'win32' ? ra.toLowerCase() === rb.toLowerCase() : ra === rb;
+  }
+
+  function rewriteAbsPrefix(value, fromDir, toDir) {
+    if (typeof value !== 'string' || !value || !path.isAbsolute(value)) return value;
+    return dataDirConfig.replacePathPrefix(value, fromDir, toDir);
+  }
+
+  function resolveWorkspaceDirs(settings = {}) {
+    const defaultWsDir = path.resolve(
+      defaultWorkspacesBaseDir || workspacesBaseDir || path.join(rootDir, 'workspaces'),
+    );
+    const fromSetting =
+      (typeof settings.workspace?.baseDir === 'string' && settings.workspace.baseDir.trim()) ||
+      (typeof settings.runtime?.vm?.workspaceRoot === 'string' &&
+        settings.runtime.vm.workspaceRoot.trim()) ||
+      '';
+    const currentWsDir = fromSetting
+      ? path.resolve(fromSetting)
+      : typeof getWorkspacesBaseDir === 'function'
+        ? path.resolve(getWorkspacesBaseDir())
+        : defaultWsDir;
+    return {
+      currentWsDir,
+      defaultWsDir,
+      isCustomWorkspaces: !sameDirPath(currentWsDir, defaultWsDir),
+    };
+  }
+
+  async function copyTreeAsync(
+    srcDir,
+    dstDir,
+    stats = { bytes: 0, files: 0, dirs: 0, errors: [] },
+  ) {
+    await fsp.mkdir(dstDir, { recursive: true });
+    let entries = [];
+    try {
+      entries = await fsp.readdir(srcDir, { withFileTypes: true });
+    } catch (err) {
+      stats.errors.push(`${srcDir}: ${err.message}`);
+      return stats;
+    }
+    for (const entry of entries) {
+      const src = path.join(srcDir, entry.name);
+      const dst = path.join(dstDir, entry.name);
+      let st;
+      try {
+        st = await fsp.lstat(src);
+      } catch (err) {
+        stats.errors.push(`${src}: ${err.message}`);
+        continue;
+      }
+      if (st.isSymbolicLink()) continue; // never propagate symlinks
+      if (st.isDirectory()) {
+        stats.dirs += 1;
+        await copyTreeAsync(src, dst, stats);
+      } else if (st.isFile()) {
+        try {
+          await fsp.copyFile(src, dst);
+          stats.files += 1;
+          stats.bytes += st.size;
+        } catch (err) {
+          stats.errors.push(`${src}: ${err.message}`);
+        }
+      }
+    }
+    return stats;
+  }
+
+  async function rewriteWorkspaceReferences(fromDir, toDir) {
+    // 1. History & index JSON files under rootDir/data
+    const dataSub = path.join(rootDir, 'data');
+    const wsFields = ['workspacePath', 'hostWorkspacePath', 'codeWorkspacePath', 'workspace'];
+    const rewriteRecord = (obj) => {
+      if (!obj || typeof obj !== 'object') return false;
+      let changed = false;
+      for (const field of wsFields) {
+        if (typeof obj[field] === 'string') {
+          const next = rewriteAbsPrefix(obj[field], fromDir, toDir);
+          if (next !== obj[field]) {
+            obj[field] = next;
+            changed = true;
+          }
+        }
+      }
+      return changed;
+    };
+
+    for (const dirName of ['history', 'babe-history', 'code-history']) {
+      const sub = path.join(dataSub, dirName);
+      let entries;
+      try {
+        entries = await fsp.readdir(sub, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+        const full = path.join(sub, entry.name);
+        try {
+          const parsed = JSON.parse(await fsp.readFile(full, 'utf8'));
+          if (rewriteRecord(parsed)) {
+            await fsp.writeFile(full, JSON.stringify(parsed, null, 2), 'utf8');
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+
+    for (const idxName of ['history-index.json', 'babe-history-index.json']) {
+      const idxFile = path.join(dataSub, idxName);
+      try {
+        const parsed = JSON.parse(await fsp.readFile(idxFile, 'utf8'));
+        let changed = false;
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (rewriteRecord(item)) changed = true;
+          }
+        } else if (parsed && typeof parsed === 'object') {
+          for (const val of Object.values(parsed)) {
+            if (rewriteRecord(val)) changed = true;
+          }
+        }
+        if (changed) {
+          await fsp.writeFile(idxFile, JSON.stringify(parsed, null, 2), 'utf8');
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+
+    // 2. presented-artifacts.jsonl
+    const artifactsFile = path.join(dataSub, 'presented-artifacts.jsonl');
+    try {
+      const raw = await fsp.readFile(artifactsFile, 'utf8');
+      let changed = false;
+      const lines = raw.split('\n').map((line) => {
+        if (!line.trim()) return line;
+        try {
+          const obj = JSON.parse(line);
+          if (typeof obj.path === 'string') {
+            const next = rewriteAbsPrefix(obj.path, fromDir, toDir);
+            if (next !== obj.path) {
+              obj.path = next;
+              changed = true;
+            }
+          }
+          return JSON.stringify(obj);
+        } catch {
+          return line;
+        }
+      });
+      if (changed) await fsp.writeFile(artifactsFile, lines.join('\n'), 'utf8');
+    } catch {
+      /* ignore */
+    }
+
+    // 3. workspaces.json (fallback if no live WorkspaceLifecycle callback owns it)
+    if (typeof onWorkspacesRelocated !== 'function') {
+      const wsFile = path.join(dataSub, 'workspaces.json');
+      try {
+        const records = JSON.parse(await fsp.readFile(wsFile, 'utf8'));
+        if (records && typeof records === 'object' && !Array.isArray(records)) {
+          const nextRecords = {};
+          for (const [key, rec] of Object.entries(records)) {
+            if (!rec || typeof rec !== 'object') continue;
+            nextRecords[rewriteAbsPrefix(key, fromDir, toDir)] = {
+              ...rec,
+              path: rewriteAbsPrefix(rec.path, fromDir, toDir),
+              actual: rewriteAbsPrefix(rec.actual, fromDir, toDir),
+              storage: rewriteAbsPrefix(rec.storage, fromDir, toDir),
+              hostPath: rec.hostPath
+                ? rewriteAbsPrefix(rec.hostPath, fromDir, toDir)
+                : rec.hostPath,
+              displayPath: rec.displayPath
+                ? rewriteAbsPrefix(rec.displayPath, fromDir, toDir)
+                : rec.displayPath,
+              aliases: Array.isArray(rec.aliases)
+                ? rec.aliases.map((a) => rewriteAbsPrefix(a, fromDir, toDir))
+                : rec.aliases,
+            };
+          }
+          await fsp.writeFile(wsFile, JSON.stringify(nextRecords, null, 2), 'utf8');
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+  }
 
   async function buildCategories() {
     const settings = (typeof getSettings === 'function' ? await getSettings() : {}) || {};
@@ -147,11 +345,11 @@ function createAppDataManager({
     const vmDir = settings.runtime?.vm?.assetsDir
       ? path.resolve(settings.runtime.vm.assetsDir)
       : path.join(rootDir, 'vm');
-    const workspaceDir = settings.runtime?.vm?.workspaceRoot
-      ? path.resolve(settings.runtime.vm.workspaceRoot)
-      : workspacesBaseDir
-        ? path.resolve(workspacesBaseDir)
-        : path.join(rootDir, 'workspaces');
+    const {
+      currentWsDir: workspaceDir,
+      defaultWsDir: defaultWorkspaceDir,
+      isCustomWorkspaces,
+    } = resolveWorkspaceDirs(settings);
 
     const definitions = [
       {
@@ -246,7 +444,11 @@ function createAppDataManager({
         color: '#10b981',
         safety: 'caution',
         cleanable: true,
-        paths: [path.join(rootDir, 'data', 'codeoss'), path.join(rootDir, 'data', 'codeoss-web')],
+        paths: [
+          path.join(rootDir, 'data', 'codeoss'),
+          path.join(rootDir, 'data', 'codeoss-web'),
+          path.join(rootDir, 'components'),
+        ],
         openTarget: path.join(rootDir, 'data', 'codeoss'),
       },
       {
@@ -275,6 +477,14 @@ function createAppDataManager({
         preserveNames: new Set(['keywords.txt']),
         paths: [voiceDir],
         openTarget: voiceDir,
+      },
+      {
+        id: 'lean4',
+        color: '#0ea5e9',
+        safety: 'caution',
+        cleanable: true,
+        paths: [path.join(rootDir, 'lean4')],
+        openTarget: path.join(rootDir, 'lean4'),
       },
       {
         id: 'vm',
@@ -310,11 +520,12 @@ function createAppDataManager({
       },
     ];
 
-    return { definitions, workspaceDir };
+    return { definitions, workspaceDir, defaultWorkspaceDir, isCustomWorkspaces, settings };
   }
 
   async function inspect() {
-    const { definitions, workspaceDir } = await buildCategories();
+    const { definitions, workspaceDir, defaultWorkspaceDir, isCustomWorkspaces, settings } =
+      await buildCategories();
     const categories = [];
     let insideAccountedBytes = 0;
     let insideAccountedFiles = 0;
@@ -371,6 +582,8 @@ function createAppDataManager({
 
     const totalAgentBytes = totalRoot.bytes + externalTotalBytes;
     const disk = await getFreeSpace(rootDir);
+    const wsDisk = await getFreeSpace(workspaceDir);
+    const wsCat = categories.find((c) => c.id === 'workspaces');
     const cfg = dataDirConfig.readDataDirConfig(defaultDir);
     const envOverride = Boolean(process.env.CIBYP_USER_DATA);
     const isCustomLocation = !envOverride && Boolean(cfg.userDataDir);
@@ -380,6 +593,12 @@ function createAppDataManager({
       userDataDir: rootDir,
       defaultUserDataDir: defaultDir,
       workspacesDir: workspaceDir,
+      defaultWorkspacesDir: defaultWorkspaceDir,
+      isCustomWorkspaces,
+      workspacesBytes: wsCat ? wsCat.bytes : 0,
+      workspacesFiles: wsCat ? wsCat.files : 0,
+      workspacesDiskFreeBytes: wsDisk.freeBytes,
+      lastWorkspaceMigration: settings?.workspace?.lastMigration || null,
       envOverride,
       isCustomLocation,
       pendingMigration: cfg.pendingMigration || null,
@@ -507,6 +726,172 @@ function createAppDataManager({
     }
   }
 
+  function validateWorkspaceTarget(fromDir, targetDir) {
+    const check = dataDirConfig.validateMoveTarget({ fromDir, targetDir });
+    if (!check.ok) {
+      return {
+        ...check,
+        error: String(check.error || '').replace(/数据目录/g, '工作区目录'),
+      };
+    }
+    return check;
+  }
+
+  async function moveWorkspaces({ targetDir, removeSource = false } = {}) {
+    if (typeof isBusy === 'function' && isBusy()) {
+      throw new Error('当前有活跃的 Agent 会话正在运行，请停止后再移动工作区目录');
+    }
+    const settings = (typeof getSettings === 'function' ? await getSettings() : {}) || {};
+    const { currentWsDir, defaultWsDir } = resolveWorkspaceDirs(settings);
+    const check = validateWorkspaceTarget(currentWsDir, targetDir);
+    if (!check.ok) throw new Error(check.error);
+
+    const sourceExists = fs.existsSync(check.from);
+    const sourceSize = sourceExists ? await statPathSize(check.from) : { bytes: 0, files: 0 };
+    const targetDisk = await getFreeSpace(check.to);
+    const requiredBytes = Math.ceil(sourceSize.bytes * 1.15);
+    if (
+      sourceSize.bytes > 0 &&
+      targetDisk.freeBytes !== null &&
+      targetDisk.freeBytes < requiredBytes
+    ) {
+      throw new Error('目标磁盘剩余空间不足（至少需要源工作区大小的 1.15 倍）');
+    }
+
+    const existedBefore = fs.existsSync(check.to);
+    let copyStats = { bytes: 0, files: 0, dirs: 0, errors: [] };
+    try {
+      if (sourceExists) {
+        copyStats = await copyTreeAsync(check.from, check.to);
+        if (copyStats.errors.length > 0) {
+          throw new Error(`复制工作区文件失败：${copyStats.errors[0]}`);
+        }
+        if (copyStats.files < sourceSize.files) {
+          throw new Error(
+            `工作区文件校验不一致（已复制 ${copyStats.files}/${sourceSize.files} 个文件）`,
+          );
+        }
+      } else {
+        await fsp.mkdir(check.to, { recursive: true });
+      }
+    } catch (err) {
+      try {
+        if (!existedBefore) {
+          await fsp.rm(check.to, { recursive: true, force: true });
+        } else {
+          const entries = await fsp.readdir(check.to).catch(() => []);
+          for (const name of entries) {
+            await fsp
+              .rm(path.join(check.to, name), { recursive: true, force: true })
+              .catch(() => {});
+          }
+        }
+      } catch {
+        /* ignore rollback cleanup error */
+      }
+      throw err;
+    }
+
+    const isBackToDefault = sameDirPath(check.to, defaultWsDir);
+    const migrationRecord = {
+      ok: true,
+      from: check.from,
+      to: check.to,
+      bytesCopied: copyStats.bytes,
+      filesCopied: copyStats.files,
+      completedAt: Date.now(),
+    };
+    const nextWorkspaceSettings = {
+      ...(settings.workspace || {}),
+      baseDir: isBackToDefault ? '' : check.to,
+      lastWorkspace: rewriteAbsPrefix(settings.workspace?.lastWorkspace, check.from, check.to),
+      lastMigration: migrationRecord,
+    };
+    const patch = { workspace: nextWorkspaceSettings };
+    if (settings.codeMode?.lastWorkspace) {
+      const nextCodeLast = rewriteAbsPrefix(settings.codeMode.lastWorkspace, check.from, check.to);
+      if (nextCodeLast !== settings.codeMode.lastWorkspace) {
+        patch.codeMode = { ...settings.codeMode, lastWorkspace: nextCodeLast };
+      }
+    }
+    if (settings.runtime?.vm?.workspaceRoot) {
+      const curVmWs = path.resolve(settings.runtime.vm.workspaceRoot);
+      if (dataDirConfig.isSameOrInside(check.from, curVmWs)) {
+        patch.runtime = {
+          ...(settings.runtime || {}),
+          vm: {
+            ...(settings.runtime.vm || {}),
+            workspaceRoot:
+              sameDirPath(curVmWs, check.from) && isBackToDefault
+                ? ''
+                : rewriteAbsPrefix(curVmWs, check.from, check.to),
+          },
+        };
+      }
+    }
+
+    if (typeof saveSettings === 'function') {
+      await saveSettings(patch);
+    } else {
+      const settingsFile = path.join(rootDir, 'data', 'settings.json');
+      try {
+        let cur = {};
+        try {
+          cur = JSON.parse(await fsp.readFile(settingsFile, 'utf8'));
+        } catch {
+          cur = {};
+        }
+        const merged = {
+          ...cur,
+          workspace: { ...(cur.workspace || {}), ...patch.workspace },
+          ...(patch.codeMode ? { codeMode: { ...(cur.codeMode || {}), ...patch.codeMode } } : {}),
+          ...(patch.runtime
+            ? {
+                runtime: {
+                  ...(cur.runtime || {}),
+                  vm: { ...(cur.runtime?.vm || {}), ...patch.runtime.vm },
+                },
+              }
+            : {}),
+        };
+        await fsp.mkdir(path.dirname(settingsFile), { recursive: true });
+        await fsp.writeFile(settingsFile, JSON.stringify(merged, null, 2), 'utf8');
+      } catch {
+        /* ignore */
+      }
+    }
+
+    await rewriteWorkspaceReferences(check.from, check.to);
+
+    if (typeof onWorkspacesRelocated === 'function') {
+      await onWorkspacesRelocated({
+        from: check.from,
+        to: check.to,
+        isBackToDefault,
+      });
+    }
+
+    let sourceRemoved = false;
+    if (removeSource && sourceExists) {
+      try {
+        await fsp.rm(check.from, { recursive: true, force: true });
+        sourceRemoved = !fs.existsSync(check.from);
+      } catch {
+        sourceRemoved = false;
+      }
+    }
+
+    return {
+      ok: true,
+      from: check.from,
+      to: check.to,
+      bytesCopied: copyStats.bytes,
+      filesCopied: copyStats.files,
+      sourceRemoved,
+      snapshot: await inspect(),
+    };
+  }
+
   async function request(action, input = {}) {
     switch (action) {
       case 'inspect':
@@ -517,8 +902,11 @@ function createAppDataManager({
         if (typeof openPath !== 'function') {
           return { ok: false, error: '当前环境不支持打开本地目录' };
         }
-        const { definitions } = await buildCategories();
+        const { definitions, workspaceDir } = await buildCategories();
         const def = input.category ? definitions.find((d) => d.id === input.category) : null;
+        if (input.category === 'workspaces' && workspaceDir && !fs.existsSync(workspaceDir)) {
+          await fsp.mkdir(workspaceDir, { recursive: true }).catch(() => {});
+        }
         const target = def?.openTarget && fs.existsSync(def.openTarget) ? def.openTarget : rootDir;
         await openPath(target);
         return { ok: true, dir: target };
@@ -541,6 +929,34 @@ function createAppDataManager({
           error: check.ok ? null : check.error,
           freeBytes: disk.freeBytes,
         };
+      }
+      case 'chooseWorkspaceMoveTarget': {
+        if (typeof chooseDirectory !== 'function') {
+          return { ok: false, error: '当前环境不支持原生目录选择，请手动输入路径' };
+        }
+        const settings = (typeof getSettings === 'function' ? await getSettings() : {}) || {};
+        const { currentWsDir } = resolveWorkspaceDirs(settings);
+        const picked = await chooseDirectory({ defaultPath: path.dirname(currentWsDir) });
+        if (!picked || picked.canceled || !picked.path) return { ok: true, canceled: true };
+        const check = validateWorkspaceTarget(currentWsDir, picked.path);
+        const disk = await getFreeSpace(picked.path);
+        return {
+          ok: true,
+          path: picked.path,
+          valid: check.ok,
+          error: check.ok ? null : check.error,
+          freeBytes: disk.freeBytes,
+        };
+      }
+      case 'moveWorkspaces':
+        return moveWorkspaces(input);
+      case 'resetWorkspaceLocation': {
+        const settings = (typeof getSettings === 'function' ? await getSettings() : {}) || {};
+        const { defaultWsDir } = resolveWorkspaceDirs(settings);
+        return moveWorkspaces({
+          targetDir: defaultWsDir,
+          removeSource: Boolean(input.removeSource),
+        });
       }
       case 'prepareMove':
         return prepareMove(input);

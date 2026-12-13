@@ -16,6 +16,17 @@
     mode: 'zh',           // 默认输入模式 zh / en / de
     candidateCount: 9,
     opacity: 1,           // 键盘整体透明度 0.2-1（默认不透明）
+    schema: 'quanpin',    // RIME 输入方案：quanpin / xiaohe / zrm / ms
+    fuzzyPinyin: true,    // RIME 模糊音开关
+    userDict: true,       // RIME UserDB 自学习词频开关
+  };
+
+  const SCHEMA_ORDER = ['quanpin', 'xiaohe', 'zrm', 'ms'];
+  const SCHEMA_SHORT_LABELS = {
+    quanpin: '全拼',
+    xiaohe: '小鹤',
+    zrm: '自然码',
+    ms: '微软',
   };
 
   const LAYOUTS = {
@@ -94,7 +105,20 @@
     } catch (_) { /* 忽略：子页面可能无 getSettings */ }
     this.ime.setMaxCandidates(this.settings.candidateCount);
     this.ime.setMode(this.settings.mode);
+    this._syncEngineConfig();
     this._applyStyleSettings();
+  };
+
+  OskCore.prototype._syncEngineConfig = function () {
+    const engine = global.ImeEngineInstance;
+    if (engine && typeof engine.configure === 'function') {
+      engine.configure({
+        schema: this.settings.schema || 'quanpin',
+        fuzzyPinyin: this.settings.fuzzyPinyin !== false,
+        userDict: this.settings.userDict !== false,
+      });
+    }
+    this._refreshSchemaBtn();
   };
 
   // 应用透明度 / 高斯模糊到键盘面板
@@ -104,18 +128,13 @@
       String(Math.max(0.2, Math.min(1, parseFloat(this.settings.opacity) || 1))));
   };
 
-  /* ---------- 字典加载（懒加载 assets/ime/*.js） ---------- */
+  /* ---------- 字典加载（优先解压 assets/ime/ime-dict-zh.json.gz，回退 .js） ---------- */
 
   OskCore.prototype._ensureDict = function () {
     if (this.dictLoaded) return Promise.resolve(true);
     if (this._dictPromise) return this._dictPromise;
 
-    const files = [
-      ['../../../assets/ime/ime-dict-zh.js', 'ImeZhDict', (d) => global.ImeEngineInstance.initZh(d)],
-      ['../../../assets/ime/ime-dict-en.js', 'ImeEnWords', (d) => global.ImeEngineInstance.initEn(d)],
-      ['../../../assets/ime/ime-dict-de.js', 'ImeDeWords', (d) => global.ImeEngineInstance.initDe(d)],
-    ];
-    const loadOne = (src) => new Promise((resolve, reject) => {
+    const loadScript = (src) => new Promise((resolve, reject) => {
       const script = document.createElement('script');
       script.src = src;
       script.onload = () => resolve(true);
@@ -123,12 +142,48 @@
       document.head.appendChild(script);
     });
 
-    this._dictPromise = Promise.all(files.map((f) => loadOne(f[0])))
-      .then(() => {
-        for (const [, varName, init] of files) {
-          const data = global[varName];
-          if (data) init(data);
+    const loadZhDict = async () => {
+      if (global.ImeZhDict) {
+        global.ImeEngineInstance.initZh(global.ImeZhDict);
+        return true;
+      }
+      // Prefer compact gzipped JSON (~16 MB vs 53 MB JS) via native DecompressionStream
+      if (typeof fetch === 'function' && typeof DecompressionStream === 'function') {
+        try {
+          const resp = await fetch('../../../assets/ime/ime-dict-zh.json.gz');
+          if (resp.ok && resp.body) {
+            const decompressed = resp.body.pipeThrough(new DecompressionStream('gzip'));
+            const text = await new Response(decompressed).text();
+            const data = JSON.parse(text);
+            global.ImeZhDict = data;
+            global.ImeEngineInstance.initZh(data);
+            return true;
+          }
+        } catch (_) {
+          /* Fall back to uncompressed JS in dev environments without .json.gz */
         }
+      }
+      await loadScript('../../../assets/ime/ime-dict-zh.js');
+      if (global.ImeZhDict) {
+        global.ImeEngineInstance.initZh(global.ImeZhDict);
+        return true;
+      }
+      return false;
+    };
+
+    const auxFiles = [
+      ['../../../assets/ime/ime-dict-en.js', 'ImeEnWords', (d) => global.ImeEngineInstance.initEn(d)],
+      ['../../../assets/ime/ime-dict-de.js', 'ImeDeWords', (d) => global.ImeEngineInstance.initDe(d)],
+    ];
+
+    this._dictPromise = Promise.all([
+      loadZhDict(),
+      ...auxFiles.map((f) => loadScript(f[0]).then(() => {
+        const data = global[f[1]];
+        if (data) f[2](data);
+      })),
+    ])
+      .then(() => {
         this.dictLoaded = !!global.ImeZhDict;
         this._dictPromise = null;
         return this.dictLoaded;
@@ -156,6 +211,7 @@
       '<div class="oskey-titlebar" id="oskey-titlebar">' +
         '<span class="oskey-title">' + this._L('oskey.title', '屏幕软键盘') + '</span>' +
         '<div class="oskey-func-group">' +
+          '<button type="button" class="oskey-func oskey-schema-btn" data-act="schema" id="oskey-schema" title="切换 RIME 输入方案（全拼/双拼）">全拼</button>' +
           '<button type="button" class="oskey-func" data-act="mode" id="oskey-mode">中</button>' +
           '<button type="button" class="oskey-func" data-act="backspace" id="oskey-backspace" title="' + this._L('oskey.backspace', '退格') + '"><i class="fa-solid fa-delete-left"></i></button>' +
           '<button type="button" class="oskey-func" data-act="clear" title="' + this._L('oskey.clear', '清空') + '"><i class="fa-solid fa-eraser"></i></button>' +
@@ -165,12 +221,17 @@
       '<div class="oskey-candidate-bar" id="oskey-candidates">' +
         '<div class="oskey-buffer" id="oskey-buffer"></div>' +
         '<div class="oskey-cand-list" id="oskey-cand-list"></div>' +
+        '<div class="oskey-page-nav" id="oskey-page-nav">' +
+          '<button type="button" class="oskey-page-btn" data-act="page-prev" id="oskey-page-prev" title="上一页" disabled>‹</button>' +
+          '<button type="button" class="oskey-page-btn" data-act="page-next" id="oskey-page-next" title="下一页" disabled>›</button>' +
+        '</div>' +
       '</div>' +
       '<div class="oskey-keyboard">' +
         '<div class="oskey-rows" id="oskey-rows"></div>' +
         '<div class="oskey-nav-row">' +
           '<button type="button" class="oskey-key oskey-key-pad" data-act="numpad" id="oskey-numpad">?123</button>' +
           '<button type="button" class="oskey-key oskey-key-shift" data-act="shift" id="oskey-shift"><i class="fa-solid fa-arrow-up"></i></button>' +
+          '<button type="button" class="oskey-key oskey-key-sep" data-act="letter" data-key="\'" id="oskey-sep" title="音节分隔符（如 xi\'an）">\'</button>' +
           '<button type="button" class="oskey-key oskey-key-space" data-act="space" id="oskey-space">' + this._L('oskey.space', '空格') + '</button>' +
           '<button type="button" class="oskey-key oskey-key-enter" data-act="enter" title="' + this._L('oskey.enter', '换行/发送') + '"><i class="fa-solid fa-arrow-turn-down"></i></button>' +
         '</div>' +
@@ -196,13 +257,22 @@
       this._handleAction(act, letter);
     });
 
-    // 候选条点击
+    // 候选条点击（左键选词，右键遗忘用户自学习词条）
     this._candBar.addEventListener('pointerdown', (e) => {
       const item = e.target.closest('.oskey-cand-item');
-      if (item) {
+      if (item && e.button === 0) {
         e.preventDefault();
         const idx = parseInt(item.getAttribute('data-idx'), 10);
         this._commitCandidate(idx);
+      }
+    });
+    this._candBar.addEventListener('contextmenu', (e) => {
+      const item = e.target.closest('.oskey-cand-item');
+      if (!item) return;
+      e.preventDefault();
+      const idx = parseInt(item.getAttribute('data-idx'), 10);
+      if (this.ime.forgetCandidate && this.ime.forgetCandidate(idx)) {
+        global.showToast?.('已从自学习词库移除该词条', 'info', 1800);
       }
     });
   };
@@ -397,6 +467,33 @@
     const m = this.ime.mode;
     this._modeBtn.textContent = m === 'zh' ? '中' : (m === 'en' ? 'EN' : 'DE');
     this._modeBtn.setAttribute('data-mode', m);
+    this._refreshSchemaBtn();
+    const sepBtn = this._root && this._root.querySelector('#oskey-sep');
+    if (sepBtn) sepBtn.style.display = m === 'zh' ? '' : 'none';
+  };
+
+  OskCore.prototype._refreshSchemaBtn = function () {
+    const btn = this._root && this._root.querySelector('#oskey-schema');
+    if (!btn) return;
+    const isZh = this.ime.mode === 'zh';
+    btn.style.display = isZh ? '' : 'none';
+    const sc = this.settings.schema || 'quanpin';
+    btn.textContent = SCHEMA_SHORT_LABELS[sc] || '全拼';
+    btn.setAttribute('data-schema', sc);
+  };
+
+  OskCore.prototype._cycleSchema = function () {
+    const cur = this.settings.schema || 'quanpin';
+    const next = SCHEMA_ORDER[(SCHEMA_ORDER.indexOf(cur) + 1) % SCHEMA_ORDER.length];
+    this.settings.schema = next;
+    this._syncEngineConfig();
+    this.ime.reset();
+    this._renderIme();
+    try {
+      if (global.window?.api?.setSettings) {
+        global.window.api.setSettings({ ime: Object.assign({}, this.settings) });
+      }
+    } catch (_) {}
   };
 
   /* ---------- 焦点追踪 ---------- */
@@ -465,6 +562,15 @@
       case 'mode':
         this._cycleMode();
         break;
+      case 'schema':
+        this._cycleSchema();
+        break;
+      case 'page-prev':
+        this.ime.prevPage();
+        break;
+      case 'page-next':
+        this.ime.nextPage();
+        break;
       case 'backspace':
         this._onBackspace();
         break;
@@ -524,7 +630,7 @@
   };
 
   OskCore.prototype._onBackspace = function () {
-    if (this.ime.buffer && this.ime.mode === 'zh') {
+    if (this.ime.mode === 'zh' && this.ime.hasComposition()) {
       this.ime.backspace();
       this._renderIme();
       return;
@@ -555,21 +661,27 @@
   };
 
   OskCore.prototype._onSpace = function () {
-if (this.ime.buffer) {
-      if (this.ime.mode === 'zh') {
-        this._commitCandidate(this.ime.selected);
-      } else {
-        // en/de：有单词前缀时上屏当前（或选中）词并补空格
-        this._commitLatin(this.ime.selected, ' ');
-      }
+    if (this.ime.mode === 'zh' && this.ime.hasComposition()) {
+      this._commitCandidate(this.ime.selected);
+      return;
+    }
+    if (this.ime.buffer) {
+      // en/de：有单词前缀时上屏当前（或选中）词并补空格
+      this._commitLatin(this.ime.selected, ' ');
       return;
     }
     this._insertText(' ');
   };
 
   OskCore.prototype._onEnter = function () {
-    if (this.ime.buffer && this.ime.mode === 'zh' && this.ime.candidates.length) {
-      this._commitCandidate(0);
+    if (this.ime.mode === 'zh' && this.ime.hasComposition()) {
+      if (this.ime.candidates.length && !this.ime.shift) {
+        this._commitCandidate(this.ime.selected);
+      } else {
+        const raw = this.ime.commitBuffer();
+        if (raw) this._insertText(raw);
+        this._renderIme();
+      }
       return;
     }
     if (this.ime.buffer && this.ime.mode !== 'zh') {
@@ -611,10 +723,11 @@ if (this.ime.buffer) {
       this._commitLatin(idx);
       return;
     }
+    const hadCands = this.ime.candidates.length > 0;
     const word = this.ime.commitSelected(idx);
     if (word !== null && word !== undefined) {
       this._insertText(word);
-    } else if (this.ime.mode === 'zh' && this.ime.buffer) {
+    } else if (!hadCands && this.ime.hasComposition()) {
       // 无候选时上屏拼音原文
       const raw = this.ime.commitBuffer();
       if (raw) this._insertText(raw);
@@ -680,26 +793,53 @@ if (this.ime.buffer) {
     state = state || this.ime.getState();
     const bufferEl = this._root.querySelector('#oskey-buffer');
     const listEl = this._root.querySelector('#oskey-cand-list');
+    const navEl = this._root.querySelector('#oskey-page-nav');
+    const prevBtn = this._root.querySelector('#oskey-page-prev');
+    const nextBtn = this._root.querySelector('#oskey-page-next');
     if (!bufferEl || !listEl) return;
 
-    bufferEl.textContent = state.buffer;
-    listEl.innerHTML = '';
+    const showCands = !!(state.buffer || state.confirmedText);
+    bufferEl.innerHTML = '';
+    if (showCands) {
+      if (state.confirmedText) {
+        const cf = document.createElement('span');
+        cf.className = 'oskey-preedit-confirmed';
+        cf.textContent = state.confirmedText;
+        bufferEl.appendChild(cf);
+      }
+      if (state.activePreedit) {
+        const ac = document.createElement('span');
+        ac.className = 'oskey-preedit-active';
+        ac.textContent = state.confirmedText ? ' ' + state.activePreedit : state.activePreedit;
+        bufferEl.appendChild(ac);
+      }
+    }
 
-    const cands = state.candidates || [];
+    listEl.innerHTML = '';
+    const cands = showCands ? (state.candidates || []) : [];
     for (let i = 0; i < cands.length; i++) {
+      const c = cands[i];
       const item = document.createElement('button');
       item.type = 'button';
-      item.className = 'oskey-cand-item' + (i === state.selected ? ' selected' : '');
+      item.className = 'oskey-cand-item' + (i === state.selected ? ' selected' : '') + (c.isUser ? ' is-user' : '');
       item.setAttribute('data-idx', String(i));
-      item.innerHTML = `<span class="oskey-cand-idx">${i + 1}</span><span class="oskey-cand-word">${cands[i].word}</span>`;
+      if (c.isUser) item.title = '自学习词条（右键遗忘）';
+      const idxSpan = document.createElement('span');
+      idxSpan.className = 'oskey-cand-idx';
+      idxSpan.textContent = String(i + 1);
+      const wordSpan = document.createElement('span');
+      wordSpan.className = 'oskey-cand-word';
+      wordSpan.textContent = c.word;
+      item.appendChild(idxSpan);
+      item.appendChild(wordSpan);
       listEl.appendChild(item);
     }
 
-    // 候选条固定高度：无缓冲时清空内容，保持视觉统一
-    const showCands = !!state.buffer;
-    if (!showCands) {
-      bufferEl.textContent = '';
-      listEl.innerHTML = '';
+    if (navEl && prevBtn && nextBtn) {
+      const multiPage = showCands && (state.totalPages || 0) > 1;
+      navEl.style.display = multiPage ? 'inline-flex' : 'none';
+      prevBtn.disabled = !state.hasPrevPage;
+      nextBtn.disabled = !state.hasNextPage;
     }
     this._refreshModeBtn();
   };
@@ -744,6 +884,7 @@ if (this.ime.buffer) {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, imeSettings);
     this.ime.setMaxCandidates(this.settings.candidateCount);
     this.ime.setMode(this.settings.mode || 'zh');
+    this._syncEngineConfig();
     this._buildLayout();
     this._renderIme();
     this._applyStyleSettings();

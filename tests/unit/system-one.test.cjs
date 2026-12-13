@@ -19,14 +19,71 @@ function fixture(config = {}, fetchImpl = async () => response(yes)) {
   return { settings, svc: new DecisionService({ getSettings: () => settings, fetchImpl }) };
 }
 
-test('System One keeps legacy providers and accepts generic provider/capability settings', () => {
-  assert.equal(normalizeDecisionSettings().provider, 'zen');
+test('System One defaults to custom compatible endpoint (no OpenCode default) and supports full spec parameters', () => {
+  assert.equal(normalizeDecisionSettings().provider, 'compatible');
+  assert.equal(normalizeDecisionSettings({ provider: 'zen' }).provider, 'compatible');
   assert.equal(normalizeDecisionSettings({ provider: 'perplexity' }).provider, 'perplexity');
   assert.equal(normalizeDecisionSettings({ provider: 'local' }).provider, 'compatible');
-  assert.equal(
-    normalizeDecisionSettings({ capabilities: { score: false } }).capabilities.choice,
-    true,
+  const norm = normalizeDecisionSettings({
+    capabilities: { score: false, box: true },
+    authHeader: 'X-API-Key',
+    authPrefix: '',
+    allowImages: true,
+    allowLongContext: true,
+    maxRetries: 3,
+    customHeaders: [{ name: 'X-Trace', value: 'abc' }],
+    extraBody: { temperature: 0, state: 'blocked' },
+  });
+  assert.equal(norm.capabilities.choice, true);
+  assert.equal(norm.capabilities.box, true);
+  assert.equal(norm.authHeader, 'X-API-Key');
+  assert.equal(norm.authPrefix, '');
+  assert.equal(norm.allowImages, true);
+  assert.equal(norm.allowLongContext, true);
+  assert.equal(norm.maxRetries, 3);
+  assert.deepEqual(norm.extraBody, { temperature: 0 });
+  assert.equal(Object.hasOwn(protocol.PROVIDERS, 'zen'), false);
+});
+
+test('System One sends custom auth headers, danger-zone headers, extraBody, and supports box primitive + assets', async () => {
+  const requests = [];
+  const { svc } = fixture(
+    {
+      apiKey: 'secret-token',
+      authHeader: 'X-Api-Key',
+      authPrefix: '',
+      allowImages: true,
+      allowLongContext: true,
+      capabilities: { noul: true, choice: true, score: true, box: true },
+      customHeaders: [{ name: 'X-Workspace', value: 'lab' }],
+      extraBody: { seed: 42 },
+    },
+    async (url, init) => {
+      requests.push({ url, init });
+      return response({
+        answers: {
+          target: {
+            type: 'box',
+            box: { top: 0.1, left: 0.2, bottom: 0.5, right: 0.6 },
+            confidence: 0.92,
+          },
+        },
+      });
+    },
   );
+  const res = await svc.box('Locate the button', 'Find submit button', {
+    key: 'target',
+    assets: { img1: { media_type: 'image/png', data: 'AAAA' } },
+  });
+  assert.deepEqual(res.value, { top: 0.1, left: 0.2, bottom: 0.5, right: 0.6 });
+  assert.equal(requests[0].init.headers['X-Api-Key'], 'secret-token');
+  assert.equal(requests[0].init.headers.Authorization, undefined);
+  assert.equal(requests[0].init.headers['TypeSafe-Danger-Zone-Images'], 'true');
+  assert.equal(requests[0].init.headers['TypeSafe-Danger-Zone-Long-Context'], 'true');
+  assert.equal(requests[0].init.headers['X-Workspace'], 'lab');
+  const body = JSON.parse(requests[0].init.body);
+  assert.equal(body.seed, 42);
+  assert.ok(body.assets?.img1);
 });
 
 test('shared settings changes isolate provider credentials for GUI, TUI and remote clients', () => {

@@ -47,7 +47,16 @@
       const key = JSON.stringify(reports);
       if (key === lastActivity) return;
       lastActivity = key;
-      drawReport(reports.at(-1));
+      const last = reports.at(-1);
+      drawReport(last);
+      window.dispatchEvent(new CustomEvent('cibyp:entropy-sample', {
+        detail: {
+          source: saved.source || 'csprng',
+          activePoolId: saved.activePoolId || '',
+          pools: saved.pools || [],
+          sources: last?.sources || [],
+        },
+      }));
       activity.querySelector('[data-pool-empty]').hidden = reports.length > 0;
       grid.replaceChildren(...reports.slice().reverse().map(report => {
         const row = document.createElement('div');
@@ -91,6 +100,14 @@
         button.classList.toggle('active', button.dataset.source === (saved.source || 'csprng')));
       document.getElementById('entropy-trng-settings').style.display =
         saved.source === 'trng' || pools.some(pool => pool.hardware) ? '' : 'none';
+      window.dispatchEvent(new CustomEvent('cibyp:entropy-sample', {
+        detail: {
+          source: saved.source || 'csprng',
+          activePoolId: saved.activePoolId || '',
+          pools,
+          sources: [],
+        },
+      }));
       fields();
     }
 

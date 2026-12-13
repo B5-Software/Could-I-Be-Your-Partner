@@ -43,6 +43,19 @@ let _ffmpegPath = null;
 let _ffmpegResolved = false;
 let _ffprobePath = null;
 let _ffprobeResolved = false;
+let _managedFfmpegDir = null;
+
+function setManagedFfmpegDir(dir) {
+  _managedFfmpegDir = dir || null;
+  resetBinaryCache();
+}
+
+function resetBinaryCache() {
+  _ffmpegPath = null;
+  _ffmpegResolved = false;
+  _ffprobePath = null;
+  _ffprobeResolved = false;
+}
 
 function systemBinary(binName) {
   try {
@@ -81,6 +94,22 @@ function detectSystemFont() {
 }
 
 function resolveBinary(kind) {
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  const managedDirs = [];
+  if (_managedFfmpegDir) managedDirs.push(_managedFfmpegDir);
+  try {
+    const { app } = require('electron');
+    if (app && typeof app.getPath === 'function') {
+      managedDirs.push(path.join(app.getPath('userData'), 'components', 'ffmpeg'));
+    }
+  } catch { /* non-electron worker */ }
+  for (const dir of managedDirs) {
+    const candidate = path.join(dir, `${kind}${ext}`);
+    if (fs.existsSync(candidate)) {
+      try { fs.accessSync(candidate, fs.constants.X_OK); } catch { try { fs.chmodSync(candidate, 0o755); } catch { /* ignore */ } }
+      return candidate;
+    }
+  }
   const key = `${process.platform}-${process.arch}`;
   const pkg = (kind === 'ffmpeg' ? FFMPEG_PLATFORM_PKG : FFPROBE_PLATFORM_PKG)[key];
   if (pkg) {
@@ -121,13 +150,16 @@ function runFfmpeg(args, opts = {}) {
     workspacePath = null
   } = merged;
   const bin = getFfmpegPath();
-  if (!bin) return Promise.resolve({ ok: false, error: '未找到 ffmpeg 可执行文件（随应用分发缺失且系统未安装）' });
+  if (!bin) return Promise.resolve({ ok: false, error: '未找到 ffmpeg 可执行文件（可在「设置 → 资源下载」使用中国高速镜像一键下载，或安装系统 ffmpeg）' });
   return new Promise((resolve) => {
     let execBin = bin;
     let execArgs = args;
     let confined = null;
     if (sandboxMode !== 'danger-full-access') {
       try {
+        if (workspacePath && typeof workspacePath === 'string' && !fs.existsSync(workspacePath)) {
+          try { fs.mkdirSync(workspacePath, { recursive: true }); } catch { /* ignore */ }
+        }
         const sandboxRunner = require('./sandbox-runner');
         const wrapped = sandboxRunner.confine([bin, ...args], { mode: sandboxMode, workspaceRoot: workspacePath });
         execBin = wrapped.argv[0];
@@ -248,7 +280,7 @@ function parseSeconds(v, name) {
 // ---- ffprobe 信息 ----
 async function probeInfo(input) {
   const bin = getFfprobePath();
-  if (!bin) return { ok: false, error: '未找到 ffprobe 可执行文件' };
+  if (!bin) return { ok: false, error: '未找到 ffprobe 可执行文件（可在「设置 → 资源下载」使用中国高速镜像一键下载）' };
   return new Promise((resolve) => {
     execFile(bin, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', input], {
       timeout: 60000, maxBuffer: 16 * 1024 * 1024, windowsHide: true
@@ -711,6 +743,8 @@ module.exports = {
   registerFfmpegIpc,
   getFfmpegPath,
   getFfprobePath,
+  setManagedFfmpegDir,
+  resetBinaryCache,
   runFfmpeg,
   TOOLS
 };

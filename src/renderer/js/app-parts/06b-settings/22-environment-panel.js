@@ -31,7 +31,8 @@
         found: !!item.found,
         text: item.version || null,
         path: item.path || null,
-        choices: null
+        choices: null,
+        optional: false
       };
     });
     const runtime = node.found
@@ -39,20 +40,33 @@
           kind: 'runtime', label: 'Node.js 运行时', icon: 'fa-brands fa-node-js',
           hint: 'Node+npm 或 Bun 任选其一', found: true,
           text: `Node.js ${node.version || ''}${npm.found ? ` · npm ${npm.version}` : ''}`,
-          path: node.path || null, choices: null
+          path: node.path || null, choices: null, optional: false
         }
       : bun.found
         ? {
             kind: 'runtime', label: 'Bun 运行时', icon: 'fa-solid fa-bolt',
             hint: 'Node+npm 或 Bun 任选其一', found: true,
-            text: `Bun ${bun.version || ''}`, path: bun.path || null, choices: null
+            text: `Bun ${bun.version || ''}`, path: bun.path || null, choices: null, optional: false
           }
         : {
             kind: 'runtime', label: 'JavaScript 运行时', icon: 'fa-brands fa-js',
             hint: 'Node+npm 或 Bun 任选其一', found: false,
-            text: null, path: null, choices: ['node', 'bun']
+            text: null, path: null, choices: ['node', 'bun'], optional: false
           };
     rows.splice(1, 0, runtime);
+    const lean = d.lean || {};
+    const lake = d.lake || {};
+    rows.push({
+      kind: 'lean4',
+      label: 'Lean 4',
+      icon: 'fa-solid fa-shield-halved',
+      hint: '形式化定理证明器（高性能沙箱）',
+      found: !!lean.found,
+      text: lean.found ? `${lean.version || '已安装'}${lake.found ? ' · lake' : ''}` : null,
+      path: lean.path || null,
+      choices: null,
+      optional: true
+    });
     return rows;
   }
 
@@ -71,16 +85,18 @@
     const platformLabel = ({ win32: 'Windows', darwin: 'macOS', linux: 'Linux' })[result.platform] || (result.platform || '');
     if (status) status.textContent = `检测完成${platformLabel ? `（${platformLabel}）` : ''}`;
     const rows = buildEnvironmentRows();
-    const missing = rows.filter(r => !r.found).map(r => r.kind);
+    const missing = rows.filter(r => !r.found && !r.optional).map(r => r.kind);
     list.innerHTML = rows.map(row => {
       const badge = row.found
         ? `<span class="env-badge ok"><i class="fa-solid fa-circle-check"></i> ${escapeHtml(row.text || '已安装')}</span>`
-        : `<span class="env-badge missing"><i class="fa-solid fa-triangle-exclamation"></i> 未检测到</span>`;
+        : `<span class="env-badge missing"><i class="fa-solid fa-triangle-exclamation"></i> ${row.optional ? '未安装（可选）' : '未检测到'}</span>`;
       const pathLine = (row.found && row.path) ? `<div class="env-path" title="${escapeHtml(row.path)}">${escapeHtml(row.path)}</div>` : '';
       const disabled = isRemoteMode ? 'disabled title="Remote 模式下不可用"' : '';
       let installBtns = '';
       if (!row.found) {
-        if (Array.isArray(row.choices)) {
+        if (row.kind === 'lean4') {
+          installBtns = `<button class="btn-secondary btn-sm env-lean4-goto-resources">前往资源下载安装</button>`;
+        } else if (Array.isArray(row.choices)) {
           installBtns = `<div class="env-actions">${row.choices.map(c => `<button class="btn-primary btn-sm env-install-btn" data-install="${c}" ${disabled}>安装 ${escapeHtml(RUNTIME_CHOICES[c].label)}</button>`).join('')}</div>`;
         } else {
           installBtns = `<button class="btn-primary btn-sm env-install-btn" data-install="${row.kind}" ${disabled}>让 Agent 安装</button>`;
@@ -106,6 +122,12 @@
     }
     list.querySelectorAll('.env-install-btn').forEach(btn => {
       btn.addEventListener('click', () => askAgentToInstall(btn.dataset.install));
+    });
+    list.querySelectorAll('.env-lean4-goto-resources').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (typeof window.openSettingsTab === 'function') window.openSettingsTab('resources');
+        else if (typeof window.activateSettingsTab === 'function') window.activateSettingsTab('resources');
+      });
     });
   }
 

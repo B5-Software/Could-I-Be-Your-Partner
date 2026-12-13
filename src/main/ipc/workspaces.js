@@ -13,6 +13,7 @@ module.exports = function registerWorkspacesIpc({
   getSettings,
   vmService,
   workspacesBaseDir,
+  getWorkspacesBaseDir,
   scheduleSettingsPersist,
   shell,
   persistSettings,
@@ -33,9 +34,13 @@ module.exports = function registerWorkspacesIpc({
   lifecycleFile,
   historyDirectories,
 }) {
+  const currentWorkspacesBaseDir = () =>
+    path.resolve(
+      typeof getWorkspacesBaseDir === 'function' ? getWorkspacesBaseDir() : workspacesBaseDir,
+    );
   const { WorkspaceLifecycle } = require('../services/workspace-lifecycle');
   const workspaceLifecycle = new WorkspaceLifecycle({
-    root: workspacesBaseDir,
+    root: currentWorkspacesBaseDir(),
     file:
       lifecycleFile || (app ? path.join(app.getPath('userData'), 'data', 'workspaces.json') : null),
     vmService,
@@ -86,25 +91,37 @@ module.exports = function registerWorkspacesIpc({
     try {
       await startupCleanup;
       let created = false;
+      const inVm = require('../vm/tool-location').isVmOperation(() => vmService);
       if (!directory) {
-        directory = path.join(
-          workspacesBaseDir,
-          require('node:crypto').randomBytes(8).toString('hex'),
-        );
-        await fs.promises.mkdir(directory, { recursive: true });
-        options = { local: true };
+        const id = require('node:crypto').randomBytes(8).toString('hex');
+        if (inVm) {
+          const mount = vmService.runtime?.vm?.workspaceMount || '/workspace';
+          directory = mount.replace(/\/+$/, '') + '/' + id;
+          options = { local: false, allowLazy: true };
+        } else {
+          directory = path.join(currentWorkspacesBaseDir(), id);
+          options = { local: true, allowLazy: true };
+        }
         created = true;
+      } else if (
+        options.allowLazy === undefined &&
+        (workspaceLifecycle.record(directory) || workspaceLifecycle.isOwnedHostPath(directory))
+      ) {
+        options = { ...options, allowLazy: true };
       }
       const target = await require('../services/workspace-target').resolveWorkspaceTarget(
         vmService,
         directory,
         options,
       );
-      if (target.location === 'vm') {
+      if (target.location === 'vm' && !created && !options.allowLazy) {
         await vmService.prepareTerminalDirectory(target.hostPath || target.path);
       }
-      if (created) workspaceLifecycle.register(target.path, target.location, target.hostPath);
-      return { ok: true, ...target };
+      if (created)
+        workspaceLifecycle.register(target.path, target.location, target.hostPath, {
+          materialized: false,
+        });
+      return { ok: true, ...target, materialized: !created };
     } catch (error) {
       return { ok: false, error: error.message };
     }
@@ -215,12 +232,17 @@ module.exports = function registerWorkspacesIpc({
           return { ok: true, path: last, reused: true, location: 'vm' };
         const name = Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
         const directory = io.mountRoot() + '/' + name;
-        const created = await io.makeDirectory(directory);
-        if (!created.ok) return created;
-        workspaceLifecycle.register(directory, 'vm');
+        // 惰性创建：仅分配并登记路径，实际读写/执行命令/打开目录时再物化实体目录
+        workspaceLifecycle.register(directory, 'vm', null, { materialized: false });
         getSettings().workspace = { ...getSettings().workspace, lastWorkspace: directory };
         scheduleSettingsPersist();
-        return { ok: true, path: directory, createdInVm: true, location: 'vm' };
+        return {
+          ok: true,
+          path: directory,
+          createdInVm: true,
+          location: 'vm',
+          materialized: false,
+        };
       } catch (error) {
         return { ok: false, location: 'vm', error: error.message };
       }
@@ -246,16 +268,17 @@ module.exports = function registerWorkspacesIpc({
         let latest = '';
         let latestMtime = -1;
         try {
-          for (const entry of fs.readdirSync(workspacesBaseDir, {
+          const baseDir = currentWorkspacesBaseDir();
+          for (const entry of fs.readdirSync(baseDir, {
             withFileTypes: true,
           })) {
             if (!entry.isDirectory()) continue;
             if (entry.name.startsWith('.')) continue; // 跳过 .cibyp-conflicts 等非会话目录
             try {
-              const m = fs.statSync(path.join(workspacesBaseDir, entry.name)).mtimeMs;
+              const m = fs.statSync(path.join(baseDir, entry.name)).mtimeMs;
               if (m > latestMtime) {
                 latestMtime = m;
-                latest = path.join(workspacesBaseDir, entry.name);
+                latest = path.join(baseDir, entry.name);
               }
             } catch {
               /* ignore */
@@ -277,28 +300,29 @@ module.exports = function registerWorkspacesIpc({
       /* fall through to create */
     }
     const ts = Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
-    const dir = path.join(workspacesBaseDir, ts);
-    fs.mkdirSync(dir, { recursive: true });
-    workspaceLifecycle.register(dir, 'host');
+    const dir = path.join(currentWorkspacesBaseDir(), ts);
+    // 惰性创建：默认不落盘建空目录，仅在写入文件、启动 Shell/终端或显式打开工作目录时物化
+    workspaceLifecycle.register(dir, 'host', null, { materialized: false });
     getSettings().workspace = {
       ...(getSettings().workspace || {}),
       lastWorkspace: dir,
     };
     scheduleSettingsPersist();
-    return { ok: true, path: dir, createdInVm: inVm };
+    return { ok: true, path: dir, createdInVm: inVm, materialized: false };
   });
 
   ipcMain.handle('workspace:getBase', () =>
     require('../vm/tool-location').isVmOperation(() => vmService)
       ? vmService.runtime.vm.workspaceMount || '/workspace'
-      : workspacesBaseDir,
+      : currentWorkspacesBaseDir(),
   );
 
   async function openWorkspaceDirectory(_, directory) {
     try {
       if (!(await hasDesktop()))
         return { ok: false, code: 'NO_DESKTOP', error: 'No usable graphical desktop is available' };
-      let local = directory || workspacesBaseDir;
+      const baseDir = currentWorkspacesBaseDir();
+      let local = directory || baseDir;
       const record = workspaceLifecycle.record(local);
       if (record && record.location === 'vm') local = record.displayPath || record.actual;
       if (require('../vm/tool-location').isVmOperation(() => vmService)) {
@@ -313,7 +337,11 @@ module.exports = function registerWorkspacesIpc({
           };
         // File manifests omit empty directories. An empty VM workspace still
         // needs its own local mirror before opening the host file manager.
-        const exists = await io.exists(target.vm);
+        let exists = await io.exists(target.vm);
+        if (!exists && (record || workspaceLifecycle.record(target.vm))) {
+          const mk = await io.makeDirectory(target.vm);
+          exists = !!mk?.ok;
+        }
         if (!exists) return { ok: false, error: 'The VM workspace no longer exists' };
         const external = vmService.externalPair(target.vm);
         const mapping = io
@@ -331,6 +359,13 @@ module.exports = function registerWorkspacesIpc({
         if (!result.ok) return result;
       }
       if (record?.location === 'host') local = record.displayPath || record.actual;
+      if (!fs.existsSync(local)) {
+        if (local === baseDir) {
+          fs.mkdirSync(local, { recursive: true });
+        } else {
+          workspaceLifecycle.ensureMaterializedSync(local);
+        }
+      }
       return await openDirectory(local);
     } catch (error) {
       return { ok: false, error: error.message };
@@ -348,7 +383,15 @@ module.exports = function registerWorkspacesIpc({
         const io = new VmFs({ vmService });
         const target = io.resolveVmPath(dirPath);
         if (!target.ok) return target;
-        const nodes = await generateVmFileTree(io, target.vm, 0, 3);
+        let nodes = [];
+        try {
+          nodes = await generateVmFileTree(io, target.vm, 0, 3);
+        } catch (treeErr) {
+          if (workspaceLifecycle.record(dirPath) || workspaceLifecycle.record(target.vm)) {
+            return { ok: true, tree: '', source: 'vm' };
+          }
+          throw treeErr;
+        }
         const render = (items, prefix = '') =>
           items
             .map((node, index) => {
@@ -478,7 +521,7 @@ module.exports = function registerWorkspacesIpc({
 
   // ---- IPC: Code Mode (workspace + per-workspace history) ----
   // Code mode history is stored per-workspace to prevent cross-contamination.
-  function getCodeHistoryDir(workspacePath, create = true) {
+  function getCodeHistoryDir(workspacePath, create = false) {
     if (!workspacePath) return null;
     // Store history inside the workspace itself in a .cibyp-code-history folder
     const histDir = require('../vm/tool-location').isVmOperation(() => vmService)
@@ -563,10 +606,11 @@ module.exports = function registerWorkspacesIpc({
   }
 
   ipcMain.handle('code:listHistory', (_, workspacePath) => {
-    const histDir = getCodeHistoryDir(workspacePath);
+    const histDir = getCodeHistoryDir(workspacePath, false);
     if (!histDir) return { ok: false, error: 'no workspace' };
     try {
       flushPendingHistorySaves();
+      if (!fs.existsSync(histDir)) return { ok: true, history: [] };
       const indexFile = _historyIndexFile('code', histDir);
       const entries = _getHistoryIndex(histDir, indexFile, _codeHistoryMeta);
       const files = Object.values(entries)
@@ -579,7 +623,7 @@ module.exports = function registerWorkspacesIpc({
   });
 
   ipcMain.handle('code:loadHistory', async (_, workspacePath, id) => {
-    const histDir = getCodeHistoryDir(workspacePath);
+    const histDir = getCodeHistoryDir(workspacePath, false);
     if (!histDir) return { ok: false, error: 'no workspace' };
     try {
       flushPendingHistorySaves();
@@ -616,7 +660,7 @@ module.exports = function registerWorkspacesIpc({
   });
 
   ipcMain.handle('code:saveHistory', (_, workspacePath, id, data, options) => {
-    const histDir = getCodeHistoryDir(workspacePath);
+    const histDir = getCodeHistoryDir(workspacePath, true);
     if (!histDir) return { ok: false, error: 'no workspace' };
     try {
       if (data && typeof data === 'object') {
@@ -640,7 +684,7 @@ module.exports = function registerWorkspacesIpc({
   });
 
   ipcMain.handle('code:deleteHistory', (_, workspacePath, id) => {
-    const histDir = getCodeHistoryDir(workspacePath);
+    const histDir = getCodeHistoryDir(workspacePath, false);
     if (!histDir) return { ok: false, error: 'no workspace' };
     try {
       flushPendingHistorySaves();
@@ -666,8 +710,15 @@ module.exports = function registerWorkspacesIpc({
         const vmFs = new VmFs({ vmService });
         const t = vmFs.mapVmTarget(s);
         if (t.ok) {
-          const tree = await generateVmFileTree(vmFs, t.vm, 0, 4);
-          return { ok: true, tree, source: 'vm' };
+          try {
+            const tree = await generateVmFileTree(vmFs, t.vm, 0, 4);
+            return { ok: true, tree, source: 'vm' };
+          } catch (treeErr) {
+            if (workspaceLifecycle.record(s) || workspaceLifecycle.record(t.vm)) {
+              return { ok: true, tree: [], source: 'vm' };
+            }
+            throw treeErr;
+          }
         }
         return { ok: false, error: t.error, source: 'vm' };
       }
@@ -678,5 +729,13 @@ module.exports = function registerWorkspacesIpc({
     }
   });
 
-  return { getCodeHistoryDir, workspaceLifecycle };
+  return {
+    getCodeHistoryDir,
+    workspaceLifecycle,
+    ensureWorkspaceMaterializedSync: (dirPath) =>
+      workspaceLifecycle.ensureMaterializedSync(dirPath),
+    ensureWorkspaceMaterialized: (dirPath) => workspaceLifecycle.ensureMaterialized(dirPath),
+    isLazyWorkspace: (dirPath) =>
+      !!(workspaceLifecycle.record(dirPath) || workspaceLifecycle.isOwnedHostPath(dirPath)),
+  };
 };

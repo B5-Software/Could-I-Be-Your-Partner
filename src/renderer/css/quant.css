@@ -975,7 +975,10 @@
   border-color: transparent;
   font-size: 11px;
   max-width: 230px;
-  padding: 5px;
+  padding: 5px 26px 5px 5px;
+  --cibyp-select-arrow-inset: 8px;
+  --cibyp-select-arrow-size: 12px;
+  --cibyp-select-padding-right: 26px;
 }
 .quant-chart-tools {
   display: flex;

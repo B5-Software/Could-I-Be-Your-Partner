@@ -55,28 +55,24 @@ class CodeOSSService {
     dataDirectory,
     onWorkspaceChanged,
     publishEvent,
+    ensureWorkspaceDir,
   }) {
     this.getMainWindow = getMainWindow;
     this.getSettings = getSettings;
     this.getVmService = getVmService;
     this.onWorkspaceChanged = onWorkspaceChanged;
     this.publishEvent = publishEvent;
+    this.ensureWorkspaceDir = ensureWorkspaceDir;
+    this.dataDirectory = dataDirectory;
     this.profile = path.join(dataDirectory, 'codeoss');
     this.sharedDataPath = path.join(this.profile, 'shared-data');
-    const resourcePlatform =
+    this.resourcePlatform =
       process.platform === 'win32'
         ? 'win'
         : process.platform === 'darwin'
           ? 'mac'
           : process.platform;
-    this.runtime = app.isPackaged
-      ? path.join(process.resourcesPath, 'codeoss/app')
-      : path.join(
-          __dirname,
-          '../../../assets/codeoss',
-          `${resourcePlatform}-${process.arch}`,
-          'app',
-        );
+    this.runtime = this.resolveRuntimeDir();
     this.pending = new Map();
     this.agentRequests = new Map();
     this.peers = new Set();
@@ -259,13 +255,89 @@ class CodeOSSService {
     const win = this.getMainWindow();
     if (win && !win.isDestroyed()) win.webContents.send(channel, data);
   }
+  resolveRuntimeDir() {
+    const sub = `${this.resourcePlatform}-${process.arch}`;
+    const candidates = [];
+    try {
+      const userData = app.getPath('userData');
+      if (userData) candidates.push(path.join(userData, 'components', 'codeoss', sub, 'app'));
+    } catch {
+      /* ignore */
+    }
+    if (this.dataDirectory) {
+      candidates.push(
+        path.join(path.dirname(this.dataDirectory), 'components', 'codeoss', sub, 'app'),
+      );
+    }
+    if (app.isPackaged && process.resourcesPath) {
+      candidates.push(path.join(process.resourcesPath, 'codeoss/app'));
+    } else {
+      candidates.push(path.join(__dirname, '../../../assets/codeoss', sub, 'app'));
+    }
+    for (const dir of candidates) {
+      if (this._isValidRuntimeDir(dir)) return dir;
+    }
+    return candidates[0] || path.join(__dirname, '../../../assets/codeoss', sub, 'app');
+  }
+  _isValidRuntimeDir(dir) {
+    try {
+      const markerFile = path.join(dir, 'cibyp-runtime.json');
+      if (!fs.existsSync(markerFile) || !fs.existsSync(path.join(dir, 'out/main.js'))) return false;
+      return JSON.parse(fs.readFileSync(markerFile, 'utf8')).commit === lock.commit;
+    } catch {
+      return false;
+    }
+  }
+  isInstalled() {
+    this.runtime = this.resolveRuntimeDir();
+    return this._isValidRuntimeDir(this.runtime);
+  }
+  status() {
+    const installed = this.isInstalled();
+    return {
+      ok: true,
+      installed,
+      started: !!this.started,
+      state: this.state || (installed ? 'idle' : 'lite'),
+      version: lock.version,
+      vscodeVersion: lock.vscodeVersion,
+      location: this.target.location,
+      path: this.target.path,
+    };
+  }
+  refreshRuntime() {
+    this.runtime = this.resolveRuntimeDir();
+    if (this._isValidRuntimeDir(this.runtime)) {
+      this.bootstrapPromise = null;
+      this.emitRenderer('codeoss:state', {
+        state: this.started ? this.state || 'ready' : 'installed',
+        installed: true,
+        error: '',
+        version: lock.version,
+        location: this.target.location,
+        path: this.target.path,
+      });
+    } else if (!this.started) {
+      this.bootstrapPromise = null;
+      this.emitRenderer('codeoss:state', {
+        state: 'lite',
+        installed: false,
+        error: '',
+        version: lock.version,
+        location: this.target.location,
+        path: this.target.path,
+      });
+    }
+  }
   notifyState(state, error = '') {
     this.state = state;
     this.emitRenderer('codeoss:state', {
       state,
       error,
+      installed: this._isValidRuntimeDir(this.runtime),
       version: lock.version,
       location: this.target.location,
+      path: this.target.path,
     });
   }
   personalization() {
@@ -477,11 +549,14 @@ class CodeOSSService {
     if (this.bootstrapPromise) return this.bootstrapPromise;
     this.bootstrapPromise = (async () => {
       await this.serverReady;
+      this.runtime = this.resolveRuntimeDir();
       const markerFile = path.join(this.runtime, 'cibyp-runtime.json');
       if (!fs.existsSync(markerFile))
-        throw new Error('缺少 Code-OSS 桌面资源，请运行 npm run prepare:codeoss 后重新启动。');
-      if (JSON.parse(fs.readFileSync(markerFile)).commit !== lock.commit)
-        throw new Error('Code-OSS 运行时版本不匹配，请重新准备资源。');
+        throw new Error(
+          '尚未下载 Code-OSS 完整桌面 IDE，可在「设置 → 资源下载」一键高速安装，或继续使用内置轻量编辑器。',
+        );
+      if (JSON.parse(fs.readFileSync(markerFile, 'utf8')).commit !== lock.commit)
+        throw new Error('Code-OSS 运行时版本不匹配，请在「设置 → 资源下载」重新安装。');
       await import(pathToFileURL(path.join(this.runtime, 'out/main.js')).href);
       await Promise.race([
         this.bootstrapReady,
@@ -494,12 +569,26 @@ class CodeOSSService {
   }
 
   async resolveWorkspace(directory) {
+    if (directory && typeof this.ensureWorkspaceDir === 'function') {
+      try {
+        await this.ensureWorkspaceDir(directory);
+      } catch {
+        /* ignore */
+      }
+    }
     return require('./workspace-target').resolveWorkspaceTarget(this.getVmService(), directory);
   }
 
   open(directory) {
     const operation = async () => {
       const target = await this.resolveWorkspace(directory);
+      if (!this.started && !this.isInstalled()) {
+        this.target = target;
+        this.onWorkspaceChanged?.(target);
+        this.emitRenderer('codeoss:workspace', { ...target });
+        this.notifyState('lite');
+        return { ok: true, mode: 'lite', installed: false, ...target };
+      }
       if (this.started && (!this.view || this.view.webContents.isDestroyed())) {
         this.target = target;
         const native = this.nativeCodeWindow;
@@ -704,6 +793,7 @@ class CodeOSSService {
     }
     this.overlay.update(
       this.visible && this.view && interactionRevision >= this.interactionRevision ? overlay : null,
+      this.bounds,
     );
     return { ok: true };
   }

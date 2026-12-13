@@ -158,17 +158,6 @@ function writeFontLicenses() {
   fs.writeFileSync(path.join(FONT_OUT, 'LICENSES.md'), lines.join('\n'), 'utf8');
 }
 
-// ========== GeoGebra Math Apps Bundle（完整离线包）==========
-// 官方 Self-Hosted 方案（见 https://geogebra.github.io/docs/reference/en/GeoGebra_Apps_Embedding/）：
-// 该 zip 内含 web3d/webSimple/web 三个 GWT 编译模块（classic/graphing/geometry/3d/cas/
-// scientific/notes/evaluator/suite 全部 appName）、字体与 CSS，运行时经 ggb:// 协议从本地加载，
-// 完全不再依赖 www.geogebra.org。许可：GeoGebra Non-Commercial License（保留包内 README.txt）。
-const GGB_OUT = path.resolve(__dirname, '..', 'assets', 'geogebra-app');
-
-function downloadGeogebraBundle() {
-  require('./lib/geogebra-bundle.cjs').ensureBundle();
-}
-
 // ========== 工具函数 ==========
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -397,6 +386,8 @@ function downloadModel(m) {
 // 语音模型默认**不下载**（不随安装包分发，改由应用内「设置 → 资源下载」手动下载）。
 // 仅在显式传入 --voice 时下载到 assets/voice-models（维护者本地/离线打包用）。
 const DOWNLOAD_VOICE = process.argv.includes('--voice');
+const DOWNLOAD_ALL_FONTS = process.argv.includes('--all-fonts');
+const BUNDLED_FONT_NAMES = new Set(['inter', 'source-sans-3', 'noto-sans']);
 
 function main() {
   let hasError = false;
@@ -414,10 +405,11 @@ function main() {
   } else {
     console.log('[voice-models] 跳过语音模型（不再随包分发；应用内「设置 → 资源下载」手动下载）');
   }
-  // UI 字体：复用同一套 aria2c → curl 下载引擎
-  console.log('[ui-fonts] 开始下载 UI 字体（目标:', FONT_OUT, ')');
+  // UI 字体：默认仅下载轻量化拉丁字体（约 3.4MB），CJK 大字体按需在应用内高速下载
+  const targetFonts = DOWNLOAD_ALL_FONTS ? FONTS : FONTS.filter(f => BUNDLED_FONT_NAMES.has(f.name));
+  console.log(`[ui-fonts] 开始下载 UI 字体（${targetFonts.length}/${FONTS.length}，目标: ${FONT_OUT}）`);
   ensureDir(FONT_OUT);
-  for (const f of FONTS) {
+  for (const f of targetFonts) {
     try {
       downloadFile(f.url, path.join(FONT_OUT, f.dest), `[ui-fonts] ${f.family}`);
     } catch (e) {
@@ -426,14 +418,6 @@ function main() {
     }
   }
   try { writeFontLicenses(); } catch (e) { console.warn('[ui-fonts] 写入许可证说明失败:', e.message); }
-  // GeoGebra Math Apps Bundle 离线包
-  console.log('[geogebra] 开始下载离线包（目标:', GGB_OUT, ')');
-  try {
-    downloadGeogebraBundle();
-  } catch (e) {
-    hasError = true;
-    console.error('[geogebra] 离线包下载失败:', e.message);
-  }
   // piper-de espeak-ng-data 与 kokoro 共享（vits-piper 模型不内置该目录）
   // 非 Windows 用符号链接节省体积；Windows 复制目录——junction 保存绝对路径，
   // actions/cache 还原后常成断链（7za 归档时 "The system cannot find the path specified"）。
@@ -467,7 +451,7 @@ function main() {
     console.error('[voice-models] 存在下载失败，以非零退出码终止构建');
     process.exitCode = 1;
   } else {
-    console.log('[voice-models] UI 字体与 GeoGebra 离线包就绪' + (DOWNLOAD_VOICE ? '；语音模型已就绪' : '（语音模型已跳过）'));
+    console.log('[voice-models] UI 字体就绪' + (DOWNLOAD_VOICE ? '；语音模型已就绪' : '（语音模型已跳过）'));
   }
 }
 

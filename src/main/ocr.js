@@ -58,6 +58,10 @@ function findFirstExisting(relativePath) {
 
 function bundledTessdataDirs() {
   const dirs = [];
+  try {
+    const managed = path.join(app.getPath('userData'), 'components', 'ocr', 'tessdata');
+    if (fs.existsSync(managed)) dirs.push(managed);
+  } catch { /* ignore */ }
   for (const root of searchRoots()) {
     dirs.push(path.join(root, 'assets', 'ocr'));
   }
@@ -108,7 +112,7 @@ function ensureTraineddata() {
 async function getTessWorker() {
   const { dir, gzip, missing } = ensureTraineddata();
   if (missing.length) {
-    throw new Error(`OCR traineddata unavailable: ${missing.join(', ')} (searched assets/ocr, resources, userData)`);
+    throw new Error(`离线 OCR 模型尚未下载（缺失 ${missing.join(', ')}），请在「设置 → 资源下载」使用中国高速镜像一键下载`);
   }
   const key = `${dir}|${gzip}`;
   if (tessWorker && tessWorkerKey === key) return tessWorker;
@@ -220,8 +224,12 @@ function isPaddleAvailable() {
 }
 
 function resolvePaddleModels() {
-  const dir = findFirstExisting(path.join('assets', 'ocr-paddle'));
   const candidates = [];
+  try {
+    const managed = path.join(app.getPath('userData'), 'components', 'ocr', 'paddle');
+    if (fs.existsSync(managed)) candidates.push(managed);
+  } catch { /* ignore */ }
+  const dir = findFirstExisting(path.join('assets', 'ocr-paddle'));
   if (dir) candidates.push(dir);
   try { candidates.push(path.join(path.dirname(require.resolve('@repeato/ocr/package.json')), 'build', 'node', 'assets')); } catch { /* ignore */ }
   for (const candidate of candidates) {
@@ -303,10 +311,15 @@ async function disposeOcrEngines() {
   paddleEnginePromise = null;
 }
 
+async function resetOcrEngineCaches() {
+  await disposeOcrEngines();
+}
+
 module.exports = {
   recognizeImageWithTesseract,
   recognizeImageDetailed,
   ensureTraineddata,
   disposeOcrEngines,
+  resetOcrEngineCaches,
   isPaddleAvailable,
 };

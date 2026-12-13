@@ -359,7 +359,10 @@ class TuiApp {
     const name = trimmed.slice(1, spaceIndex).toLowerCase();
     const argPrefix = trimmed.slice(spaceIndex + 1);
     if (/\s/.test(argPrefix)) return null;
-    const items = suggestArgs(name, argPrefix, { modes: MODES });
+    const items = suggestArgs(name, argPrefix, {
+      modes: MODES,
+      models: this.state.settings?.llm?.pool || [],
+    });
     if (items.length === 0) return null;
     return {
       kind: 'arg',
@@ -961,6 +964,9 @@ class TuiApp {
             maxContextLength: entry.contextLength || 200000,
           },
         });
+    } else if (modal.kind === 'modelPool') {
+      const entry = (modal.entries || []).find((item) => item.id === option.value);
+      if (entry) await this._selectPoolModel(entry);
     } else if (modal.kind === 'sessions') {
       await this._switchSession(option.value);
     } else if (modal.kind === 'mode') {
@@ -1167,14 +1173,19 @@ class TuiApp {
       return;
     }
     switch (event.type) {
-      case 'view-changed':
+      case 'view-changed': {
         if (event.workspace) {
           this.state.workspace = event.workspace.workspacePath;
           this.state.hostWorkspace = event.workspace.hostPath || '';
           this.state.workspaceError = '';
           if (event.key === this.activeKey) this._reloadCustomCommands();
         }
+        const updated = this.runtime.getSession?.(event.key || this.activeKey);
+        if (updated?.model && (!event.key || event.key === this.activeKey)) {
+          this.state.model = updated.model;
+        }
         break;
+      }
       case 'update': {
         const s = event.state || {};
         const text =
@@ -2184,21 +2195,61 @@ class TuiApp {
         return;
       }
       case 'model': {
-        const settings = await this.runtime.getSettings();
-        const llm = (settings && settings.llm) || {};
-        const pool = Array.isArray(llm.pool)
-          ? llm.pool.filter((e) => e && e.enabled !== false).map((e) => e.model)
-          : [];
+        const state = await this._loadModelPoolState();
+        if (!state.entries.length) {
+          this.pushEntry({
+            kind: 'system',
+            text:
+              t('ui.tui.modelLine', '当前模型：{model}{provider}', {
+                model: state.currentModel || t('ui.tui.workspaceUnset', '（未设置）'),
+                provider: state.currentProvider ? ' @ ' + state.currentProvider : '',
+              }) +
+              '\n' +
+              t('ui.tui.modelPoolEmpty', '模型池为空，请先在 /config 或设置 → 模型池中添加模型。'),
+          });
+          return;
+        }
+        const query = String(argText || '').trim();
+        if (!query) {
+          this._openModelPoolModal(state, state.entries);
+          return;
+        }
+        const lower = query.toLowerCase();
+        let matches = state.entries.filter(
+          (entry) =>
+            String(entry.id || '').toLowerCase() === lower ||
+            String(entry.label || '').toLowerCase() === lower ||
+            String(entry.model || '').toLowerCase() === lower,
+        );
+        if (!matches.length && /^\d+$/.test(query)) {
+          const idx = Number(query) - 1;
+          if (idx >= 0 && idx < state.entries.length) matches = [state.entries[idx]];
+        }
+        if (!matches.length) {
+          matches = state.entries.filter((entry) =>
+            [entry.label, entry.model, entry.provider, entry.id]
+              .filter(Boolean)
+              .join(' ')
+              .toLowerCase()
+              .includes(lower),
+          );
+        }
+        if (matches.length === 1) {
+          await this._selectPoolModel(matches[0]);
+          return;
+        }
+        if (matches.length > 1) {
+          this._openModelPoolModal(state, matches, query);
+          return;
+        }
         this.pushEntry({
           kind: 'system',
           text:
-            t('ui.tui.modelLine', '当前模型：{model}{provider}', {
-              model: llm.model || t('ui.tui.workspaceUnset', '（未设置）'),
-              provider: llm.provider ? ' @ ' + llm.provider : '',
-            }) +
-            (pool.length
-              ? '\n' + t('ui.tui.modelPool', '模型池：{models}', { models: pool.join('、') })
-              : ''),
+            t('ui.tui.modelNotFound', '模型池中未找到“{query}”', { query }) +
+            '\n' +
+            t('ui.tui.modelPool', '模型池：{models}', {
+              models: state.entries.map((entry) => entry.label || entry.model).join('、'),
+            }),
         });
         return;
       }
@@ -2386,6 +2437,135 @@ class TuiApp {
         (state.hostWorkspace && state.hostWorkspace !== state.workspace
           ? '\n' + t('ui.tui.workspaceLocal', '本地目录：{path}', { path: state.hostWorkspace })
           : ''),
+    });
+  }
+
+  async _loadModelPoolState() {
+    const settings = await this.runtime.getSettings().catch(() => this.state.settings || {});
+    const llm = (settings && settings.llm) || {};
+    const rawPool = Array.isArray(llm.pool) ? llm.pool : [];
+    const rawById = new Map();
+    for (const row of rawPool) {
+      if (row && row.id) rawById.set(row.id, row);
+    }
+    let sessionModels = null;
+    if (typeof this.runtime.getSessionModels === 'function' && this.activeKey) {
+      sessionModels = await this.runtime.getSessionModels(this.activeKey).catch(() => null);
+    }
+    const baseEntries = Array.isArray(sessionModels?.entries)
+      ? sessionModels.entries
+      : rawPool
+          .filter((entry) => entry && entry.model && entry.enabled !== false)
+          .sort((a, b) => (Number(a.priority) || 0) - (Number(b.priority) || 0))
+          .map((entry) => ({
+            id: entry.id || entry.model,
+            label: entry.label || entry.model,
+            model: entry.model,
+            provider: entry.provider || llm.provider || 'openai-compat',
+            default: Boolean(entry.id && entry.id === llm.activeEntryId),
+          }));
+    const entries = baseEntries.map((entry) => {
+      const raw = rawById.get(entry.id) || {};
+      return {
+        ...entry,
+        label: entry.label || entry.model,
+        provider: entry.provider || raw.provider || llm.provider || 'openai-compat',
+        effort: raw.effort || '',
+        vision: Boolean(raw.vision),
+      };
+    });
+    const session = this.runtime.getSession?.(this.activeKey);
+    const currentModel =
+      sessionModels?.model || session?.model || this.state.model || llm.model || '';
+    const selected = sessionModels?.selected || llm.activeEntryId || '';
+    const currentEntry = entries.find((entry) => entry.id === selected);
+    const currentProvider = currentEntry?.provider || llm.provider || '';
+    const busy = Boolean(sessionModels?.busy || session?.busy || this.state.running);
+    return {
+      busy,
+      selected,
+      currentModel,
+      currentProvider,
+      effort: sessionModels?.effort || '',
+      entries,
+    };
+  }
+
+  _openModelPoolModal(state, entries, filterQuery = '') {
+    const selectedIdx = entries.findIndex(
+      (entry) =>
+        (state.selected && entry.id === state.selected) ||
+        (!state.selected && entry.model === state.currentModel),
+    );
+    const extraParts = [];
+    if (state.effort && state.effort !== 'off') extraParts.push('effort: ' + state.effort);
+    if (state.busy) extraParts.push(t('ui.tui.modelPickerBusy', '任务运行中，完成后可切换'));
+    if (filterQuery) extraParts.push('"' + filterQuery + '"');
+    this.state.modal = {
+      kind: 'modelPool',
+      colorKey: 'permission',
+      title: t('ui.tui.modelPickerTitle', '切换模型（模型池）'),
+      subtitle: t('ui.tui.modelPickerSubtitle', '当前：{model}{extra}', {
+        model: state.currentModel || t('ui.tui.workspaceUnset', '（未设置）'),
+        extra: extraParts.length ? ' · ' + extraParts.join(' · ') : '',
+      }),
+      entries,
+      busy: state.busy,
+      options: entries.map((entry) => {
+        const isCurrent =
+          (state.selected && entry.id === state.selected) ||
+          (!state.selected && entry.model === state.currentModel);
+        const hintParts = [];
+        if (entry.label && entry.label !== entry.model) hintParts.push(entry.model);
+        if (entry.provider) hintParts.push(entry.provider);
+        if (entry.effort && entry.effort !== 'off') hintParts.push('effort:' + entry.effort);
+        if (entry.vision) hintParts.push('vision');
+        if (entry.default) hintParts.push(t('ui.tui.modelDefaultTag', '默认'));
+        if (isCurrent) hintParts.push(t('ui.tui.modelCurrentTag', '当前'));
+        return {
+          label: (isCurrent ? '● ' : '  ') + (entry.label || entry.model),
+          hint: hintParts.join(' · '),
+          value: entry.id,
+        };
+      }),
+      selected: Math.max(0, selectedIdx),
+      footer: t(
+        'ui.tui.modelPickerFooter',
+        'Enter 切换当前会话模型 · Esc 取消 · 也可直接 /model <名称>',
+      ),
+    };
+  }
+
+  async _selectPoolModel(entry) {
+    if (!entry) return;
+    if (this.runtime.getSession?.(this.activeKey)?.busy || this.state.running) {
+      this.pushEntry({
+        kind: 'system',
+        text: t('ui.tui.modelSwitchBusy', '请等待当前任务完成后再切换模型'),
+      });
+      return;
+    }
+    if (typeof this.runtime.selectSessionModel === 'function') {
+      const res = await this.runtime.selectSessionModel(this.activeKey, entry.id);
+      this.state.model = res?.view?.model || entry.model;
+    } else {
+      this.state.model = entry.model;
+      if (typeof this.runtime.saveSettings === 'function') {
+        await this.runtime.saveSettings({
+          llm: {
+            activeEntryId: entry.id,
+            model: entry.model,
+            provider: entry.provider || this.state.settings?.llm?.provider,
+          },
+        });
+      }
+    }
+    this._saveView();
+    const displayLabel =
+      entry.label && entry.label !== entry.model ? `${entry.label} (${entry.model})` : entry.model;
+    this.pushEntry({
+      kind: 'notice',
+      text: t('ui.tui.modelSwitched', '已切换当前会话模型：{label}', { label: displayLabel }),
     });
   }
 

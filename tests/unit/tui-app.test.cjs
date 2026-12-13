@@ -981,6 +981,8 @@ test('tui：/rename /delete /attach /usage /model /compact', async () => {
   await app.handleKey({ name: 'enter' });
   await app.settled();
   assert.ok(frameText(app).includes('stub-model'), '应展示模型');
+  assert.equal(app.state.modal.kind, 'modelPool');
+  await app.handleKey({ name: 'escape' });
 
   typeText(app, '/compact');
   await app.handleKey({ name: 'enter' });
@@ -988,6 +990,115 @@ test('tui：/rename /delete /attach /usage /model /compact', async () => {
   const last = runtime.calls.at(-1);
   assert.equal(last[0], 'sendMessage');
   assert.ok(last[2].includes('压缩上下文'));
+});
+
+test('tui：/model 打开模型池选择器并支持键盘选择、参数直切与运行中保护', async () => {
+  const pool = [
+    {
+      id: 'pool-a',
+      label: 'Claude Fast',
+      model: 'claude-haiku-4',
+      provider: 'anthropic',
+      effort: 'low',
+      priority: 1,
+      enabled: true,
+    },
+    {
+      id: 'pool-b',
+      label: 'GPT Pro',
+      model: 'gpt-5.4',
+      provider: 'openai',
+      effort: 'high',
+      vision: true,
+      priority: 2,
+      enabled: true,
+    },
+    {
+      id: 'pool-c',
+      label: 'Claude Opus',
+      model: 'claude-opus-4',
+      provider: 'anthropic',
+      effort: 'max',
+      priority: 3,
+      enabled: true,
+    },
+  ];
+  let selectedId = 'pool-a';
+  let currentModel = 'claude-haiku-4';
+  const selectCalls = [];
+  const runtime = makeFakeRuntime();
+  runtime.getSettings = async () => ({
+    language: 'zh-CN',
+    llm: { model: currentModel, provider: 'anthropic', activeEntryId: 'pool-a', pool },
+    babe: { initialAffection: 50 },
+  });
+  runtime.getSessionModels = async () => ({
+    busy: false,
+    selected: selectedId,
+    model: currentModel,
+    effort: 'low',
+    entries: pool.map((e) => ({
+      id: e.id,
+      label: e.label,
+      model: e.model,
+      provider: e.provider,
+      default: e.id === 'pool-a',
+    })),
+  });
+  runtime.selectSessionModel = async (key, entryId) => {
+    selectCalls.push([key, entryId]);
+    const hit = pool.find((e) => e.id === entryId);
+    selectedId = hit.id;
+    currentModel = hit.model;
+    return { ok: true, view: { model: hit.model } };
+  };
+  const app = new TuiApp({ runtime });
+  await app.start();
+
+  // 1. /model without args opens the model pool picker with current model selected
+  typeText(app, '/model');
+  await app.handleKey({ name: 'enter' });
+  await app.settled();
+  assert.equal(app.state.modal?.kind, 'modelPool');
+  assert.equal(app.state.modal.selected, 0);
+  assert.equal(app.state.modal.options.length, 3);
+  const modalScreen = frameText(app);
+  assert.ok(modalScreen.includes('Claude Fast') && modalScreen.includes('GPT Pro'));
+
+  // 2. Arrow down + Enter switches session model to GPT Pro
+  await app.handleKey({ name: 'down' });
+  await app.handleKey({ name: 'enter' });
+  await app.settled();
+  assert.equal(app.state.modal, null);
+  assert.deepEqual(selectCalls.at(-1), [app.activeKey, 'pool-b']);
+  assert.equal(app.state.model, 'gpt-5.4');
+  assert.ok(frameText(app).includes('GPT Pro (gpt-5.4)'));
+
+  // 3. Direct /model <index> switches immediately without opening modal
+  typeText(app, '/model 3');
+  await app.handleKey({ name: 'enter' });
+  await app.settled();
+  assert.equal(app.state.modal, null);
+  assert.deepEqual(selectCalls.at(-1), [app.activeKey, 'pool-c']);
+  assert.equal(app.state.model, 'claude-opus-4');
+
+  // 4. Ambiguous /model <query> opens filtered picker
+  typeText(app, '/model claude');
+  await app.handleKey({ name: 'enter' });
+  await app.settled();
+  assert.equal(app.state.modal?.kind, 'modelPool');
+  assert.equal(app.state.modal.options.length, 2);
+  await app.handleKey({ name: 'escape' });
+
+  // 5. While session is busy, switching is refused gracefully
+  runtime.emit({ type: 'status', key: app.activeKey, status: 'running' });
+  await app.settled();
+  const countBefore = selectCalls.length;
+  typeText(app, '/model 1');
+  await app.handleKey({ name: 'enter' });
+  await app.settled();
+  assert.equal(selectCalls.length, countBefore);
+  assert.ok(frameText(app).includes('请等待当前任务完成'));
 });
 
 test('tui：未知命令给出提示', async () => {

@@ -115,6 +115,7 @@
           usage: agent.sessionUsage,
           activeStream: agent._activeStream || null,
           unadmittedInput: agent._unadmittedInput || null,
+          pendingHotMessages: Array.isArray(agent._pendingHotMessages) ? agent._pendingHotMessages : [],
         };
         finished = await rebuildChatUIFromHistory(conv, {
           cancelCheck: isStale,

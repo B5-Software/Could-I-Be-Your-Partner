@@ -72,7 +72,8 @@ fs.writeFileSync(
 
 // Controllable SSE stream queue for Chat & Quant live streaming assertions
 const pendingStreams = [];
-function createControlledSseResponse() {
+let manualStreams = true;
+function createControlledSseResponse(requestBody = null) {
   const encoder = new TextEncoder();
   let controller;
   const stream = new ReadableStream({
@@ -81,6 +82,7 @@ function createControlledSseResponse() {
     },
   });
   const handle = {
+    request: requestBody,
     push(delta) {
       const payload = JSON.stringify({ choices: [{ delta }] });
       controller.enqueue(encoder.encode(`data: ${payload}\n\n`));
@@ -107,9 +109,10 @@ const realFetch = global.fetch;
 global.fetch = async (url, options) => {
   if (String(url).includes('stream-fixture.local')) {
     let isStream = false;
+    let parsedBody = null;
     try {
-      const parsed = JSON.parse(String(options?.body || '{}'));
-      isStream = parsed.stream === true;
+      parsedBody = JSON.parse(String(options?.body || '{}'));
+      isStream = parsedBody.stream === true;
     } catch {
       isStream = false;
     }
@@ -122,9 +125,9 @@ global.fetch = async (url, options) => {
         { status: 200, headers: { 'content-type': 'application/json' } },
       );
     }
-    const response = createControlledSseResponse();
-    // Auto-complete any extra follow-up turn beyond the 2 manually controlled streams (Chat + Quant)
-    if (pendingStreams.length > 2) {
+    const response = createControlledSseResponse(parsedBody);
+    // Auto-complete any extra follow-up turn when not expecting a manually controlled stream
+    if (!manualStreams) {
       const extra = pendingStreams[pendingStreams.length - 1];
       setTimeout(() => {
         try {
@@ -561,7 +564,7 @@ ipcMain.once('app:renderer-ready', (event) =>
         poolForm.elements.device.value = '/dev/hwrng';
         poolForm.elements.active.checked = true;
         poolForm.requestSubmit();
-        await until(() => document.querySelector('#entropy-pool-select option')?.textContent === '命运之牌', 'Entropy pool editor did not save');
+        await until(() => document.querySelector('#entropy-pool-select option')?.textContent === '命运之牌' && !poolForm.querySelector('[data-pool-test]').disabled, 'Entropy pool editor did not save');
         poolForm.querySelector('[data-pool-test]').click();
         await until(() => document.querySelector('[data-pool-grid] [data-entropy-kind="hardware"][data-used="true"]'), 'Entropy pool test did not render source status');
         check(document.querySelector('[data-pool-grid] [data-entropy-kind="drand"][data-used="false"]'), 'Failed source missing from the grid');
@@ -569,9 +572,56 @@ ipcMain.once('app:renderer-ready', (event) =>
         check(document.querySelectorAll('.entropy-pool-tile').length === 4, 'Entropy source tiles unavailable');
         document.querySelector('[data-pool-live]').click();
         await until(() => document.querySelectorAll('[data-pool-grid] > div').length > 1, 'Live sample history did not advance');
+        // Verify Cosmic Quantum Entropy Observatory mounted, renders live 128-bit lattice, and executes real Tarot collapse
+        check(document.getElementById('entropy-cosmos-canvas'), 'Missing Cosmic Entropy Observatory canvas');
+        check(document.querySelectorAll('#entropy-observatory-stage .eo-bit').length === 128, 'Expected 128-bit entropy lattice');
+        // Verify toggle focus outline is not overlapped by buttons underneath
+        const toggleRect = poolForm.querySelector('.entropy-pool-toggle').getBoundingClientRect();
+        const saveBtnRect = poolForm.querySelector('button[type="submit"]').getBoundingClientRect();
+        check(
+          saveBtnRect.top - toggleRect.bottom >= 8,
+          'Entropy pool toggle focus ring overlaps action toolbar: gap=' + (saveBtnRect.top - toggleRect.bottom),
+        );
+        // Verify Observatory does NOT falsely report TRNG locked when pool hardware is unavailable
+        const entPanel = document.querySelector('#page-settings .settings-panel[data-tab="entropy"]');
+        window.dispatchEvent(new CustomEvent('cibyp:entropy-sample', {
+          detail: {
+            source: 'pool',
+            activePoolId: 'offline-hw',
+            pools: [{ id: 'offline-hw', hardware: true, drand: false, devices: [] }],
+            sources: [{ kind: 'os', status: 'used' }, { kind: 'hardware', status: 'unavailable' }],
+          },
+        }));
+        check(
+          entPanel.getAttribute('data-eo-mode') !== 'trng',
+          'Observatory falsely entered TRNG mode when pool hardware was unavailable',
+        );
+        check(
+          !document.querySelector('#entropy-observatory-stage [data-eo-coupling]').textContent.includes('TRNG'),
+          'Observatory coupling readout falsely displayed TRNG when hardware was unavailable',
+        );
+        // Restore verified sample for observatory preview
+        window.dispatchEvent(new CustomEvent('cibyp:entropy-sample', {
+          detail: {
+            source: 'pool',
+            activePoolId: document.getElementById('entropy-pool-select').value,
+            pools: [{ id: document.getElementById('entropy-pool-select').value, hardware: true, drand: true, devices: ['/dev/hwrng'] }],
+            sources: [{ kind: 'os', status: 'used' }, { kind: 'drand', status: 'unavailable' }, { kind: 'hardware', status: 'used' }, { kind: 'device', status: 'unavailable' }],
+          },
+        }));
+        document.querySelector('#entropy-observatory-stage [data-eo-action="tarot"]').click();
+        await until(() => document.querySelector('#entropy-observatory-stage .eo-tarot-badge'), 'Observatory Tarot draw preview did not render');
       })()`);
       await contents.executeJavaScript(`(async () => { ${helpers}
+        const entPanel = document.querySelector('#page-settings .settings-panel[data-tab="entropy"]');
+        if (entPanel) entPanel.scrollTop = 0;
+        await paint();
+        await paint();
+      })()`);
+      await savePreview('entropy-observatory');
+      await contents.executeJavaScript(`(async () => { ${helpers}
         document.getElementById('entropy-pools-settings').scrollIntoView({block:'start',behavior:'instant'});
+        await paint();
         await paint();
       })()`);
       await savePreview('entropy-pool');
@@ -651,6 +701,7 @@ ipcMain.once('app:renderer-ready', (event) =>
         check(el && el.textContent.includes('Alpha'), 'Quant stream was wiped during streaming!');
       })()`);
 
+      manualStreams = false;
       quantStream.push({ content: 'confirmed.' });
       quantStream.finish();
       await contents.executeJavaScript(`(async () => { ${helpers}
@@ -659,10 +710,139 @@ ipcMain.once('app:renderer-ready', (event) =>
           return text.includes('Alpha signal confirmed.') && !document.querySelector('#page-quant .quant-stream .streaming-cursor');
         }, 'Quant final streamed message did not settle');
       })()`);
-      console.log('[session-and-ui-fixes] 4/5 Quant live SSE streaming passed');
+      console.log('[session-and-ui-fixes] 4/6 Quant live SSE streaming passed');
+
+      // 6. Chat hot-append while running (must NOT be blocked by _preparingMessage; survives session switch)
+      const hotStreamStart = pendingStreams.length;
+      manualStreams = true;
+      await contents.executeJavaScript(`(async () => { ${helpers}
+        window.navigatePage('chat');
+        await until(() => document.getElementById('page-chat').classList.contains('active'));
+        const tab1 = document.querySelector('#chat-session-tabs .session-tab[data-session-key="' + window.__s1.key + '"]');
+        tab1.click();
+        await until(() => window.__sessionManager.getActive('chat').key === window.__s1.key);
+        const input = document.getElementById('chat-input');
+        input.value = 'Hot append base turn';
+        document.getElementById('btn-send').click();
+      })()`);
+      await until(
+        () => pendingStreams.length > hotStreamStart,
+        'Chat hot-append base stream did not start',
+      );
+      const hotBaseStream = pendingStreams[hotStreamStart];
+      hotBaseStream.push({ content: 'Working on base turn...' });
+
+      await contents.executeJavaScript(`(async () => { ${helpers}
+        await until(() => window.__s1.agent.running && document.getElementById('chat-messages').textContent.includes('Working on base turn...'));
+        const input = document.getElementById('chat-input');
+        const sendBtn = document.getElementById('btn-send');
+        check(!sendBtn.classList.contains('hidden'), 'Send button should stay visible during running for hot-append');
+        input.value = 'Hot follow-up instruction';
+        sendBtn.click();
+        await until(() => input.value === '', 'Hot-append click did not clear chat input (blocked by _preparingMessage?)');
+        await until(() => document.getElementById('chat-messages').textContent.includes('Hot follow-up instruction'), 'Hot-append user bubble did not appear');
+        const matches = [...document.querySelectorAll('#chat-messages .message.user')].filter(el => el.textContent.includes('Hot follow-up instruction'));
+        check(matches.length === 1, 'Expected exactly 1 hot-append user bubble, got ' + matches.length);
+
+        // Switch away to Session 2 and back BEFORE base stream finishes: pending hot message must survive replay!
+        const tab2 = document.querySelector('#chat-session-tabs .session-tab[data-session-key="' + window.__s2.key + '"]');
+        tab2.click();
+        await until(() => window.__sessionManager.getActive('chat').key === window.__s2.key);
+        const tab1 = document.querySelector('#chat-session-tabs .session-tab[data-session-key="' + window.__s1.key + '"]');
+        tab1.click();
+        await until(() => window.__sessionManager.getActive('chat').key === window.__s1.key);
+        await until(() => document.getElementById('chat-messages').textContent.includes('Hot follow-up instruction'), 'Pending hot-append bubble disappeared after switching back');
+      })()`);
+
+      hotBaseStream.finish();
+      await until(
+        () => pendingStreams.length > hotStreamStart + 1,
+        'Hot-append follow-up LLM turn did not start after base stream finished',
+      );
+      const hotFollowupStream = pendingStreams[hotStreamStart + 1];
+      assert.ok(
+        (hotFollowupStream.request?.messages || []).some(
+          (m) =>
+            m.role === 'user' &&
+            String(m.content).includes('【用户追加消息】Hot follow-up instruction'),
+        ),
+        'Follow-up LLM request did not contain injected hot message',
+      );
+      hotFollowupStream.push({ content: 'Hot-append acknowledged!' });
+      hotFollowupStream.finish();
+
+      await contents.executeJavaScript(`(async () => { ${helpers}
+        await until(() => !window.__s1.agent.running, 'Chat session 1 did not finish after hot-append');
+        await until(() => document.getElementById('chat-messages').textContent.includes('Hot-append acknowledged!'), 'Hot-append reply did not render');
+      })()`);
+      console.log('[session-and-ui-fixes] 5/7 Chat hot-append while running passed');
+
+      // 7. Settings Assistant highlight stroke must NOT be clipped on the left/top + AppData workspace move wizard
+      await contents.executeJavaScript(`(async () => { ${helpers}
+        window.navigatePage('settings');
+        await until(() => document.getElementById('page-settings').classList.contains('active'));
+        const panel = document.querySelector('#page-settings .settings-panel.active');
+        check(panel, 'Missing active settings panel');
+        const group = panel.querySelector('.settings-group');
+        check(group, 'Missing settings-group inside active settings panel');
+        group.classList.add('settings-assistant-target');
+        await paint();
+        const panelRect = panel.getBoundingClientRect();
+        const groupRect = group.getBoundingClientRect();
+        const cs = getComputedStyle(group);
+        const outlineReach = (parseFloat(cs.outlineWidth) || 0) + (parseFloat(cs.outlineOffset) || 0);
+        check(outlineReach > 0, 'Expected visible settings-assistant-target outline, got ' + outlineReach);
+        check(
+          groupRect.left - panelRect.left >= outlineReach,
+          'Settings assistant left highlight outline is clipped: gap=' + (groupRect.left - panelRect.left) + ', outlineReach=' + outlineReach,
+        );
+        check(
+          groupRect.top - panelRect.top >= outlineReach,
+          'Settings assistant top highlight outline is clipped: gap=' + (groupRect.top - panelRect.top) + ', outlineReach=' + outlineReach,
+        );
+        group.classList.remove('settings-assistant-target');
+
+        panel.classList.add('settings-assistant-target');
+        await paint();
+        check(parseFloat(getComputedStyle(panel).outlineOffset) < 0, 'Panel fallback highlight should use inset negative outline-offset');
+        panel.classList.remove('settings-assistant-target');
+
+        // Verify App Data panel renders Agent Workspace location card + opens move wizard
+        window.activateSettingsTab('app-data');
+        await until(() => document.querySelector('#settings-app-data [data-ad-action="moveWorkspaces"]'), 'Missing moveWorkspaces button in App Data panel');
+        document.querySelector('#settings-app-data [data-ad-action="moveWorkspaces"]').click();
+        await until(() => document.querySelector('dialog.wallet-wizard-dialog[open]'), 'Workspace move wizard dialog did not open');
+        document.querySelector('dialog.wallet-wizard-dialog[open] [data-close]').click();
+        await until(() => !document.querySelector('dialog.wallet-wizard-dialog[open]'));
+
+        // Verify <select> dropdowns use custom inset chevron (not cramped against right border)
+        document.querySelector('.settings-tab[data-tab="llm"]').click();
+        await until(() => {
+          const el = document.getElementById('setting-llm-effort-strategy');
+          return el && el.getBoundingClientRect().width > 0;
+        });
+        const effortSelect = document.getElementById('setting-llm-effort-strategy');
+        effortSelect.scrollIntoView({ block: 'center', behavior: 'instant' });
+        await paint();
+        await new Promise((r) => setTimeout(r, 120));
+        await paint();
+        const selectStyle = getComputedStyle(effortSelect);
+        check(selectStyle.appearance === 'none', 'Select should use custom appearance: none, got ' + selectStyle.appearance);
+        check(selectStyle.backgroundImage.includes('data:image/svg+xml'), 'Select missing custom SVG chevron: ' + selectStyle.backgroundImage);
+        check(parseFloat(selectStyle.paddingRight) >= 34, 'Select right padding too small for inset chevron: ' + selectStyle.paddingRight);
+        check(
+          selectStyle.backgroundPosition.includes('calc(100% - 12px)') ||
+            selectStyle.backgroundPosition.includes('right 12px'),
+          'Select chevron not inset from right edge: ' + selectStyle.backgroundPosition,
+        );
+      })()`);
+      await savePreview('select-dropdowns');
+      console.log(
+        '[session-and-ui-fixes] 6/7 Settings highlight non-clipping, select chevron & workspace move UI passed',
+      );
 
       assert.deepEqual(errors, [], 'Uncaught renderer errors: ' + errors.join('; '));
-      console.log('[session-and-ui-fixes] 5/5 Zero renderer errors');
+      console.log('[session-and-ui-fixes] 7/7 Zero renderer errors');
       finish();
     } catch (error) {
       finish(error);

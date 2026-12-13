@@ -13,6 +13,7 @@ const { patchDesktopMain, patchDesktopWorkbench } = require('./lib/codeoss-patch
 const {
   materializeCodeOSSDependencies,
   verifyCodeOSSDependencies,
+  pruneCodeOSSBloat,
 } = require('./lib/codeoss-runtime.cjs');
 const lock = require('../integrations/codeoss/runtime-lock.json');
 const root = path.resolve(__dirname, '..');
@@ -113,6 +114,7 @@ async function prepareCodeOSS(platform = process.platform, arch = process.arch) 
       await fsp.cp(appRoot, staging, { recursive: true, dereference: false });
     }
     materializeCodeOSSDependencies(staging);
+    pruneCodeOSSBloat(staging);
     const productFile = path.join(staging, 'product.json');
     const product = JSON.parse(await fsp.readFile(productFile, 'utf8'));
     if (product.commit !== lock.commit) throw new Error('Code-OSS commit mismatch');

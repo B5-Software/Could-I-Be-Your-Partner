@@ -140,10 +140,12 @@ class SystemPanels {
       : snap.isCustomLocation
         ? ta('badgeCustom')
         : ta('badgeDefault');
+    const wsLocTag = snap.isCustomWorkspaces ? ta('badgeCustom') : ta('badgeDefault');
 
     const lines = [
       `${ta('totalUsed')}: ${formatBytes(snap.totalAgentBytes)}  |  ${ta('userDataUsed')}: ${formatBytes(snap.userDataBytes)}  |  ${ta('diskFree')}: ${formatBytes(snap.diskFreeBytes)}`,
       `${ta('currentLocation')} [${locTag}]: ${snap.userDataDir}`,
+      `${ta('workspaceLocation')} [${wsLocTag}]: ${snap.workspacesDir}`,
     ];
     if (snap.pendingMigration) {
       lines.push(
@@ -192,6 +194,10 @@ class SystemPanels {
       options.push({ label: ta('moveLocation'), value: 'move' });
       if (snap.isCustomLocation) options.push({ label: ta('resetLocation'), value: 'reset' });
     }
+    options.push({ label: ta('moveWorkspaceLocation'), value: 'moveWorkspaces' });
+    if (snap.isCustomWorkspaces) {
+      options.push({ label: ta('resetWorkspaceLocation'), value: 'resetWorkspaces' });
+    }
     if (snap.pendingMigration) {
       options.push({ label: ta('cancelMove'), value: 'cancelMove' });
     }
@@ -232,6 +238,10 @@ class SystemPanels {
         }
         if (value === 'move' || value === 'reset') {
           await this.promptMoveTarget(snap, value === 'reset');
+          return;
+        }
+        if (value === 'moveWorkspaces' || value === 'resetWorkspaces') {
+          await this.promptWorkspaceMoveTarget(snap, value === 'resetWorkspaces');
           return;
         }
         if (value.startsWith('clean:')) {
@@ -296,6 +306,40 @@ class SystemPanels {
           },
         );
         const msg = ta('moveStagedNotice', { to: res.pendingMigration?.to || targetDir });
+        this._toast(msg);
+        this.app.pushEntry({ kind: 'notice', text: msg });
+      },
+    };
+  }
+
+  async promptWorkspaceMoveTarget(snap, resetToDefault) {
+    const ta = (k, p) => fmt(appDataLabels, k, p);
+    const editor = new LineEditor();
+    if (resetToDefault) editor.setValue(snap.defaultWorkspacesDir || snap.workspacesDir);
+    this.app.state.modal = {
+      kind: 'systemInput',
+      title: resetToDefault ? ta('resetWorkspaceLocation') : ta('moveWorkspaceTitle'),
+      subtitle: ta('moveTargetLabel') + ' · Enter confirm · Esc cancel',
+      body: ta('moveWorkspaceWarning'),
+      inputMode: true,
+      editor,
+      onSubmit: async () => {
+        const targetDir = editor.value.trim();
+        if (!targetDir) return;
+        this.app.state.modal = null;
+        const res = await this._request(
+          'appdata:request',
+          resetToDefault ? 'resetWorkspaceLocation' : 'moveWorkspaces',
+          {
+            targetDir,
+            removeSource: false,
+          },
+        );
+        const msg = ta('moveWorkspaceDone', {
+          to: res.to || targetDir,
+          size: formatBytes(res.bytesCopied || 0),
+          files: res.filesCopied || 0,
+        });
         this._toast(msg);
         this.app.pushEntry({ kind: 'notice', text: msg });
       },

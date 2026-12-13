@@ -44,6 +44,12 @@ async function buildApp() {
     'import { AppDataPanel } from ' +
       JSON.stringify(path.join(root, 'src/renderer/core/app-data-panel.ts')) +
       ';',
+    'import { EntropyObservatory } from ' +
+      JSON.stringify(path.join(root, 'src/renderer/core/entropy-observatory.ts')) +
+      ';',
+    'import { CasPanel } from ' +
+      JSON.stringify(path.join(root, 'src/renderer/core/cas-panel.ts')) +
+      ';',
     'import { WalletPanel } from ' +
       JSON.stringify(path.join(root, 'src/renderer/core/wallet-panel.ts')) +
       ';',
@@ -163,6 +169,15 @@ async function buildApp() {
     sourcemap: true,
   });
   require('./build-info')();
+  await esbuild.build({
+    entryPoints: [path.join(root, 'integrations/codeoss/extension/extension.js')],
+    outfile: path.join(root, 'integrations/codeoss/extension/dist/extension.cjs'),
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    target: 'node22',
+    external: ['vscode'],
+  });
   await require('./lib/guest-tool-bundle.cjs').buildGuestToolWorker(root);
   console.log(
     '[build] Built renderer, shared TypeScript and ' +

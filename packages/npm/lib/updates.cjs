@@ -10,6 +10,7 @@ const {
   selectTarget,
   usable,
   ensureRuntime,
+  pruneCache,
   lockDirectory,
 } = require('./runtime.cjs');
 const { discoverRelease } = require('./releases.cjs');
@@ -101,6 +102,10 @@ async function resolveRuntime({
         : 4;
       const runtime = await ensure(manifest, { ...options, signal, mirrors, concurrency, log });
       await writeState(base, { channel: selected, checkedAt: now(), manifest });
+      await pruneCache(base, {
+        keepRuntimeDir: path.basename(runtime.directory),
+        log,
+      }).catch(() => {});
       return runtime;
     } catch (error) {
       signal?.throwIfAborted();

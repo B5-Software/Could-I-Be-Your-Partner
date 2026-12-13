@@ -153,7 +153,20 @@ module.exports = function createDefaultSettings({ DEFAULT_DECISION_SETTINGS }) {
       mirror: 'cn',
       voiceModelDir: '',
     },
-    // 决策模型（System One）：OpenCode Zen 免费 System One / TypeSafe 直连
+    // Lean 4 形式化证明工具链（本机/虚拟机高性能常驻沙箱）
+    lean4: {
+      enabled: true,
+      sandbox: true,
+      keepWarm: true,
+      threads: 0,
+      memoryMB: 2048,
+      maxHeartbeats: 200000,
+      maxRecDepth: 1000,
+      timeoutMs: 30000,
+      binaryPath: '',
+      version: 'v4.19.0',
+    },
+    // 决策模型（System One / Decisions API）：默认自定义兼容端点，支持全参数配置
     decision: { ...DEFAULT_DECISION_SETTINGS },
     theme: {
       frontend: 'v1',
@@ -163,6 +176,8 @@ module.exports = function createDefaultSettings({ DEFAULT_DECISION_SETTINGS }) {
       accentColor: '#4f8cff',
       backgroundColor: '#f5f7fa',
       focusOutlines: true,
+      customCss: '',
+      customCssEnabled: false,
     },
     // 界面动效：关闭后主标签页切换无动画（设置页「动效」开关）
     tui: { followGuiTheme: true, thinkingExpanded: true, mouse: true },
@@ -309,7 +324,7 @@ module.exports = function createDefaultSettings({ DEFAULT_DECISION_SETTINGS }) {
     // - lastResult       : 上次检查结果快照（渲染器设置页展示）
     updates: {
       autoCheckEnabled: true,
-      autoDownload: false,
+      autoDownload: true,
       intervalHours: 6,
       channel: 'stable',
       lastCheckedAt: '',
@@ -361,7 +376,14 @@ module.exports = function createDefaultSettings({ DEFAULT_DECISION_SETTINGS }) {
     //   enabled:       应用启动时是否自动打开屏幕键盘（可在输入框工具栏手动开关）
     //   mode:          默认输入模式 'zh' | 'en' | 'de'
     //   candidateCount:候选词数量
-    ime: { enabled: false, mode: 'zh', candidateCount: 9 },
+    ime: {
+      enabled: false,
+      mode: 'zh',
+      candidateCount: 9,
+      schema: 'quanpin',
+      fuzzyPinyin: true,
+      userDict: true,
+    },
     // 语音子系统（完全本地化：sherpa-onnx，CPU 推理，无需任何外部配置）
     // - sttEnabled/ttsEnabled : 语音输入/输出总开关
     // - ttsAutoSpeak          : AI 流式回复时实时朗读（句级流水线，合成与输出并行）

@@ -12,6 +12,7 @@
       bgTertiary: style.getPropertyValue('--bg-tertiary').trim(),
       bgHover: style.getPropertyValue('--bg-hover').trim(),
       isDark: document.documentElement.getAttribute('data-theme') === 'dark',
+      customCss: document.getElementById('cibyp-custom-global-css')?.textContent || '',
     };
     window.api.webControlPushTheme(vars);
   }

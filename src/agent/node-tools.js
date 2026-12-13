@@ -66,8 +66,24 @@ function registerNodeTools({ bind, getSettings }) {
       }
     });
   }
+  const registerCasIpc = require('../main/ipc/cas');
+  registerCasIpc({
+    ipcMain: { handle: (channel, fn) => bind(channel, (...args) => fn(null, ...args)) },
+    fs: require('node:fs'),
+    path: require('node:path'),
+  });
   return new Set([
     'renameWorkspace',
+    'casEval',
+    'casSolve',
+    'casCalculus',
+    'casMatrix',
+    'casPlot',
+    'casScene',
+    'casExport',
+    'leanCheck',
+    'leanProject',
+    'leanEnv',
     'webSearch',
     'webFetch',
     'calculator',

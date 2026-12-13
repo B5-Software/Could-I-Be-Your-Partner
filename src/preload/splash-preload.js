@@ -29,6 +29,10 @@ contextBridge.exposeInMainWorld('vmSplash', {
   cancelWebStartup: () => ipcRenderer.invoke('vm:splashCancelWeb'),
   retryStartup: () => ipcRenderer.invoke('app:startup-retry'),
   closeStartup: () => ipcRenderer.invoke('app:startup-close'),
+  /** 恢复默认 CSS（清空并关闭自定义全局 CSS，立即生效） */
+  resetCustomCss: () => ipcRenderer.invoke('app:reset-custom-css'),
+  /** 鼠标悬停/聚焦恢复按钮时暂停自动关闭 Splash */
+  holdSplash: (hold) => ipcRenderer.send('app:splash-hold', !!hold),
   /** 读取当前运行位置与 VM 状态 */
   getRuntime: () => ipcRenderer.invoke('runtime:getLocation'),
   getTheme: () => ipcRenderer.invoke('theme:get'),

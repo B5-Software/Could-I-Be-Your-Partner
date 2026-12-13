@@ -19,7 +19,7 @@ const { createMacComputer } = require('./services/macos-computer');
 const { createComputerPermissions } = require('./services/computer-permissions');
 const { toDesktopPoint } = require('./services/computer-coordinates');
 
-module.exports = function registerComputerUseIpc({ ipcMain, getImagesDir, getVmService, getSettings, persistSettings }) {
+module.exports = function registerComputerUseIpc({ ipcMain, getImagesDir, getVmService, getSettings, persistSettings, ensureWorkspaceDir }) {
   /**
    * 运行位置=虚拟机：电脑控制（截图/键鼠/剪贴板）作用于虚拟机（Xvfb + xdotool/xclip），
    * 返回图形控制器；非 VM 模式返回 null（走宿主实现）。
@@ -140,6 +140,9 @@ function _findDisplay(displayId) {
 }
 
 function _ensureDir(dir, fallback) {
+  if (dir && !fs.existsSync(dir) && typeof ensureWorkspaceDir === 'function') {
+    try { ensureWorkspaceDir(dir); } catch { /* ignore */ }
+  }
   const target = dir && fs.existsSync(dir) ? dir : fallback;
   try { fs.mkdirSync(target, { recursive: true }); } catch { /* ignore */ }
   return target;
@@ -906,6 +909,9 @@ ipcMain.handle('shell:openFileExplorer', async (event, p) => {
       const stat = require('fs').statSync(p);
       isFile = stat.isFile();
     } catch (_) { /* 路径不存在时按目录处理 */ }
+    if (!require('fs').existsSync(p) && typeof ensureWorkspaceDir === 'function') {
+      try { ensureWorkspaceDir(p); } catch { /* ignore */ }
+    }
     if (!require('fs').existsSync(p)) {
       return { ok: false, error: (g ? '虚拟机内文件尚未同步到宿主镜像（或路径不存在）: ' : '路径不存在: ') + p };
     }

@@ -96,7 +96,8 @@
     const toolCallMap = {};
     const activeStream = session.agent._activeStream || null;
     const unadmittedInput = session.agent._unadmittedInput || null;
-    const hasLive = Boolean(activeStream || unadmittedInput || session.agent.running);
+    const pendingHotMessages = Array.isArray(session.agent._pendingHotMessages) ? session.agent._pendingHotMessages : [];
+    const hasLive = Boolean(activeStream || unadmittedInput || pendingHotMessages.length > 0 || session.agent.running);
     const codeGeneration = (window.__codeReplayGeneration = (window.__codeReplayGeneration || 0) + 1);
     const isCancelled = () =>
       window.__codeReplayGeneration !== codeGeneration || (opts.cancelCheck ? opts.cancelCheck() : false);
@@ -156,6 +157,12 @@
       }
       if (activeStream && typeof restoreCodeStreamBubble === 'function') {
         restoreCodeStreamBubble(activeStream);
+      }
+      if (pendingHotMessages.length > 0) {
+        for (const pendingHot of pendingHotMessages) {
+          if (!pendingHot || (!pendingHot.text && !pendingHot.attachments?.length)) continue;
+          addCodeMessage('user', pendingHot.text || '', false, pendingHot.attachments || []);
+        }
       }
     } finally {
       if (needChunking) hideHistoryProgress();

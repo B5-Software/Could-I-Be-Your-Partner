@@ -145,6 +145,9 @@ async function createBackendRuntime(client) {
     'prepareWorkspace',
     'syncWorkspace',
     'listLocalWorkspaceDirectories',
+    'getSessionModels',
+    'selectSessionModel',
+    'setSessionReasoning',
     'listHistory',
     'getHistory',
     'deleteHistory',
@@ -154,9 +157,14 @@ async function createBackendRuntime(client) {
     runtime[method] = async (...args) => {
       const value = await client.request(method, ...args);
       if (
-        !['getSettings', 'getSystemTheme', 'setLanguage', 'listHistory', 'getHistory'].includes(
-          method,
-        )
+        ![
+          'getSettings',
+          'getSystemTheme',
+          'setLanguage',
+          'getSessionModels',
+          'listHistory',
+          'getHistory',
+        ].includes(method)
       )
         await refresh();
       return value;

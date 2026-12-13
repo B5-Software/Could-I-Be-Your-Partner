@@ -148,6 +148,118 @@ test('数据目录：与 Electron userData 同名解析，并优先已有设置�
   }
 });
 
+test('数据目录：打包名与开发名之间共享 .cibyp-data-dir.json 迁移指针，TUI 能连接运行中的 GUI 后端', async () => {
+  const { EventEmitter } = require('node:events');
+  const http = require('node:http');
+  const crypto = require('node:crypto');
+  const { candidateUserDataDirs } = require(path.join(root, 'src/tui/electron-shim.js'));
+  const { resolveAndMigrateUserData, POINTER_FILENAME } = require(
+    path.join(root, 'src/main/core/data-dir-config.js'),
+  );
+  const { publishBackend, fileFor } = require(
+    path.join(root, 'src/main/core/backend-discovery.js'),
+  );
+  const { existingBackend, ensureBackend } = require(path.join(root, 'src/tui/backend-connect.js'));
+
+  const fakeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cibyp-tui-pointer-'));
+  const fakeAppData = path.join(fakeRoot, 'Roaming');
+  const devName = require(path.join(root, 'package.json')).name;
+  const productName = require(path.join(root, 'package.json')).build.productName;
+  const devDir = path.join(fakeAppData, devName);
+  const packDir = path.join(fakeAppData, productName);
+  const movedDir = path.join(fakeRoot, 'MovedData');
+  let unpublish = null;
+  let server = null;
+  const prevUserDataEnv = process.env.CIBYP_USER_DATA;
+  const prevNoGui = process.env.CIBYP_NO_GUI;
+  try {
+    fs.mkdirSync(devDir, { recursive: true });
+    fs.mkdirSync(packDir, { recursive: true });
+    fs.mkdirSync(path.join(movedDir, 'data'), { recursive: true });
+    // Pointer lives ONLY in packaged productName dir, and settings were moved away.
+    fs.writeFileSync(
+      path.join(packDir, POINTER_FILENAME),
+      JSON.stringify({ userDataDir: movedDir }),
+    );
+
+    const opts = { platform: 'win32', home: fakeRoot, env: { APPDATA: fakeAppData } };
+    const paths = createAppPaths(opts);
+    assert.equal(paths.userData, movedDir, 'createAppPaths must follow packaged pointer');
+
+    // Dev main.js calling resolveAndMigrateUserData with sibling fallbackDirs must also find movedDir.
+    const fromDev = resolveAndMigrateUserData({
+      defaultDir: devDir,
+      fallbackDirs: [packDir],
+      env: {},
+    });
+    assert.equal(fromDev.userDataDir, movedDir);
+    assert.equal(fromDev.defaultDir, packDir);
+    assert.equal(fromDev.source, 'custom');
+
+    const candidates = candidateUserDataDirs(opts);
+    assert.equal(candidates[0], movedDir);
+    assert.ok(candidates.includes(devDir));
+    assert.ok(candidates.includes(packDir));
+
+    // When CIBYP_USER_DATA is explicitly set, candidateUserDataDirs stays strictly isolated.
+    assert.deepEqual(
+      candidateUserDataDirs({ ...opts, env: { ...opts.env, CIBYP_USER_DATA: movedDir } }),
+      [path.resolve(movedDir)],
+    );
+
+    // Start a tiny local stub backend published at the default dir, and verify existingBackend finds it via fallbackDirs.
+    const token = crypto.randomBytes(32).toString('hex');
+    server = http.createServer((req, res) => {
+      if (req.url === '/api/rpc') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({ result: { pid: process.pid, sequence: 1, sessions: [], views: {} } }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+    unpublish = publishBackend(
+      devDir,
+      { host: '127.0.0.1', port, url: `http://127.0.0.1:${port}` },
+      token,
+    );
+    const attached = await existingBackend(movedDir, [devDir]);
+    assert.ok(attached, 'existingBackend should attach via fallback default dir');
+    attached.close();
+    unpublish();
+    unpublish = null;
+
+    // Verify ensureBackend does NOT hang 90s when spawned Electron exits with code 0 (already-running lock) and fails fast after grace window.
+    process.env.CIBYP_USER_DATA = movedDir;
+    process.env.CIBYP_NO_GUI = '1';
+    await assert.rejects(
+      ensureBackend([], {
+        cleanExitGraceMs: 120,
+        spawnProcess: () => {
+          const fakeChild = Object.assign(new EventEmitter(), { unref() {} });
+          setTimeout(() => fakeChild.emit('exit', 0, null), 20);
+          return fakeChild;
+        },
+      }),
+      /Another CIBYP instance is already running/,
+    );
+  } finally {
+    if (prevUserDataEnv === undefined) delete process.env.CIBYP_USER_DATA;
+    else process.env.CIBYP_USER_DATA = prevUserDataEnv;
+    if (prevNoGui === undefined) delete process.env.CIBYP_NO_GUI;
+    else process.env.CIBYP_NO_GUI = prevNoGui;
+    unpublish?.();
+    if (server) await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(fileFor(devDir), { force: true });
+    fs.rmSync(fileFor(movedDir), { force: true });
+    fs.rmSync(fakeRoot, { recursive: true, force: true });
+  }
+});
+
 // ---------------- i18n 在无 DOM 环境可用 ----------------
 
 test('i18n 加载：无 DOM 环境可切换语言且系统提示可翻译', () => {

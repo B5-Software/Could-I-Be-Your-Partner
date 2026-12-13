@@ -6,9 +6,10 @@
   let codeMessages = []; // [{role, content}]
   let codeCurrentAttachments = []; // Code mode context attachments [{name, path, isImage, content, ext}]
 
-  // IDE documents, tabs, navigation and diagnostics belong to Code-OSS.
+  // IDE documents, tabs, navigation and diagnostics belong to Code-OSS (or built-in Lite Editor fallback).
   const codeWorkbench = new CodeOSSController(window.api, document.getElementById('codeoss-viewport'), document.getElementById('codeoss-status'));
   const codeAgentPanel = new CodeAgentPanel(window.api, message => showToast(message, 'error'));
+  codeAgentPanel.setLiteEditor(codeWorkbench.getLiteEditor());
   let codeEditorModeFilter = 'chat';   // 'chat' | 'code' — tools page mode filter
 
   async function loadCodePage() {

@@ -101,9 +101,24 @@
         const _isZh3 = (_lang3 === 'zh-CN');
         el.textContent = `${_isZh3 ? '连接成功! 抽到: ' : 'Connected! Drew: '}${r.name}${r.orientation === 'reversed' ? ' (Reversed)' : ' (Upright)'} - ${r.entropySource}`;
         el.className = 'setting-hint success';
+        window.dispatchEvent(new CustomEvent('cibyp:entropy-sample', {
+          detail: {
+            source: 'trng',
+            trngConnected: true,
+            sources: [{ kind: 'os', status: 'used' }, { kind: 'hardware', status: 'used' }],
+            tarot: r,
+          },
+        }));
       } else {
         el.textContent = `连接失败: ${result.error}`;
         el.className = 'setting-hint warning';
+        window.dispatchEvent(new CustomEvent('cibyp:entropy-sample', {
+          detail: {
+            source: 'trng',
+            trngConnected: false,
+            sources: [{ kind: 'os', status: 'used' }, { kind: 'hardware', status: 'unavailable' }],
+          },
+        }));
       }
     }
   });

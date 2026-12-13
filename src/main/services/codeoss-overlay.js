@@ -43,7 +43,7 @@ class CodeOSSOverlay {
     return this.loading;
   }
 
-  update(snapshot) {
+  update(snapshot, clipBounds = null) {
     const revision = ++this.revision;
     const parent = this.getMainWindow();
     if (!snapshot || !parent || parent.isDestroyed()) {
@@ -56,23 +56,47 @@ class CodeOSSOverlay {
     }
     const [width, height] = parent.getContentSize();
     const bounds = snapshot.bounds || {};
-    const x = Math.max(0, Math.min(width, Math.round(Number(bounds.x) || 0)));
-    const y = Math.max(0, Math.min(height, Math.round(Number(bounds.y) || 0)));
+    const clipLeft = clipBounds ? Math.max(0, Math.round(Number(clipBounds.x) || 0)) : 0;
+    const clipTop = clipBounds ? Math.max(0, Math.round(Number(clipBounds.y) || 0)) : 0;
+    const clipRight = clipBounds
+      ? Math.min(width, clipLeft + Math.max(0, Math.round(Number(clipBounds.width) || 0)))
+      : width;
+    const clipBottom = clipBounds
+      ? Math.min(height, clipTop + Math.max(0, Math.round(Number(clipBounds.height) || 0)))
+      : height;
+    const rawX = Math.round(Number(bounds.x) || 0);
+    const rawY = Math.round(Number(bounds.y) || 0);
+    const rawRight = rawX + Math.max(0, Math.round(Number(bounds.width) || 0));
+    const rawBottom = rawY + Math.max(0, Math.round(Number(bounds.height) || 0));
+    const x = Math.max(clipLeft, Math.min(clipRight, rawX));
+    const y = Math.max(clipTop, Math.min(clipBottom, rawY));
+    const right = Math.max(x, Math.min(clipRight, rawRight));
+    const bottom = Math.max(y, Math.min(clipBottom, rawBottom));
     const rect = {
       x,
       y,
-      width: Math.max(0, Math.min(width - x, Math.ceil(Number(bounds.width) || 0))),
-      height: Math.max(0, Math.min(height - y, Math.ceil(Number(bounds.height) || 0))),
+      width: right - x,
+      height: bottom - y,
     };
     if (!rect.width || !rect.height) {
       this.view?.setVisible(false);
       return;
     }
+    const adjustedSnapshot =
+      x === rawX && y === rawY
+        ? snapshot
+        : {
+            ...snapshot,
+            offset: {
+              x: (Number(snapshot.offset?.x) || 0) + (rawX - x),
+              y: (Number(snapshot.offset?.y) || 0) + (rawY - y),
+            },
+          };
     void this.ensureView(rect)
       .then(async (view) => {
         if (revision !== this.revision || view.webContents.isDestroyed()) return;
         await view.webContents.executeJavaScript(
-          `window.renderCodeOSSOverlay(${JSON.stringify(snapshot)})`,
+          `window.renderCodeOSSOverlay(${JSON.stringify(adjustedSnapshot)})`,
         );
         // A pending paint must never resurrect a dismissed card or a closed IDE.
         if (revision !== this.revision || parent.isDestroyed()) return;

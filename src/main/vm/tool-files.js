@@ -37,6 +37,7 @@ function createToolFiles({ fs, getVmService, recoveryDirectory }) {
           resolve(raw),
           Buffer.isBuffer(content) ? content : Buffer.from(String(content), encoding || 'utf8'),
         );
+      await fs.promises.mkdir(nodePath.dirname(raw), { recursive: true });
       return fs.promises.writeFile(raw, content, encoding);
     },
     mkdir: async (raw) => {

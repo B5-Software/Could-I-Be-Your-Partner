@@ -677,6 +677,8 @@ function importSpreadsheetFile(filePath) {
  * Auto-detect format and export
  */
 function exportSpreadsheetFile(filePath, cells, sheetName) {
+  const dir = path.dirname(filePath);
+  if (dir && !fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   const ext = path.extname(filePath).toLowerCase();
   switch (ext) {
     case '.xlsx': return exportXLSX(filePath, cells, sheetName);

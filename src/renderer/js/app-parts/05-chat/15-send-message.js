@@ -52,7 +52,7 @@
     if (!text && currentAttachments.length === 0) return;
 
     const targetAgent = agent;
-    if (targetAgent._preparingMessage) return;
+    if (targetAgent._preparingMessage && !targetAgent.running) return;
 
     const pendingAttachments = [...currentAttachments];
     await Promise.all(pendingAttachments.map(att => att.pendingSave).filter(Boolean));
@@ -108,14 +108,34 @@
         : rawAttachments;
 
       if (isTargetActive()) addMessageToChat('user', text, previewAttachments);
+      window.api.webControlPushMessage('user', text);
 
       try {
         const cleanAttachments = await preprocessChatAttachments(rawAttachments, targetAgent);
-        await targetAgent.injectHotMessage(text, cleanAttachments);
+        if (targetAgent.running) {
+          await targetAgent.injectHotMessage(text, cleanAttachments);
+        } else {
+          // 附件预处理期间上一轮刚好结束：直接开启新一轮，避免热消息滞留
+          if (isTargetActive() && !document.getElementById('thinking-indicator')) addThinkingIndicator();
+          await targetAgent.sendMessage(text, cleanAttachments);
+        }
       } catch (err) {
         console.error('[chat-send] hot message injection failed:', err);
         showToast(err?.message || t('ui.chat.sendFailed', '消息发送失败'), 'error');
         if (isTargetActive()) addSystemMessage(`消息发送失败：${err?.message || String(err)}`, { persist: false });
+      } finally {
+        if (isTargetActive() && !targetAgent.running) {
+          removeThinkingIndicator();
+          if (chatSession && typeof syncSessionControls === 'function') {
+            syncSessionControls('chat', chatSession);
+          } else {
+            setSendButtons(false);
+            if (agentStatus) {
+              agentStatus.innerHTML = `<i class="fa-solid fa-circle"></i> ${escapeHtml(t('ui.chat.standby', '待命中'))}`;
+              agentStatus.className = 'agent-status';
+            }
+          }
+        }
       }
       return;
     }

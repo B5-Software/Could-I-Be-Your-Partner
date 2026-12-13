@@ -66,6 +66,24 @@
         doc.style.setProperty('--bg-hover', `rgb(${Math.max(0, bgR - 5)}, ${Math.max(0, bgG - 5)}, ${Math.max(0, bgB - 5)})`);
       }
     }
+
+    // 自定义全局 CSS（同步应用到所有子窗口，始终跳过 Splash）
+    const customId = 'cibyp-custom-global-css';
+    const customCss = theme.customCssEnabled && typeof theme.customCss === 'string'
+      ? theme.customCss.slice(0, 200 * 1024)
+      : '';
+    let customStyle = document.getElementById(customId);
+    if (customCss.trim()) {
+      if (!customStyle) {
+        customStyle = document.createElement('style');
+        customStyle.id = customId;
+        customStyle.setAttribute('data-custom-global-css', '1');
+      }
+      customStyle.textContent = customCss;
+      document.head.appendChild(customStyle);
+    } else if (customStyle) {
+      customStyle.remove();
+    }
   }
 
   const SubAppTheme = {

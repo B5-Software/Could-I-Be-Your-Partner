@@ -93,6 +93,10 @@
     document.getElementById('setting-bg-color').value = s.theme.backgroundColor;
     document.getElementById('setting-ui-animations').checked = s.animations !== false;
     document.getElementById('setting-focus-outlines').checked = s.theme?.focusOutlines !== false;
+    const customCssToggle = document.getElementById('setting-custom-css-enabled');
+    if (customCssToggle) customCssToggle.checked = s.theme?.customCssEnabled === true;
+    const customCssInput = document.getElementById('setting-custom-css');
+    if (customCssInput) customCssInput.value = typeof s.theme?.customCss === 'string' ? s.theme.customCss : '';
     document.getElementById('setting-ui-modal-animations').checked = s.modalAnimations !== false;
     document.getElementById('setting-auto-approve').checked = s.autoApproveSensitive;
 

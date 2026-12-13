@@ -1263,6 +1263,14 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
       bgPrimary:'--bg-primary',bgSecondary:'--bg-secondary',bgTertiary:'--bg-tertiary',bgHover:'--bg-hover'
     };
     for(var k in map){if(t[k])root.style.setProperty(map[k],t[k]);}
+    if(typeof t.customCss==='string'){
+      var cs=document.getElementById('cibyp-custom-global-css');
+      if(t.customCss.trim()){
+        if(!cs){cs=document.createElement('style');cs.id='cibyp-custom-global-css';}
+        cs.textContent=t.customCss;
+        document.head.appendChild(cs);
+      }else if(cs){cs.remove();}
+    }
   }
 
   function applyHead(msg){

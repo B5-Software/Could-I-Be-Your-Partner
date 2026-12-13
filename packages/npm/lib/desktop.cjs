@@ -5,7 +5,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { inside, cacheDirectory } = require('./runtime.cjs');
+const { inside, cacheDirectory, pruneCache } = require('./runtime.cjs');
 const crypto = require('node:crypto');
 const execute = promisify(execFile);
 const productName = 'Could I Be Your Partner';
@@ -52,6 +52,7 @@ async function desktopLauncher(env, platform) {
       const current = JSON.parse(await fs.readFile(path.join(directory, 'package.json'), 'utf8'));
       if (current.version !== pkg.version) throw error;
     });
+    await pruneCache(base, { keepLauncherDir: path.basename(directory) }).catch(() => {});
     return inside(directory, 'bin/cibyp.cjs');
   } finally {
     await fs.rm(staging, { recursive: true, force: true });
@@ -114,11 +115,15 @@ async function registerDesktop(
       return null;
     });
     if (existing) {
-      if (
-        !existing.isDirectory() ||
-        (await fs.readFile(path.join(shortcut, '.cibyp-managed'), 'utf8').catch(() => '')) !== 'npm'
-      )
-        throw new Error('An existing ' + shortcut + ' is not managed by npm');
+      const managedByNpm =
+        (await fs.readFile(path.join(shortcut, '.cibyp-managed'), 'utf8').catch(() => '')) ===
+        'npm';
+      const plist = await fs
+        .readFile(path.join(shortcut, 'Contents/Info.plist'), 'utf8')
+        .catch(() => '');
+      const isManualCibyp = plist.includes('org.b5-software.cibyp');
+      if (!existing.isDirectory() || (!managedByNpm && !isManualCibyp))
+        throw new Error('An existing ' + shortcut + ' is not managed by CIBYP');
     }
     const temporary = shortcut + '.tmp-' + process.pid;
     try {
@@ -189,8 +194,13 @@ async function registerDesktop(
       if (error.code !== 'ENOENT') throw error;
       return '';
     });
-    if (previous && !previous.includes('X-CIBYP-Managed=npm'))
-      throw new Error('An existing cibyp.desktop is not managed by npm');
+    if (
+      previous &&
+      !previous.includes('X-CIBYP-Managed=npm') &&
+      !previous.includes('StartupWMClass=could-i-be-your-partner') &&
+      !previous.includes('Name=Could I Be Your Partner')
+    )
+      throw new Error('An existing cibyp.desktop is not managed by CIBYP');
     const pkg = inside(runtime.directory, runtime.asset.resources + '/app.asar.unpacked');
     const icon = path.join(pkg, 'assets/icons/icons/256x256.png');
     const entry = `[Desktop Entry]\nType=Application\nName=${productName}\nComment=Could I Be Your Partner\nExec=${desktopQuote(node)} ${desktopQuote(launcher)} --desktop %U\nIcon=${icon}\nTerminal=false\nCategories=Utility;Development;\nStartupWMClass=could-i-be-your-partner\nX-CIBYP-Managed=npm\n`;

@@ -94,7 +94,19 @@
     "clearWorkspace": "清空工作区",
     "workspaceRuntimeVm": "VM",
     "workspaceRuntimeHost": "本机",
-    "workspaceVmHint": "虚拟机模式：可直接选 VM 内目录，或挂载本机目录（执行后自动同步）"
+    "workspaceVmHint": "虚拟机模式：可直接选 VM 内目录，或挂载本机目录（执行后自动同步）",
+    "routing": "路由分配中",
+    "dispatchingBanner": "任务已提交，协调模型正在分配 Worker，就绪后自动打开…",
+    "pausedBanner": "SuperAgent 当前已暂停接单，新派发的任务会暂存等待恢复。",
+    "disabledBanner": "SuperAgent 当前未启用，启用后即可自动分配并后台执行任务。",
+    "enableNow": "立即启用",
+    "resumeNow": "立即恢复",
+    "autoSync": "实时同步",
+    "deleteTask": "删除",
+    "workingNow": "Worker 正在思考与执行中…",
+    "callingTool": "正在执行工具",
+    "liveOutput": "实时输出",
+    "autoSaved": "已自动保存"
   },
   "en": {
     "title": "SuperAgent",
@@ -191,7 +203,19 @@
     "clearWorkspace": "Clear workspace",
     "workspaceRuntimeVm": "VM",
     "workspaceRuntimeHost": "Host",
-    "workspaceVmHint": "VM mode: choose a VM directory or mount a host folder (auto-synced after runs)"
+    "workspaceVmHint": "VM mode: choose a VM directory or mount a host folder (auto-synced after runs)",
+    "routing": "Routing",
+    "dispatchingBanner": "Mission submitted. Coordinator is assigning a Worker and will open it automatically…",
+    "pausedBanner": "SuperAgent intake is paused. Newly submitted tasks will wait until resumed.",
+    "disabledBanner": "SuperAgent is disabled. Enable it to dispatch and run background tasks.",
+    "enableNow": "Enable now",
+    "resumeNow": "Resume now",
+    "autoSync": "Live sync",
+    "deleteTask": "Delete",
+    "workingNow": "Worker is thinking and executing…",
+    "callingTool": "Running tool",
+    "liveOutput": "Live output",
+    "autoSaved": "Auto-saved"
   },
   "de": {
     "title": "SuperAgent",
@@ -288,6 +312,18 @@
     "clearWorkspace": "Arbeitsbereich leeren",
     "workspaceRuntimeVm": "VM",
     "workspaceRuntimeHost": "Host",
-    "workspaceVmHint": "VM-Modus: VM-Ordner wählen oder Host-Ordner einbinden (automatischer Abgleich)"
+    "workspaceVmHint": "VM-Modus: VM-Ordner wählen oder Host-Ordner einbinden (automatischer Abgleich)",
+    "routing": "Wird zugeteilt",
+    "dispatchingBanner": "Aufgabe gesendet. Der Koordinator weist einen Worker zu und öffnet sie automatisch…",
+    "pausedBanner": "SuperAgent ist pausiert. Neue Aufgaben warten bis zur Fortsetzung.",
+    "disabledBanner": "SuperAgent ist deaktiviert. Zum Starten von Aufgaben bitte aktivieren.",
+    "enableNow": "Jetzt aktivieren",
+    "resumeNow": "Jetzt fortsetzen",
+    "autoSync": "Live-Sync",
+    "deleteTask": "Löschen",
+    "workingNow": "Worker arbeitet gerade…",
+    "callingTool": "Werkzeug aktiv",
+    "liveOutput": "Live-Ausgabe",
+    "autoSaved": "Automatisch gespeichert"
   }
 }

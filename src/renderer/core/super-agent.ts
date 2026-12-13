@@ -19,6 +19,8 @@ type Task = {
   workspacePath?: string;
   hostWorkspacePath?: string;
   mode: string;
+  activeTool?: string;
+  lastToolName?: string;
 };
 
 type Interaction = {
@@ -50,6 +52,13 @@ type WorkerView = {
   displayMessages?: ViewMessage[];
   messages?: ViewMessage[];
   subAgents?: SubAgentView[];
+  activeStream?: {
+    requestId?: string;
+    content?: string;
+    reasoning?: string;
+    reasoningKind?: string;
+    finalized?: boolean;
+  } | null;
   session?: { busy?: boolean; workspacePath?: string; model?: string };
 };
 
@@ -75,6 +84,8 @@ type PendingEvent = {
   status: string;
   reason?: string;
   at?: number;
+  taskId?: string;
+  mode?: string;
 };
 
 type Status = {
@@ -191,25 +202,68 @@ export class SuperAgentPanel {
   private followupDrafts = new Map<string, string>();
   private selectedSources = new Set<string>();
   private runtimeLocation: 'host' | 'vm' = 'host';
+  private pageActive = false;
+  private refreshTimer: number | null = null;
+  private detailTimer: number | null = null;
+  private pollTimer: number | null = null;
+  private awaitingEventId = '';
+  private awaitingEventText = '';
+  private lastDetailHtml = '';
+  private lastDetailTaskId = '';
+  private savedTimer: number | null = null;
 
   constructor(private options: Options) {
     this.root = document.getElementById('page-superagent')!;
     this.root.classList.add('superagent-page');
+    this.pageActive = this.root.classList.contains('active');
     this.inspectorOpen = window.innerWidth >= 1180;
     this.mountShell();
     this.bindEvents();
     options.subscribe((event) => {
-      const e = event as { type?: string; channel?: string; payload?: { type?: string } };
-      const isSuperEvent =
-        e?.type === 'superagent' ||
-        (e?.channel === 'agent:session-event' && e?.payload?.type === 'superagent');
+      const raw = event as {
+        type?: string;
+        key?: string;
+        sessionKey?: string;
+        channel?: string;
+        payload?: { type?: string; key?: string; sessionKey?: string };
+      };
+      const ev = raw?.channel === 'agent:session-event' && raw?.payload ? raw.payload : raw;
+      const isSuperEvent = ev?.type === 'superagent';
+      const evKey = String(ev?.key || ev?.sessionKey || '');
+      const selectedWorkerKey = this.selectedDetail?.task?.workerKey || '';
+      const isWorkerEvent = Boolean(
+        evKey && ((selectedWorkerKey && evKey === selectedWorkerKey) || evKey.startsWith('super-')),
+      );
       if (isSuperEvent) {
-        if (this.selectedId) void this.loadDetail(this.selectedId, true);
-        if (this.root.classList.contains('active')) void this.refresh();
+        if (this.selectedId) this.scheduleDetailRefresh(40);
+        if (this.isPageVisible()) this.scheduleRefresh(40);
+      } else if (isWorkerEvent) {
+        if (this.selectedId) this.scheduleDetailRefresh(120);
+        if (
+          this.isPageVisible() &&
+          ['status', 'interaction', 'tool-call', 'model-response', 'subagent'].includes(
+            String(ev?.type || ''),
+          )
+        ) {
+          this.scheduleRefresh(180);
+        }
       }
     });
     window.addEventListener('cibyp:page-changed', (e) => {
-      if ((e as CustomEvent<{ page: string }>).detail?.page === 'superagent') void this.refresh();
+      const active = (e as CustomEvent<{ page: string }>).detail?.page === 'superagent';
+      this.pageActive = active;
+      if (active) {
+        void this.refresh();
+      } else {
+        this.stopAutoPoll();
+      }
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && this.isPageVisible()) void this.refresh();
+      else if (document.hidden) this.stopAutoPoll();
+    });
+    window.addEventListener('focus', () => {
+      if (this.isPageVisible()) void this.refresh();
     });
     window.addEventListener('languagechange', () => {
       this.syncStaticLabels();
@@ -217,6 +271,55 @@ export class SuperAgentPanel {
       if (this.status) void this.preferences(this.status);
     });
     void this.refresh();
+  }
+
+  private isPageVisible(): boolean {
+    return (
+      this.pageActive || this.root.classList.contains('active') || this.root.offsetParent !== null
+    );
+  }
+
+  private scheduleRefresh(delayMs = 80): void {
+    if (this.refreshTimer !== null) return;
+    this.refreshTimer = window.setTimeout(() => {
+      this.refreshTimer = null;
+      void this.refresh();
+    }, delayMs);
+  }
+
+  private scheduleDetailRefresh(delayMs = 100): void {
+    if (!this.selectedId || this.detailTimer !== null) return;
+    this.detailTimer = window.setTimeout(() => {
+      this.detailTimer = null;
+      if (this.selectedId) void this.loadDetail(this.selectedId, true);
+    }, delayMs);
+  }
+
+  private stopAutoPoll(): void {
+    if (this.pollTimer !== null) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  private syncAutoPoll(): void {
+    const hasActivity =
+      Boolean(this.awaitingEventId) ||
+      this.pendingEvents.some((e) => e.status === 'pending' || e.status === 'routing') ||
+      (this.status?.counts?.running || 0) > 0 ||
+      (this.status?.counts?.queued || 0) > 0;
+    const shouldPoll = this.isPageVisible() && !document.hidden && hasActivity;
+    if (shouldPoll && this.pollTimer === null) {
+      this.pollTimer = window.setInterval(() => {
+        if (!this.isPageVisible() || document.hidden) {
+          this.stopAutoPoll();
+          return;
+        }
+        void this.refresh();
+      }, 1500);
+    } else if (!shouldPoll) {
+      this.stopAutoPoll();
+    }
   }
 
   private t(key: string): string {
@@ -255,7 +358,10 @@ export class SuperAgentPanel {
           <div class="super-counts" role="toolbar"></div>
           <div class="super-actions">
             <button type="button" class="super-btn-primary" data-new-task><span aria-hidden="true">+</span><span data-label="new"></span></button>
-            <button type="button" data-refresh data-label="refresh"></button>
+            <button type="button" class="super-sync-btn" data-refresh title="Refresh">
+              <span class="super-sync-dot" aria-hidden="true"></span>
+              <span data-label="autoSync"></span>
+            </button>
             <button type="button" data-pause></button>
             <button type="button" class="super-btn-inspector" data-toggle-inspector aria-expanded="${this.inspectorOpen}">
               <span data-label="inspector"></span>
@@ -294,6 +400,7 @@ export class SuperAgentPanel {
                   <h2 data-label="new"></h2>
                   <p data-label="subtitle"></p>
                 </div>
+                <div class="super-state-banner" data-state-banner hidden></div>
                 <form class="super-composer">
                   <textarea maxlength="16000" required></textarea>
                   <div class="super-workspace-bar" data-workspace-bar hidden>
@@ -521,9 +628,10 @@ export class SuperAgentPanel {
       const operationId = (composer.dataset.operationId ||= makeOperationId());
       const mode = modeSelect.value;
       const workspacePath = mode === 'code' ? workspaceInput.value.trim() : '';
+      const submittedText = composeArea.value.trim();
       button.disabled = true;
       void this.run(async () => {
-        const res = await this.call<{ taskId?: string }>('submit', {
+        const res = await this.call<{ id?: string; taskId?: string }>('submit', {
           text: composeArea.value,
           mode,
           ...(workspacePath ? { workspacePath } : {}),
@@ -531,8 +639,17 @@ export class SuperAgentPanel {
         });
         composeArea.value = '';
         delete composer.dataset.operationId;
-        await this.refresh();
-        if (res?.taskId) await this.selectTask(res.taskId);
+        if (res?.taskId) {
+          this.awaitingEventId = '';
+          this.awaitingEventText = '';
+          await this.refresh();
+          await this.selectTask(res.taskId);
+        } else {
+          this.awaitingEventId = res?.id || '';
+          this.awaitingEventText = submittedText;
+          this.renderStateBanner();
+          await this.refresh();
+        }
       }).finally(() => {
         button.disabled = false;
       });
@@ -703,19 +820,40 @@ export class SuperAgentPanel {
       this.tasks = Array.isArray(page?.items) ? page.items : [];
       this.totalTasks = typeof page?.total === 'number' ? page.total : this.tasks.length;
       this.nextOffset = page?.next ?? null;
-      this.pendingEvents = Array.isArray(events?.items)
-        ? events.items.filter((e) => ['pending', 'routing', 'needs_attention'].includes(e.status))
-        : [];
+      const rawEvents = Array.isArray(events?.items) ? events.items : [];
+      this.pendingEvents = rawEvents.filter((e) =>
+        ['pending', 'routing', 'needs_attention'].includes(e.status),
+      );
       this.deliveries = Array.isArray(deliveriesRes?.items) ? deliveriesRes.items : [];
 
-      this.renderAll();
-
-      if (!this.root.querySelector('[data-preferences]')!.hasChildNodes()) {
-        await this.preferences(status);
+      let autoSelectTaskId = '';
+      if (this.awaitingEventId) {
+        const matched = rawEvents.find((e) => e.id === this.awaitingEventId);
+        if (matched?.taskId) {
+          autoSelectTaskId = matched.taskId;
+          this.awaitingEventId = '';
+          this.awaitingEventText = '';
+        } else if (matched && ['needs_attention', 'ignored'].includes(matched.status)) {
+          this.awaitingEventId = '';
+          this.awaitingEventText = '';
+        }
       }
-      if (this.selectedId) {
+
+      this.renderAll();
+      this.syncAutoPoll();
+
+      const prefForm = this.root.querySelector<HTMLFormElement>('[data-preferences]')!;
+      if (!prefForm.hasChildNodes()) {
+        await this.preferences(status);
+      } else {
+        this.syncPreferenceControls(status);
+      }
+      if (autoSelectTaskId) {
+        void this.selectTask(autoSelectTaskId);
+      } else if (this.selectedId) {
         const stillExists = this.tasks.some((t) => t.id === this.selectedId);
         if (stillExists) void this.loadDetail(this.selectedId, true);
+        else this.clearSelection();
       }
       this.errorText = status.error || '';
       this.renderError();
@@ -740,18 +878,33 @@ export class SuperAgentPanel {
     const livePill = this.root.querySelector<HTMLElement>('[data-live-pill]')!;
     const running = status.counts?.running || 0;
     const maxWorkers = Number(status.config?.maxWorkers || 2);
-    livePill.dataset.state = status.paused ? 'paused' : running > 0 ? 'running' : 'idle';
-    livePill.textContent = status.paused
-      ? this.t('pausedBadge')
-      : `${this.t('liveBadge')} · ${running}/${maxWorkers} ${this.t('activeWorkers')}`;
+    const enabled = status.config?.enabled !== false;
+    livePill.dataset.state =
+      !enabled || status.paused ? 'paused' : running > 0 ? 'running' : 'idle';
+    livePill.textContent = !enabled
+      ? this.t('stopped')
+      : status.paused
+        ? this.t('pausedBadge')
+        : `${this.t('liveBadge')} · ${running}/${maxWorkers} ${this.t('activeWorkers')}`;
 
-    // Topbar clickable status counts
+    const syncBtn = this.root.querySelector<HTMLButtonElement>('[data-refresh]');
+    if (syncBtn) {
+      syncBtn.dataset.active = String(
+        running > 0 || (status.counts?.queued || 0) > 0 || this.pendingEvents.length > 0,
+      );
+      syncBtn.title = this.t('refresh');
+    }
+
+    // Topbar concise operational summary chips (only actionable / non-zero states to avoid duplicating all sidebar filters)
     const countsEl = this.root.querySelector<HTMLElement>('.super-counts')!;
-    countsEl.innerHTML = Object.entries(status.counts || {})
-      .map(
-        ([key, n]) =>
-          `<button type="button" class="super-count-chip${this.filterState === key ? ' active' : ''}" data-state="${esc(key)}" data-filter="${esc(key)}"><b>${n}</b><span>${esc(this.t(key))}</span></button>`,
-      )
+    const summaryKeys = ['needs_attention', 'running', 'queued', 'completed'].filter(
+      (k) => Number((status.counts || {})[k] || 0) > 0 || this.filterState === k,
+    );
+    countsEl.innerHTML = summaryKeys
+      .map((key) => {
+        const n = Number((status.counts || {})[key] || 0);
+        return `<button type="button" class="super-count-chip${this.filterState === key ? ' active' : ''}" data-state="${esc(key)}" data-filter="${esc(key)}"><b>${n}</b><span>${esc(this.t(key))}</span></button>`;
+      })
       .join('');
     countsEl.querySelectorAll<HTMLButtonElement>('[data-filter]').forEach((chip) => {
       chip.addEventListener('click', () => {
@@ -760,6 +913,8 @@ export class SuperAgentPanel {
         this.renderAll();
       });
     });
+
+    this.renderStateBanner();
 
     // Left sidebar filter strip
     const filterKeys = ['all', 'needs_attention', 'running', 'queued', 'completed', 'stopped'];
@@ -796,6 +951,44 @@ export class SuperAgentPanel {
     this.renderDeliveries();
   }
 
+  private renderStateBanner(): void {
+    const banner = this.root.querySelector<HTMLElement>('[data-state-banner]');
+    if (!banner) return;
+    const status = this.status;
+    if (status && status.config?.enabled === false) {
+      banner.hidden = false;
+      banner.dataset.kind = 'warn';
+      banner.innerHTML = `<span>${esc(this.t('disabledBanner'))}</span><button type="button" class="super-btn-primary" data-banner-enable>${esc(this.t('enableNow'))}</button>`;
+      banner.querySelector('[data-banner-enable]')?.addEventListener('click', () => {
+        void this.run(async () => {
+          await this.call('configure', { enabled: true });
+          await this.refresh();
+        });
+      });
+      return;
+    }
+    if (status?.paused) {
+      banner.hidden = false;
+      banner.dataset.kind = 'warn';
+      banner.innerHTML = `<span>${esc(this.t('pausedBanner'))}</span><button type="button" class="super-btn-primary" data-banner-resume>${esc(this.t('resumeNow'))}</button>`;
+      banner.querySelector('[data-banner-resume]')?.addEventListener('click', () => {
+        void this.run(async () => {
+          await this.call('resume');
+          await this.refresh();
+        });
+      });
+      return;
+    }
+    if (this.awaitingEventId) {
+      banner.hidden = false;
+      banner.dataset.kind = 'routing';
+      banner.innerHTML = `<span class="super-live-dot"></span><span>${esc(this.t('dispatchingBanner'))}${this.awaitingEventText ? ` — “${esc(this.awaitingEventText.slice(0, 48))}${this.awaitingEventText.length > 48 ? '…' : ''}”` : ''}</span>`;
+      return;
+    }
+    banner.hidden = true;
+    banner.innerHTML = '';
+  }
+
   private renderTaskList(): void {
     const lang = this.options.language();
     const list = this.root.querySelector<HTMLElement>('.super-tasks')!;
@@ -819,11 +1012,36 @@ export class SuperAgentPanel {
         return (b.updatedAt || 0) - (a.updatedAt || 0);
       });
 
-    if (!filtered.length) {
+    const visiblePending =
+      !this.searchQuery && ['all', 'queued', 'needs_attention'].includes(this.filterState)
+        ? this.pendingEvents.filter(
+            (e) =>
+              this.filterState === 'all' ||
+              (this.filterState === 'needs_attention'
+                ? e.status === 'needs_attention'
+                : e.status === 'pending' || e.status === 'routing'),
+          )
+        : [];
+
+    const pendingHtml = visiblePending
+      .map(
+        (e) => `
+        <article class="super-pending-item" data-state="${esc(e.status)}">
+          <div class="super-task-top">
+            <span class="super-state" data-state="${esc(e.status === 'needs_attention' ? 'needs_attention' : 'running')}"><i class="super-dot"></i>${esc(this.t(e.status === 'routing' ? 'routing' : e.status === 'needs_attention' ? e.reason || 'needs_attention' : 'pending'))}</span>
+            ${e.mode ? `<span class="super-mode-tag" data-mode="${esc(e.mode)}">${esc(e.mode.toUpperCase())}</span>` : ''}
+          </div>
+          <p>${esc(e.text)}</p>
+          ${e.status === 'needs_attention' ? `<footer><button type="button" data-list-retry-event="${esc(e.id)}">${esc(this.t('retryEvent'))}</button></footer>` : ''}
+        </article>`,
+      )
+      .join('');
+
+    if (!filtered.length && !visiblePending.length) {
       const msg = this.tasks.length ? this.t('noMatchingTasks') : this.t('empty');
       list.innerHTML = `<div class="super-empty"><span>✦</span><p>${esc(msg)}</p></div>`;
     } else {
-      list.innerHTML = filtered
+      const tasksHtml = filtered
         .map(
           (t) => `
           <button type="button" role="option" class="super-task${this.selectedId === t.id ? ' active' : ''}" data-task="${esc(t.id)}" data-state="${esc(t.status)}" aria-selected="${this.selectedId === t.id}">
@@ -834,7 +1052,7 @@ export class SuperAgentPanel {
               ${t.observation ? `<span class="super-ro-tag">${esc(this.t('readonlyBadge'))}</span>` : ''}
             </div>
             <h3>${esc(t.title)}</h3>
-            <p>${esc(this.taskSummary(t))}</p>
+            <p>${esc(t.status === 'running' && t.activeTool ? `${this.t('callingTool')}: ${t.activeTool}` : this.taskSummary(t))}</p>
             <footer>
               <time>${esc(formatRelative(t.updatedAt, lang))}</time>
               <span>${esc(this.t('attempts'))} ${t.attempts}</span>
@@ -843,11 +1061,20 @@ export class SuperAgentPanel {
           </button>`,
         )
         .join('');
+      list.innerHTML = pendingHtml + tasksHtml;
       list.querySelectorAll<HTMLButtonElement>('[data-task]').forEach((btn) => {
         btn.addEventListener(
           'click',
           () => void this.run(() => this.selectTask(btn.dataset.task!)),
         );
+      });
+      list.querySelectorAll<HTMLButtonElement>('[data-list-retry-event]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          void this.run(async () => {
+            await this.call('retry-event', { id: btn.dataset.listRetryEvent });
+            await this.refresh();
+          });
+        });
       });
     }
 
@@ -1007,17 +1234,7 @@ export class SuperAgentPanel {
         <span class="super-saved-badge" data-saved-badge ${this.savedNotice ? '' : 'hidden'}>${esc(this.t('saved'))}</span>
       </div>`;
 
-    form.querySelectorAll<HTMLButtonElement>('[data-source]').forEach((chip) => {
-      chip.addEventListener('click', () => {
-        const src = chip.dataset.source!;
-        if (this.selectedSources.has(src)) this.selectedSources.delete(src);
-        else this.selectedSources.add(src);
-        chip.setAttribute('aria-pressed', String(this.selectedSources.has(src)));
-      });
-    });
-
-    form.onsubmit = (e) => {
-      e.preventDefault();
+    const persistPreferences = (auto = false) =>
       void this.run(async () => {
         const values = new FormData(form);
         const input: Record<string, unknown> = {
@@ -1032,21 +1249,60 @@ export class SuperAgentPanel {
         this.savedNotice = true;
         const badge = form.querySelector<HTMLElement>('[data-saved-badge]');
         if (badge) {
+          badge.textContent = this.t(auto ? 'autoSaved' : 'saved');
           badge.hidden = false;
-          setTimeout(() => {
+          if (this.savedTimer !== null) clearTimeout(this.savedTimer);
+          this.savedTimer = window.setTimeout(() => {
+            this.savedTimer = null;
             this.savedNotice = false;
             badge.hidden = true;
           }, 2200);
         }
         await this.refresh();
       });
+
+    form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').forEach((el) => {
+      el.addEventListener('change', () => persistPreferences(true));
+    });
+    form.querySelectorAll<HTMLSelectElement>('select').forEach((el) => {
+      el.addEventListener('change', () => persistPreferences(true));
+    });
+    form.querySelectorAll<HTMLButtonElement>('[data-source]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const src = chip.dataset.source!;
+        if (this.selectedSources.has(src)) this.selectedSources.delete(src);
+        else this.selectedSources.add(src);
+        chip.setAttribute('aria-pressed', String(this.selectedSources.has(src)));
+        persistPreferences(true);
+      });
+    });
+
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      persistPreferences(false);
     };
+  }
+
+  private syncPreferenceControls(status: Status): void {
+    const form = this.root.querySelector<HTMLFormElement>('[data-preferences]');
+    if (!form) return;
+    const c = status.config;
+    for (const k of ['enabled', 'watchdog', 'proactive']) {
+      const el = form.querySelector<HTMLInputElement>(`input[name="${k}"]`);
+      if (el && document.activeElement !== el) el.checked = Boolean(c[k]);
+    }
+    for (const k of ['routerModel', 'workerModel']) {
+      const el = form.querySelector<HTMLSelectElement>(`select[name="${k}"]`);
+      if (el && document.activeElement !== el) el.value = String(c[k] || '');
+    }
   }
 
   private clearSelection(): void {
     this.selectedId = '';
     this.selectedDetail = null;
     this.lastInteractionKey = '';
+    this.lastDetailHtml = '';
+    this.lastDetailTaskId = '';
     this.root.querySelector<HTMLElement>('[data-compose-stage]')!.hidden = false;
     this.root.querySelector<HTMLElement>('[data-detail-stage]')!.hidden = true;
     this.renderTaskList();
@@ -1101,17 +1357,14 @@ export class SuperAgentPanel {
       </div>
       <div class="super-detail-actions">
         ${wsPath && this.options.openWorkspace ? `<button type="button" data-open-ws title="${esc(wsPath)}">${esc(this.t('openWorkspace'))}</button>` : ''}
-        <button type="button" data-refresh-detail>${esc(this.t('refresh'))}</button>
         ${!['running', 'queued'].includes(t.status) ? `<button type="button" class="super-btn-primary" data-retry>${esc(this.t('retry'))}</button>` : ''}
         ${t.status !== 'stopped' ? `<button type="button" class="super-btn-danger" data-stop>${esc(this.t('stop'))}</button>` : ''}
+        ${t.status !== 'running' ? `<button type="button" class="super-btn-ghost" data-delete-task>${esc(this.t('deleteTask'))}</button>` : ''}
       </div>`;
 
     header.querySelector('[data-close-detail]')!.addEventListener('click', () => {
       this.clearSelection();
     });
-    header
-      .querySelector('[data-refresh-detail]')!
-      .addEventListener('click', () => void this.actDetail(async () => {}));
     header.querySelector('[data-open-ws]')?.addEventListener(
       'click',
       () =>
@@ -1119,6 +1372,13 @@ export class SuperAgentPanel {
           if (wsPath) await this.options.openWorkspace?.(wsPath);
         }),
     );
+    header.querySelector('[data-delete-task]')?.addEventListener('click', () => {
+      void this.run(async () => {
+        await this.call('delete', { id: t.id });
+        this.clearSelection();
+        await this.refresh();
+      });
+    });
     for (const action of ['stop', 'retry']) {
       header
         .querySelector(`[data-${action}]`)
@@ -1194,14 +1454,44 @@ export class SuperAgentPanel {
     }
 
     const viewMessages = data.view?.displayMessages || data.view?.messages || [];
-    if (viewMessages.length) {
+    const activeStream =
+      data.view?.activeStream &&
+      !data.view.activeStream.finalized &&
+      (data.view.activeStream.content || data.view.activeStream.reasoning)
+        ? data.view.activeStream
+        : null;
+    if (viewMessages.length || activeStream) {
+      const streamCard = activeStream
+        ? `
+          <article class="super-msg super-msg-assistant super-msg-streaming">
+            <header><strong>WORKER</strong><span class="super-streaming-badge"><i class="super-live-dot"></i>${esc(this.t('liveOutput'))}</span></header>
+            ${
+              activeStream.reasoning
+                ? `<details class="super-step super-step-reasoning" data-step-key="stream-think" open><summary><span class="super-step-badge">THINK</span><span>${esc(this.t('reasoning'))}</span></summary><div class="super-reasoning-body">${this.renderRichText(activeStream.reasoning)}</div></details>`
+                : ''
+            }
+            ${activeStream.content ? `<div class="super-msg-body markdown-body">${this.renderRichText(activeStream.content)}</div>` : ''}
+          </article>`
+        : '';
       parts.push(`
         <section class="super-section">
-          <h3>${esc(this.t('liveStream'))} <span>${viewMessages.length}</span></h3>
+          <h3>${esc(this.t('liveStream'))} <span>${viewMessages.length + (activeStream ? 1 : 0)}</span></h3>
           <div class="super-messages">
-            ${viewMessages.map((m) => this.renderStreamMessage(m)).join('')}
+            ${viewMessages.map((m, idx) => this.renderStreamMessage(m, idx)).join('')}
+            ${streamCard}
           </div>
         </section>`);
+    }
+
+    if (t.status === 'running') {
+      const statusLabel = t.activeTool
+        ? `${this.t('callingTool')}: ${t.activeTool}`
+        : this.t('workingNow');
+      parts.push(`
+        <div class="super-live-activity">
+          <span class="super-live-dot"></span>
+          <span>${esc(statusLabel)}</span>
+        </div>`);
     }
 
     if (data.events.length) {
@@ -1214,9 +1504,9 @@ export class SuperAgentPanel {
           </article>`,
         )
         .join('');
-      if (viewMessages.length) {
+      if (viewMessages.length || activeStream) {
         parts.push(`
-          <details class="super-raw-events">
+          <details class="super-raw-events" data-step-key="raw-events">
             <summary>${esc(this.t('rawInputs'))} (${data.events.length})</summary>
             <div>${eventRows}</div>
           </details>`);
@@ -1229,7 +1519,32 @@ export class SuperAgentPanel {
       }
     }
 
-    content.innerHTML = parts.join('');
+    const nextHtml = parts.join('');
+    if (nextHtml !== this.lastDetailHtml || this.lastDetailTaskId !== t.id) {
+      const scrollEl = this.root.querySelector<HTMLElement>('.super-detail-scroll');
+      const wasNearBottom = scrollEl
+        ? scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 72
+        : false;
+      const prevScrollTop = scrollEl?.scrollTop || 0;
+      const openKeys = new Set<string>();
+      if (refresh && this.lastDetailTaskId === t.id) {
+        content.querySelectorAll<HTMLDetailsElement>('details[data-step-key]').forEach((d) => {
+          if (d.open && d.dataset.stepKey) openKeys.add(d.dataset.stepKey);
+        });
+      }
+      content.innerHTML = nextHtml;
+      this.lastDetailHtml = nextHtml;
+      this.lastDetailTaskId = t.id;
+      if (openKeys.size) {
+        content.querySelectorAll<HTMLDetailsElement>('details[data-step-key]').forEach((d) => {
+          if (d.dataset.stepKey && openKeys.has(d.dataset.stepKey)) d.open = true;
+        });
+      }
+      if (scrollEl && refresh) {
+        if (wasNearBottom) scrollEl.scrollTop = scrollEl.scrollHeight;
+        else scrollEl.scrollTop = prevScrollTop;
+      }
+    }
 
     // Follow-up form visibility & hint (never reset textarea value during refresh)
     const followupForm = this.root.querySelector<HTMLFormElement>('[data-followup-form]')!;
@@ -1238,12 +1553,12 @@ export class SuperAgentPanel {
     meta.textContent = t.status === 'running' ? this.t('hotFollowupHint') : this.t('ctrlEnterHint');
   }
 
-  private renderStreamMessage(m: ViewMessage): string {
+  private renderStreamMessage(m: ViewMessage, idx = 0): string {
     if (m.role === 'system') return '';
     if (m.role === 'tool') {
       const preview = String(m.content || '').slice(0, 2400);
       return `
-        <details class="super-step super-step-tool">
+        <details class="super-step super-step-tool" data-step-key="tool-${idx}">
           <summary><span class="super-step-badge">TOOL</span><code>${esc(m.name || 'tool')}</code></summary>
           <pre>${esc(preview)}${String(m.content || '').length > 2400 ? '\n…' : ''}</pre>
         </details>`;
@@ -1262,7 +1577,7 @@ export class SuperAgentPanel {
         </article>`;
     }
     const reasoningBlock = m.reasoning
-      ? `<details class="super-step super-step-reasoning"><summary><span class="super-step-badge">THINK</span><span>${esc(this.t('reasoning'))}</span></summary><div class="super-reasoning-body">${this.renderRichText(m.reasoning)}</div></details>`
+      ? `<details class="super-step super-step-reasoning" data-step-key="think-${idx}"><summary><span class="super-step-badge">THINK</span><span>${esc(this.t('reasoning'))}</span></summary><div class="super-reasoning-body">${this.renderRichText(m.reasoning)}</div></details>`
       : '';
     const contentHtml = m.content ? this.renderRichText(String(m.content)) : '';
     if (!reasoningBlock && !contentHtml) return '';

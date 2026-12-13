@@ -71,7 +71,7 @@ function createImageStub() {
  * name（could-i-be-your-partner），打包后可能是 productName（Could I Be Your
  * Partner）。这里按"哪个目录已有 data/settings.json"优先选择，兜底新建 name 那个。
  */
-function createAppPaths({
+function getDefaultUserDataCandidates({
   platform = process.platform,
   env = process.env,
   home = os.homedir(),
@@ -97,23 +97,25 @@ function createAppPaths({
     'Could I Be Your Partner',
   ].filter((name) => typeof name === 'string' && name.length > 0);
 
+  return {
+    appData,
+    candidates: [...new Set(names.map((name) => path.join(appData, name)))],
+  };
+}
+
+function createAppPaths({
+  platform = process.platform,
+  env = process.env,
+  home = os.homedir(),
+} = {}) {
+  const { appData, candidates } = getDefaultUserDataCandidates({ platform, env, home });
+
   // CIBYP_USER_DATA 显式指定（测试/多配置隔离）优先；
-  // 否则与 Electron 完全一致取 <appData>/<package.json name>；
-  // 仅当该目录不存在而另一候选（打包名）已有设置时，才用后者（兼容旧安装）。
-  let defaultUserData = '';
-  {
-    const candidates = [...new Set(names.map((name) => path.join(appData, name)))];
-    const withSettings = candidates.filter((dir) => {
-      try {
-        return fs.existsSync(path.join(dir, 'data', 'settings.json'));
-      } catch {
-        return false;
-      }
-    });
-    defaultUserData = withSettings[0] || candidates[0];
-  }
+  // 否则与 Electron 共享同一套默认候选目录与数据迁移指针解析逻辑，
+  // 优先识别 .cibyp-data-dir.json 指针或已有 data/settings.json 的目录。
   const resolved = require('../main/core/data-dir-config').resolveAndMigrateUserData({
-    defaultDir: defaultUserData,
+    defaultDir: candidates[0],
+    fallbackDirs: candidates.slice(1),
     env,
   });
   const userData = resolved.userDataDir;
@@ -134,6 +136,33 @@ function createAppPaths({
     crashDumps: path.join(userData, 'crash-dumps'),
     sessionData: path.join(userData, 'session'),
   };
+}
+
+function candidateUserDataDirs({
+  platform = process.platform,
+  env = process.env,
+  home = os.homedir(),
+} = {}) {
+  if (env.CIBYP_USER_DATA) {
+    return [path.resolve(env.CIBYP_USER_DATA)];
+  }
+  const { candidates } = getDefaultUserDataCandidates({ platform, env, home });
+  const resolved = require('../main/core/data-dir-config').resolveAndMigrateUserData({
+    defaultDir: candidates[0],
+    fallbackDirs: candidates.slice(1),
+    env,
+  });
+  const seen = new Set();
+  const out = [];
+  for (const dir of [resolved.userDataDir, ...candidates]) {
+    if (!dir) continue;
+    const norm = path.resolve(dir);
+    const key = platform === 'win32' ? norm.toLowerCase() : norm;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(norm);
+  }
+  return out;
 }
 
 function createElectronShim() {
@@ -458,4 +487,10 @@ function installElectronShim() {
   return Module.__cibypElectronShim || shim;
 }
 
-module.exports = { createElectronShim, installElectronShim, createAppPaths };
+module.exports = {
+  createElectronShim,
+  installElectronShim,
+  createAppPaths,
+  candidateUserDataDirs,
+  getDefaultUserDataCandidates,
+};

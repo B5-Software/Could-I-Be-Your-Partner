@@ -102,6 +102,8 @@ class VmService extends EventEmitter {
   get workspaceRoot() {
     const custom = this.runtime.vm.workspaceRoot;
     if (custom && String(custom).trim()) return path.resolve(String(custom).trim());
+    const wsBase = this.getSettings?.()?.workspace?.baseDir;
+    if (wsBase && String(wsBase).trim()) return path.resolve(String(wsBase).trim());
     try { return path.join(this.app.getPath('documents'), 'Could-I-Be-Your-Partner'); } catch { return null; }
   }
 

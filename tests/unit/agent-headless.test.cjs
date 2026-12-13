@@ -1605,3 +1605,139 @@ test('live message admission emits authoritative IDs for repeated text without a
   );
   runtime.dispose();
 });
+
+test('hot-append while busy exposes pendingHotMessages and drains into the running loop', async () => {
+  let releaseFirst;
+  const firstStarted = new Promise((resolve) => {
+    releaseFirst = resolve;
+  });
+  let finishFirstCall;
+  const firstCallGate = new Promise((resolve) => {
+    finishFirstCall = resolve;
+  });
+  const calls = [];
+  const handlers = baseHandlers({
+    llmChat: async (_event, messages, options) => {
+      calls.push({ messages, options });
+      if (calls.length === 1) {
+        releaseFirst();
+        await firstCallGate;
+        return {
+          ok: true,
+          data: {
+            choices: [
+              { message: { role: 'assistant', content: 'First part' }, finish_reason: 'stop' },
+            ],
+            usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+          },
+        };
+      }
+      return {
+        ok: true,
+        data: {
+          choices: [
+            { message: { role: 'assistant', content: 'Handled follow-up' }, finish_reason: 'stop' },
+          ],
+          usage: { prompt_tokens: 14, completion_tokens: 6, total_tokens: 20 },
+        },
+      };
+    },
+  });
+  const runtime = createAgentRuntime({
+    ipcMain: createFakeIpcMain(handlers),
+    eventBus: createEventBus(),
+  });
+  try {
+    runtime.createSession({ key: 'hot-busy', minimalMode: true });
+    const firstTurn = runtime.sendMessage('hot-busy', 'Start long work');
+    await firstStarted;
+    const injected = await runtime.inject('hot-busy', 'Also add unit tests');
+    assert.deepEqual(injected, { ok: true, injected: true });
+    // Plugin hot context should not leak into user-facing pendingHotMessages
+    runtime.sessions
+      .get('hot-busy')
+      .agent.injectHotMessage('internal plugin hint', [], { origin: 'plugin' });
+    assert.deepEqual(runtime.getView('hot-busy').pendingHotMessages, [
+      { text: 'Also add unit tests', attachments: [] },
+    ]);
+    finishFirstCall();
+    const res = await firstTurn;
+    assert.equal(res.ok, true);
+    assert.equal(calls.length, 2);
+    assert.ok(
+      calls[1].messages.some(
+        (m) =>
+          m.role === 'user' && String(m.content).includes('【用户追加消息】Also add unit tests'),
+      ),
+      'Second LLM call must include injected hot message',
+    );
+    assert.deepEqual(runtime.getView('hot-busy').pendingHotMessages, []);
+  } finally {
+    runtime.dispose();
+  }
+});
+
+test('hot-append arriving during finishAgentRun save runs instead of stranding', async () => {
+  const calls = [];
+  let inFinalSave;
+  const finalSaveEntered = new Promise((resolve) => {
+    inFinalSave = resolve;
+  });
+  let releaseFinalSave;
+  const finalSaveGate = new Promise((resolve) => {
+    releaseFinalSave = resolve;
+  });
+  let strictSaveCount = 0;
+  const handlers = baseHandlers({
+    llmChat: async (_event, messages, options) => {
+      calls.push({ messages, options });
+      return {
+        ok: true,
+        data: {
+          choices: [
+            {
+              message: { role: 'assistant', content: `Reply #${calls.length}` },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+        },
+      };
+    },
+  });
+  handlers.set('history:save', async (_event, _payload, opts) => {
+    if (opts?.immediate) {
+      strictSaveCount++;
+      if (strictSaveCount === 1) {
+        inFinalSave();
+        await finalSaveGate;
+      }
+    }
+    return { ok: true };
+  });
+  const runtime = createAgentRuntime({
+    ipcMain: createFakeIpcMain(handlers),
+    eventBus: createEventBus(),
+  });
+  try {
+    runtime.createSession({ key: 'hot-finishing', minimalMode: true });
+    const firstTurn = runtime.sendMessage('hot-finishing', 'Turn 1');
+    await finalSaveEntered;
+    // Arrives while finishAgentRun is awaiting strict history:save (session.busy && session.finishing)
+    const followUp = runtime.inject('hot-finishing', 'Turn 2 during finish');
+    releaseFinalSave();
+    const [firstRes, secondRes] = await Promise.all([firstTurn, followUp]);
+    assert.equal(firstRes.ok, true);
+    assert.equal(secondRes.ok, true);
+    assert.equal(calls.length, 2);
+    assert.ok(
+      calls[1].messages.some(
+        (m) => m.role === 'user' && String(m.content).includes('Turn 2 during finish'),
+      ),
+      'Message sent during finishAgentRun must trigger a follow-up LLM turn',
+    );
+    assert.equal(runtime.sessions.get('hot-finishing').agent.hotMessages.length, 0);
+  } finally {
+    runtime.dispose();
+  }
+});

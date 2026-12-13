@@ -90,12 +90,55 @@
   overflow: hidden;
 }
 .oskey-buffer {
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--accent-color, #4f8cff);
   white-space: nowrap;
   min-width: 40px;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: 600;
   flex: 0 0 auto;
+}
+.oskey-preedit-confirmed {
+  color: var(--text-primary, #eee);
+  font-weight: 700;
+}
+.oskey-preedit-active {
+  color: var(--accent-color, #4f8cff);
+}
+.oskey-page-nav {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+.oskey-page-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border-color, rgba(128, 128, 128, 0.35));
+  border-radius: 5px;
+  background: var(--bg-tertiary, #2a2a2a);
+  color: var(--text-primary, #ddd);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+.oskey-page-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+.oskey-cand-item.is-user .oskey-cand-word {
+  text-decoration: underline dotted color-mix(in srgb, currentColor 55%, transparent);
+  text-underline-offset: 3px;
+}
+.oskey-schema-btn {
+  font-size: 10.5px;
+  color: var(--accent-color, #4f8cff);
 }
 .oskey-cand-list {
   display: flex;
@@ -183,18 +226,23 @@
   flex: 1 1 0;
   min-height: 0;
 }
-.oskey-key-shift {
-  flex: 0 0 16%;
-}
 .oskey-key-pad {
-  flex: 0 0 16%;
+  flex: 0 0 15%;
+}
+.oskey-key-shift {
+  flex: 0 0 14%;
+}
+.oskey-key-sep {
+  flex: 0 0 9%;
+  text-transform: none;
+  font-weight: 600;
 }
 .oskey-key-space {
   flex: 1 1 0;
   font-size: 13px;
 }
 .oskey-key-enter {
-  flex: 0 0 18%;
+  flex: 0 0 16%;
 }
 .oskey-key-shift.active {
   background: var(--accent-color, #4f8cff);

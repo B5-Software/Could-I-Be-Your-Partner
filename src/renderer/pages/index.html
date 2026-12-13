@@ -8,7 +8,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: ggb:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' ggb:; img-src 'self' file: data: blob: ggb: http: https:; font-src 'self' data: ggb:; media-src 'self' blob:; connect-src 'self' ggb: data: http: https: ws: wss:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' file: data: blob: http: https:; font-src 'self' file: data:; media-src 'self' blob:; connect-src 'self' data: http: https: ws: wss:;">
   <title>Could I Be Your Partner</title>
   <link rel="icon" href="../../../assets/icons/icon.png">
   <link rel="stylesheet" href="../../../node_modules/katex/dist/katex.min.css">
@@ -20,7 +20,6 @@
   <link rel="stylesheet" href="../css/settings.css">
   <link rel="stylesheet" href="../css/components.css">
   <link rel="stylesheet" href="../../../assets/fonts/fontawesome.min.css">
-  <script src="../../../assets/geogebra/deployggb.js"></script>
   <script>
     // 临时屏蔽 Monaco 的 AMD define，让 xterm.js/addon-fit.js 走全局路径
     // （UMD 检测到 define.amd 时会调用 define([], factory)，但 AMD loader
@@ -45,6 +44,8 @@
   <link rel="stylesheet" href="../css/super-agent.css">
   <link rel="stylesheet" href="../css/wallet.css">
   <link rel="stylesheet" href="../css/firmware.css">
+  <link rel="stylesheet" href="../css/lite-editor.css">
+  <link rel="stylesheet" href="../css/entropy-observatory.css">
   <script>
     // A paint hint only; shared backend settings are authoritative after bootstrap.
     try { document.documentElement.dataset.frontend = localStorage.getItem('cibyp.frontend') === 'v2' ? 'v2' : 'v1'; } catch {}
@@ -316,19 +317,19 @@
         </div>
       </section>
 
-      <!-- GeoGebra Side Panel -->
-      <div id="geogebra-panel" class="geogebra-panel hidden">
+      <!-- CIBYP-CAS Side Panel -->
+      <div id="cas-panel" class="geogebra-panel cas-panel hidden">
         <div class="geogebra-header">
-          <h3><i class="fa-solid fa-chart-line"></i> GeoGebra</h3>
+          <h3><i class="fa-solid fa-square-root-variable"></i> CIBYP-CAS</h3>
           <button class="btn-icon btn-minimize-panel" title="最小化">
             <i class="fa-solid fa-minus"></i>
           </button>
-          <button class="btn-icon" id="btn-close-geogebra" title="关闭">
+          <button class="btn-icon" id="btn-close-cas" title="关闭">
             <i class="fa-solid fa-xmark"></i>
           </button>
         </div>
-        <div class="geogebra-body">
-          <div id="ggb-element"></div>
+        <div class="geogebra-body cas-panel-body">
+          <div id="cas-root"></div>
         </div>
       </div>
 
@@ -987,14 +988,14 @@
                 <p class="setting-hint" style="margin-bottom:10px">会话创建时按下方策略选定一个模型并锁定到该会话，之后不再自动切换（保护提示词缓存）；仅可用 <code>/model</code> 手动切换。</p>
                 <div class="setting-item">
                   <label>模型选择策略</label>
-                  <select id="setting-llm-model-strategy" style="width:280px">
+                  <select id="setting-llm-model-strategy" style="width:min(100%, 320px)">
                     <option value="priority">手动优先级（按优先级取第一个可用）</option>
                     <option value="intelligence">System One 智慧分数（按消息难度选）</option>
                   </select>
                 </div>
                 <div class="setting-item">
                   <label>Reasoning Effort 策略</label>
-                  <select id="setting-llm-effort-strategy" style="width:280px">
+                  <select id="setting-llm-effort-strategy" style="width:min(100%, 320px)">
                     <option value="manual">按模型条目手动设置</option>
                     <option value="jev">System One 决策（会话创建时一次）</option>
                   </select>
@@ -1203,34 +1204,33 @@
             <div class="settings-panel" data-tab="decision">
               <div class="settings-group">
                 <h3><i class="fa-solid fa-scale-balanced"></i> 决策模型（System One）</h3>
-                <p class="setting-hint" style="margin-bottom:12px" data-i18n="ui.systemOne.help">用「是否 / 选择 / 打分」决策模型处理路由、工具选择和护栏。支持兼容 System One 协议的云服务与本地服务；低置信、超时或能力不支持时回退原有逻辑。</p>
+                <p class="setting-hint" style="margin-bottom:12px" data-i18n="ui.systemOne.help">用「是否 / 选择 / 打分 / 空间定位」决策模型处理路由、工具选择和护栏。默认采用自定义 System One 规范接入，支持全参数自定义；低置信、超时或能力不支持时回退原有逻辑。</p>
                 <div class="setting-item">
                   <label class="setting-label">启用决策模型</label>
-                  <div class="toggle-switch"><input type="checkbox" id="setting-decision-enabled"><span class="toggle-slider"></span></div>
+                  <div class="toggle-switch"><input type="checkbox" id="setting-decision-enabled" data-setting="decision.enabled"><span class="toggle-slider"></span></div>
                 </div>
                 <div class="setting-item">
                   <label>服务源</label>
-                  <select id="setting-decision-provider" style="width:300px">
-                    <option value="zen">OpenCode Zen</option>
+                  <select id="setting-decision-provider" data-setting="decision.provider" style="width:300px">
+                    <option value="compatible" data-i18n="ui.systemOne.custom">自定义 / 本地兼容服务</option>
                     <option value="typesafe">TypeSafe 直连（自备 Key）</option>
                     <option value="openrouter">OpenRouter</option>
                     <option value="perplexity">Perplexity</option>
                     <option value="fastino">Fastino</option>
                     <option value="cloudflare">Cloudflare Workers AI</option>
-                    <option value="compatible" data-i18n="ui.systemOne.custom">自定义 / 本地兼容服务</option>
                   </select>
                 </div>
                 <div class="setting-item">
                   <label>API URL</label>
-                  <input type="text" id="setting-decision-url" placeholder="留空使用默认地址" autocomplete="off">
+                  <input type="text" id="setting-decision-url" data-setting="decision.apiUrl" placeholder="填写完整的 System One 接口地址" autocomplete="off">
                 </div>
                 <div class="setting-item">
                   <label>API Key</label>
-                  <input type="password" id="setting-decision-key" placeholder="服务商的 API Key；本地服务可留空" data-i18n-placeholder="ui.systemOne.keyHint" autocomplete="off">
+                  <input type="password" id="setting-decision-key" data-setting="decision.apiKey" placeholder="服务商的 API Key；本地服务可留空" data-i18n-placeholder="ui.systemOne.keyHint" autocomplete="off">
                 </div>
                 <div class="setting-item">
                   <label>模型</label>
-                  <input type="text" id="setting-decision-model" list="system-one-models" placeholder="选择或输入决策模型 ID" data-i18n-placeholder="ui.systemOne.modelHint" autocomplete="off">
+                  <input type="text" id="setting-decision-model" data-setting="decision.model" list="system-one-models" placeholder="选择或输入决策模型 ID" data-i18n-placeholder="ui.systemOne.modelHint" autocomplete="off">
                   <datalist id="system-one-models"></datalist>
                 </div>
                 <div class="setting-item">
@@ -1245,23 +1245,62 @@
                 <div class="setting-item"><label data-i18n="ui.systemOne.noul">支持是否判断（noul）</label><div class="toggle-switch"><input type="checkbox" id="setting-decision-cap-noul" data-setting="decision.capabilities.noul"><span class="toggle-slider"></span></div></div>
                 <div class="setting-item"><label data-i18n="ui.systemOne.choice">支持选项选择（choice）</label><div class="toggle-switch"><input type="checkbox" id="setting-decision-cap-choice" data-setting="decision.capabilities.choice"><span class="toggle-slider"></span></div></div>
                 <div class="setting-item"><label data-i18n="ui.systemOne.score">支持档位打分（score）</label><div class="toggle-switch"><input type="checkbox" id="setting-decision-cap-score" data-setting="decision.capabilities.score"><span class="toggle-slider"></span></div></div>
+                <div class="setting-item"><label data-i18n="ui.systemOne.box">支持空间定位（box）</label><div class="toggle-switch"><input type="checkbox" id="setting-decision-cap-box" data-setting="decision.capabilities.box"><span class="toggle-slider"></span></div></div>
                 <div class="setting-item">
                   <p class="setting-hint" data-i18n="ui.systemOne.capHelp">按模型文档关闭不支持的类型，避免发送无效请求。不同模型的置信度并不等价，换模型后请重新评估阈值。</p>
                 </div>
                 <div class="setting-item">
                   <label>置信阈值</label>
-                  <input type="number" id="setting-decision-threshold" min="0.05" max="0.99" step="0.01" value="0.5" style="width:120px">
+                  <input type="number" id="setting-decision-threshold" data-setting="decision.confidenceThreshold" min="0.05" max="0.99" step="0.01" value="0.5" style="width:120px">
                   <div class="setting-hint">choice/score 低于该置信度 → 回退原有逻辑</div>
                 </div>
                 <div class="setting-item">
                   <label>护栏阈值（noul）</label>
-                  <input type="number" id="setting-decision-guard" min="0.5" max="0.99" step="0.01" value="0.85" style="width:120px">
+                  <input type="number" id="setting-decision-guard" data-setting="decision.guardThreshold" min="0.5" max="0.99" step="0.01" value="0.85" style="width:120px">
                   <div class="setting-hint">危险命令判断等保守场景：概率达到该值才判定为「危险 / 需要确认」</div>
                 </div>
                 <div class="setting-item">
                   <label>超时 (ms)</label>
-                  <input type="number" id="setting-decision-timeout" min="1000" max="60000" step="1000" value="8000" style="width:120px">
+                  <input type="number" id="setting-decision-timeout" data-setting="decision.timeoutMs" min="1000" max="60000" step="1000" value="8000" style="width:120px">
                 </div>
+
+                <details class="settings-advanced" id="decision-advanced-params">
+                  <summary data-i18n="ui.systemOne.advancedParams">高级协议与自定义参数（最新 System One 规范）</summary>
+                  <div class="setting-item">
+                    <label for="setting-decision-auth-header" data-i18n="ui.systemOne.authHeader">鉴权请求头名称</label>
+                    <input type="text" id="setting-decision-auth-header" data-setting="decision.authHeader" placeholder="Authorization" autocomplete="off">
+                  </div>
+                  <div class="setting-item">
+                    <label for="setting-decision-auth-prefix" data-i18n="ui.systemOne.authPrefix">鉴权值前缀</label>
+                    <input type="text" id="setting-decision-auth-prefix" data-setting="decision.authPrefix" placeholder="Bearer" autocomplete="off">
+                  </div>
+                  <div class="setting-item">
+                    <label for="setting-decision-retries" data-i18n="ui.systemOne.maxRetries">失败重试次数</label>
+                    <input type="number" id="setting-decision-retries" data-setting="decision.maxRetries" min="0" max="5" step="1" value="0" style="width:120px">
+                  </div>
+                  <div class="setting-item">
+                    <label for="setting-decision-cache" data-i18n="ui.systemOne.cache">启用结果缓存</label>
+                    <div class="toggle-switch"><input type="checkbox" id="setting-decision-cache" data-setting="decision.cache"><span class="toggle-slider"></span></div>
+                  </div>
+                  <div class="setting-item">
+                    <label for="setting-decision-allow-images" data-i18n="ui.systemOne.allowImages">启用图像与空间能力头（TypeSafe-Danger-Zone-Images）</label>
+                    <div class="toggle-switch"><input type="checkbox" id="setting-decision-allow-images" data-setting="decision.allowImages"><span class="toggle-slider"></span></div>
+                  </div>
+                  <div class="setting-item">
+                    <label for="setting-decision-allow-long-context" data-i18n="ui.systemOne.allowLongContext">启用长上下文头（TypeSafe-Danger-Zone-Long-Context）</label>
+                    <div class="toggle-switch"><input type="checkbox" id="setting-decision-allow-long-context" data-setting="decision.allowLongContext"><span class="toggle-slider"></span></div>
+                  </div>
+                  <div class="setting-item">
+                    <label for="setting-decision-custom-headers" data-i18n="ui.systemOne.customHeaders">自定义请求头（JSON 数组）</label>
+                    <textarea id="setting-decision-custom-headers" rows="3" spellcheck="false" placeholder='[{"name":"X-Custom-Header","value":"..."}]'></textarea>
+                    <span class="setting-hint" id="decision-headers-status" role="status" aria-live="polite"></span>
+                  </div>
+                  <div class="setting-item">
+                    <label for="setting-decision-extra-body" data-i18n="ui.systemOne.extraBody">附加请求体参数（JSON 对象）</label>
+                    <textarea id="setting-decision-extra-body" rows="3" spellcheck="false" placeholder='{"temperature":0}'></textarea>
+                    <span class="setting-hint" id="decision-extra-body-status" role="status" aria-live="polite"></span>
+                  </div>
+                </details>
 
                 <div class="setting-item">
                   <button class="btn-secondary" id="btn-decision-test"><i class="fa-solid fa-plug-circle-check"></i> 连通性测试</button>
@@ -1958,6 +1997,35 @@
                   </div>
                 </div>
               </div>
+
+              <div class="settings-group" id="custom-css-settings-group">
+                <h3><i class="fa-solid fa-paintbrush"></i> <span data-i18n="ui.customCss.title">自定义全局 CSS</span></h3>
+                <p class="setting-hint" data-i18n="ui.customCss.desc">自定义样式实时作用于主界面（V1 / V2）、WebUI 与子窗口，但始终不作用于启动画面（Splash）。若误写样式导致界面错乱，可在启动画面或系统托盘点击「恢复默认 CSS」，或使用 --reset-css 参数启动。</p>
+                <div class="setting-item">
+                  <label class="toggle-label">
+                    <span data-i18n="ui.customCss.enable">启用自定义全局 CSS</span>
+                    <div class="toggle-switch">
+                      <input type="checkbox" id="setting-custom-css-enabled" role="switch" data-setting="theme.customCssEnabled">
+                      <span class="toggle-slider"></span>
+                    </div>
+                  </label>
+                </div>
+                <div class="setting-item">
+                  <label for="setting-custom-css" data-i18n="ui.customCss.codeLabel">CSS 样式代码</label>
+                  <div class="custom-css-editor-wrap" id="custom-css-editor-wrap">
+                    <div id="custom-css-monaco-host" class="custom-css-monaco-host" hidden></div>
+                    <textarea id="setting-custom-css" class="custom-css-textarea" rows="10" spellcheck="false" data-setting="theme.customCss" data-i18n-placeholder="ui.customCss.placeholder" placeholder="/* 在此输入自定义全局 CSS（不会作用于启动画面 Splash） */"></textarea>
+                  </div>
+                </div>
+                <div class="settings-actions custom-css-actions">
+                  <button class="btn-primary btn-sm" id="btn-custom-css-apply" type="button"><i class="fa-solid fa-check"></i> <span data-i18n="ui.customCss.apply">应用并保存</span></button>
+                  <button class="btn-secondary btn-sm" id="btn-custom-css-import" type="button"><i class="fa-solid fa-file-import"></i> <span data-i18n="ui.customCss.import">导入 .css</span></button>
+                  <button class="btn-secondary btn-sm" id="btn-custom-css-export" type="button"><i class="fa-solid fa-file-export"></i> <span data-i18n="ui.customCss.export">导出 .css</span></button>
+                  <button class="btn-secondary btn-sm" id="btn-custom-css-reset" type="button"><i class="fa-solid fa-rotate-left"></i> <span data-i18n="ui.customCss.reset">恢复默认 CSS</span></button>
+                  <input type="file" id="custom-css-file-input" accept=".css,text/css" hidden>
+                  <span class="setting-hint" id="custom-css-status" role="status" aria-live="polite"></span>
+                </div>
+              </div>
             </div>
 
 
@@ -2105,7 +2173,7 @@
                   <p style="font-size:11px;color:var(--text-tertiary);margin-top:4px">关闭后键盘图标/F8 仍可临时打开；开启时应用启动即显示。</p>
                 </div>
                 <div class="setting-item">
-                  <label class="setting-label">默认输入模式</label>
+                  <label class="setting-label" for="setting-ime-mode">默认输入模式</label>
                   <select id="setting-ime-mode" style="width:240px">
                     <option value="zh" selected>中文（拼音）</option>
                     <option value="en">英文</option>
@@ -2113,7 +2181,36 @@
                   </select>
                 </div>
                 <div class="setting-item">
-                  <label class="setting-label">候选词数量</label>
+                  <label class="setting-label" for="setting-ime-schema">RIME 中文输入方案</label>
+                  <select id="setting-ime-schema" style="width:240px">
+                    <option value="quanpin" selected>全拼（雾凇拼音 RIME）</option>
+                    <option value="xiaohe">小鹤双拼</option>
+                    <option value="zrm">自然码双拼</option>
+                    <option value="ms">微软双拼</option>
+                  </select>
+                  <p style="font-size:11px;color:var(--text-tertiary);margin-top:4px" id="ime-engine-status">RIME + WebAssembly Viterbi 整句引擎（支持撇号分词与逐段选词）。</p>
+                </div>
+                <div class="setting-item">
+                  <label class="setting-label" for="setting-ime-fuzzy">模糊音容错</label>
+                  <div class="toggle-switch">
+                    <input type="checkbox" id="setting-ime-fuzzy" checked>
+                    <span class="toggle-slider"></span>
+                  </div>
+                  <p style="font-size:11px;color:var(--text-tertiary);margin-top:4px">支持平翘舌（zh/z、ch/c、sh/s）、前后鼻音（an/ang、en/eng、in/ing）与 n/l、f/h 容错。</p>
+                </div>
+                <div class="setting-item">
+                  <label class="setting-label" for="setting-ime-userdb">智能词频记忆（UserDB）</label>
+                  <div class="toggle-switch">
+                    <input type="checkbox" id="setting-ime-userdb" checked>
+                    <span class="toggle-slider"></span>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:10px;margin-top:6px">
+                    <button type="button" class="btn-secondary btn-sm" id="btn-ime-clear-userdb">清空自学习词库</button>
+                    <span id="ime-userdb-count" style="font-size:11px;color:var(--text-tertiary)"></span>
+                  </div>
+                </div>
+                <div class="setting-item">
+                  <label class="setting-label" for="setting-ime-candidate-count">候选词数量</label>
                   <select id="setting-ime-candidate-count" style="width:240px">
                     <option value="5">5</option>
                     <option value="7">7</option>
@@ -3300,15 +3397,15 @@
                 <h3><i class="fa-solid fa-download"></i> 下载设置</h3>
                 <p class="setting-hint" style="margin-bottom:12px">语音模型体积较大，不再随安装包分发。模型由你手动下载，下载后即时生效、无需重启；下载引擎优先使用内置 aria2（多连接加速），不可用时自动回退普通下载。</p>
                 <div class="setting-item">
-                  <label>下载源</label>
-                  <select id="setting-res-mirror" style="width:260px">
-                    <option value="cn">CN 镜像（hf-mirror.com，推荐国内网络）</option>
-                    <option value="official">官方源（huggingface.co）</option>
+                  <label for="setting-res-mirror">下载源</label>
+                  <select id="setting-res-mirror" style="min-width:360px;max-width:100%">
+                    <option value="cn">CN 镜像（中国大陆高速加速，自动回退官方源）</option>
+                    <option value="official">官方源（直连 GitHub / HuggingFace / npm）</option>
                   </select>
-                  <div class="setting-hint">唤醒词 KWS 托管在 GitHub Release，不受镜像选择影响</div>
+                  <div class="setting-hint">可选组件与语音模型均优先通过选定镜像下载（npmmirror / hf-mirror / GitHub 中国加速），失败时自动回退官方源</div>
                 </div>
                 <div class="setting-item">
-                  <label>模型下载目录</label>
+                  <label for="setting-res-dir">模型下载目录</label>
                   <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
                     <input type="text" id="setting-res-dir" readonly style="flex:1;min-width:220px" placeholder="默认：程序数据目录/voice-models">
                     <button class="btn-secondary btn-sm" id="btn-res-choose-dir">选择目录</button>
@@ -3321,9 +3418,51 @@
                   <span class="setting-hint" style="margin-left:8px">必需模型合计约 440MB（VAD + KWS + Whisper base + Kokoro）</span>
                 </div>
               </div>
+              <div class="settings-group" id="res-components-group">
+                <h3><i class="fa-solid fa-cubes"></i> 可选组件（按需高速下载）</h3>
+                <p class="setting-hint" style="margin-bottom:12px">重型运行时组件已移出安装包以大幅减小体积，需要时可一键通过中国高速镜像安装并即时生效。</p>
+                <div id="res-components-list"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i><p>正在读取组件状态…</p></div></div>
+              </div>
               <div class="settings-group">
                 <h3><i class="fa-solid fa-microphone-lines"></i> 语音模型</h3>
                 <div id="res-models-list"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i><p>正在读取模型状态…</p></div></div>
+              </div>
+              <div class="settings-group" id="lean4-settings-group">
+                <h3><i class="fa-solid fa-shield-halved"></i> <span data-i18n="ui.lean4.title">Lean 4 形式化验证（高性能沙箱）</span></h3>
+                <p class="setting-hint" style="margin-bottom:12px" data-i18n="ui.lean4.desc">常驻预热 lean --server 进程与多核并行校验，自动隔离环境变量并拦截 unsafe/FFI/IO 逃逸；支持本机与虚拟机双模式一键托管安装。</p>
+                <div class="setting-item">
+                  <span id="lean4-status-summary" class="setting-hint" role="status" aria-live="polite" data-i18n="ui.lean4.loading">正在检测 Lean 4 工具链状态…</span>
+                </div>
+                <div class="setting-item">
+                  <label for="setting-lean4-sandbox" data-i18n="ui.lean4.sandbox">启用严格沙箱隔离</label>
+                  <div class="toggle-switch"><input type="checkbox" id="setting-lean4-sandbox" data-setting="lean4.sandbox"><span class="toggle-slider"></span></div>
+                </div>
+                <div class="setting-item">
+                  <label for="setting-lean4-keep-warm" data-i18n="ui.lean4.keepWarm">常驻预热 Worker（最大化性能）</label>
+                  <div class="toggle-switch"><input type="checkbox" id="setting-lean4-keep-warm" data-setting="lean4.keepWarm"><span class="toggle-slider"></span></div>
+                </div>
+                <div class="setting-item">
+                  <label for="setting-lean4-threads" data-i18n="ui.lean4.threads">并行线程数（0 = 自动满核）</label>
+                  <input type="number" id="setting-lean4-threads" data-setting="lean4.threads" min="0" max="64" step="1" value="0" style="width:120px">
+                </div>
+                <div class="setting-item">
+                  <label for="setting-lean4-memory" data-i18n="ui.lean4.memory">内存上限 (MB)</label>
+                  <input type="number" id="setting-lean4-memory" data-setting="lean4.memoryMB" min="256" max="32768" step="256" value="2048" style="width:140px">
+                </div>
+                <div class="setting-item">
+                  <label for="setting-lean4-heartbeats" data-i18n="ui.lean4.heartbeats">最大心跳数 (maxHeartbeats)</label>
+                  <input type="number" id="setting-lean4-heartbeats" data-setting="lean4.maxHeartbeats" min="10000" max="5000000" step="10000" value="200000" style="width:160px">
+                </div>
+                <div class="setting-item">
+                  <label for="setting-lean4-bin" data-i18n="ui.lean4.binaryPath">自定义 lean 可执行文件路径（可选）</label>
+                  <input type="text" id="setting-lean4-bin" data-setting="lean4.binaryPath" placeholder="留空自动探测内置 / 托管 / elan / 系统 PATH" autocomplete="off">
+                </div>
+                <div class="settings-actions">
+                  <button class="btn-primary btn-sm" id="btn-lean4-install-host" type="button" data-i18n="ui.lean4.installHost">安装本机 Lean 4</button>
+                  <button class="btn-secondary btn-sm" id="btn-lean4-install-vm" type="button" data-i18n="ui.lean4.installVm">安装虚拟机 Lean 4</button>
+                  <button class="btn-secondary btn-sm" id="btn-lean4-restart" type="button" data-i18n="ui.lean4.restartWorker">重启常驻 Worker</button>
+                  <span class="setting-hint" id="lean4-action-status" role="status" aria-live="polite"></span>
+                </div>
               </div>
               <div class="settings-group">
                 <h3><i class="fa-solid fa-circle-info"></i> 使用说明</h3>
@@ -3389,7 +3528,7 @@
                 <div class="setting-item">
                   <label class="setting-label">后台下载更新</label>
                   <div class="toggle-switch"><input type="checkbox" id="setting-updates-download"><span class="toggle-slider"></span></div>
-                  <p class="setting-hint">默认关闭。启用后，在自动检查发现新版且后台任务空闲时下载；安装前仍需手动确认。下载可能使用较多流量。</p>
+                  <p class="setting-hint">默认开启。自动检查发现新版且任务空闲时在后台静默下载；完成后在侧栏显示角标，点击「重启并更新」即可自动安装并重启。</p>
                 </div>
                 <div class="setting-item">
                   <label class="setting-label">检查间隔</label>

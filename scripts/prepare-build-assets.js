@@ -43,7 +43,7 @@ console.log('[prepare-build-assets] 开始准备打包资源...');
 //    --all 模式单平台失败仅警告不退出（download-aria2.js 内已含 3 次下载重试）
 run(process.execPath, [path.join(__dirname, 'download-aria2.js'), '--all']);
 
-// 2. fetch-assets：Font Awesome / OCR / Three.js / IME 词库（GeoGebra 由 download-voice-models 负责）
+// 2. fetch-assets：Font Awesome / Three.js / IME 词库（OCR 模型与 GeoGebra 已移出默认安装包）
 //    必须用 pwsh（PowerShell 7）：ps1 为 UTF-8 无 BOM，Windows PowerShell 5.1
 //    会按 ANSI 解码，中文注释中的 UTF-8 字节可能被误读为引号导致解析失败
 if (process.platform === 'win32') {
@@ -52,6 +52,7 @@ if (process.platform === 'win32') {
     '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
     '-File', path.join(__dirname, 'fetch-assets.ps1'),
     '-SkipGeoGebra',
+    '-SkipOCR',
   ];
   // Hide the child window: PowerShell then skips Windows taskbar COM initialization,
   // which can crash the CLR on ARM64 runners before the asset script starts.
@@ -64,7 +65,10 @@ if (process.platform === 'win32') {
     process.exit(r.status === null ? 1 : r.status);
   }
 } else {
-  run('bash', [path.join(__dirname, 'fetch-assets.sh'), '--skip-geogebra']);
+  run('bash', [path.join(__dirname, 'fetch-assets.sh'), '--skip-geogebra', '--skip-ocr']);
 }
+
+// 3. 确保中文 IME 压缩词库 assets/ime/ime-dict-zh.json.gz（约 16MB，替代 53MB 未压缩 JS）存在
+run(process.execPath, [path.join(__dirname, 'build-ime-dicts.js'), '--compress-existing']);
 
 console.log('[prepare-build-assets] 全部资源就绪');

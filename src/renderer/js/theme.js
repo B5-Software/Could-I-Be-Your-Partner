@@ -202,5 +202,38 @@ const ThemeManager = {
         document.documentElement.style.setProperty('--bg-hover', `rgb(${Math.max(0, bgR - 5)}, ${Math.max(0, bgG - 5)}, ${Math.max(0, bgB - 5)})`);
       }
     }
+
+    // Apply custom global CSS (never runs on Splash; always appended last in <head>)
+    this.applyCustomCss(theme);
+  },
+
+  applyCustomCss(theme) {
+    const id = 'cibyp-custom-global-css';
+    const enabled = !!(theme && theme.customCssEnabled);
+    const css = enabled && typeof theme.customCss === 'string' ? theme.customCss.slice(0, 200 * 1024) : '';
+    let styleEl = document.getElementById(id);
+    if (css.trim()) {
+      if (!styleEl) {
+        styleEl = document.createElement('style');
+        styleEl.id = id;
+        styleEl.setAttribute('data-custom-global-css', '1');
+      }
+      styleEl.textContent = css;
+      // Keep at the end of <head> so custom rules override built-in stylesheets cleanly
+      document.head.appendChild(styleEl);
+    } else if (styleEl) {
+      styleEl.remove();
+    }
+    const enabledEl = document.getElementById('setting-custom-css-enabled');
+    if (enabledEl && document.activeElement !== enabledEl) {
+      enabledEl.checked = enabled;
+    }
+    const cssInput = document.getElementById('setting-custom-css');
+    if (cssInput && document.activeElement !== cssInput && typeof theme?.customCss === 'string') {
+      if (cssInput.value !== theme.customCss) cssInput.value = theme.customCss;
+    }
+    window.dispatchEvent(new CustomEvent('cibyp:custom-css-applied', {
+      detail: { enabled, customCss: typeof theme?.customCss === 'string' ? theme.customCss : '' }
+    }));
   }
 };

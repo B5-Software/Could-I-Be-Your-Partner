@@ -1,5 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-type State = { state: string; error?: string; location?: string; version?: string };
+import { LiteCodeEditor } from './lite-editor';
+
+type State = {
+  state: string;
+  error?: string;
+  location?: string;
+  version?: string;
+  installed?: boolean;
+  path?: string;
+};
 type Workspace = {
   ok: boolean;
   path?: string;
@@ -8,6 +17,8 @@ type Workspace = {
   error?: string;
   cancelled?: boolean;
   webUrl?: string;
+  mode?: string;
+  installed?: boolean;
 };
 type Bounds = { x: number; y: number; width: number; height: number };
 type HoverCard = {
@@ -41,11 +52,18 @@ export class CodeOSSController {
   private interactionRevision = 0;
   private webFrame: HTMLIFrameElement | null = null;
   private immersive = localStorage.getItem('cibyp-code-immersive') === 'true';
+  private liteEditor: LiteCodeEditor;
+  private lastWorkspacePath = '';
   constructor(
-    private api: API,
+    private api: API & Record<string, any>,
     private viewport: HTMLElement,
     private status: HTMLElement,
   ) {
+    this.liteEditor = new LiteCodeEditor(api as any, viewport, {
+      onUpgradeCodeOSS: () => {
+        void this.open(this.lastWorkspacePath || null);
+      },
+    });
     document.getElementById('btn-code-immersive')?.addEventListener('click', () => {
       this.immersive = !this.immersive;
       localStorage.setItem('cibyp-code-immersive', String(this.immersive));
@@ -77,7 +95,25 @@ export class CodeOSSController {
       true,
     );
     api.onCodeOSSState((state) => {
+      if (state.state === 'lite') {
+        this.ready = false;
+        this.viewport.dataset.state = 'lite';
+        this.status.textContent = `${state.location === 'vm' ? 'VM' : '本机'} · CIBYP Lite 编辑器`;
+        void this.liteEditor.activate(
+          state.path || this.lastWorkspacePath,
+          state.location || 'host',
+        );
+        this.scheduleLayout();
+        return;
+      }
+      if (state.state === 'installed') {
+        this.liteEditor.setCodeOSSReady(true);
+        return;
+      }
       this.ready = state.state === 'ready';
+      if (this.ready) {
+        this.liteEditor.deactivate();
+      }
       this.status.textContent =
         state.error ||
         (this.ready
@@ -113,7 +149,18 @@ export class CodeOSSController {
     this.opening = operation;
     try {
       const result = await operation;
+      if (result.ok && result.path) {
+        this.lastWorkspacePath = result.path;
+      }
+      if (result.ok && result.mode === 'lite') {
+        this.ready = false;
+        this.viewport.dataset.state = 'lite';
+        this.status.textContent = `${result.location === 'vm' ? 'VM' : '本机'} · CIBYP Lite 编辑器`;
+        await this.liteEditor.activate(result.path || '', result.location || 'host');
+        return result;
+      }
       if (result.ok && result.webUrl) {
+        this.liteEditor.deactivate();
         if (!this.webFrame) {
           this.webFrame = document.createElement('iframe');
           this.webFrame.title = 'CIBYP Code-OSS';
@@ -196,24 +243,35 @@ export class CodeOSSController {
   }
   private hoverCard(viewport: DOMRect): HoverCard | null {
     if (document.body.classList.contains('codeoss-interacting')) return null;
+    // Match the exact integer bounds CodeOSSService applies to its native WebContentsView so the
+    // overlay and host DOM meet seamlessly with 0px gap and 0px double-composited shadow overlap.
+    const viewLeft = Math.round(viewport.x);
+    const viewTop = Math.round(viewport.y);
+    const viewRight = viewLeft + Math.round(viewport.width);
+    const viewBottom = viewTop + Math.round(viewport.height);
+    // Include full box-shadow bleed (0 12px 36px) so drop shadows are never sliced at card edges.
+    const shadowPad = { left: 56, top: 40, right: 56, bottom: 64 };
     const card = [
       ...document.querySelectorAll<HTMLElement>('.session-tab-popover, .context-tooltip'),
     ].find((element) => {
       if (!element.getClientRects().length) return false;
       const rect = element.getBoundingClientRect();
       return (
-        rect.right > viewport.left &&
-        rect.left < viewport.right &&
-        rect.bottom > viewport.top &&
-        rect.top < viewport.bottom
+        rect.right + shadowPad.right > viewLeft &&
+        rect.left - shadowPad.left < viewRight &&
+        rect.bottom + shadowPad.bottom > viewTop &&
+        rect.top - shadowPad.top < viewBottom
       );
     });
     if (!card) return null;
     const rect = card.getBoundingClientRect();
-    // Keep the native overlay inside the IDE: covering the hovered tab itself
-    // would trigger mouseleave and cause the card to flicker open and closed.
-    const x = Math.max(Math.ceil(viewport.left), Math.floor(rect.x));
-    const y = Math.max(Math.ceil(viewport.top), Math.floor(rect.y));
+    // Keep the native overlay strictly inside the IDE rect: covering the hovered tab above would
+    // trigger mouseleave, while extending past viewRight would double-composite the drop shadow.
+    const x = Math.max(viewLeft, Math.floor(rect.left - shadowPad.left));
+    const y = Math.max(viewTop, Math.floor(rect.top - shadowPad.top));
+    const right = Math.min(viewRight, Math.ceil(rect.right + shadowPad.right));
+    const bottom = Math.min(viewBottom, Math.ceil(rect.bottom + shadowPad.bottom));
+    if (right <= x || bottom <= y) return null;
     const root = getComputedStyle(document.documentElement);
     const variables: Record<string, string> = {};
     for (const name of root) {
@@ -224,17 +282,53 @@ export class CodeOSSController {
       bounds: {
         x,
         y,
-        width: Math.min(viewport.right - x, rect.right - x),
-        height: Math.min(viewport.bottom - y, rect.bottom - y),
+        width: right - x,
+        height: bottom - y,
       },
-      offset: { x: rect.x - x, y: rect.y - y },
+      offset: { x: rect.left - x, y: rect.top - y },
       size: { width: rect.width, height: rect.height },
       theme: document.documentElement.dataset.theme || 'light',
       variables,
       font: getComputedStyle(document.body).font,
     };
   }
+  getLiteEditor(): LiteCodeEditor {
+    return this.liteEditor;
+  }
+  isLiteMode(): boolean {
+    return this.liteEditor.isActive();
+  }
+  async refreshOpenFiles(): Promise<void> {
+    if (this.liteEditor.isActive()) {
+      await this.liteEditor.refreshOpenTabsFromDisk();
+    }
+  }
   command(command: string): Promise<unknown> {
+    if (this.liteEditor.isActive()) {
+      if (command === 'workbench.action.terminal.toggleTerminal') {
+        const termBtn = document.getElementById('btn-open-terminal');
+        if (termBtn) termBtn.click();
+        else if (typeof (window as any).openTerminalModal === 'function')
+          (window as any).openTerminalModal();
+        return Promise.resolve({ ok: true, handled: 'lite-terminal' });
+      }
+      if (command === 'workbench.view.scm') {
+        (window as any).showToast?.(
+          '轻量编辑器暂不含内置 Git 视图；点击底栏「升级 Code-OSS」可高速安装完整 IDE',
+          'info',
+          3600,
+        );
+        return Promise.resolve({ ok: true, handled: 'lite-scm-hint' });
+      }
+      if (command === 'workbench.view.extensions') {
+        (window as any).showToast?.(
+          '扩展市场需完整 Code-OSS IDE；点击底栏「升级 Code-OSS」一键通过中国高速镜像安装',
+          'info',
+          3600,
+        );
+        return Promise.resolve({ ok: true, handled: 'lite-ext-hint' });
+      }
+    }
     return this.api.codeOSSCommand(command);
   }
 }

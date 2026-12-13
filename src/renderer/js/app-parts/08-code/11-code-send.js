@@ -4,7 +4,6 @@
     if (!codeAgent && !await initCodeAgent()) throw new Error('Agent 初始化失败');
     const ag = codeAgent;
     const workspace = codeWorkspacePath;
-    if (ag.running || ag.codeTaskPending) throw new Error('当前 Agent 正在处理任务，请等待完成或停止后重试。');
     const editorWorkspace = context?.workspace?.[0]?.path;
     const windowsHost = context?.workspace?.[0]?.location !== 'vm' && ag.systemInfo?.platform === 'win32';
     const workspaceKey = value => { const key = value.replace(/\\/g, '/'); return windowsHost ? key.toLowerCase() : key; };
@@ -16,6 +15,18 @@
     ag.workspacePath = workspace;
     ag.codeWorkspacePath = workspace;
     const session = sessionManager?.getByAgent(ag);
+    if (ag.running || ag.codeTaskPending) {
+      addCodeMessage('user', text, true, attachments);
+      clearCodeAttachments();
+      const input = document.getElementById('code-chat-input');
+      if (input) {
+        input.value = '';
+        input.style.height = 'auto';
+      }
+      WebUIMirror.pushDomEvent({ type: 'dom_value', selector: '#code-chat-input', value: '' });
+      await ag.injectHotMessage(text, taskAttachments);
+      return;
+    }
     const canStart = !session || sessionManager.requestStart(session);
     if (!canStart && !allowQueue) throw new Error('当前并发会话已达上限，请稍后重试。');
     addCodeMessage('user', text, true, attachments);
@@ -39,13 +50,14 @@
       ag.codeTaskPending = false;
       if (codeAgent === ag) syncSessionControls('code', session);
       await ag.saveToHistory();
+      codeWorkbench.refreshOpenFiles().catch(() => {});
     }
   }
 
   async function sendCodeMessage() {
     const input = document.getElementById('code-chat-input');
     const text = input.value.trim();
-    if ((!text && !codeCurrentAttachments.length) || codeAgent?.running || codePreparingAgent) return;
+    if ((!text && !codeCurrentAttachments.length) || codePreparingAgent) return;
     const ag = codeAgent;
     const workspace = codeWorkspacePath;
     const attachments = [...codeCurrentAttachments];

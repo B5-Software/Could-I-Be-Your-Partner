@@ -81,15 +81,18 @@ class TorRemote {
     if (!privacy && !this.web.config?.passwordHash && !this.web.config?.password)
       throw new Error('Set a WebUI password before enabling remote access');
     if (!privacy && !this.web.running) await this.web.start();
+    const managedDir = path.join(this.app.getPath('userData'), 'components', 'tor');
     const bundled = path.join(process.resourcesPath || '', 'tor');
     const name = process.platform === 'win32' ? 'tor.exe' : 'tor';
     let runtime;
-    if (await fs.stat(path.join(bundled, 'tor', name)).catch(() => null)) runtime = bundled;
+    if (await fs.stat(path.join(managedDir, 'tor', name)).catch(() => null)) runtime = managedDir;
+    else if (await fs.stat(path.join(bundled, 'tor', name)).catch(() => null)) runtime = bundled;
     else
       runtime = await (this.prepare || require('../../../scripts/lib/tor-runtime.cjs').prepareTor)(
         process.platform,
         process.arch,
         path.join(this.directory, 'runtime'),
+        { mirror: (this.settings().resources && this.settings().resources.mirror) || 'cn' },
       );
     await fs.mkdir(path.join(this.directory, 'data'), { recursive: true, mode: 0o700 });
     if (!privacy)

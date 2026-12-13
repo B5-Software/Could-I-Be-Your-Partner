@@ -38,7 +38,7 @@ jobs:
       - run: npm run check
         timeout-minutes: 10
       - name: Prepare desktop browser assets
-        run: pwsh -NoProfile -File scripts/fetch-assets.ps1 -SkipOCR -GeoGebraLoaderOnly
+        run: pwsh -NoProfile -File scripts/fetch-assets.ps1 -SkipOCR -SkipGeoGebra
         if: runner.os == 'Windows' && matrix.node == '24'
       - run: npm run test:desktop
         if: runner.os == 'Windows' && matrix.node == '24'

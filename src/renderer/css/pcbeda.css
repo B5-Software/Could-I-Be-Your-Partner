@@ -321,6 +321,11 @@ body {
   font-size: 11px;
   outline: none;
 }
+.pcb-prop-row select {
+  --cibyp-select-arrow-inset: 7px;
+  --cibyp-select-arrow-size: 11px;
+  --cibyp-select-padding-right: 24px;
+}
 
 /* modal */
 .pcb-modal {

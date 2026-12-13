@@ -123,3 +123,13 @@
     language: () => i18nGetLanguage(),
     notify: (message, type) => showToast(message, type || 'info'),
   });
+  window.CibypEntropyObservatory = new EntropyObservatory({
+    language: () => i18nGetLanguage(),
+    readSettings: () => window.api.getSettings(),
+    requestEntropy: (action, input) => window.api.backendRequest('entropy:request', action, input),
+    drawTarot: () => window.api.drawTarot?.(),
+    testTrng: () => window.api.trngTest?.(),
+    openFirmwareTab: () => window.activateSettingsTab?.('firmware'),
+    notify: (message, type) => showToast(message, type || 'info'),
+  });
+  window.CibypCas = new CasPanel(window.api || {});

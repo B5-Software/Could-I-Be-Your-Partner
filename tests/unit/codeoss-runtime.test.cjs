@@ -5,13 +5,14 @@ const path = require('node:path');
 const os = require('node:os');
 const { spawnSync } = require('node:child_process');
 const asar = require('@electron/asar');
-const { getFileMatchers, copyFiles, FileMatcher } = require('app-builder-lib/out/fileMatcher');
 const {
+  DEPS_MANIFEST,
   materializeCodeOSSDependencies,
   verifyCodeOSSDependencies,
+  pruneCodeOSSBloat,
 } = require('../../scripts/lib/codeoss-runtime.cjs');
 
-test('electron-builder copies complete physical Code-OSS dependencies on all six targets', async () => {
+test('Code-OSS materialization unpacks physical modules, deduplicates ASAR, and verifies integrity across targets', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'cibyp-codeoss-copy-'));
   try {
     const input = path.join(directory, 'source');
@@ -29,9 +30,7 @@ test('electron-builder copies complete physical Code-OSS dependencies on all six
     await fs.writeFile(path.join(input, '@vscode/native/binding.node'), 'native fixture');
     const archive = path.join(directory, 'node_modules.asar');
     await asar.createPackageWithOptions(input, archive, { unpack: '**/*.node' });
-    const mapping = require('../../package.json').build.extraResources.find((entry) =>
-      entry.from.startsWith('assets/codeoss/'),
-    );
+
     for (const [osName, arch] of [
       ['win', 'x64'],
       ['win', 'arm64'],
@@ -40,50 +39,48 @@ test('electron-builder copies complete physical Code-OSS dependencies on all six
       ['linux', 'x64'],
       ['linux', 'arm64'],
     ]) {
-      const source = path.join(directory, 'assets/codeoss', `${osName}-${arch}`, 'app');
-      const resources = path.join(directory, 'dist', `${osName}-${arch}`, 'resources');
-      await fs.mkdir(source, { recursive: true });
-      await fs.copyFile(archive, path.join(source, 'node_modules.asar'));
-      await fs.cp(archive + '.unpacked', path.join(source, 'node_modules.asar.unpacked'), {
+      const target = path.join(directory, 'components/codeoss', `${osName}-${arch}`, 'app');
+      await fs.mkdir(path.join(target, 'extensions/mermaid-markdown-features'), {
         recursive: true,
       });
-      materializeCodeOSSDependencies(source);
       await fs.writeFile(
-        path.join(source, 'main.mjs'),
+        path.join(target, 'extensions/mermaid-markdown-features/bundle.js'),
+        'mermaid bloat',
+      );
+      await fs.copyFile(archive, path.join(target, 'node_modules.asar'));
+      await fs.cp(archive + '.unpacked', path.join(target, 'node_modules.asar.unpacked'), {
+        recursive: true,
+      });
+
+      const count = materializeCodeOSSDependencies(target);
+      pruneCodeOSSBloat(target);
+      assert.equal(count, 4, `${osName}-${arch}`);
+      assert.equal(verifyCodeOSSDependencies(target), 4, `${osName}-${arch}`);
+
+      // Deduplicated: redundant archive & unpacked duplicate are removed, lightweight manifest remains
+      await assert.rejects(fs.stat(path.join(target, 'node_modules.asar')), { code: 'ENOENT' });
+      await assert.rejects(fs.stat(path.join(target, 'node_modules.asar.unpacked')), {
+        code: 'ENOENT',
+      });
+      await assert.rejects(fs.stat(path.join(target, 'extensions/mermaid-markdown-features')), {
+        code: 'ENOENT',
+      });
+      assert.ok((await fs.stat(path.join(target, DEPS_MANIFEST))).isFile());
+
+      await fs.writeFile(
+        path.join(target, 'main.mjs'),
         'import semver from "semver"; console.log(semver.valid("1.2.3"));',
       );
-      if (osName === 'win' && arch === 'x64') {
-        const oldDestination = path.join(directory, 'broken');
-        await copyFiles(
-          [new FileMatcher(source, oldDestination, (value) => value, ['**/*'])],
-          undefined,
-          false,
-        );
-        await assert.rejects(fs.stat(path.join(oldDestination, 'node_modules/semver/index.js')), {
-          code: 'ENOENT',
-        });
-        assert.throws(
-          () => verifyCodeOSSDependencies(oldDestination),
-          /dependency missing or incomplete/,
-        );
-      }
-      const macroExpander = (value) =>
-        value.replaceAll('${os}', osName).replaceAll('${arch}', arch);
-      const matchers = getFileMatchers({ extraResources: [mapping] }, 'extraResources', resources, {
-        defaultSrc: directory,
-        globalOutDir: path.join(directory, 'dist'),
-        customBuildOptions: {},
-        macroExpander,
-      });
-      await copyFiles(matchers, undefined, false);
-      const packaged = path.join(resources, 'codeoss/app');
-      assert.equal(verifyCodeOSSDependencies(packaged), 4, `${osName}-${arch}`);
       assert.equal(
-        await fs.readFile(path.join(packaged, 'node_modules/semver/LICENSE.txt'), 'utf8'),
+        await fs.readFile(path.join(target, 'node_modules/semver/LICENSE.txt'), 'utf8'),
         'license fixture',
       );
-      const result = spawnSync(process.execPath, [path.join(packaged, 'main.mjs')], {
-        cwd: packaged,
+      assert.equal(
+        await fs.readFile(path.join(target, 'node_modules/@vscode/native/binding.node'), 'utf8'),
+        'native fixture',
+      );
+      const result = spawnSync(process.execPath, [path.join(target, 'main.mjs')], {
+        cwd: target,
         encoding: 'utf8',
       });
       assert.equal(result.status, 0, result.stderr);
@@ -95,7 +92,7 @@ test('electron-builder copies complete physical Code-OSS dependencies on all six
   }
 });
 
-test('standalone Code-OSS ESM resolves archived packages without development dependencies', async () => {
+test('standalone Code-OSS ESM resolves archived packages without development dependencies and detects tampering', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'cibyp-codeoss-deps-'));
   try {
     const input = path.join(directory, 'source');
@@ -121,7 +118,7 @@ test('standalone Code-OSS ESM resolves archived packages without development dep
     assert.notEqual(missing.status, 0);
     assert.match(missing.stderr, /Cannot find package 'semver'/);
 
-    assert.equal(materializeCodeOSSDependencies(directory), 3);
+    assert.equal(materializeCodeOSSDependencies(directory, { pruneArchive: false }), 3);
     const ready = execute();
     assert.equal(ready.status, 0, ready.stderr);
     assert.equal(ready.stdout.trim(), '1.2.3');
@@ -132,7 +129,7 @@ test('standalone Code-OSS ESM resolves archived packages without development dep
 
     await fs.writeFile(path.join(directory, 'node_modules/semver/index.js'), 'incomplete');
     assert.throws(() => verifyCodeOSSDependencies(directory), /dependency missing or incomplete/);
-    materializeCodeOSSDependencies(directory);
+    materializeCodeOSSDependencies(directory, { pruneArchive: true });
     await fs.unlink(path.join(directory, 'node_modules/@vscode/native/binding.node'));
     assert.throws(() => verifyCodeOSSDependencies(directory), /dependency missing or incomplete/);
   } finally {

@@ -5,6 +5,25 @@
  * This file is part of Could I Be Your Partner.
  */
 
+function safeJsonStringify(value, space) {
+  const seen = new WeakSet();
+  return JSON.stringify(
+    value,
+    (_key, val) => {
+      if (typeof val === 'bigint') {
+        const asNum = Number(val);
+        return Number.isSafeInteger(asNum) && BigInt(asNum) === val ? asNum : val.toString();
+      }
+      if (val && typeof val === 'object') {
+        if (seen.has(val)) return '[Circular]';
+        seen.add(val);
+      }
+      return val;
+    },
+    space
+  );
+}
+
 const INTERNAL_REOPTIMIZE_TOOL_SCHEMA = {
   type: 'function',
   function: {
@@ -17,7 +36,7 @@ const INTERNAL_REOPTIMIZE_TOOL_SCHEMA = {
         tools: {
           type: 'array',
           items: { type: 'string' },
-          description: '本次任务明确缺少的工具名（必须在 allEnabled 列表中逐字填写，例如 ffmpegInfo）。点名后会直接追加到本会话工具列表，不再依赖选择模型二次判断。'
+          description: '本次任务明确缺少的工具名（必须在 allEnabled 列表中逐字填写，例如 ffmpeg、cibypCas、lean4）。点名后会直接追加到本会话工具列表，不再依赖选择模型二次判断。'
         }
       },
       required: []
@@ -75,6 +94,245 @@ const BATCH_TOOL_SPECS = {
   memoryAdd: { itemsKey: 'items', singularKey: null, limit: 2, itemChars: 1500 },
   knowledgeBaseAdd: { itemsKey: 'items', singularKey: null, limit: 2, itemChars: 1500 },
 };
+
+// 合并工具（64 精简工具集）→ 底层执行处理器映射与逐动作敏感标记
+const CONSOLIDATED_TOOL_NAMES = new Set([
+  'fileOps', 'terminalControl', 'runCode', 'eslint', 'cibypCas', 'lean4',
+  'webRender', 'downloadFile', 'networkTool', 'knowledgeBase', 'memory',
+  'skill', 'automation', 'manageContext', 'systemUtility', 'canvas',
+  'spreadsheet', 'officeDocument', 'officeRaw', 'ffmpeg', 'browser',
+  'cad', 'pcbProject', 'pcbSchematic', 'pcbBoard', 'serial', 'fedikitten', 'cibypIm'
+]);
+
+const CONSOLIDATED_SENSITIVE_TARGETS = new Set([
+  'deleteFile', 'moveFile', 'deleteDirectory', 'convertFileEncoding',
+  'runNodeJavaScriptCode', 'terminalSendInput', 'ffmpegRunCommand',
+  'downloadFile', 'httpRequest', 'httpFormPost', 'portScan',
+  'knowledgeBaseDelete', 'memoryDelete',
+  'officeHardUnpack', 'officeHardWriteFile', 'officeHardRepack', 'officeHardSetSlideTexts', 'officeHardWordApplyTexts',
+  'wordFillTemplate',
+  'serialListPorts', 'serialOpenPort', 'serialWritePort', 'serialReadPort', 'serialClosePort', 'serialSetSignals',
+  'fedikittenPostStatus', 'fedikittenDirectMessage', 'fedikittenDeleteStatus',
+  'fedikittenFavourite', 'fedikittenUnfavourite', 'fedikittenReblog', 'fedikittenUnreblog',
+  'fedikittenFollow', 'fedikittenUnfollow', 'fedikittenUploadMedia',
+  'cibypimSendMessage', 'cibypimStartDirect', 'cibypimCreateGroup',
+  'cibypimAddMember', 'cibypimRemoveMember', 'cibypimLeaveGroup',
+  'cibypimSendFile', 'cibypimSendVoiceMessage', 'cibypimUpdateProfile'
+]);
+
+function resolveConsolidatedToolCall(name, rawArgs) {
+  if (!CONSOLIDATED_TOOL_NAMES.has(name)) return { name, args: rawArgs, consolidated: false };
+  const a = (rawArgs && typeof rawArgs === 'object') ? rawArgs : {};
+  const { action, params, options, ...rest } = a;
+  const merged = { ...(params && typeof params === 'object' ? params : {}), ...(options && typeof options === 'object' ? options : {}), ...rest };
+  const cap = (s) => (s ? String(s).charAt(0).toUpperCase() + String(s).slice(1) : '');
+  const fail = (msg) => ({ name: '__consolidated_error', args: { error: msg }, consolidated: true });
+
+  switch (name) {
+    case 'fileOps': {
+      const map = {
+        delete: 'deleteFile', move: 'moveFile', copy: 'copyFile',
+        mkdir: 'makeDirectory', rmdir: 'deleteDirectory',
+        encodingInfo: 'getFileEncodingInfo', convertEncoding: 'convertFileEncoding'
+      };
+      return map[action] ? { name: map[action], args: merged, consolidated: true } : fail(`未知 fileOps action: ${action}`);
+    }
+    case 'terminalControl': {
+      const map = {
+        read: 'terminalReadOutput', sendInput: 'terminalSendInput',
+        pressKey: 'terminalPressKey', answerPrompt: 'terminalAnswerPrompt',
+        list: 'terminalListSessions', kill: 'killTerminal'
+      };
+      return map[action] ? { name: map[action], args: merged, consolidated: true } : fail(`未知 terminalControl action: ${action}`);
+    }
+    case 'runCode': {
+      const rt = String(a.runtime || 'sandbox').toLowerCase();
+      return { name: rt === 'node' ? 'runNodeJavaScriptCode' : 'runJavaScriptCode', args: merged, consolidated: true };
+    }
+    case 'eslint': {
+      return { name: action === 'file' ? 'eslintLintFile' : 'eslintLint', args: merged, consolidated: true };
+    }
+    case 'cibypCas': {
+      if (action === 'scene') {
+        return { name: 'casScene', args: { ...merged, action: a.sceneAction || a.operation || 'get' }, consolidated: true };
+      }
+      if (action === 'baseConvert') {
+        const isFrac = String(merged.value ?? '').includes('.');
+        return { name: isFrac ? 'fractionBaseConvert' : 'baseConvert', args: merged, consolidated: true };
+      }
+      const map = {
+        eval: 'casEval', solve: 'casSolve', calculus: 'casCalculus',
+        matrix: 'casMatrix', plot: 'casPlot', export: 'casExport',
+        inequality: 'solveInequality', distribution: 'distributionCalc',
+        combinatorics: 'combinatorics', fractionBaseConvert: 'fractionBaseConvert'
+      };
+      return map[action] ? { name: map[action], args: merged, consolidated: true } : fail(`未知 cibypCas action: ${action}`);
+    }
+    case 'lean4': {
+      const map = { check: 'leanCheck', project: 'leanProject', status: 'leanEnv' };
+      return map[action] ? { name: map[action], args: merged, consolidated: true } : fail(`未知 lean4 action: ${action}`);
+    }
+    case 'webRender': {
+      const mode = String(a.mode || 'content').toLowerCase();
+      return { name: mode === 'ocr' ? 'offscreenRenderOCR' : 'offscreenRenderContent', args: merged, consolidated: true };
+    }
+    case 'downloadFile': {
+      if (!action || action === 'download') return { name: 'downloadFile', args: merged, consolidated: true };
+      const map = { status: 'getDownloadStatus', pause: 'pauseDownload', resume: 'resumeDownload', cancel: 'cancelDownload' };
+      return map[action] ? { name: map[action], args: merged, consolidated: true } : fail(`未知 downloadFile action: ${action}`);
+    }
+    case 'networkTool': {
+      const valid = new Set(['httpRequest', 'httpFormPost', 'dnsLookup', 'ping', 'urlShorten', 'urlEncodeDecode', 'checkSSLCert', 'traceroute', 'portScan']);
+      return valid.has(action) ? { name: action, args: merged, consolidated: true } : fail(`未知 networkTool action: ${action}`);
+    }
+    case 'knowledgeBase': {
+      const map = { search: 'knowledgeBaseSearch', add: 'knowledgeBaseAdd', update: 'knowledgeBaseUpdate', delete: 'knowledgeBaseDelete' };
+      return map[action] ? { name: map[action], args: merged, consolidated: true } : fail(`未知 knowledgeBase action: ${action}`);
+    }
+    case 'memory': {
+      const map = { search: 'memorySearch', add: 'memoryAdd', update: 'memoryUpdate', delete: 'memoryDelete' };
+      return map[action] ? { name: map[action], args: merged, consolidated: true } : fail(`未知 memory action: ${action}`);
+    }
+    case 'skill': {
+      const map = {
+        list: 'listSkills', create: 'makeSkill', update: 'updateSkill',
+        runScript: 'runSkillScript', activate: 'activateSkill', deactivate: 'deactivateSkill'
+      };
+      return map[action] ? { name: map[action], args: merged, consolidated: true } : fail(`未知 skill action: ${action}`);
+    }
+    case 'automation': {
+      const map = {
+        list: 'automationList', getGuide: 'automationGetGuide', create: 'automationCreate',
+        toggle: 'automationToggle', run: 'automationRun', test: 'automationTest', delete: 'automationDelete'
+      };
+      return map[action] ? { name: map[action], args: merged, consolidated: true } : fail(`未知 automation action: ${action}`);
+    }
+    case 'manageContext': {
+      if (action === 'summarize') return { name: 'autoSummarizeContext', args: merged, consolidated: true };
+      return { name: 'manageContext', args: a, consolidated: false };
+    }
+    case 'systemUtility': {
+      const map = {
+        readClipboard: 'readClipboard', writeClipboard: 'writeClipboard',
+        screenshot: 'takeScreenshot', ocr: 'extractTextFromImage',
+        scanQR: 'scanQRCode', generateQR: 'generateQRCode',
+        systemInfo: 'getSystemInfo', networkStatus: 'getNetworkStatus',
+        openBrowser: 'openBrowser', openExplorer: 'openFileExplorer'
+      };
+      return map[action] ? { name: map[action], args: merged, consolidated: true } : fail(`未知 systemUtility action: ${action}`);
+    }
+    case 'canvas': {
+      const map = {
+        init: 'initCanvas', clear: 'clearCanvas', add: 'addCanvasObject',
+        update: 'updateCanvasObject', delete: 'deleteCanvasObject', exportSVG: 'exportCanvasSVG'
+      };
+      return map[action] ? { name: map[action], args: merged, consolidated: true } : fail(`未知 canvas action: ${action}`);
+    }
+    case 'spreadsheet': {
+      const target = action === 'init' ? 'initSpreadsheet' : (action ? `spreadsheet${cap(action)}` : '');
+      const valid = new Set([
+        'initSpreadsheet', 'spreadsheetSetCells', 'spreadsheetGetCells', 'spreadsheetSetCellFormat',
+        'spreadsheetSetRangeFormat', 'spreadsheetClearCells', 'spreadsheetInsertRows', 'spreadsheetDeleteRows',
+        'spreadsheetInsertCols', 'spreadsheetDeleteCols', 'spreadsheetSortRange', 'spreadsheetGetData',
+        'spreadsheetExportCSV', 'spreadsheetImportCSV', 'spreadsheetImportFile', 'spreadsheetExportFile'
+      ]);
+      return valid.has(target) ? { name: target, args: merged, consolidated: true } : fail(`未知 spreadsheet action: ${action}`);
+    }
+    case 'officeDocument': {
+      const map = {
+        wordExtract: 'wordExtractText', wordCreate: 'wordCreate', wordFillTemplate: 'wordFillTemplate',
+        wordMetadata: 'wordGetMetadata', wordStyles: 'wordListStyles', pptCreate: 'pptMakerCreate'
+      };
+      return map[action] ? { name: map[action], args: merged, consolidated: true } : fail(`未知 officeDocument action: ${action}`);
+    }
+    case 'officeRaw': {
+      const map = {
+        unpack: 'officeHardUnpack', list: 'officeHardList', readFile: 'officeHardReadFile',
+        writeFile: 'officeHardWriteFile', repack: 'officeHardRepack',
+        getSlideTexts: 'officeHardGetSlideTexts', setSlideTexts: 'officeHardSetSlideTexts',
+        wordApplyTexts: 'officeHardWordApplyTexts'
+      };
+      return map[action] ? { name: map[action], args: merged, consolidated: true } : fail(`未知 officeRaw action: ${action}`);
+    }
+    case 'ffmpeg': {
+      const target = action ? `ffmpeg${cap(action)}` : '';
+      const valid = new Set([
+        'ffmpegInfo', 'ffmpegTranscode', 'ffmpegCompress', 'ffmpegTrim', 'ffmpegCrop', 'ffmpegResize',
+        'ffmpegRotate', 'ffmpegExtractAudio', 'ffmpegRemoveAudio', 'ffmpegExtractFrame', 'ffmpegExtractFrames',
+        'ffmpegToGif', 'ffmpegConcat', 'ffmpegMux', 'ffmpegVolume', 'ffmpegSpeed', 'ffmpegWatermark',
+        'ffmpegAddSubtitle', 'ffmpegSlideshow', 'ffmpegAudioMerge', 'ffmpegRunCommand'
+      ]);
+      return valid.has(target) ? { name: target, args: merged, consolidated: true } : fail(`未知 ffmpeg action: ${action}`);
+    }
+    case 'browser': {
+      const target = action ? `browser${cap(action)}` : '';
+      const valid = new Set([
+        'browserNavigate', 'browserScreenshot', 'browserClick', 'browserType', 'browserGetContent',
+        'browserScroll', 'browserBack', 'browserForward', 'browserRefresh', 'browserEvaluate',
+        'browserWait', 'browserHover', 'browserSelect', 'browserGetInfo', 'browserClose'
+      ]);
+      return valid.has(target) ? { name: target, args: merged, consolidated: true } : fail(`未知 browser action: ${action}`);
+    }
+    case 'cad': {
+      const map = {
+        init: 'initCipypCad', close: 'closeCipypCad', runCommand: 'runCipypCadCommand',
+        runCommands: 'runCipypCadCommands', getState: 'getCipypCadState', listObjects: 'getCadObjectList',
+        save: 'saveCipypCadProject', load: 'loadCipypCadProject', exportDxf: 'exportCipypCadDxf',
+        exportImage: 'exportCipypCadImage', importDxf: 'importCipypCadDxf', hatchPatterns: 'getCipypCadHatchPatterns'
+      };
+      return map[action] ? { name: map[action], args: merged, consolidated: true } : fail(`未知 cad action: ${action}`);
+    }
+    case 'pcbProject': {
+      const map = {
+        init: 'initPcbEda', close: 'closePcbEda', newProject: 'pcbNewProject',
+        setDesignRules: 'pcbSetDesignRules', setStackup: 'pcbSetStackup', setOutline: 'pcbSetOutline',
+        save: 'pcbSaveProject', load: 'pcbLoadProject', import: 'pcbImportFile',
+        export: 'pcbExportFile', exportGerber: 'pcbExportGerber',
+        getBoardInfo: 'pcbGetBoardInfo', listLibrary: 'pcbListLibrary', getDesignFlowGuide: 'pcbGetDesignFlowGuide'
+      };
+      return map[action] ? { name: map[action], args: merged, consolidated: true } : fail(`未知 pcbProject action: ${action}`);
+    }
+    case 'pcbSchematic': {
+      const map = {
+        addSymbol: 'pcbSchAddSymbol', addWire: 'pcbSchAddWire', addLabel: 'pcbSchAddLabel',
+        addPower: 'pcbSchAddPower', annotate: 'pcbSchAnnotate', sync: 'pcbSchSync', runERC: 'pcbRunERC'
+      };
+      return map[action] ? { name: map[action], args: merged, consolidated: true } : fail(`未知 pcbSchematic action: ${action}`);
+    }
+    case 'pcbBoard': {
+      const map = {
+        addComponent: 'pcbAddComponent', moveComponent: 'pcbMoveComponent', rotateComponent: 'pcbRotateComponent',
+        deleteComponent: 'pcbDeleteComponent', listComponents: 'pcbListComponents', flipComponent: 'pcbFlipComponent',
+        setComponentSide: 'pcbSetComponentSide', setPadNet: 'pcbSetPadNet', routeTrace: 'pcbRouteTrace',
+        routeSingle: 'pcbRouteSingle', clearRoutes: 'pcbClearRoutes', addVia: 'pcbAddVia',
+        addCopperPour: 'pcbAddCopperPour', addSilkscreen: 'pcbAddSilkscreen', autoroute: 'pcbAutoroute',
+        runDRC: 'pcbRunDRC', runDrcIncremental: 'pcbRunDrcIncremental', setLiveDrc: 'pcbSetLiveDrc',
+        getDrcDelta: 'pcbGetDrcDelta', setView: 'pcbSetView', getView: 'pcbGetView',
+        setLayerVisibility: 'pcbSetLayerVisibility', getLayerVisibility: 'pcbGetLayerVisibility',
+        setActiveLayer: 'pcbSetActiveLayer', undo: 'pcbUndo', redo: 'pcbRedo',
+        runCommand: 'runPcbEdaCommand', runCommands: 'runPcbEdaCommands'
+      };
+      return map[action] ? { name: map[action], args: merged, consolidated: true } : fail(`未知 pcbBoard action: ${action}`);
+    }
+    case 'serial': {
+      const map = {
+        list: 'serialListPorts', open: 'serialOpenPort', write: 'serialWritePort',
+        read: 'serialReadPort', close: 'serialClosePort', setSignals: 'serialSetSignals'
+      };
+      return map[action] ? { name: map[action], args: merged, consolidated: true } : fail(`未知 serial action: ${action}`);
+    }
+    case 'fedikitten': {
+      const target = action ? `fedikitten${cap(action)}` : '';
+      return target ? { name: target, args: merged, consolidated: true } : fail('缺少 fedikitten action');
+    }
+    case 'cibypIm': {
+      const target = action ? `cibypim${cap(action)}` : '';
+      return target ? { name: target, args: merged, consolidated: true } : fail('缺少 cibypIm action');
+    }
+    default:
+      return { name, args: rawArgs, consolidated: false };
+  }
+}
 
 // ---- 宿主接入（AgentHost，见 src/agent/host.js）------------------------------------
 // Agent 内核不再直接触碰 window：工具/LLM/存储等能力一律经 host.api，界面专属能力
@@ -677,9 +935,9 @@ class Agent {
 6. 完成任务后给出总结
 7. 文件路径请使用正确的系统路径，用户名是${username}，系统盘是${systemDrive}
 8. 工具返回结果中都有ok字段表示是否成功，请注意检查
-9. 用户上传Office/PDF文件时，原始文件和提取的文本(.txt)均已保存到工作目录。读取内容请用.txt；如需**读取/生成/填充Word**请用 Office-Word 工具，**生成PPT**请用 pptMakerCreate，表格数据请用数据表格工具
+9. 用户上传Office/PDF文件时，原始文件和提取的文本(.txt)均已保存到工作目录。读取内容请用.txt；如需**读取/生成/填充Word**或**生成PPT**请用 officeDocument，表格数据请用 spreadsheet 工具
 10. 当用户想玩游戏（飞花令、三国杀、谁是卧底、成语接龙、是否猜人物等）时，必须调用inviteGame工具发起邀请，绝不能用普通对话方式模拟游戏
-11. 需要创建/管理自动化触发任务（定时、系统通知或 HTTP 信号触发后新建会话发送内容）时，使用 automationCreate/automationList/automationToggle/automationRun/automationDelete；编写任务的 DSL 前必须先调用 automationGetGuide 获取完整语法与触发器说明（该文档不注入系统提示）
+11. 需要创建/管理自动化触发任务（定时、系统通知或 HTTP 信号触发后新建会话发送内容）时，使用 automation 工具；编写任务的 DSL 前必须先调用 automation(action="getGuide") 获取完整语法与触发器说明（该文档不注入系统提示）
 
 【工具使用说明（不要与工具定义重复）】：
 - 各工具的具体用法、参数与限制以每次请求中的 tool 定义（description）为准，选工具前先读对应 description
@@ -1695,7 +1953,7 @@ Use the latest relationship dossier and shared memories provided with this reque
         '5) 若涉及搜索/网页信息，需同时选 webFetch + offscreenRenderContent 之一配合 webSearch；',
         '6) 若涉及文件/代码，需包含 readFile/listDirectory/editFile 之一；',
         '7) 若涉及编程/执行，需包含 runCommand 或 runSubAgent；',
-        '8) 若"触发原因"里点名了工具或能力（例如 ffmpeg/音频/视频/ESLint），必须选择对应工具（如 ffmpegInfo、eslintLint）。'
+        '8) 若"触发原因"里点名了工具或能力（例如 ffmpeg/音频/视频/ESLint/CAS/Lean4），必须选择对应工具（如 ffmpeg、eslint、cibypCas、lean4）。'
       ].join('\n');
       const userPrompt = [
         reason ? `触发原因：${reason}` : '触发原因：首条消息优化',
@@ -1864,6 +2122,7 @@ Use the latest relationship dossier and shared memories provided with this reque
 
     const runId = ++this.runId;
     this.running = true;
+    this._preparingMessage = false;
     this.stopped = false;
     this._emitWorkingStatus('working');
 
@@ -1918,6 +2177,7 @@ Use the latest relationship dossier and shared memories provided with this reque
 
     const runId = ++this.runId;
     this.running = true;
+    this._preparingMessage = false;
     this.stopped = false;
     this._emitWorkingStatus('working');
 
@@ -2389,6 +2649,8 @@ Use the latest relationship dossier and shared memories provided with this reque
       fullMessage = userMessage + '\n\n' + attachInfo;
     }
     this.hotMessages.push({ content: fullMessage,
+      origin: inputOptions.origin || 'user',
+      displayText: userMessage,
       babeHumanText: (!inputOptions.origin || inputOptions.origin === 'user') ? userMessage : null,
       ...(attachments.length ? { metadata: { displayContent: userMessage, attachments: AttachmentData.normalize(attachments) } } : {}) });
   }
@@ -3049,9 +3311,15 @@ Use the latest relationship dossier and shared memories provided with this reque
           }
           // OpenCode 工具别名复用规范工具的审批与禁用设置
           permissionToolName = OPENCODE_TOOL_ALIASES[permissionToolName] || permissionToolName;
+          const consolidatedPerm = resolveConsolidatedToolCall(permissionToolName, permissionArgs);
+          const effectivePermToolName = consolidatedPerm.consolidated ? consolidatedPerm.name : permissionToolName;
+          const effectivePermArgs = consolidatedPerm.consolidated ? consolidatedPerm.args : permissionArgs;
           const FREE_TIER_SENSITIVE = (permissionToolName === 'str_replace_editor' && args.command !== 'view');
           const toolDef = getAllToolDefinitions(this.mode || 'chat').find(t => t.name === permissionToolName);
-          const isSensitive = (toolDef?.sensitive || FREE_TIER_SENSITIVE) && !this.settings.autoApproveSensitive;
+          const actionSensitive = consolidatedPerm.consolidated
+            ? CONSOLIDATED_SENSITIVE_TARGETS.has(effectivePermToolName)
+            : !!toolDef?.sensitive;
+          const isSensitive = (actionSensitive || FREE_TIER_SENSITIVE) && !this.settings.autoApproveSensitive;
 
           // ===== 工具首次使用授权（Playwright / Computer Use）=====
           // 这些工具不再标记为 sensitive（不再每次调用都弹敏感确认），
@@ -3080,22 +3348,22 @@ Use the latest relationship dossier and shared memories provided with this reque
 
           // Extra check for terminal commands
           let needsApproval = isSensitive;
-          if (permissionToolName === 'runTerminalCommand' || permissionToolName === 'awaitTerminalCommand' || permissionToolName === 'runShellScriptCode' || permissionToolName === 'bash') {
-            const cmd = permissionArgs.command || permissionArgs.script || '';
+          if (effectivePermToolName === 'runTerminalCommand' || effectivePermToolName === 'awaitTerminalCommand' || effectivePermToolName === 'runShellScriptCode' || effectivePermToolName === 'bash') {
+            const cmd = effectivePermArgs.command || effectivePermArgs.script || '';
             if (this.isDangerousCommand(cmd)) needsApproval = true;
           }
           // terminalSendInput / terminalAnswerPrompt 可能提交危险命令（shell 粘贴执行）
-          if (permissionToolName === 'terminalSendInput' || permissionToolName === 'terminalAnswerPrompt') {
-            const text = permissionArgs.text || permissionArgs.answer || '';
+          if (effectivePermToolName === 'terminalSendInput' || effectivePermToolName === 'terminalAnswerPrompt') {
+            const text = effectivePermArgs.text || effectivePermArgs.answer || '';
             if (this.isDangerousCommand(text)) needsApproval = true;
           }
           // 决策模型护栏（System One noul）：与黑名单 OR；只有高概率判定为危险才拦截，低置信不拦截
           if (!needsApproval) {
             const cmdTools = ['runTerminalCommand', 'awaitTerminalCommand', 'runShellScriptCode', 'bash', 'terminalSendInput', 'terminalAnswerPrompt'];
-            if (cmdTools.includes(permissionToolName)) {
+            if (cmdTools.includes(effectivePermToolName)) {
               const dcfg = this.settings?.decision || {};
               if (!this.minimalMode && dcfg.enabled && dcfg.usages?.commandGuard !== false && typeof this.host.api.decisionNoul === 'function') {
-                const cmdText = String(permissionArgs.command || permissionArgs.script || permissionArgs.text || permissionArgs.answer || '').slice(0, 800);
+                const cmdText = String(effectivePermArgs.command || effectivePermArgs.script || effectivePermArgs.text || effectivePermArgs.answer || '').slice(0, 800);
                 if (cmdText) {
                   try {
                     const r = await this.host.api.decisionNoul({
@@ -3178,7 +3446,7 @@ Use the latest relationship dossier and shared memories provided with this reque
               }
               const combined = descText
                 ? `${toolResult.text || ''}\n[图片内容描述]: ${descText}`.trim()
-                : JSON.stringify(toolResult);
+                : safeJsonStringify(toolResult);
               this.contextManager.addToolResult(tc.id, toolName, combined);
             }
             // 多模态结果同样要通知 UI 工具已完成，否则卡片会永久停留在"执行中"
@@ -3186,7 +3454,7 @@ Use the latest relationship dossier and shared memories provided with this reque
             continue;
           }
 
-          const resultStr = typeof toolResult === 'string' ? toolResult : JSON.stringify(toolResult);
+          const resultStr = typeof toolResult === 'string' ? toolResult : safeJsonStringify(toolResult);
 
           // 小文件不截断：Code Agent 常需读取完整源代码，3000字符阈值会把小文件也截断。
           // 仅对大结果截断，且阈值提高到 20000，保留前 18000 + 尾部 2000（保留文件开头和结尾）。
@@ -3462,6 +3730,15 @@ Use the latest relationship dossier and shared memories provided with this reque
         }
         return { ok: false, error: typeof i18nToolReturn === 'function' ? i18nToolReturn('tool_disabled', '该工具已禁用') : '该工具已禁用' };
       }
+      // 合并工具（action 路由）统一分发到底层实现，兼顾批量并发与向后兼容
+      const consolidatedCall = resolveConsolidatedToolCall(name, args);
+      if (consolidatedCall.consolidated) {
+        if (consolidatedCall.name === '__consolidated_error') {
+          return { ok: false, error: consolidatedCall.args?.error || '无效的工具 action' };
+        }
+        name = consolidatedCall.name;
+        args = consolidatedCall.args;
+      }
       // 只读工具批量/并行：args 携带批量数组时展开为多项并发执行并聚合结果
       const batchResult = await this._maybeBatchTool(name, args);
       if (batchResult !== null && batchResult !== undefined) return batchResult;
@@ -3515,6 +3792,8 @@ Use the latest relationship dossier and shared memories provided with this reque
           } else if (type === 'score') {
             if (!norm || !norm.list) return { ok: false, error: (norm && norm.error) || 'score 缺少有效档位' };
             r = await this.host.api.decisionScore({ state, instructions, criteria: norm.list, threshold, key: 'q', usage: 'llmTool' });
+          } else if (type === 'box' && typeof this.host.api.decisionBox === 'function') {
+            r = await this.host.api.decisionBox({ state, instructions, assets: args?.assets, threshold, key: 'q', usage: 'llmTool' });
           } else {
             r = await this.host.api.decisionNoul({ state, instructions, threshold, key: 'q', usage: 'llmTool' });
           }
@@ -4096,69 +4375,97 @@ Use the latest relationship dossier and shared memories provided with this reque
           }
           return { ok: true, message: '无激活技能' };
         }
-        case 'initGeogebra': {
-          return await this.host.api.geogebraInit({
-            appName: args.appName || 'classic',
-            perspective: args.perspective,
-            enableCAS: args.enableCAS,
-            enable3D: args.enable3D,
+        case 'casEval': {
+          return await this.host.api.casEval(args.expression ?? args.expr ?? '', {
+            openPanel: !!args.openPanel,
+            operation: args.operation,
+            variable: args.variable,
+            order: args.order,
+            lower: args.lower,
+            upper: args.upper,
           });
         }
-        case 'runGeogebraCommand': {
-          return await this.host.api.geogebraEvalCommand(args.command);
-        }
-        case 'geogebraEvalCAS': {
-          return await this.host.api.geogebraEvalCAS(args.command);
-        }
-        case 'geogebraGetObject': {
-          return await this.host.api.geogebraGetObject(args.name);
-        }
-        case 'geogebraGetXML': {
-          return await this.host.api.geogebraGetXML();
-        }
-        case 'geogebraSetXML': {
-          return await this.host.api.geogebraSetXML(args.xml);
-        }
-        case 'geogebraSetStyle': {
-          return await this.host.api.geogebraSetStyle(args.name, args.style);
-        }
-        case 'geogebraGetError': {
-          return await this.host.api.geogebraGetError();
-        }
-        case 'geogebraScreenshot': {
-          return await this.host.api.geogebraGetPNGBase64();
-        }
-        case 'geogebraSave': {
-          return await this.host.api.geogebraSave(this.workspacePath, args.fileName);
-        }
-        case 'geogebraLoad': {
-          return await this.host.api.geogebraLoad(args.filePath);
-        }
-        case 'geogebraGuide': {
-          return await this.host.api.geogebraGuide(args.category);
-        }
-        case 'getFunctionsFromGeogebra':
-        case 'getCurrentGraphDataFromGeogebra': {
-          return await this.host.api.geogebraGetAllObjects();
-        }
-        case 'deleteFunctionFromGeogebra': {
-          return await this.host.api.geogebraDeleteObject(args.label || args.name);
-        }
-        case 'getCurrentGraphFromGeogebra': {
-          return await this.host.api.geogebraExportPNG(this.workspacePath);
-        }
-        case 'addFunctionToGeogebra': {
-          return await this.host.api.geogebraEvalCommand(args.expression);
-        }
-        case 'updateFunctionInGeogebra': {
-          // 优先按 name 重定义；若 AI 提供了 expression 直接使用（GGB 会按 label 重定义）
-          const expr = args.expression || args.command;
-          // 如果表达式形如 "f(x)=..." 且 name 为 "f"，直接 eval 即可
-          if (expr) {
-            return await this.host.api.geogebraEvalCommand(expr);
+        case 'casSolve': {
+          const fn = args.numeric ? 'nsolve' : 'solve';
+          const eq = args.equation || args.expression || args.expr;
+          if (!eq) return { ok: false, error: 'Missing equation for casSolve' };
+          const parts = [eq];
+          if (args.variable) parts.push(args.variable);
+          if (args.numeric && Array.isArray(args.range) && args.range.length === 2) {
+            if (!args.variable) parts.push('x');
+            parts.push(String(args.range[0]), String(args.range[1]));
           }
-          // 兜底：若只提供了 name，先读取旧值再重写（少见路径）
-          return { ok: false, error: 'updateFunctionInGeogebra 需要 expression 参数' };
+          return await this.host.api.casEval(`${fn}(${parts.join(', ')})`);
+        }
+        case 'casCalculus': {
+          const op = args.operation;
+          const v = args.variable || 'x';
+          let expr = '';
+          if (op === 'diff') expr = `diff(${args.expression}, ${v}${args.order != null ? `, ${args.order}` : ''})`;
+          else if (op === 'integrate' || op === 'nintegrate') {
+            expr = args.lower != null && args.upper != null
+              ? `${op}(${args.expression}, ${v}, ${args.lower}, ${args.upper})`
+              : `${op}(${args.expression}, ${v})`;
+          } else if (op === 'limit') expr = `limit(${args.expression}, ${v}, ${args.lower ?? 0})`;
+          else if (op === 'series') expr = `series(${args.expression}, ${v}, ${args.lower ?? 0}, ${args.order ?? 5})`;
+          else if (op === 'grad' || op === 'hessian' || op === 'jacobian') expr = `${op}(${args.expression}, ${v})`;
+          else if (op === 'odesolve') expr = `odesolve(${args.expression}, ${v}, ${args.yVar || 'y'}, ${args.lower ?? 0}, ${args.y0 ?? 1}, ${args.upper ?? 1}, ${args.steps ?? 200})`;
+          else return { ok: false, error: `Unsupported calculus operation: ${op}` };
+          return await this.host.api.casEval(expr);
+        }
+        case 'casMatrix': {
+          const op = args.operation;
+          if (op === 'multiply') return await this.host.api.casEval(`(${args.matrix}) * (${args.matrixB})`);
+          if (op === 'dot' || op === 'cross') return await this.host.api.casEval(`${op}(${args.matrix}, ${args.matrixB})`);
+          return await this.host.api.casEval(`${op}(${args.matrix})`);
+        }
+        case 'casPlot': {
+          const plotPayload = {
+            ...args,
+            sliders: args.sliders || [],
+            openPanel: args.openPanel !== false,
+          };
+          if (!Array.isArray(plotPayload.objects) && (args.kind || args.expr || args.expression || args.exprX || args.points || args.center)) {
+            plotPayload.expr = args.expr || args.expression || '';
+          }
+          return await this.host.api.casPlot(plotPayload);
+        }
+        case 'casScene': {
+          const action = args.action || 'get';
+          if (action === 'save') return await this.host.api.casSave(this.workspacePath, args.fileName);
+          if (action === 'load') return await this.host.api.casLoad(args.filePath);
+          if (action === 'guide') return await this.host.api.casGuide(args.category);
+          if (action === 'slider') return await this.host.api.casSlider(args.slider || args);
+          return await this.host.api.casScene(action, { id: args.id, tab: args.tab, ...(args.style || {}) });
+        }
+        case 'casExport': {
+          return await this.host.api.casExport(this.workspacePath, {
+            format: args.format || 'png',
+            view: args.view,
+            fileName: args.fileName,
+          });
+        }
+        case 'leanCheck': {
+          return await this.host.api.lean4Check({
+            code: args.code,
+            filePath: args.filePath,
+            projectDir: args.projectDir,
+            maxHeartbeats: args.maxHeartbeats,
+            timeoutMs: args.timeoutMs,
+            allowSorry: args.allowSorry === true,
+            location: args.location,
+          });
+        }
+        case 'leanProject': {
+          return await this.host.api.lean4Project({
+            projectDir: args.projectDir || this.codeWorkspacePath || this.workspacePath,
+            target: args.target,
+            timeoutMs: args.timeoutMs,
+            location: args.location,
+          });
+        }
+        case 'leanEnv': {
+          return await this.host.api.lean4Status();
         }
         case 'initCanvas': {
           return this.host.gui.canvas.init();
@@ -5310,7 +5617,7 @@ Use the latest relationship dossier and shared memories provided with this reque
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { Agent, BATCH_TOOL_SPECS };
+  module.exports = { Agent, BATCH_TOOL_SPECS, resolveConsolidatedToolCall };
 }
 
 // ---- MCP 状态变化 → 自动刷新动态工具注册 ----

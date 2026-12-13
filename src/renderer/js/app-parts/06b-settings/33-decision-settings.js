@@ -18,18 +18,27 @@
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v == null ? '' : v; };
     const chk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = !!v; };
     chk('setting-decision-enabled', cfg.enabled);
-    set('setting-decision-provider', cfg.provider || 'zen');
+    set('setting-decision-provider', cfg.provider && cfg.provider !== 'zen' ? cfg.provider : 'compatible');
     set('setting-decision-url', cfg.apiUrl || '');
     set('setting-decision-key', cfg.apiKey || '');
     set('setting-decision-model', cfg.model || '');
     set('setting-decision-models-url', cfg.modelsUrl || '');
     for (const type of ['noul', 'choice', 'score']) chk('setting-decision-cap-' + type, cfg.capabilities?.[type] !== false);
+    chk('setting-decision-cap-box', cfg.capabilities?.box === true);
     const list = document.getElementById('system-one-models');
     if (list) list.replaceChildren();
     set('setting-decision-threshold', cfg.confidenceThreshold != null ? cfg.confidenceThreshold : 0.5);
     set('setting-decision-guard', cfg.guardThreshold != null ? cfg.guardThreshold : 0.85);
     set('setting-decision-timeout', cfg.timeoutMs != null ? cfg.timeoutMs : 8000);
     set('setting-decision-limit', cfg.dailyMaxCalls != null ? cfg.dailyMaxCalls : 0);
+    set('setting-decision-auth-header', cfg.authHeader || 'Authorization');
+    set('setting-decision-auth-prefix', cfg.authPrefix != null ? cfg.authPrefix : 'Bearer');
+    set('setting-decision-retries', cfg.maxRetries != null ? cfg.maxRetries : 0);
+    chk('setting-decision-cache', cfg.cache !== false);
+    chk('setting-decision-allow-images', cfg.allowImages === true);
+    chk('setting-decision-allow-long-context', cfg.allowLongContext === true);
+    set('setting-decision-custom-headers', Array.isArray(cfg.customHeaders) && cfg.customHeaders.length ? JSON.stringify(cfg.customHeaders, null, 2) : '');
+    set('setting-decision-extra-body', cfg.extraBody && typeof cfg.extraBody === 'object' && Object.keys(cfg.extraBody).length ? JSON.stringify(cfg.extraBody, null, 2) : '');
     const usages = cfg.usages || {};
     for (const [key, id] of Object.entries(DECISION_USAGE_IDS)) chk(id, usages[key] !== false);
     refreshDecisionStatus().catch(() => {});
@@ -67,16 +76,34 @@
         refreshDecisionStatus().catch(() => {});
       });
     };
-    document.getElementById('setting-decision-enabled')?.addEventListener('change', async (e) => {
-      const s = await readSettings();
-      s.decision = { ...(s.decision || {}), enabled: e.target.checked };
-      await saveSettings(s);
-      refreshDecisionStatus().catch(() => {});
-    });
+    const saveCheck = (id, key) => {
+      document.getElementById(id)?.addEventListener('change', async (e) => {
+        const s = await readSettings();
+        s.decision = { ...(s.decision || {}), [key]: e.target.checked };
+        await saveSettings(s);
+        refreshDecisionStatus().catch(() => {});
+      });
+    };
+    saveCheck('setting-decision-enabled', 'enabled');
+    saveCheck('setting-decision-cache', 'cache');
+    saveCheck('setting-decision-allow-images', 'allowImages');
+    saveCheck('setting-decision-allow-long-context', 'allowLongContext');
     document.getElementById('setting-decision-provider')?.addEventListener('change', async (e) => {
       const s = await readSettings();
       const provider = e.target.value;
-      s.decision = { ...(s.decision || {}), provider, apiUrl: '', apiKey: '', model: '', modelsUrl: '', capabilities: { noul: true, choice: true, score: true } };
+      s.decision = {
+        ...(s.decision || {}),
+        provider,
+        apiUrl: '',
+        apiKey: '',
+        model: '',
+        modelsUrl: '',
+        authHeader: 'Authorization',
+        authPrefix: 'Bearer',
+        capabilities: { noul: true, choice: true, score: true, box: false },
+        customHeaders: [],
+        extraBody: {},
+      };
       await saveSettings(s);
       loadDecisionSettings(s);
     });
@@ -84,13 +111,44 @@
     saveField('setting-decision-key', 'apiKey');
     saveField('setting-decision-model', 'model');
     saveField('setting-decision-models-url', 'modelsUrl');
-    for (const type of ['noul', 'choice', 'score']) {
+    saveField('setting-decision-auth-header', 'authHeader', (v) => String(v || '').trim() || 'Authorization');
+    saveField('setting-decision-auth-prefix', 'authPrefix', (v) => String(v || '').trim());
+    saveField('setting-decision-retries', 'maxRetries', (v) => Math.max(0, Math.min(5, parseInt(v, 10) || 0)));
+    for (const type of ['noul', 'choice', 'score', 'box']) {
       document.getElementById('setting-decision-cap-' + type)?.addEventListener('change', async (e) => {
         const s = await readSettings();
         s.decision = { ...(s.decision || {}), capabilities: { ...s.decision?.capabilities, [type]: e.target.checked } };
         await saveSettings(s);
       });
     }
+    document.getElementById('setting-decision-custom-headers')?.addEventListener('change', async (e) => {
+      const status = document.getElementById('decision-headers-status');
+      const raw = String(e.target.value || '').trim();
+      try {
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(parsed)) throw new Error('JSON array required');
+        const s = await readSettings();
+        s.decision = { ...(s.decision || {}), customHeaders: parsed };
+        await saveSettings(s);
+        if (status) status.textContent = '';
+      } catch (err) {
+        if (status) status.textContent = t('ui.systemOne.invalidJson', 'JSON 格式无效: {error}', { error: err.message });
+      }
+    });
+    document.getElementById('setting-decision-extra-body')?.addEventListener('change', async (e) => {
+      const status = document.getElementById('decision-extra-body-status');
+      const raw = String(e.target.value || '').trim();
+      try {
+        const parsed = raw ? JSON.parse(raw) : {};
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('JSON object required');
+        const s = await readSettings();
+        s.decision = { ...(s.decision || {}), extraBody: parsed };
+        await saveSettings(s);
+        if (status) status.textContent = '';
+      } catch (err) {
+        if (status) status.textContent = t('ui.systemOne.invalidJson', 'JSON 格式无效: {error}', { error: err.message });
+      }
+    });
     document.getElementById('btn-decision-models')?.addEventListener('click', async (e) => {
       const generation = ++_decisionDiscoveryGeneration;
       const status = document.getElementById('decision-models-status');

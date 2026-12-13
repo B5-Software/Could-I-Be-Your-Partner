@@ -82,6 +82,55 @@ async function usable(directory, asset) {
   }
 }
 
+const RUNTIME_DIR_RE =
+  /^\d+\.\d+\.\d+(?:-[\w.-]+)?-(?:win32|darwin|linux)-(?:x64|arm64)-[a-f0-9]{12}/;
+
+async function pruneCache(
+  base,
+  { keepRuntimeDir = '', keepLauncherDir = '', log = () => {} } = {},
+) {
+  let entries;
+  try {
+    entries = await fsp.readdir(base, { withFileTypes: true });
+  } catch {
+    return { removed: [] };
+  }
+  const removed = [];
+  for (const entry of entries) {
+    const name = entry.name;
+    if (name === 'current.json' || name === 'update.lock') continue;
+    let shouldRemove = false;
+    if (RUNTIME_DIR_RE.test(name)) {
+      if (keepRuntimeDir && name === keepRuntimeDir) continue;
+      if (name.endsWith('.lock')) continue;
+      shouldRemove = true;
+    } else if (name.startsWith('launcher-staging-')) {
+      shouldRemove = true;
+    } else if (name.startsWith('launcher-')) {
+      if (keepLauncherDir && name !== keepLauncherDir) shouldRemove = true;
+    } else if (
+      name.includes('.archive-') ||
+      name.includes('.staging-') ||
+      name.endsWith('.tar.gz') ||
+      name.endsWith('.part')
+    ) {
+      shouldRemove = true;
+    }
+    if (!shouldRemove) continue;
+    const target = path.join(base, name);
+    try {
+      await fsp.rm(target, { recursive: true, force: true });
+      removed.push(name);
+    } catch {
+      // Skip directories currently locked by another running instance; they will be cleaned next run.
+    }
+  }
+  if (removed.length) {
+    log(`[cibyp] Cleaned ${removed.length} old cached runtime/package item(s).`);
+  }
+  return { removed };
+}
+
 function pause(ms, signal) {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
@@ -257,6 +306,7 @@ async function ensureRuntime(
     // Only remove this exact, validated cache target, never user settings or workspaces.
     await fsp.rm(destination, { recursive: true, force: true });
     await fsp.rename(staging, destination);
+    await pruneCache(base, { keepRuntimeDir: name, log }).catch(() => {});
     log('[cibyp] Runtime ready. Subsequent starts use this cache.');
     return { directory: destination, asset };
   } finally {
@@ -337,6 +387,30 @@ async function main(mode, args = process.argv.slice(2)) {
     );
     return;
   }
+  if (args[0] === 'clean' || args.includes('--clean')) {
+    const base = cacheDirectory(process.env, process.platform);
+    const state = await require('./updates.cjs').readState();
+    let keepRuntimeDir = '';
+    if (state.manifest) {
+      try {
+        const asset = selectTarget(state.manifest, process.platform, process.arch);
+        keepRuntimeDir = runtimeDirectoryName(
+          state.manifest,
+          process.platform,
+          process.arch,
+          asset,
+        );
+      } catch {
+        /* ignore */
+      }
+    }
+    const result = await pruneCache(base, {
+      keepRuntimeDir,
+      log: (msg) => console.error(msg),
+    });
+    if (!result.removed.length) console.error('[cibyp] Cache is already clean.');
+    return;
+  }
   const update = args[0] === 'update' || args.includes('--update');
   const channel = args.find((arg) => arg.startsWith('--channel='))?.slice(10);
   const installOnly = args.includes('--install-only');
@@ -375,6 +449,7 @@ async function main(mode, args = process.argv.slice(2)) {
 module.exports = {
   main,
   ensureRuntime,
+  pruneCache,
   startRuntime,
   selectTarget,
   inside,

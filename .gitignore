@@ -33,15 +33,9 @@ assets/webfonts/
 # 内置 UI 字体（构建期由 scripts/download-voice-models.js 下载，OFL 自由字体）
 assets/ui-fonts/
 
-# GeoGebra
-# deployggb.js 注入脚本
-assets/geogebra/
-# GeoGebra Math Apps Bundle 离线包（构建期由 scripts/download-voice-models.js 下载，约 120MB 解压后）
-assets/geogebra-app/
-# GeoGebra 完整源码（仅参考，不打包）
-assets/geogebra-src/
 assets/codeoss/
 assets/tor/
+assets/lean4/
 
 # Tesseract OCR 训练数据
 assets/ocr/
@@ -73,7 +67,9 @@ tmp/
 # 新建克隆后执行  node scripts/build-ime-dicts.js  重新生成。
 # LICENSES.md（数据来源与许可证说明）保留在版本库。
 assets/ime/ime-dict-*.js
+assets/ime/ime-dict-*.json.gz
 !assets/ime/LICENSES.md
+integrations/codeoss/extension/dist/
 
 # Voice models (download-voice-models.js)
 assets/voice-models/

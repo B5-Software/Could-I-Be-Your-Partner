@@ -148,14 +148,19 @@ async function createNodeRuntime({
     const persistSettings = () => atomic(file('settings'), settings);
     const saveJSON = (name, value) => atomic(name, value);
     const loadJSON = (name, fallback) => read(name, fallback);
-    const workspaceBase = path.resolve(workspaceRoot || path.join(dataDir, 'workspaces'));
-    fs.mkdirSync(workspaceBase, { recursive: true });
+    const defaultWorkspaceBase = path.resolve(workspaceRoot || path.join(dataDir, 'workspaces'));
+    let workspaceBase =
+      settings.workspace?.baseDir &&
+      typeof settings.workspace.baseDir === 'string' &&
+      settings.workspace.baseDir.trim()
+        ? path.resolve(settings.workspace.baseDir.trim())
+        : defaultWorkspaceBase;
     const historyDir = path.join(dataDir, 'history'),
       babeHistoryDir = path.join(dataDir, 'babe-history'),
       imagesDir = path.join(dataDir, 'images');
     for (const directory of [historyDir, babeHistoryDir, imagesDir])
       fs.mkdirSync(directory, { recursive: true });
-    let getCodeHistoryDir, workspaceLifecycle;
+    let getCodeHistoryDir, workspaceLifecycle, ensureWorkspaceMaterializedSync, isLazyWorkspace;
     const history = require('../main/services/history')({
       path,
       fs,
@@ -171,45 +176,50 @@ async function createNodeRuntime({
       getCodeHistoryDir: (...args) => getCodeHistoryDir(...args),
     });
     // Register the shared workspace/history services with explicit platform capabilities.
-    ({ getCodeHistoryDir, workspaceLifecycle } = require('../main/ipc/workspaces')({
-      ipcMain: registry,
-      path,
-      fs,
-      getSettings,
-      workspacesBaseDir: workspaceBase,
-      lifecycleFile: path.join(dataDir, 'workspaces.json'),
-      historyDirectories: [historyDir, babeHistoryDir, path.join(dataDir, 'code-history')],
-      activeWorkspaces: () =>
-        runtime
-          ?.listSessions()
-          .map((session) => session.workspacePath)
-          .filter(Boolean) || [],
-      busyWorkspaces: () =>
-        runtime
-          ?.listSessions()
-          .filter((session) => session.busy)
-          .map((session) => session.workspacePath)
-          .filter(Boolean) || [],
-      app: { getPath: () => workspaceBase },
-      vmService: { runtime: { location: 'host' } },
-      dialog: {
-        showOpenDialog: async () => {
-          throw new RemoteError('CAPABILITY_UNAVAILABLE', 'Use workspace.bind on a remote client');
+    ({ getCodeHistoryDir, workspaceLifecycle, ensureWorkspaceMaterializedSync, isLazyWorkspace } =
+      require('../main/ipc/workspaces')({
+        ipcMain: registry,
+        path,
+        fs,
+        getSettings,
+        workspacesBaseDir: workspaceBase,
+        getWorkspacesBaseDir: () => workspaceBase,
+        lifecycleFile: path.join(dataDir, 'workspaces.json'),
+        historyDirectories: [historyDir, babeHistoryDir, path.join(dataDir, 'code-history')],
+        activeWorkspaces: () =>
+          runtime
+            ?.listSessions()
+            .map((session) => session.workspacePath)
+            .filter(Boolean) || [],
+        busyWorkspaces: () =>
+          runtime
+            ?.listSessions()
+            .filter((session) => session.busy)
+            .map((session) => session.workspacePath)
+            .filter(Boolean) || [],
+        app: { getPath: () => workspaceBase },
+        vmService: { runtime: { location: 'host' } },
+        dialog: {
+          showOpenDialog: async () => {
+            throw new RemoteError(
+              'CAPABILITY_UNAVAILABLE',
+              'Use workspace.bind on a remote client',
+            );
+          },
         },
-      },
-      getMainWindow: () => null,
-      shell: {
-        openPath: async () => {
-          throw new RemoteError('CAPABILITY_UNAVAILABLE');
+        getMainWindow: () => null,
+        shell: {
+          openPath: async () => {
+            throw new RemoteError('CAPABILITY_UNAVAILABLE');
+          },
         },
-      },
-      hasDesktop: () => false,
-      openDirectory: async () => ({ ok: false, error: 'No graphical environment' }),
-      scheduleSettingsPersist: persistSettings,
-      persistSettings,
-      saveJSON,
-      ...history,
-    }));
+        hasDesktop: () => false,
+        openDirectory: async () => ({ ok: false, error: 'No graphical environment' }),
+        scheduleSettingsPersist: persistSettings,
+        persistSettings,
+        saveJSON,
+        ...history,
+      }));
     for (const action of ['list', 'get', 'save', 'delete', 'rename']) {
       bind('babeHistory:' + action, (...args) => {
         const id = action === 'save' ? args[0]?.id : args[0];
@@ -242,6 +252,7 @@ async function createNodeRuntime({
       ...encoding,
       getSettings: () => settings,
       searchWorkerEntry: __filename,
+      isLazyWorkspace: (dirPath) => isLazyWorkspace?.(dirPath),
     });
     bind('fs:saveUploadedFile', (name, data) => {
       name = path.basename(String(name || '')).replace(/[\x00-\x1f:*?"<>|]/g, '_');
@@ -282,6 +293,12 @@ async function createNodeRuntime({
       update: applySettings,
     });
     bind('theme:get', () => settings.theme);
+    bind('app:reset-custom-css', () => {
+      applySettings({
+        theme: { ...(settings.theme || {}), customCss: '', customCssEnabled: false },
+      });
+      return { ok: true };
+    });
     const frames =
       typeof CIBYP_AVATAR_FRAMES === 'undefined'
         ? Object.fromEntries(
@@ -432,23 +449,30 @@ async function createNodeRuntime({
       normalizeDecisionSettings,
       DEFAULT_MODEL,
     } = require('../main/decision-service');
+    const { PROVIDERS: SYSTEM_ONE_PROVIDERS } = require('../main/services/system-one-protocol');
     const decision = new DecisionService({ getSettings, persistSettings });
     bind('decision:call', (p = {}) => {
       if (p.usage && !decision.enabledFor(p.usage)) return { ok: false, error: 'Usage disabled' };
-      return decision.call(p.state, p.questions, { sessionKey: p.sessionKey });
+      return decision.call(p.state, p.questions, {
+        sessionKey: p.sessionKey,
+        assets: p.assets,
+        usage: p.usage,
+      });
     });
-    for (const action of ['noul', 'choice', 'score'])
-      bind('decision:' + action, (p) => {
+    for (const action of ['noul', 'choice', 'score', 'box'])
+      bind('decision:' + action, (p = {}) => {
         if (p.usage && !decision.enabledFor(p.usage))
           return { value: null, error: 'System One usage is disabled' };
-        return action === 'noul'
-          ? decision.noul(p.state, p.instructions, p)
-          : decision[action](p.state, p.instructions, p.criteria, p);
+        if (action === 'noul') return decision.noul(p.state, p.instructions, p);
+        if (action === 'choice') return decision.choice(p.state, p.options, p.instructions, p);
+        if (action === 'box') return decision.box(p.state, p.instructions, p.assets, p);
+        return decision.score(p.state, p.instructions, p.criteria, p);
       });
     bind('decision:models', () => decision.models());
     bind('decision:test', () => decision.test());
     bind('decision:status', () => {
       const config = normalizeDecisionSettings(settings.decision);
+      const today = new Date().toISOString().slice(0, 10);
       return {
         ok: true,
         enabled: config.enabled,
@@ -456,7 +480,9 @@ async function createNodeRuntime({
         model: config.model || DEFAULT_MODEL[config.provider] || '',
         capabilities: config.capabilities,
         usages: config.usages,
+        callsToday: config.usage?.date === today ? config.usage.calls || 0 : 0,
         dailyMaxCalls: config.dailyMaxCalls,
+        providers: SYSTEM_ONE_PROVIDERS,
       };
     });
     const ocHeaders = require('../main/opencode-headers');
@@ -572,6 +598,7 @@ async function createNodeRuntime({
     const jobs = new (require('../main/services/shell-jobs').ShellJobs)({
       isVmOperation: () => false,
       getVmService: () => null,
+      ensureWorkspaceDir: (dirPath) => ensureWorkspaceMaterializedSync?.(dirPath),
       confine: (mode, cwd, argv) =>
         require('../main/sandbox-runner').confine(argv, { mode, workspaceRoot: cwd }),
     });
@@ -589,6 +616,7 @@ async function createNodeRuntime({
       getMainWindow: () => null,
       getSettings,
       getVmService: () => null,
+      ensureWorkspaceDir: (dirPath) => ensureWorkspaceMaterializedSync?.(dirPath),
       publishEvent: publish,
       selectShellBinary: async () => {
         throw new RemoteError('CAPABILITY_UNAVAILABLE', 'Set terminal.customShellPath explicitly');
@@ -717,6 +745,19 @@ async function createNodeRuntime({
         };
       },
     });
+    const lean4 = require('../main/ipc/lean4')({
+      ipcMain: registry,
+      getSettings,
+      updateSettings: async (patch) => {
+        Object.assign(settings, patch);
+        persistSettings();
+      },
+      getUserDataPath: () => dataDir,
+      getVmService: () => null,
+      sandboxRunner: require('../main/sandbox-runner'),
+      publishEvent: publish,
+      ensureWorkspaceDir: (dirPath) => ensureWorkspaceMaterializedSync?.(dirPath),
+    });
     runtime.entropyPools = entropyPools;
     dispatch = createBackendDispatch({
       runtime,
@@ -724,6 +765,40 @@ async function createNodeRuntime({
       eventBus,
       storageDir: dataDir,
       workspacesBaseDir: workspaceBase,
+      getWorkspacesBaseDir: () => workspaceBase,
+      defaultWorkspacesBaseDir: defaultWorkspaceBase,
+      onWorkspacesRelocated: ({ from, to }) => {
+        const dataDirCfg = require('../main/core/data-dir-config');
+        const prev = path.resolve(from || workspaceBase);
+        workspaceBase = path.resolve(to);
+        try {
+          workspaceLifecycle?.relocateRoot?.(prev, workspaceBase);
+        } catch {
+          /* ignore */
+        }
+        if (runtime?.sessions) {
+          for (const session of runtime.sessions.values()) {
+            if (!session || session.busy) continue;
+            let changed = false;
+            const ag = session.agent;
+            for (const field of ['workspacePath', 'hostWorkspacePath', 'codeWorkspacePath']) {
+              if (
+                ag &&
+                typeof ag[field] === 'string' &&
+                path.isAbsolute(ag[field]) &&
+                dataDirCfg.isSameOrInside(prev, ag[field])
+              ) {
+                ag[field] = dataDirCfg.replacePathPrefix(ag[field], prev, workspaceBase);
+                changed = true;
+              }
+            }
+            if (changed) {
+              eventBus.publish('agent:session-event', { type: 'view-changed', key: session.key });
+            }
+          }
+        }
+      },
+      lean4Handler: lean4.handleRequest,
       shutdown: () => {
         setTimeout(() => publish('host:shutdown', {}), 100);
         return { ok: true };
@@ -782,6 +857,7 @@ async function createNodeRuntime({
         await runtime.dispose();
         await runtime.persistInterruptedSessions();
         files.dispose();
+        lean4.service.dispose();
         await extensions.close();
         clearTimeout(decision._persistTimer);
         persistSettings();
