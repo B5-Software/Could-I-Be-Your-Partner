@@ -2,7 +2,8 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const { parseDocument, DomUtils } = require('htmlparser2');
+let _htmlparser2;
+const getHtmlParser = () => (_htmlparser2 ||= require('htmlparser2'));
 const { shellQuote } = require('../vm/vm-paths');
 
 // Network response limits protect the process, not the model's reading window.
@@ -82,6 +83,7 @@ async function bingHttpSearch(query) {
   const { text } = await requestText('https://www.bing.com/search?q=' + encodeURIComponent(query), {
     maxBytes: 2 * 1024 * 1024,
   });
+  const { parseDocument, DomUtils } = getHtmlParser();
   const dom = parseDocument(text);
   const rows = DomUtils.findAll(
     (n) => n.name === 'li' && /(?:^|\s)b_algo(?:\s|$)/.test(n.attribs?.class || ''),
@@ -102,6 +104,7 @@ async function bingHttpSearch(query) {
 }
 
 function extractHtml(html, format = 'text') {
+  const { parseDocument, DomUtils } = getHtmlParser();
   const dom = parseDocument(html);
   const title = DomUtils.findOne((n) => n.name === 'title', dom.children);
   const walk = (node) => {

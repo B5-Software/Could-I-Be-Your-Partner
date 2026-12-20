@@ -1,14 +1,21 @@
   const _activationTokens = { chat: 0, code: 0, babe: 0 };
 
-  async function createNewSession(mode) {
+  async function createNewSession(mode, opts = {}) {
     if (!sessionManager) return;
     if (mode === 'chat') {
       const ag = new Agent();
       ag.mode = 'chat';
+      if (opts && opts.temporary === true) {
+        ag.ephemeral = true;
+        ag.temporaryMode = true;
+        ag.conversationTitle = '临时对话';
+      }
       await ag.init();
       wireChatAgent(ag);
-      const session = sessionManager.registerAgent('chat', ag, { title: ag.conversationTitle || '未命名会话' });
+      const defaultTitle = ag.ephemeral ? '临时对话' : '未命名会话';
+      const session = sessionManager.registerAgent('chat', ag, { title: ag.conversationTitle || defaultTitle });
       await activateSession('chat', session.key, { force: true });
+      return session;
     } else if (mode === 'code') {
       await createCodeSession();
     } else if (mode === 'babe') {
@@ -29,7 +36,7 @@
       !session._replaying &&
       session._renderedOnce;
     if (sameAlreadyActive) {
-      if (opts.navigate !== false && document.documentElement.dataset.frontend === 'v2') {
+      if (opts.navigate !== false && document.documentElement.dataset.shellLayout === 'sidebar') {
         navigatePage(mode);
       }
       syncSessionControls(mode, session);
@@ -57,6 +64,8 @@
       if (typeof clearChatStreamingBubbles === 'function') clearChatStreamingBubbles();
       if (typeof clearChatWorkTimer === 'function') clearChatWorkTimer();
       if (typeof clearSubAgentCards === 'function') clearSubAgentCards();
+      tarotDraw3D?.dismissAll();
+      agentTarot?.classList.toggle('tarot3d-clickable', Boolean(session.agent?.tarotCard && tarotDraw3D.isEnabled()));
     } else if (mode === 'code') {
       if (typeof clearCodeStreamBubble === 'function') clearCodeStreamBubble();
     } else if (mode === 'babe') {
@@ -148,16 +157,6 @@
       const activeWs = session.agent && (session.agent.codeWorkspacePath || session.agent.workspacePath);
       if (activeWs && !isRemoteMode) {
         try { window.api.webControlSetWorkDir(activeWs); } catch { /* ignore */ }
-      }
-      // 恢复本会话的输入草稿
-      const draftInput = mode === 'code'
-        ? document.getElementById('code-chat-input')
-        : mode === 'babe'
-          ? document.getElementById('babe-chat-input')
-          : chatInput;
-      if (draftInput) {
-        draftInput.value = session.draft || '';
-        draftInput.style.height = 'auto';
       }
       // 重放后台期间缓冲的瞬时卡片（文件呈递/命运牌/牌阵）
       applyBufferedUiEvents(session);

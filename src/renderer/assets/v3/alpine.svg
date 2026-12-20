@@ -1,0 +1,7 @@
+<svg width="48" height="48" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg">
+<defs><linearGradient id="sky" x1="0" y1="0" x2=".7" y2="1"><stop stop-color="#829cfe"/><stop offset="1" stop-color="#344bc6"/></linearGradient>
+<linearGradient id="snow" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#d7ebff"/></linearGradient></defs>
+<rect x="1" y="1" width="46" height="46" rx="14" fill="url(#sky)"/>
+<circle cx="31" cy="15" r="5.5" fill="#ffdda9"/>
+<path d="M7 30 Q14 28 19 18 Q21 14 24 20 C28 29 35 28 41 24 C37 32 30 39 21 36 C15 33 14 30 7 30" fill="url(#snow)"/>
+<path d="M7 30 C17 24 26 44 41 24 Q36 37 23 39 Q14 39 7 30" fill="#a1d9ff"/></svg>

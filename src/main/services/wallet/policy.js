@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
-const { parseEther, formatEther, getAddress } = require('ethers');
+let _ethers;
+const getEthers = () => (_ethers ||= require('ethers'));
+const parseEther = (value) => getEthers().parseEther(value);
+const formatEther = (value) => getEthers().formatEther(value);
+const getAddress = (value) => getEthers().getAddress(value);
 const { tokenAtoms, tokenAmount } = require('../../../shared/wallet-token-format');
 const tokenFields = require('../../../shared/wallet-token-fields.json');
 const { validEvmChainId } = require('../../../shared/wallet-chain');

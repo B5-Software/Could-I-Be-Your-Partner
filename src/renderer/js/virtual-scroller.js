@@ -1,402 +1,322 @@
-/*
- * SPDX-License-Identifier: GPL-3.0-or-later
- * Copyright (c) 2026 B5-Software
- *
- * Virtual Scroller — 聊天记录动态渲染
- *
- * 目标：只渲染可视区域附近的消息，离屏消息保留占位高度。
- * 仅作用于"渲染层"：不影响 ContextManager 的实际上下文消息数组。
- *
- * 内存优化（大历史记录）：
- *   - 离屏且已渲染的消息：清空 markdown 内容释放内存（保留 raw content）
- *   - 超过 VIRTUALIZE_THRESHOLD 条后，距离可视区超过 FAR_MARGIN 的
- *     消息节点会从 DOM 中移除，替换为等高的占位 div；滚动回来时重建。
- *     这样上万条历史也只会保留少量 DOM 节点。
- *
- * 使用方式（由 app.js 调用）：
- *   VirtualScroller.attach(containerEl)         // 初始化监听
- *   VirtualScroller.markBatchStart()             // 批量加载开始（暂停滚动渲染）
- *   VirtualScroller.markBatchEnd()                // 批量加载结束（触发首屏渲染）
- *   VirtualScroller.observeMessage(el, raw)       // 注册单个消息元素
- *   VirtualScroller.pause() / resume()            // 暂停/恢复观察（子代理运行时）
- *   VirtualScroller.reset()                       // 清理所有观察状态（切换会话）
- *
- * 实现：IntersectionObserver 检测可见性，可见才渲染 markdown。
- */
-
 'use strict';
 
+// Keep logical rows for navigation and late tool results, but only mount nearby
+// pages. A page never spans an interactive card or another untracked sibling.
 (function () {
-  let container = null;
-  let observer = null;
-  let paused = false;
-  let batchMode = false;
-  const pendingRender = new Set(); // 待渲染的元素（批量加载时累积）
-  const observedEls = new Set();   // 所有已注册消息元素（用于统计数量）
-  const spacerMap = new Map();     // 已回收的消息元素 -> 占位 div
+  const PAGE_SIZE = 16;
+  const LIMIT = 64;
+  const rows = new Map();
+  const tools = new Map();
+  const mounted = new Set();
+  const spacers = new Map();
+  let container, observer, resize, batch, paused, frame, tail, pinned;
+  let large = false;
+  let gap = 16;
+  let chars = 0;
+  let userRevision = 0;
 
-  // 离屏消息的占位高度估算（像素）。实际渲染后会被真实高度替代。
-  const PLACEHOLDER_MIN_HEIGHT = 60;
-  // 超过该消息数后启用"远端节点回收"（避免小会话不必要的重建开销）
-  const VIRTUALIZE_THRESHOLD = 300;
-  // 节点离开可视区超过该像素距离时回收
-  const FAR_MARGIN = 1500;
-
-  function isElementInViewport(el, containerEl) {
-    const rect = el.getBoundingClientRect();
-    const containerRect = containerEl.getBoundingClientRect();
-    // 提前预渲染：上下各扩展 200px 缓冲区
-    const buffer = 200;
-    return rect.bottom > containerRect.top - buffer &&
-           rect.top < containerRect.bottom + buffer;
+  function attach(el) {
+    reset();
+    container?.removeEventListener('scroll', schedule);
+    resize?.disconnect();
+    container = el;
+    observer = new IntersectionObserver(
+      (entries) => {
+        if (paused || batch) return;
+        for (const { target, isIntersecting } of entries) {
+          const page = spacers.get(target);
+          if (page && isIntersecting && target.parentNode === container) mount(page);
+        }
+        schedule();
+      },
+      { root: el, rootMargin: '650px 0px' },
+    );
+    resize = new ResizeObserver(schedule);
+    resize.observe(el);
+    el.addEventListener('scroll', schedule, { passive: true });
   }
 
-  function isFarOffscreen(el, containerEl) {
-    if (!el.isConnected) return false;
-    const rect = el.getBoundingClientRect();
-    const containerRect = containerEl.getBoundingClientRect();
-    return rect.bottom < containerRect.top - FAR_MARGIN ||
-           rect.top > containerRect.bottom + FAR_MARGIN;
+  function target(el) {
+    return rows.get(el)?.page.spacer || el;
   }
 
-  /**
-   * 渲染单个消息的 markdown 内容（如果尚未渲染）
-   */
-  function renderMessageContent(el) {
-    if (el.dataset.vscRendered === '1') return;
-    const rawContent = el.dataset.vscRawContent;
-    if (!rawContent) {
-      el.dataset.vscRendered = '1';
-      return;
+  function list(el) {
+    if (el !== container || !spacers.size) return Array.from(el.children);
+    const result = [];
+    for (const child of el.children) {
+      const page = spacers.get(child);
+      if (page) for (const row of page.items) result.push(row.el);
+      else result.push(child);
     }
-    const contentEl = el.querySelector('.message-content');
-    if (!contentEl) {
-      el.dataset.vscRendered = '1';
-      return;
-    }
-    // 调用全局 renderMarkdown（由 app.js 暴露）
-    if (typeof window.renderMarkdown === 'function') {
-      contentEl.innerHTML = window.renderMarkdown(rawContent);
-    }
-    el.dataset.vscRendered = '1';
-    el.style.minHeight = '';
-    el.classList.remove('vsc-placeholder');
+    return result;
   }
 
-  /**
-   * 将消息降级为占位状态（离屏时）。统一处理 user/assistant：
-   * 清空渲染内容释放内存（原始内容保留在 dataset.vscRawContent 中）。
-   */
-  function unrenderMessageContent(el) {
-    if (el.dataset.vscRendered !== '1') return;
-    const contentEl = el.querySelector('.message-content');
-    if (!contentEl) return;
-    // 保存当前高度作为占位高度，避免滚动跳动
-    const height = el.offsetHeight;
-    el.style.minHeight = Math.max(height, PLACEHOLDER_MIN_HEIGHT) + 'px';
-    el.classList.add('vsc-placeholder');
-    // 清空渲染内容释放内存
-    contentEl.innerHTML = '<span class="vsc-placeholder-text">消息内容已折叠（滚动到此处自动展开）</span>';
-    el.dataset.vscRendered = '0';
-  }
-
-  /**
-   * 从 DOM 中回收远端消息节点，替换为等高的占位 div（释放内存）。
-   * 滚动回可视区时由 restoreMessage 重建。
-   */
-  function pruneMessage(el) {
-    if (!el || !el.isConnected || spacerMap.has(el)) return;
-    if (observedEls.size <= VIRTUALIZE_THRESHOLD) return;
-    // 仅回收当前容器内的节点（避免误伤 Babe/Code 等独立容器的消息）
-    if (!container || !container.contains(el)) return;
-    if (!isFarOffscreen(el, container)) return;
-    // 先确保已释放 markdown 内容
-    if (el.dataset.vscRendered === '1') unrenderMessageContent(el);
-    const height = el.offsetHeight || PLACEHOLDER_MIN_HEIGHT;
+  function park(page, height, margin = '') {
     const spacer = document.createElement('div');
     spacer.className = 'vsc-spacer';
-    spacer.dataset.vscSpacerFor = '';
-    spacer.originalMessage = el;
-    spacer.style.minHeight = Math.max(height, PLACEHOLDER_MIN_HEIGHT) + 'px';
-    spacer.style.width = '100%';
-    if (observer) observer.unobserve(el);
-    el.replaceWith(spacer);
-    spacerMap.set(el, spacer);
-    if (observer) observer.observe(spacer);
-  }
-
-  /**
-   * 将占位 div 恢复为真实消息节点（滚动回可视区时）
-   * 直接复用原消息节点（元素一直存活在 spacerMap 中），无需重建骨架。
-   */
-  function restoreMessage(el, spacer) {
-    if (!spacer || !spacer.isConnected) {
-      spacerMap.delete(el);
-      return;
+    spacer.style.height = height + 'px';
+    spacer.style.marginBlock = margin;
+    spacer.setAttribute('aria-hidden', 'true');
+    page.items[0].el.before(spacer);
+    page.spacer = spacer;
+    mounted.delete(page);
+    spacers.set(spacer, page);
+    for (const row of page.items) {
+      const el = row.el;
+      const section = el.querySelector('.reasoning-section');
+      if (section) {
+        row.expanded = !section.classList.contains('collapsed');
+        row.scroll = window.VirtualReasoning.position(section.querySelector('.reasoning-content'));
+        window.VirtualReasoning.release(el);
+      }
+      el.remove();
+      el.replaceChildren();
+      el.style.animation = 'none';
     }
-    if (observer) observer.unobserve(spacer);
-    spacer.replaceWith(el);
-    if (observer) observer.observe(el);
-    spacerMap.delete(el);
-    // 恢复后立即渲染（如果在可视区）
-    if (el.dataset.vscRendered === '0') renderMessageContent(el);
+    if (!batch) observer.observe(spacer);
   }
 
-  function handleIntersect(entries) {
-    if (paused || batchMode) return;
-    for (const entry of entries) {
-      const el = entry.target;
-      if (entry.isIntersecting) {
-        // 命中占位 div：恢复对应消息节点
-        if (el.classList.contains('vsc-spacer')) {
-          for (const [orig, spacer] of spacerMap) {
-            if (spacer === el) {
-              restoreMessage(orig, spacer);
-              break;
-            }
-          }
-          continue;
-        }
-        // 进入可视区：渲染 markdown
-        renderMessageContent(el);
+  function mount(page) {
+    const spacer = page.spacer;
+    if (!spacer || spacer.parentNode !== container) return;
+    observer.unobserve(spacer);
+    spacers.delete(spacer);
+    page.spacer = null;
+    const fragment = document.createDocumentFragment();
+    for (const row of page.items) {
+      fragment.append(row.el);
+      row.render();
+      if (row.expanded != null) {
+        row.el.querySelector('.reasoning-section')?.classList.toggle('collapsed', !row.expanded);
+        if (row.expanded)
+          window.VirtualReasoning.restore(row.el.querySelector('.reasoning-content'), row.scroll);
+      }
+    }
+    spacer.replaceWith(fragment);
+    mounted.add(page);
+  }
+
+  function deferRow(el, render, estimate, preview, adopted = false, single = false) {
+    if (!container || el.parentNode !== container || rows.has(el)) return false;
+    const previous = el.previousElementSibling;
+    if (
+      !tail ||
+      (batch && large && !tail.spacer) ||
+      single ||
+      tail.single ||
+      tail.items.length >= PAGE_SIZE ||
+      (tail.spacer || tail.items.at(-1).el) !== previous ||
+      (!batch && tail.spacer)
+    ) {
+      tail = { items: [], spacer: null, single };
+      mounted.add(tail);
+    }
+    const row = { el, render, preview, page: tail };
+    rows.set(el, row);
+    if (el.matches('.message.user')) userRevision++;
+    if (el.dataset.toolCallId) tools.set(el.dataset.toolCallId, el);
+    tail.items.push(row);
+    chars += (preview?.text?.length || 0) + (preview?.reasoning?.length || 0);
+    large ||= rows.size > LIMIT || chars > 200000;
+    if (batch && large && !adopted) {
+      if (tail.spacer) {
+        el.remove();
+        tail.estimate += estimate + gap;
+        tail.spacer.style.height = tail.estimate + 'px';
       } else {
-        // 离开可视区：先降级为占位释放内容，若距离太远且消息量很大则回收节点
-        if (el.dataset.vscRendered === '1') unrenderMessageContent(el);
-        pruneMessage(el);
+        tail.estimate = tail.items.length * (estimate + gap) - gap;
+        park(tail, tail.estimate);
       }
-    }
-  }
-
-  function attach(containerEl) {
-    container = containerEl;
-    if (observer) observer.disconnect();
-    observer = new IntersectionObserver(handleIntersect, {
-      root: containerEl,
-      // 提前预渲染：上下各扩展 200px
-      rootMargin: '200px 0px 200px 0px',
-      threshold: 0
-    });
-    console.log('[VirtualScroller] 已挂载到容器:', containerEl?.id || 'unknown');
-  }
-
-  /**
-   * 注册单个消息元素以观察可见性
-   * @param {HTMLElement} el 消息元素
-   * @param {string} [rawContent] 原始 markdown 内容（assistant 消息需要）
-   */
-  function observeMessage(el, rawContent) {
-    if (!el || !observer) return;
-    // 避免重复观察
-    if (el.dataset.vscObserved === '1') return;
-    el.dataset.vscObserved = '1';
-    if (rawContent) {
-      el.dataset.vscRawContent = rawContent;
-      // 初始状态：未渲染（等 IntersectionObserver 触发）
-      el.dataset.vscRendered = '0';
-      el.classList.add('vsc-placeholder');
-      el.style.minHeight = PLACEHOLDER_MIN_HEIGHT + 'px';
     } else {
-      // user 消息或无需 markdown 的消息：直接渲染
-      el.dataset.vscRendered = '1';
+      if (!adopted) render();
+      schedule();
     }
-    observedEls.add(el);
-    observer.observe(el);
-    // 批量模式下累积，稍后统一处理首屏
-    if (batchMode) {
-      pendingRender.add(el);
-    } else if (isElementInViewport(el, container)) {
-      // 非批量模式：立即可见的直接渲染
-      renderMessageContent(el);
-    }
+    return true;
   }
 
-  /**
-   * 批量加载开始：暂停 IntersectionObserver 回调
-   */
-  function markBatchStart() {
-    batchMode = true;
-    pendingRender.clear();
+  function schedule() {
+    if (!frame && !batch && !paused && large) frame = requestAnimationFrame(recycle);
   }
 
-  /**
-   * 批量加载结束：触发首屏渲染
-   * 在批量加载过程中，所有消息都注册为占位状态，
-   * 现在检查哪些在可视区域并渲染它们。
-   */
-  function markBatchEnd() {
-    batchMode = false;
-    if (container) {
-      if (typeof window.forceScrollToBottom === 'function') window.forceScrollToBottom(container);
-      else container.scrollTop = container.scrollHeight;
-    }
-    if (container && pendingRender.size > 0) {
-      const pendingList = [...pendingRender];
-      const tailStart = Math.max(0, pendingList.length - 10);
-      for (let i = 0; i < pendingList.length; i++) {
-        const el = pendingList[i];
-        if (i >= tailStart || isElementInViewport(el, container)) {
-          renderMessageContent(el);
-        }
+  function recycle() {
+    frame = 0;
+    if (!container || paused || batch || !large) return;
+    const rect = container.getBoundingClientRect();
+    const changes = [];
+    for (const page of mounted) {
+      if (page === pinned) continue;
+      const first = page.items[0].el,
+        last = page.items.at(-1).el;
+      if (first.parentNode !== container || last.parentNode !== container) continue;
+      if (!rect.height) {
+        changes.push([page, page.height || page.items.length * 120]);
+        continue;
       }
+      const top = first.getBoundingClientRect().top;
+      const bottom = last.getBoundingClientRect().bottom;
+      // Hidden tool cards are represented by a shared V2 summary.
+      if (!first.getClientRects().length || !last.getClientRects().length) continue;
+      const before = parseFloat(getComputedStyle(first).marginTop) || 0;
+      const after = parseFloat(getComputedStyle(last).marginBottom) || 0;
+      page.height = bottom - top + before + after;
+      if (bottom >= rect.top - 1050 && top <= rect.bottom + 1050) continue;
+      if (page.items.some((row) => row.el.contains(document.activeElement))) continue;
+      changes.push(
+        page.single
+          ? [page, bottom - top, getComputedStyle(first).marginBlock]
+          : [page, page.height],
+      );
     }
-    pendingRender.clear();
-    if (container) {
-      if (typeof window.forceScrollToBottom === 'function') window.forceScrollToBottom(container);
-      else container.scrollTop = container.scrollHeight;
-      requestAnimationFrame(() => {
-        if (!container || !container.isConnected) return;
-        if (typeof window.forceScrollToBottom === 'function') window.forceScrollToBottom(container);
-        else container.scrollTop = container.scrollHeight;
-      });
-    }
+    for (const change of changes) park(...change);
   }
 
-  function pause() {
-    paused = true;
+  function markBatchStart(count = 0) {
+    batch = true;
+    large ||= count > LIMIT;
+    if (container) gap = parseFloat(getComputedStyle(container).rowGap) || 0;
   }
 
+  function markBatchEnd() {
+    batch = false;
+    container?.dispatchEvent(new Event('transcript-ready'));
+    let remaining = PAGE_SIZE;
+    for (const page of Array.from(spacers.values()).reverse()) {
+      if (remaining <= 0) break;
+      mount(page);
+      remaining -= page.items.length;
+    }
+    for (const spacer of spacers.keys()) observer.observe(spacer);
+    if (container) window.forceScrollToBottom(container);
+    schedule();
+  }
+
+  function reveal(el, pin = false) {
+    const page = rows.get(el)?.page;
+    if (page) {
+      if (pin) pinned = page;
+      mount(page);
+      schedule();
+    }
+    if (el.dataset.lazy === '0') restoreBody(el);
+    return el;
+  }
   function resume() {
     paused = false;
-    // 恢复时检查所有观察元素，渲染可见的
-    if (container) {
-      for (const el of container.querySelectorAll('[data-vsc-observed="1"]')) {
-        if (isElementInViewport(el, container) && el.dataset.vscRendered === '0') {
-          renderMessageContent(el);
-        }
-      }
+    for (const spacer of spacers.keys()) {
+      observer.unobserve(spacer);
+      observer.observe(spacer);
     }
+    schedule();
   }
-
-  /**
-   * 清理所有观察状态（切换会话时调用）
-   */
   function reset() {
-    batchMode = false;
-    if (observer) observer.disconnect();
-    pendingRender.clear();
-    // 恢复所有被回收的节点（替换回真实消息节点），保持 DOM 完整
-    for (const [el, spacer] of spacerMap) {
-      if (spacer && spacer.isConnected) {
-        try { spacer.replaceWith(el); } catch { /* ignore */ }
-      }
-    }
-    spacerMap.clear();
-    if (container) {
-      container.querySelectorAll('[data-vsc-observed="1"]').forEach(el => {
-        delete el.dataset.vscObserved;
-        delete el.dataset.vscRendered;
-        delete el.dataset.vscRawContent;
-        el.classList.remove('vsc-placeholder');
-        el.style.minHeight = '';
-      });
-    }
-    observedEls.clear();
+    batch = paused = large = false;
+    tail = pinned = null;
+    chars = 0;
+    observer?.disconnect();
+    cancelAnimationFrame(frame);
+    frame = 0;
+    for (const page of mounted)
+      for (const row of page.items) window.VirtualReasoning.release(row.el);
+    rows.clear();
+    userRevision++;
+    tools.clear();
+    mounted.clear();
+    spacers.clear();
   }
 
-  // ---- Code/Babe 消息容器轻量懒渲染 ----
-  // 与主 VirtualScroller 完全隔离：通过 scroll + rAF 回收离屏消息的
-  // 渲染内容（innerHTML 清空、保留高度占位），原始 markdown 存于
-  // dataset.lazyRaw，滚回可视区时重新渲染。避免长会话下
-  // Code/Babe 容器 DOM 无界增长（这些容器未接入主虚拟滚动）。
-  const lazyStates = new WeakMap();
-
-  /**
-   * 为独立消息容器启用懒渲染（如 #code-chat-messages / #babe-chat-messages）。
-   * @param {HTMLElement} containerEl 消息容器
-   * @param {object} [opts]
-   * @param {number} [opts.threshold=200] 消息数超过该值才启用折叠
-   * @param {number} [opts.farMargin=1200] 离开可视区超过该像素距离才折叠
-   * @param {string} [opts.selector='.message'] 消息元素选择器
-   * @param {string} [opts.contentSel='.message-content'] 内容元素选择器
-   * @param {string} [opts.skipSel] 跳过折叠的元素选择器（如流式气泡）
-   */
-  function attachLazyContainer(containerEl, opts = {}) {
-    if (!containerEl || lazyStates.has(containerEl)) return;
-    const state = {
-      threshold: opts.threshold || 200,
-      farMargin: opts.farMargin || 1200,
-      selector: opts.selector || '.message',
-      contentSel: opts.contentSel || '.message-content',
-      skipSel: opts.skipSel || '',
-      scrollPending: false
+  // Compatibility for callers that supply their own message shell.
+  function observeMessage(el, raw) {
+    const template = el.innerHTML;
+    const render = () => {
+      if (!el.firstChild) el.innerHTML = template;
+      const body = el.querySelector('.message-content');
+      if (body) body.innerHTML = window.renderMarkdown(raw);
     };
-    const processLazy = () => {
-      state.scrollPending = false;
-      if (!containerEl.isConnected) return;
-      const msgs = containerEl.querySelectorAll(state.selector);
-      if (msgs.length <= state.threshold) return;
-      const cRect = containerEl.getBoundingClientRect();
-      for (const el of msgs) {
-        if (el.dataset.vscObserved === '1') continue;
-        if (state.skipSel && el.matches(state.skipSel)) continue;
-        const contentEl = el.querySelector(state.contentSel);
-        if (!contentEl || !contentEl.childNodes.length) continue;
-        const r = el.getBoundingClientRect();
-        const far = r.bottom < cRect.top - state.farMargin || r.top > cRect.bottom + state.farMargin;
-        if (far && el.dataset.lazy !== '0') {
-          // 折叠：释放渲染内容，保留高度
-          el.dataset.lazy = '0';
-          const h = el.offsetHeight || 60;
-          el.style.minHeight = Math.max(h, 60) + 'px';
-          contentEl.innerHTML = '<span class="vsc-placeholder-text">消息内容已折叠（滚动到此处自动展开）</span>';
-        } else if (!far && el.dataset.lazy === '0') {
-          // 恢复：重新渲染原始内容
-          el.dataset.lazy = '1';
-          el.style.minHeight = '';
-          const raw = el.dataset.lazyRaw;
-          if (raw) {
-            if (el.dataset.lazyRole === 'md' && typeof window.renderMarkdown === 'function') {
-              contentEl.innerHTML = window.renderMarkdown(raw);
-            } else if (typeof window.escapeHtml === 'function') {
-              contentEl.innerHTML = window.escapeHtml(raw);
-            } else {
-              contentEl.innerHTML = raw;
-            }
+    if (!deferRow(el, render, 76, { text: raw }, false, true)) render();
+  }
+
+  // Code and Babe have separate tool layouts. Observe the message bodies
+  // directly so a wheel event never walks the entire transcript.
+  const lazyStates = new WeakMap();
+  const bodies = new WeakMap();
+  function restoreBody(el) {
+    const item = bodies.get(el);
+    if (!item) return;
+    el.dataset.lazy = '1';
+    el.style.minHeight = '';
+    item.body.innerHTML = window.renderMarkdown(item.text);
+  }
+
+  function attachLazyContainer(el, { contentSel }) {
+    if (!el || lazyStates.has(el)) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const updates = [];
+        for (const { target, isIntersecting, boundingClientRect } of entries) {
+          if (target.parentElement !== el || !bodies.has(target)) continue;
+          if (isIntersecting) {
+            if (target.dataset.lazy === '0') updates.push(() => restoreBody(target));
+          } else if (boundingClientRect.height && target.dataset.lazy !== '0') {
+            updates.push(() => {
+              target.style.minHeight = boundingClientRect.height + 'px';
+              target.dataset.lazy = '0';
+              bodies.get(target).body.replaceChildren();
+            });
           }
         }
-      }
-    };
-    const onScroll = () => {
-      if (state.scrollPending) return;
-      state.scrollPending = true;
-      requestAnimationFrame(processLazy);
-    };
-    containerEl.addEventListener('scroll', onScroll, { passive: true });
-    lazyStates.set(containerEl, state);
+        updates.forEach((update) => update());
+      },
+      { root: el, rootMargin: '900px 0px' },
+    );
+    new MutationObserver((records) => {
+      for (const record of records)
+        for (const target of record.removedNodes) {
+          if (target.nodeType !== 1 || target.parentElement === el) continue;
+          observer.unobserve(target);
+          window.VirtualReasoning.release(target);
+        }
+    }).observe(el, { childList: true });
+    lazyStates.set(el, { contentSel, observer });
   }
 
-  function resetLazyContainer(containerEl) {
-    const state = lazyStates.get(containerEl);
-    if (!state) return;
-    // 恢复所有被折叠的消息（切换会话时由调用方清空容器）
-    containerEl.querySelectorAll('[data-lazy="0"]').forEach(el => {
-      el.dataset.lazy = '1';
-      el.style.minHeight = '';
-      const contentEl = el.querySelector(state.contentSel);
-      const raw = el.dataset.lazyRaw;
-      if (contentEl && raw) {
-        if (el.dataset.lazyRole === 'md' && typeof window.renderMarkdown === 'function') {
-          contentEl.innerHTML = window.renderMarkdown(raw);
-        } else if (typeof window.escapeHtml === 'function') {
-          contentEl.innerHTML = window.escapeHtml(raw);
-        } else {
-          contentEl.innerHTML = raw;
-        }
-      }
-    });
+  function observeBody(el, text, painted = false) {
+    if (!text) return;
+    const state = lazyStates.get(el.parentElement);
+    const body = el.querySelector(state?.contentSel || '.message-content, .babe-msg-bubble');
+    if (!body) return;
+    bodies.set(el, { body, text });
+    if (!painted) {
+      if (state && el.parentElement.childElementCount > LIMIT) {
+        el.dataset.lazy = '0';
+        el.style.minHeight = '90px';
+      } else restoreBody(el);
+    }
+    state?.observer.observe(el);
   }
 
   window.VirtualScroller = {
+    replaying: (el) => el === container && batch,
+    userRevision: (el) => (el === container ? userRevision : null),
     attach,
+    deferRow,
+    list,
+    target,
+    reveal,
     observeMessage,
+    preview: (el) => rows.get(el)?.preview || bodies.get(el),
+    tool: (id) => tools.get(id),
+    releaseSearch() {
+      pinned = null;
+      schedule();
+    },
     markBatchStart,
     markBatchEnd,
-    pause,
+    pause() {
+      paused = true;
+    },
     resume,
     reset,
     attachLazyContainer,
-    resetLazyContainer
+    observeBody,
   };
-
-  console.log('[VirtualScroller] 模块已加载');
 })();

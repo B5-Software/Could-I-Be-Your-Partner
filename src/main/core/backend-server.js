@@ -49,13 +49,14 @@ function limitConcurrentRequests(max, message) {
 }
 
 class BackendServer {
-  constructor({ dispatch, eventBus, token = '', ui = false, config = {}, codeoss }) {
+  constructor({ dispatch, eventBus, token = '', ui = false, config = {}, codeoss, desktop }) {
     this.dispatch = dispatch;
     this.eventBus = eventBus;
     this.token = token;
     this.ui = ui;
     this.config = config;
     this.codeoss = codeoss;
+    this.desktop = ui ? null : desktop;
     this.sequence = 0;
     this.events = [];
     this.eventBytes = 0;
@@ -163,7 +164,7 @@ class BackendServer {
     } catch {
       return;
     }
-    if (!/^voice:tts-/.test(channel)) {
+    if (!/^(?:voice:tts-|voice:hotkey-toggle$|voicebar:wake-hit$|voice-capture:control$)/.test(channel)) {
       this.events.push({ sequence: this.sequence, encoded });
       this.eventBytes += Buffer.byteLength(encoded);
     }
@@ -737,6 +738,21 @@ class BackendServer {
     server.on('upgrade', (req, socket, head) => {
       if (!this.validOrigin(req)) return socket.destroy();
       const route = (req.url || '').split('?', 1)[0];
+      if (route === '/local/desktop') {
+        // A browser, including an authenticated WebUI tab, cannot be a desktop
+        // endpoint. Require a loopback owner connection with a bearer header.
+        if (
+          !this.desktop ||
+          req.headers.origin !== undefined ||
+          !['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(req.socket.remoteAddress) ||
+          !this.ownerCredential(bearerToken(req)) ||
+          (this.desktopSockets?.clients.size || 0) >= 16
+        ) return socket.destroy();
+        this.desktopSockets ??= new (require('ws').WebSocketServer)({
+          noServer: true, maxPayload: 24 * 1024 * 1024, perMessageDeflate: false,
+        });
+        return this.desktopSockets.handleUpgrade(req, socket, head, this.desktop.accept);
+      }
       if (this.codeoss && route.startsWith('/codeoss/')) {
         if (!this.authorized(req) || this.upgradedSockets.size >= 24) return socket.destroy();
         socket.authToken = credential(req);
@@ -803,6 +819,9 @@ class BackendServer {
     this.unsubscribe?.();
     clearInterval(this.sessionSweep);
     for (const socket of this.wss?.clients || []) socket.terminate();
+    for (const socket of this.desktopSockets?.clients || []) socket.terminate();
+    this.desktopSockets?.close();
+    this.desktopSockets = null;
     for (const socket of this.upgradedSockets) socket.destroy();
     this.upgradedSockets.clear();
     if (this.server) {

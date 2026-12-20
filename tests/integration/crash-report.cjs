@@ -92,8 +92,8 @@ ipcMain.once('app:renderer-ready', async () => {
       (await win.webContents.capturePage()).toPNG(),
     );
     await evaluate(`document.getElementById('cr-copy').click()`);
-    await waitFor(() => clipboard.readText().includes('protectWebContents'));
-    assert.equal(JSON.parse(clipboard.readText()).records.length, 1);
+    await waitFor(async () => (await clipboard.readText()).includes('protectWebContents'));
+    assert.equal(JSON.parse(await clipboard.readText()).records.length, 1);
     await evaluate(`document.getElementById('cr-export').click()`);
     await waitFor(() =>
       evaluate(`document.getElementById('cr-status').textContent.includes('取消')`),

@@ -113,10 +113,6 @@
       babeHistoryRawItems = Array.isArray(items) ? items : [];
       if (babeHistorySearch) babeHistorySearch.refresh();
       else HistoryList.setItems(listEl, babeHistoryRawItems);
-      HistoryList.materializeAll();
-      const pageHtml = document.getElementById('page-babe-history')?.innerHTML || '';
-      HistoryList.restoreAll();
-      WebUIMirror.pushDomEvent({ type: 'dom_replace', container: '#page-babe-history', html: pageHtml });
     } catch (e) {
       HistoryList.showMessage(listEl, `<div class="empty-state"><i class="fa-solid fa-circle-exclamation"></i><p>加载历史失败: ${escapeHtml(e.message)}</p></div>`);
     }

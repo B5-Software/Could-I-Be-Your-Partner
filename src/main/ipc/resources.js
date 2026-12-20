@@ -452,5 +452,45 @@ module.exports = function registerResourcesIpc({
     }
   });
 
+  ipcMain.handle('ime:loadDict', async (_, lang = 'zh') => {
+    try {
+      const targetLang = String(lang || 'zh').toLowerCase();
+      if (targetLang !== 'zh') {
+        return { ok: false, error: 'Unsupported IME dictionary language' };
+      }
+      const zlib = require('node:zlib');
+      const { promisify } = require('node:util');
+      const gunzip = promisify(zlib.gunzip);
+      const appPath = app && typeof app.getAppPath === 'function' ? app.getAppPath() : '';
+      const roots = [
+        appPath,
+        appPath && appPath.endsWith('.asar') ? appPath + '.unpacked' : '',
+        process.resourcesPath ? path.join(process.resourcesPath, 'app.asar.unpacked') : '',
+        process.resourcesPath ? path.join(process.resourcesPath, 'app') : '',
+        path.resolve(__dirname, '..', '..', '..'),
+      ].filter(Boolean);
+      const seen = new Set();
+      for (const root of roots) {
+        const resolved = path.resolve(root);
+        if (seen.has(resolved)) continue;
+        seen.add(resolved);
+        const gzPath = path.join(resolved, 'assets', 'ime', 'ime-dict-zh.json.gz');
+        if (fs.existsSync(gzPath)) {
+          const gzBuf = await fs.promises.readFile(gzPath);
+          const rawBuf = await gunzip(gzBuf);
+          return { ok: true, json: rawBuf.toString('utf8') };
+        }
+        const jsonPath = path.join(resolved, 'assets', 'ime', 'ime-dict-zh.json');
+        if (fs.existsSync(jsonPath)) {
+          const json = await fs.promises.readFile(jsonPath, 'utf8');
+          return { ok: true, json };
+        }
+      }
+      return { ok: false, error: 'IME dictionary asset not found' };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  });
+
   return {};
 };

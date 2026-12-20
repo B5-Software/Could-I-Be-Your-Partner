@@ -7,6 +7,10 @@
 
 // Theme Manager
 const ThemeManager = {
+  // Electron/WebUI hosts only V1 (tabs) and V2 (sidebar). V3 is the standalone pure-Rust native GUI.
+  resolveFrontend(value) {
+    return value === 'v2' || value === 'v3' ? 'v2' : 'v1';
+  },
   // 浅色系配色方案
   lightSchemes: [
     { accent: '#4f8cff', bg: '#f5f7fa', name: '清新蓝' },
@@ -96,6 +100,7 @@ const ThemeManager = {
       await window.api.setSettings(settings);
     }
     
+    this.systemDark = await this.getCurrentDarkMode('system');
     this.apply(settings.theme);
     window.api.onSettingsChanged?.((next) => {
       if (next.theme) this.apply(next.theme);
@@ -103,11 +108,8 @@ const ThemeManager = {
       if (next.modalAnimations !== undefined) document.documentElement.setAttribute('data-modal-animations', next.modalAnimations === false ? 'off' : 'on');
     });
     window.api.onThemeChanged(({ shouldUseDarkColors }) => {
-      window.api.getSettings().then(s => {
-        if (s.theme.mode === 'system') {
-          this.applyThemeMode(shouldUseDarkColors ? 'dark' : 'light');
-        }
-      });
+      this.systemDark = shouldUseDarkColors;
+      if (this.activeTheme?.mode === 'system') this.apply(this.activeTheme);
     });
   },
 
@@ -131,14 +133,54 @@ const ThemeManager = {
     return schemes[Math.floor(Math.random() * schemes.length)];
   },
 
-  applyThemeMode(mode) {
-    document.documentElement.setAttribute('data-theme', mode);
+  // Keep the user's stored background for the next switch back to its palette.
+  applyPalette(theme) {
+    const dark = theme.mode === 'system' ? this.systemDark : theme.mode === 'dark';
+    const root = document.documentElement;
+    root.dataset.theme = dark ? 'dark' : 'light';
+    const validColor = color => /^#[0-9a-f]{6}$/i.test(color);
+    const rgb = color => color.slice(1).match(/../g).map(hex => parseInt(hex, 16));
+    const shift = (channels, delta) => channels.map(c => Math.max(0, Math.min(255, c + delta)));
+    const set = (name, value) => root.style.setProperty(name, value);
+    const bg = validColor(theme.backgroundColor) && this.isBackgroundDark(theme.backgroundColor) === dark
+      ? theme.backgroundColor : dark ? '#181a20' : '#f5f7fa';
+    const base = rgb(bg);
+    const surface = shift(base, dark ? 20 : -10);
+    set('--bg-primary', bg);
+    set('--bg-secondary', `rgb(${surface.join(', ')})`);
+    set('--bg-tertiary', `rgb(${shift(base, dark ? 30 : -20).join(', ')})`);
+    set('--bg-hover', `rgb(${shift(base, dark ? 40 : -5).join(', ')})`);
+    const picker = document.getElementById('setting-bg-color');
+    if (picker && picker !== document.activeElement) picker.value = bg;
+
+    // Brighten low-contrast accents only for display on dark surfaces.
+    const accent = validColor(theme.accentColor) ? theme.accentColor : '#4f8cff';
+    const original = rgb(accent);
+    let channels = original;
+    if (dark) {
+      const luminance = values => values.reduce((sum, value, i) => {
+        const c = value / 255;
+        return sum + [0.2126, 0.7152, 0.0722][i] * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      }, 0);
+      const target = Math.min(0.85, 4.5 * (luminance(surface) + 0.05) - 0.05);
+      for (let i = 1; i <= 20 && luminance(channels) < target; i++) {
+        channels = original.map(c => Math.round(c + (255 - c) * i / 20));
+      }
+    }
+    set('--accent', channels === original ? accent : `rgb(${channels.join(', ')})`);
+    set('--accent-light', `rgb(${shift(channels, 40).join(', ')})`);
+    set('--accent-dark', `rgb(${shift(channels, -30).join(', ')})`);
+    set('--accent-bg', `rgba(${channels.join(', ')}, ${dark ? 0.12 : 0.08})`);
+    set('--accent-bg-hover', `rgba(${channels.join(', ')}, ${dark ? 0.19 : 0.14})`);
+    set('--accent-rgb', channels.join(','));
   },
 
   apply(theme) {
-    const { mode, accentColor, backgroundColor } = theme;
-    const frontend = theme.frontend === 'v2' ? 'v2' : 'v1';
+    this.activeTheme = theme;
+    this.applyPalette(theme);
+    const frontend = this.resolveFrontend(theme.frontend);
     document.documentElement.dataset.frontend = frontend;
+    document.documentElement.dataset.shellLayout = frontend === 'v1' ? 'tabs' : 'sidebar';
     const contentWidth = Math.max(720, Math.min(1920, Number(theme.contentWidth) || 1280));
     document.documentElement.style.setProperty('--chat-content-width', contentWidth + 'px');
     document.documentElement.dataset.density = ['compact', 'comfortable', 'spacious'].includes(theme.density) ? theme.density : 'compact';
@@ -150,58 +192,13 @@ const ThemeManager = {
     if (densityControl) densityControl.value = document.documentElement.dataset.density;
     try { localStorage.setItem('cibyp.frontend', frontend); } catch {}
     const selector = document.getElementById('setting-frontend');
-    if (selector) selector.value = frontend;
+    if (selector) {
+      const hasOpt = Array.from(selector.options).some((opt) => opt.value === theme.frontend && !opt.hidden);
+      selector.value = hasOpt ? theme.frontend : this.resolveFrontend(theme.frontend);
+    }
     window.dispatchEvent(new CustomEvent('cibyp:appearance-changed', { detail: { frontend } }));
     document.documentElement.dataset.focusOutlines = theme.focusOutlines === false ? 'off' : 'on';
     
-    // Set theme mode
-    if (mode === 'system') {
-      window.api.getTheme().then(({ shouldUseDarkColors }) => {
-        this.applyThemeMode(shouldUseDarkColors ? 'dark' : 'light');
-      });
-    } else {
-      this.applyThemeMode(mode);
-    }
-    
-    // Set custom accent color
-    if (accentColor) {
-      const r = parseInt(accentColor.slice(1, 3), 16);
-      const g = parseInt(accentColor.slice(3, 5), 16);
-      const b = parseInt(accentColor.slice(5, 7), 16);
-      
-      document.documentElement.style.setProperty('--accent', accentColor);
-      document.documentElement.style.setProperty('--accent-light', `rgb(${Math.min(255, r + 40)}, ${Math.min(255, g + 40)}, ${Math.min(255, b + 40)})`);
-      document.documentElement.style.setProperty('--accent-dark', `rgb(${Math.max(0, r - 30)}, ${Math.max(0, g - 30)}, ${Math.max(0, b - 30)})`);
-      document.documentElement.style.setProperty('--accent-bg', `rgba(${r}, ${g}, ${b}, 0.08)`);
-      document.documentElement.style.setProperty('--accent-bg-hover', `rgba(${r}, ${g}, ${b}, 0.14)`);
-      document.documentElement.style.setProperty('--accent-rgb', `${r},${g},${b}`);
-    }
-    
-    // Set custom background color
-    if (backgroundColor) {
-      document.documentElement.style.setProperty('--bg-primary', backgroundColor);
-      
-      // Compute secondary and tertiary backgrounds based on primary
-      const bgR = parseInt(backgroundColor.slice(1, 3), 16);
-      const bgG = parseInt(backgroundColor.slice(3, 5), 16);
-      const bgB = parseInt(backgroundColor.slice(5, 7), 16);
-      
-      // Determine if background is light or dark
-      const luminance = (0.299 * bgR + 0.587 * bgG + 0.114 * bgB) / 255;
-      const isDark = luminance < 0.5;
-      
-      if (isDark) {
-        // Dark background: lighten for secondary/tertiary
-        document.documentElement.style.setProperty('--bg-secondary', `rgb(${Math.min(255, bgR + 20)}, ${Math.min(255, bgG + 20)}, ${Math.min(255, bgB + 20)})`);
-        document.documentElement.style.setProperty('--bg-tertiary', `rgb(${Math.min(255, bgR + 30)}, ${Math.min(255, bgG + 30)}, ${Math.min(255, bgB + 30)})`);
-        document.documentElement.style.setProperty('--bg-hover', `rgb(${Math.min(255, bgR + 40)}, ${Math.min(255, bgG + 40)}, ${Math.min(255, bgB + 40)})`);
-      } else {
-        // Light background: darken for secondary/tertiary
-        document.documentElement.style.setProperty('--bg-secondary', `rgb(${Math.max(0, bgR - 10)}, ${Math.max(0, bgG - 10)}, ${Math.max(0, bgB - 10)})`);
-        document.documentElement.style.setProperty('--bg-tertiary', `rgb(${Math.max(0, bgR - 20)}, ${Math.max(0, bgG - 20)}, ${Math.max(0, bgB - 20)})`);
-        document.documentElement.style.setProperty('--bg-hover', `rgb(${Math.max(0, bgR - 5)}, ${Math.max(0, bgG - 5)}, ${Math.max(0, bgB - 5)})`);
-      }
-    }
 
     // Apply custom global CSS (never runs on Splash; always appended last in <head>)
     this.applyCustomCss(theme);

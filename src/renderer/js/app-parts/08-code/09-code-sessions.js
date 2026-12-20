@@ -152,16 +152,16 @@
         }
       }
       if (isCancelled()) return false;
-      if (unadmittedInput && (unadmittedInput.text || unadmittedInput.attachments?.length)) {
-        addCodeMessage('user', unadmittedInput.text || '', false, unadmittedInput.attachments || []);
+      if (unadmittedInput && (unadmittedInput.text || unadmittedInput.quote || unadmittedInput.attachments?.length)) {
+        addCodeMessage('user', unadmittedInput.text || '', false, unadmittedInput.attachments || [], unadmittedInput.quote);
       }
       if (activeStream && typeof restoreCodeStreamBubble === 'function') {
         restoreCodeStreamBubble(activeStream);
       }
       if (pendingHotMessages.length > 0) {
         for (const pendingHot of pendingHotMessages) {
-          if (!pendingHot || (!pendingHot.text && !pendingHot.attachments?.length)) continue;
-          addCodeMessage('user', pendingHot.text || '', false, pendingHot.attachments || []);
+          if (!pendingHot || (!pendingHot.text && !pendingHot.quote && !pendingHot.attachments?.length)) continue;
+          addCodeMessage('user', pendingHot.text || '', false, pendingHot.attachments || [], pendingHot.quote);
         }
       }
     } finally {
@@ -171,7 +171,6 @@
       if (isCancelled()) return;
       if (typeof window.forceScrollToBottom === 'function') window.forceScrollToBottom(msgsEl);
       else scrollChatToBottom(msgsEl);
-      WebUIMirror.pushDomEvent({ type: 'dom_replace', container: '#code-chat-messages', html: msgsEl.innerHTML });
     });
     return true;
   }

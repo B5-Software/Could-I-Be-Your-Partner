@@ -9,7 +9,9 @@
 
   // ---- 头像框系统 ----
   // 缓存已加载的 SVG 内容，避免重复 IPC 调用
-  const _avatarFrameCache = {}; // id -> svg content
+  const _avatarFrameCache = Object.create(null); // id -> svg content
+  const _frameUrls = new Map();
+  const _frameGrids = new WeakMap();
   // 当前生效的头像框 ID（由 settings 加载时填充）
   const _avatarFrameState = { ai: null, user: null, babe: null };
   // 用于在多实例插入时为 SVG id 添加唯一后缀，避免 ID 冲突
@@ -20,8 +22,21 @@
     if (!id) return '';
     if (_avatarFrameCache[id]) return _avatarFrameCache[id];
     try {
+      // 桌面和 WebUI 共用静态资源，三组缩略图可以复用浏览器图片缓存。
+      if (Object.hasOwn(builtinAvatarFrames, id)) {
+        return _avatarFrameCache[id] = '<svg viewBox="0 0 512 512"><image href="../assets/avatar-frames/'+id+'.png" width="512" height="512"/></svg>';
+      }
       const res = await window.api.avatarFramesGet(id);
       if (res?.ok && res.content) {
+        if (id.startsWith('preset-')) {
+          const data = res.content.match(/data:image\/png;base64,[\w+/=]+/);
+          if (!data) return '';
+          if (!_frameUrls.has(id)) {
+            const binary = atob(data[0].split(',')[1]);
+            _frameUrls.set(id,URL.createObjectURL(new Blob([Uint8Array.from(binary,c=>c.charCodeAt(0))],{type:'image/png'})));
+          }
+          res.content = res.content.replace(data[0], _frameUrls.get(id));
+        }
         _avatarFrameCache[id] = res.content;
         return res.content;
       }
@@ -42,6 +57,12 @@
   function makeFrameOverlayHTML(frameId) {
     const svg = frameId ? _avatarFrameCache[frameId] : null;
     if (!svg) return '';
+    if (Object.hasOwn(builtinAvatarFrames, frameId)) {
+      // x、y 是透明开口中心占原图的百分比，size 是外框相对头像的宽度百分比。
+      const { x, y, size } = builtinAvatarFrames[frameId];
+      const fit = `inset:50% auto auto 50%;width:${size}%;height:${size}%;transform:translate(-${x}%,-${y}%)`;
+      return `<div class="avatar-frame-overlay" style="${fit}">${svg}</div>`;
+    }
     return `<div class="avatar-frame-overlay">${_uniqueSvgIds(svg)}</div>`;
   }
 
@@ -98,7 +119,11 @@
         const div = document.createElement('div');
         div.className = 'avatar-frame-item' + (isSelected ? ' selected' : '');
         div.dataset.frameId = frame.id;
-        div.title = frame.id;
+        div.title = frame.name || frame.id;
+        div.setAttribute('aria-label', div.title);
+        div.setAttribute('role','button');
+        div.tabIndex = 0;
+        div.onkeydown = e => {if (e.key === 'Enter' || e.key === ' ') {e.preventDefault();div.click();}};
         div.innerHTML = '<div class="frame-inner"><i class="fa-solid fa-user"></i></div>';
         // 异步加载并插入 SVG 缩略图
         loadAvatarFrameSVG(frame.id).then((svg) => {
@@ -109,21 +134,39 @@
         return div;
       };
 
-      // 渲染 AI grid
-      aiGrid.innerHTML = '';
-      aiGrid.appendChild(buildNoneItem(!_avatarFrameState.ai));
-      res.frames.forEach((f) => aiGrid.appendChild(buildFrameItem(f, _avatarFrameState.ai === f.id)));
-
-      // 渲染 User grid
-      userGrid.innerHTML = '';
-      userGrid.appendChild(buildNoneItem(!_avatarFrameState.user));
-      res.frames.forEach((f) => userGrid.appendChild(buildFrameItem(f, _avatarFrameState.user === f.id)));
-
-      // 渲染 Babe grid（Babe 模式独立头像框）
-      if (babeGrid) {
-        babeGrid.innerHTML = '';
-        babeGrid.appendChild(buildNoneItem(!_avatarFrameState.babe));
-        res.frames.forEach((f) => babeGrid.appendChild(buildFrameItem(f, _avatarFrameState.babe === f.id)));
+      for (const [role,grid] of Object.entries({ai:aiGrid,user:userGrid,babe:babeGrid})) {
+        if (!grid) continue;
+        const selected = () => _avatarFrameState[role];
+        // Settings refreshes can overlap as the page opens. Keep expanded Legacy
+        // lists, their thumbnails and keyboard focus when the catalogue is unchanged.
+        const signature=JSON.stringify(res.frames);
+        if(_frameGrids.get(grid)===signature && grid.childElementCount){
+          for (const item of grid.querySelectorAll('.avatar-frame-item'))
+            item.classList.toggle('selected', item.dataset.frameId===(selected()||''));
+          continue;
+        }
+        _frameGrids.set(grid,signature);
+        grid.replaceChildren(buildNoneItem(!selected()));
+        for (const frame of res.frames.filter(f=>!f.legacy)) grid.append(buildFrameItem(frame,selected()===frame.id));
+        if (window.avatarStudio) {
+          const studio = document.createElement('button');
+          studio.type='button';
+          studio.className='avatar-studio-open';
+          studio.innerHTML='<i class="fa-solid fa-wand-magic-sparkles"></i> 头像工坊';
+          studio.onclick=()=>openAvatarStudio(role);
+          grid.append(studio);
+        }
+        const legacy = document.createElement('details');
+        legacy.className='avatar-legacy';
+        legacy.innerHTML='<summary>Legacy · 经典头像框</summary><div></div>';
+        const old=res.frames.filter(f=>f.legacy);
+        legacy.ontoggle=()=>{
+          const items=legacy.lastElementChild;
+          if(legacy.open && !items.childElementCount)
+            for (const frame of old) items.append(buildFrameItem(frame,selected()===frame.id));
+        };
+        grid.append(legacy);
+        legacy.open=old.some(f=>f.id===selected());
       }
 
       // 绑定点击事件（事件委托）

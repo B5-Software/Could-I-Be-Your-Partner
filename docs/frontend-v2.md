@@ -16,6 +16,10 @@ V2 uses a unified single-layer collapsible sidebar (no separate 48px icon rail),
 
 ## Shared components, independent shells
 
+Professional uses [Tabler Icons](https://github.com/tabler/tabler-icons) outline assets. Map new controls in `scripts/lib/interface-icons.json` and run `npm run build-app-bundle`. Native shell buttons use `tablerIcon()`. Shared controls keep their existing class names for event handlers, state changes and Youth styling. Professional paints the same SVG set through scoped CSS masks, including controls inserted after startup. The generator includes the upstream MIT notice.
+
+See the [GUI V3 Rune assessment](gui-v3-rune.md) for the independent native client proposal and the Windows rendering experiment.
+
 `src/renderer/core/frontend-shell.ts` owns layout, sidebar geometry, recent history presentation and shell-only controls. `src/renderer/css/frontend-v2.css` scopes V2 styles under `html[data-frontend="v2"]`.
 
 Both shells use **the same page elements, inputs, controllers, backend Agent views and feature APIs**. V2 reparents the original mode selector, navigation and session tabs. Comment anchors restore their exact V1 locations. Feature pages remain direct children of `#main-content`, retaining the navigation, inert/focus rules and all original event handlers. No alternate HTML page, copied settings screen, second Agent loop or parallel backend is introduced.

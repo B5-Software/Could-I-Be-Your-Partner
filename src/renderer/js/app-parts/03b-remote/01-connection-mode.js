@@ -27,7 +27,7 @@
     const status=document.getElementById('remote-status');
     button.disabled=true; status.textContent=remoteText('正在连接远程后台…');
     try {
-      if(location.protocol !== 'file:') { location.assign(new URL(url).origin); return; }
+      if(location.protocol !== 'file:' && !window.cibypDesktop) { location.assign(new URL(url).origin); return; }
       const result=await window.api.backendRemoteConnect({url,password,code});
       if(!result.ok)throw new Error(result.error);
       location.reload();

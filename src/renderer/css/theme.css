@@ -48,23 +48,27 @@
 }
 
 [data-theme="dark"] {
-  --bg-primary: #1a1a2e;
-  --bg-secondary: #222240;
-  --bg-tertiary: #2a2a4a;
-  --bg-hover: #333360;
+  color-scheme: dark;
+  --bg-primary: #181a20;
+  --bg-secondary: #2c2e34;
+  --bg-tertiary: #36383e;
+  --bg-hover: #404248;
 
-  --text-primary: #e8e8f0;
-  --text-secondary: #a0a0c0;
-  --text-tertiary: #6a6a90;
+  --text-primary: #eceef3;
+  --text-secondary: #bec4d0;
+  --text-tertiary: #a0a8b8;
 
-  --border: #333360;
-  --border-light: #2a2a4a;
+  --border: rgba(255,255,255,0.12);
+  --border-light: rgba(255,255,255,0.075);
 
   --shadow-sm: 0 1px 3px rgba(0,0,0,0.2);
   --shadow-md: 0 4px 12px rgba(0,0,0,0.3);
   --shadow-lg: 0 8px 30px rgba(0,0,0,0.4);
 
-  --danger-light: #3d1c1c;
-  --success-light: #1c3d2a;
-  --warning-light: #3d3a1c;
+  --danger: #ff969d;
+  --success: #83d9b1;
+  --warning: #eebc72;
+  --danger-light: color-mix(in srgb, var(--danger) 10%, var(--bg-primary));
+  --success-light: color-mix(in srgb, var(--success) 9%, var(--bg-primary));
+  --warning-light: color-mix(in srgb, var(--warning) 10%, var(--bg-primary));
 }

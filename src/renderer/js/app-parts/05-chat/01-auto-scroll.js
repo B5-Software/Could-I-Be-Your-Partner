@@ -9,7 +9,7 @@
   const AUTO_SCROLL_SETTLE_MS = 180;
   const SCROLL_BTN_TARGETS = [
     { id: 'chat-messages', inputSelector: '.chat-input-area' },
-    { id: 'code-chat-messages', inputSelector: '.code-chat-input' },
+    { id: 'code-chat-messages', inputSelector: '.code-agent-composer' },
     { id: 'babe-chat-messages', inputSelector: '.babe-chat-input' },
   ];
 
@@ -79,15 +79,19 @@
     return st;
   }
 
+  function _followLatest(st) {
+    const { container } = st;
+    if (!st.stick || st.settleTimer || !container.clientHeight) return;
+    container.scrollTop = container.scrollHeight;
+    st.lastTop = container.scrollTop;
+  }
+
   function _scheduleAutoScroll(st) {
     if (!st.stick || st.scheduled || st.settleTimer) return;
     st.scheduled = true;
     requestAnimationFrame(() => {
       st.scheduled = false;
-      if (!st.stick || st.settleTimer || !st.container.clientHeight) return;
-      const container = st.container;
-      container.scrollTop = container.scrollHeight;
-      st.lastTop = container.scrollTop;
+      _followLatest(st);
     });
   }
 
@@ -143,7 +147,8 @@
     window.addEventListener('resize', () => _updateScrollButton(st));
     try {
       const ro = new ResizeObserver(() => {
-        _scheduleAutoScroll(st);
+        // ResizeObserver runs before paint. Waiting another frame flashes the old offset.
+        _followLatest(st);
         _updateScrollButton(st);
       });
       ro.observe(container);
@@ -177,13 +182,6 @@
     scrollChatToBottom(_scrollContainerOf(el));
   }
 
-  function renderStreamingReasoning(element, html) {
-    const previous = element.scrollTop;
-    const follow = element.scrollHeight - previous - element.clientHeight <= 2;
-    element.innerHTML = html;
-    element.scrollTop = follow ? element.scrollHeight : previous;
-  }
-
   _initAutoScrollTargets();
   window.requestAutoScroll = requestAutoScroll;
   window.forceScrollToBottom = forceScrollToBottom;
@@ -208,13 +206,4 @@
       targetMessagesEl.appendChild(el);
     }
     scrollChatToBottom(targetMessagesEl);
-    // 增量推送：非远程模式才序列化 outerHTML 推送（序列化大元素开销大）
-    if (!isRemoteMode) {
-      WebUIMirror.pushDomEvent({
-        type: 'dom_append',
-        container: getChatContainerSelector(),
-        html: el.outerHTML,
-        before: insertedBeforeThinking ? '#thinking-indicator' : null,
-      });
-    }
   }

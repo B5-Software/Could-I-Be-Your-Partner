@@ -1,0 +1,758 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (c) 2026 B5-Software
+ *
+ * Local-only 3D Tarot Draw Ritual & Interactive Chat Cards.
+ */
+
+#page-chat {
+  position: relative;
+}
+
+body.no-tarot .tarot3d-stage,
+body.no-tarot .tarot3d-fate-float {
+  display: none !important;
+}
+
+/* ---- Header chip golden pulse after fate card settles ---- */
+.agent-tarot.tarot3d-clickable {
+  cursor: pointer;
+  transition: color 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
+}
+
+.agent-tarot.tarot3d-clickable:hover {
+  opacity: 1 !important;
+  color: var(--accent);
+}
+
+@keyframes tarot3d-chip-glow {
+  0% {
+    opacity: 1;
+  }
+  35% {
+    opacity: 0.45;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.agent-tarot.tarot3d-chip-pulse {
+  color: var(--accent);
+  animation: tarot3d-chip-glow 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ---- Shared 3D Card Primitives ---- */
+.tarot3d-card-tilt {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transform: rotateX(var(--t3d-rx, 0deg)) rotateY(var(--t3d-ry, 0deg));
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.is-tilting > .tarot3d-card-tilt,
+.tarot3d-card-shell.is-tilting .tarot3d-card-tilt,
+.tarot3d-fate-shell.is-tilting .tarot3d-card-tilt {
+  transition: transform 0.06s linear;
+}
+
+.tarot3d-card-flipper,
+.tarot3d-inline-flipper {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.78s cubic-bezier(0.22, 1.16, 0.36, 1);
+  will-change: transform;
+}
+
+.tarot3d-card-flipper.is-facedown,
+.tarot3d-inline-flipper.is-facedown {
+  transform: rotateY(180deg);
+}
+
+.tarot3d-card-flipper.is-revealed,
+.tarot3d-inline-flipper.is-revealed {
+  transform: rotateY(0deg);
+}
+
+.tarot3d-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  overflow: hidden;
+  box-shadow:
+    0 14px 34px rgba(2, 6, 23, 0.56),
+    0 0 0 1px rgba(251, 191, 36, 0.42),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+.tarot3d-face-back {
+  transform: rotateY(180deg);
+  background: #0d0a1f;
+}
+
+.tarot3d-back-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.tarot3d-face-front {
+  background: #0b0a18;
+}
+
+.tarot3d-face-front.is-reversed {
+  box-shadow:
+    0 14px 34px rgba(2, 6, 23, 0.58),
+    0 0 22px rgba(244, 114, 182, 0.28),
+    0 0 0 1px rgba(244, 114, 182, 0.58),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+.tarot3d-artwork {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tarot3d-face-front.is-reversed .tarot3d-artwork,
+.tarot3d-face-front.is-reversed img {
+  transform: rotate(180deg);
+}
+
+.tarot3d-artwork-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 42%, #241b4b, #0c091c);
+  color: var(--t3d-secondary, #fde68a);
+  font-size: 42px;
+}
+
+.tarot3d-front-frame {
+  position: absolute;
+  inset: 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(253, 230, 138, 0.34);
+  pointer-events: none;
+}
+
+/* Holographic metallic foil sheen */
+.tarot3d-foil {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  opacity: 0.28;
+  background:
+    radial-gradient(
+      circle at var(--t3d-gx, 50%) var(--t3d-gy, 35%),
+      rgba(255, 251, 235, 0.65) 0%,
+      rgba(var(--t3d-accent-rgb, 245, 158, 11), 0.22) 28%,
+      rgba(168, 85, 247, 0.12) 52%,
+      transparent 74%
+    ),
+    linear-gradient(
+      125deg,
+      transparent 22%,
+      rgba(255, 248, 220, 0.16) 46%,
+      rgba(56, 189, 248, 0.12) 54%,
+      transparent 76%
+    );
+  transition: opacity 0.22s ease;
+}
+
+.is-tilting .tarot3d-foil,
+.tarot3d-card-shell:hover .tarot3d-foil,
+.tarot3d-chat-card:hover .tarot3d-foil {
+  opacity: 0.72;
+}
+
+/* Shared pills */
+.tarot3d-entropy-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 191, 36, 0.38);
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+}
+
+.tarot3d-entropy-pill.is-trng {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(14, 165, 233, 0.18);
+  color: #bae6fd;
+}
+
+.tarot3d-entropy-pill.is-pool {
+  border-color: rgba(192, 132, 252, 0.55);
+  background: rgba(168, 85, 247, 0.18);
+  color: #e9d5ff;
+}
+
+.tarot3d-orient-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  color: #fef3c7;
+}
+
+.tarot3d-orient-pill.is-reversed {
+  background: rgba(244, 114, 182, 0.2);
+  border-color: rgba(244, 114, 182, 0.5);
+  color: #fbcfe8;
+}
+
+/* =========================================================================
+   MODE A: Full Cinematic 3D Tarot Stage (scoped inside #page-chat)
+   ========================================================================= */
+.tarot3d-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 65;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tarot3d-stage.is-visible {
+  opacity: 1;
+}
+
+.tarot3d-stage.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tarot3d-backdrop {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse at 50% 45%,
+    rgba(18, 14, 42, 0.86) 0%,
+    rgba(7, 6, 18, 0.93) 100%
+  );
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.tarot3d-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.tarot3d-content {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 26px 18px;
+  box-sizing: border-box;
+  color: #f8fafc;
+}
+
+.tarot3d-header {
+  width: 100%;
+  max-width: 960px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.tarot3d-title-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.tarot3d-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #fef9e7;
+  text-shadow: 0 2px 18px rgba(var(--t3d-accent-rgb, 245, 158, 11), 0.45);
+}
+
+.tarot3d-subtitle {
+  margin: 0;
+  font-size: 12.5px;
+  color: rgba(226, 232, 240, 0.78);
+}
+
+.tarot3d-dismiss-btn {
+  flex-shrink: 0;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(253, 230, 138, 0.36);
+  background: rgba(15, 23, 42, 0.58);
+  color: #fef3c7;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: background 0.18s ease, border-color 0.18s ease, transform 0.18s ease;
+}
+
+.tarot3d-dismiss-btn:hover {
+  background: rgba(var(--t3d-accent-rgb, 245, 158, 11), 0.24);
+  border-color: rgba(253, 230, 138, 0.75);
+  transform: translateY(-1px);
+}
+
+/* Arena & Shuffle Fan */
+.tarot3d-arena {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  max-width: 1040px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  perspective: 1400px;
+  overflow-y: auto;
+  padding: 10px 4px;
+}
+
+.tarot3d-shuffle-fan {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  perspective: 1200px;
+  pointer-events: none;
+  transition: opacity 0.32s ease, transform 0.36s ease;
+}
+
+.tarot3d-shuffle-fan.is-gone {
+  opacity: 0;
+  transform: scale(0.85);
+}
+
+.tarot3d-fan-card {
+  position: absolute;
+  width: 136px;
+  aspect-ratio: 2 / 3;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow:
+    0 18px 36px rgba(2, 6, 23, 0.65),
+    0 0 0 1px rgba(251, 191, 36, 0.45);
+  transform: translate3d(0, 18px, calc(var(--fan-i) * -4px)) rotateX(24deg) rotateZ(0deg) scale(0.84);
+  transition:
+    transform 0.48s cubic-bezier(0.22, 1.15, 0.36, 1),
+    opacity 0.3s ease;
+}
+
+.tarot3d-shuffle-fan.is-fanned .tarot3d-fan-card {
+  transform: translate3d(
+      calc(var(--fan-off) * 44px),
+      calc(var(--fan-off) * var(--fan-off) * 4px),
+      calc((3 - var(--fan-i)) * 8px)
+    )
+    rotateX(16deg)
+    rotateZ(calc(var(--fan-off) * 10deg))
+    scale(1);
+}
+
+.tarot3d-shuffle-fan.is-converging .tarot3d-fan-card {
+  transform: translate3d(0, -10px, 60px) rotateX(6deg) rotateZ(calc(var(--fan-off) * -2deg)) scale(0.92);
+  opacity: 0;
+}
+
+/* Cards Grid */
+.tarot3d-cards-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 20px;
+  width: 100%;
+  transform-style: preserve-3d;
+}
+
+.tarot3d-stage.is-grand .tarot3d-cards-grid {
+  gap: 14px;
+}
+
+.tarot3d-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 210px;
+  transform: translate3d(0, var(--slot-lift, 0px), 0) rotateZ(var(--slot-angle, 0deg));
+  transition:
+    transform 0.6s cubic-bezier(0.22, 1.1, 0.36, 1),
+    opacity 0.42s ease;
+}
+
+.tarot3d-stage.is-single .tarot3d-slot {
+  width: 244px;
+}
+
+.tarot3d-stage.is-trio .tarot3d-slot {
+  width: 196px;
+}
+
+.tarot3d-stage.is-medium .tarot3d-slot {
+  width: 158px;
+}
+
+.tarot3d-stage.is-grand .tarot3d-slot {
+  width: 132px;
+}
+
+.tarot3d-slot.is-pending {
+  opacity: 0;
+  transform: translate3d(0, 64px, -180px) scale(0.62) rotateX(34deg);
+  pointer-events: none;
+}
+
+.tarot3d-slot.is-dealt,
+.tarot3d-slot.is-settled {
+  opacity: 1;
+}
+
+.tarot3d-slot-pos {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--t3d-secondary, #fde68a);
+  text-transform: uppercase;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.65);
+}
+
+.tarot3d-card-shell {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  perspective: 1100px;
+  cursor: pointer;
+  outline: none;
+  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tarot3d-slot.is-settled .tarot3d-card-shell:hover {
+  transform: translateY(-6px);
+}
+
+.tarot3d-card-shell:focus-visible .tarot3d-face {
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 0 5px rgba(var(--t3d-accent-rgb, 245, 158, 11), 0.72),
+    0 18px 40px rgba(2, 6, 23, 0.65);
+}
+
+.tarot3d-slot-caption {
+  text-align: center;
+  max-width: 100%;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.36s ease 0.14s, transform 0.36s ease 0.14s;
+}
+
+.tarot3d-slot.is-settled .tarot3d-slot-caption {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.tarot3d-slot-name {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #fffbeb;
+}
+
+.tarot3d-stage.is-grand .tarot3d-slot-name {
+  font-size: 12px;
+}
+
+.tarot3d-slot-en {
+  font-size: 11px;
+  color: rgba(203, 213, 225, 0.72);
+  margin-top: 2px;
+}
+
+.tarot3d-slot-meaning {
+  margin-top: 5px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: rgba(226, 232, 240, 0.86);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tarot3d-stage.is-grand .tarot3d-slot-meaning {
+  font-size: 10.5px;
+  -webkit-line-clamp: 2;
+}
+
+/* Footer & progress */
+.tarot3d-footer {
+  width: 100%;
+  max-width: 520px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.tarot3d-hint {
+  font-size: 11.5px;
+  color: rgba(226, 232, 240, 0.74);
+  letter-spacing: 0.02em;
+  text-align: center;
+}
+
+.tarot3d-progress {
+  width: 180px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.tarot3d-progress-bar {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  transform: scaleX(1);
+  background: linear-gradient(90deg, var(--t3d-accent, #f59e0b), var(--t3d-secondary, #fde68a));
+}
+
+/* =========================================================================
+   MODE B: Non-Blocking Floating 3D Fate Card Summon
+   ========================================================================= */
+.tarot3d-fate-float {
+  position: absolute;
+  top: 72px;
+  right: 22px;
+  z-index: 60;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(24px, -10px, 0) scale(0.92);
+  transition:
+    opacity 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.42s cubic-bezier(0.22, 1.15, 0.36, 1);
+}
+
+.tarot3d-fate-float.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.tarot3d-fate-float.is-leaving {
+  opacity: 0;
+  transform: translate3d(-110px, -44px, 0) scale(0.55);
+  transition:
+    opacity 0.42s ease,
+    transform 0.44s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.tarot3d-fate-canvas {
+  position: absolute;
+  inset: -44px -48px;
+  width: calc(100% + 96px);
+  height: calc(100% + 88px);
+  pointer-events: none;
+}
+
+.tarot3d-fate-shell {
+  position: relative;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 34px 12px 12px;
+  max-width: 348px;
+  border-radius: 16px;
+  border: 1px solid rgba(var(--t3d-accent-rgb, 245, 158, 11), 0.42);
+  background: linear-gradient(145deg, rgba(16, 13, 38, 0.92), rgba(9, 8, 22, 0.94));
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow:
+    0 18px 44px rgba(2, 6, 23, 0.56),
+    0 0 28px rgba(var(--t3d-accent-rgb, 245, 158, 11), 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+  cursor: pointer;
+}
+
+.tarot3d-fate-card-scene {
+  width: 72px;
+  flex-shrink: 0;
+  aspect-ratio: 2 / 3;
+  perspective: 800px;
+}
+
+.tarot3d-fate-card-scene .tarot3d-face {
+  border-radius: 8px;
+}
+
+.tarot3d-fate-card-scene .tarot3d-front-frame {
+  inset: 3px;
+  border-radius: 5px;
+}
+
+.tarot3d-fate-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tarot3d-fate-kicker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: rgba(253, 230, 138, 0.85);
+}
+
+.tarot3d-fate-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 14px;
+  color: #fffbeb;
+}
+
+.tarot3d-fate-en {
+  font-size: 11px;
+  color: rgba(203, 213, 225, 0.72);
+}
+
+.tarot3d-fate-meaning {
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: rgba(226, 232, 240, 0.86);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tarot3d-fate-close {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(226, 232, 240, 0.8);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.tarot3d-fate-close:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
+/* =========================================================================
+   MODE C: Local-Only 3D Enhanced Cards Inside Chat Bubbles
+   ========================================================================= */
+.tarot3d-chat-enhanced {
+  perspective: 1100px;
+}
+
+.tarot-spread-card.tarot3d-chat-card {
+  cursor: pointer;
+  transform-style: preserve-3d;
+  transform: perspective(900px) rotateX(var(--t3d-rx, 0deg)) rotateY(var(--t3d-ry, 0deg));
+  transition:
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.22s ease,
+    box-shadow 0.24s ease;
+}
+
+.tarot-spread-card.tarot3d-chat-card.is-tilting {
+  transition:
+    transform 0.06s linear,
+    border-color 0.22s ease,
+    box-shadow 0.24s ease;
+  border-color: rgba(var(--t3d-accent-rgb, 245, 158, 11), 0.58);
+  box-shadow:
+    0 14px 28px rgba(2, 6, 23, 0.28),
+    0 0 18px rgba(var(--t3d-accent-rgb, 245, 158, 11), 0.18);
+}
+
+.tarot-spread-card.tarot3d-chat-card .card-artwork.tarot3d-inline-scene {
+  overflow: visible;
+  background: transparent;
+  perspective: 800px;
+}
+
+.tarot-spread-card.tarot3d-chat-card .tarot3d-inline-flipper .tarot3d-face {
+  border-radius: 8px;
+  box-shadow:
+    0 8px 18px rgba(2, 6, 23, 0.34),
+    0 0 0 1px rgba(251, 191, 36, 0.32);
+}
+
+@media (max-width: 720px) {
+  .tarot3d-fate-float {
+    left: 12px;
+    right: 12px;
+    top: 64px;
+  }
+  .tarot3d-fate-shell {
+    max-width: none;
+  }
+  .tarot3d-stage.is-single .tarot3d-slot {
+    width: 196px;
+  }
+  .tarot3d-stage.is-trio .tarot3d-slot {
+    width: 144px;
+  }
+}

@@ -96,7 +96,7 @@
     try {
       const res = await targetAgent.compactNow();
       if (statusEl) {
-        const stats = cm.getStats();
+        const stats = targetAgent._backendStats?.context || cm.getStats();
         statusEl.textContent = res.skipped
           ? `跳过：${res.message}（当前占用 ${stats.usageWithReserve ?? stats.usage}%）`
           : `${res.message}（当前占用 ${stats.usageWithReserve ?? stats.usage}%）`;

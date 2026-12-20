@@ -966,17 +966,17 @@
 .lite-ic-dir { color: var(--accent); }
 
 /* V2 Frontend Polish */
-html[data-frontend='v2'] .lite-editor {
+html[data-shell-layout='sidebar'] .lite-editor {
   background: var(--v2-canvas, var(--bg-primary));
 }
 
-html[data-frontend='v2'] .lite-sidebar {
+html[data-shell-layout='sidebar'] .lite-sidebar {
   background: var(--v2-sidebar, var(--bg-primary));
 }
 
-html[data-frontend='v2'] .lite-rail,
-html[data-frontend='v2'] .lite-tabbar,
-html[data-frontend='v2'] .lite-statusbar {
+html[data-shell-layout='sidebar'] .lite-rail,
+html[data-shell-layout='sidebar'] .lite-tabbar,
+html[data-shell-layout='sidebar'] .lite-statusbar {
   background: var(--v2-surface-subtle, var(--bg-tertiary));
 }
 

@@ -141,7 +141,7 @@
       queued = true;
       requestAnimationFrame(() => {
         queued = false;
-        if (document.documentElement.dataset.frontend === 'v2') renderToolGroups(transcript);
+        if (document.documentElement.dataset.shellLayout === 'sidebar') renderToolGroups(transcript);
         else cleanupToolGroups(transcript);
       });
     };
@@ -158,10 +158,9 @@
     updateToolGroup.get(card.parentElement)?.();
   }
 
-  function wireToolDisclosure(card, toolName, args) {
+  function wireToolDisclosure(card, toolName, args, summaryText = summarizeToolTarget(toolName || card.dataset.toolName, args)) {
     const header = card.querySelector('.tool-call-header');
     if (!header) return;
-    const summaryText = summarizeToolTarget(toolName || card.dataset.toolName, args);
     if (summaryText && !header.querySelector('.tool-call-summary')) {
       const code = document.createElement('code');
       code.className = 'tool-call-summary';
@@ -180,12 +179,18 @@
 
   document.addEventListener('click', event => {
     const button = event.target.closest?.('.tool-call-disclosure');
-    if (!button || document.documentElement.dataset.frontend !== 'v2') return;
+    if (!button || document.documentElement.dataset.shellLayout !== 'sidebar') return;
     const card = button.closest('.tool-call, .tool-call-card');
     const expanded = card.classList.toggle('tool-call-expanded');
     button.setAttribute('aria-expanded', String(expanded));
   });
 
+  const deferredToolResults = new WeakMap();
+  // A short substring can retain its entire backing string for the lifetime of the card.
+  function boundedToolText(text, limit) {
+    if (!text || text.length <= limit) return text || '';
+    return text.slice(0, limit).split('').join('');
+  }
   function addToolCallToChat(displayName, toolName, args, callId) {
     // runSubAgent 工具调用不在此显示卡片 — 子代理有独立的卡片和详情模态框
     // 避免 args 中过长的任务描述和 result 撑爆聊天页面
@@ -200,11 +205,24 @@
     // 截断 args：字符串值限制 200 字符，对象 JSON 限制 500 字符
     const argsStr = Object.entries(args || {})
       .map(([k, v]) => {
-        if (typeof v === 'string') return `${k}: ${v.substring(0, 200)}${v.length > 200 ? '…' : ''}`;
+        if (typeof v === 'string') return `${k}: ${boundedToolText(v, 200)}${v.length > 200 ? '…' : ''}`;
         const json = JSON.stringify(v);
-        return `${k}: ${json.length > 500 ? json.substring(0, 500) + '…' : json}`;
+        return `${k}: ${json.length > 500 ? boundedToolText(json, 500) + '…' : json}`;
       })
       .join('\n');
+    appendChatElement(el);
+    const summary = summarizeToolTarget(toolName, args);
+    const render = () => renderToolCard(el, displayName, toolName, argsStr, summary);
+    if (toolName !== 'presentInteractive' && window.VirtualScroller?.deferRow(el, render, 128)) {
+      deferredToolResults.set(el, null);
+    } else {
+      render();
+      rememberInteractiveData(el, toolName, args);
+    }
+    return el;
+  }
+
+  function renderToolCard(el, displayName, toolName, argsStr, summary) {
     el.innerHTML = `
       <div class="tool-call-header">
         <i class="fa-solid fa-gear fa-spin"></i>
@@ -213,19 +231,19 @@
       </div>
       ${argsStr ? `<div class="tool-call-args">${escapeHtml(argsStr)}</div>` : ''}
       <div class="tool-call-result" style="display:none"></div>`;
-    wireToolDisclosure(el, toolName, args);
-    rememberInteractiveData(el, toolName, args);
-    appendChatElement(el);
-    // Ensure complete scroll to bottom
-    scrollElementIntoView(el);
+    wireToolDisclosure(el, toolName, null, summary);
+    const preview = deferredToolResults.get(el);
+    if (preview) paintToolResult(el, preview);
+    if (el.classList.contains('tool-call-expanded')) {
+      el.querySelector('.tool-call-disclosure')?.setAttribute('aria-expanded', 'true');
+    }
   }
 
-  function updateToolCallResult(toolName, result, isError = false, callId = null) {
-    let el = null;
-    if (callId) {
+  function updateToolCallResult(toolName, result, isError = false, callId = null, el = null) {
+    if (!el && callId) {
       // 同一轮多个同名工具调用时，必须按 callId 精确匹配，
       // 否则多个结果会全部覆盖到最后一个卡片上。
-      el = chatMessages.querySelector(`[data-tool-call-id="${cssEscape(callId)}"]`);
+      el = chatMessages.querySelector(`[data-tool-call-id="${cssEscape(callId)}"]`) || window.VirtualScroller?.tool(callId);
     }
     if (!el) {
       const els = chatMessages.querySelectorAll(`[data-tool-name="${toolName}"]`);
@@ -233,22 +251,24 @@
     }
     if (!el) return;
     const isFailure = isError || result?.ok === false;
+    const text = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
+    const preview = { isFailure, trng: result?.entropySource?.startsWith?.('TRNG'), text: boundedToolText(text, 500) };
+    if (deferredToolResults.has(el)) deferredToolResults.set(el, preview);
+    if (el.childElementCount) paintToolResult(el, preview);
+    else markToolCard(el, isFailure);
+    renderInteractiveResult(el, result);
+  }
+
+  function paintToolResult(el, {isFailure, trng, text}) {
     markToolCard(el, isFailure);
-    // Show TRNG badge if applicable
-    if (result?.entropySource && result.entropySource.startsWith('TRNG')) {
+    if (trng) {
       const badge = el.querySelector('.trng-badge');
       if (badge) badge.style.display = 'inline-flex';
     }
     const resultEl = el.querySelector('.tool-call-result');
     if (resultEl) {
       resultEl.style.display = 'block';
-      const text = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
-      resultEl.textContent = text.substring(0, 500);
+      resultEl.textContent = text;
       if (isFailure) resultEl.classList.add('error');
     }
-    // 增量推送：更新工具调用卡片的完整 outerHTML
-    if (el.id) {
-      WebUIMirror.pushDomEvent({ type: 'dom_update', selector: '#' + el.id, html: el.outerHTML });
-    }
-    renderInteractiveResult(el, result);
   }

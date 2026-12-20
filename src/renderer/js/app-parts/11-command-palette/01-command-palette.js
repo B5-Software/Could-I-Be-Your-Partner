@@ -27,7 +27,16 @@
     { cmd: '/model', icon: 'fa-robot', desc: '切换模型（仅本会话生效）' },
     { cmd: '/variant', icon: 'fa-gauge-high', desc: '切换变体 / 思考强度' },
     { cmd: '/minimal', icon: 'fa-wand-magic-sparkles', desc: '切换极简模式（精简提示词 + 最小工具集）' },
+    { cmd: '/temp', icon: 'fa-user-secret', desc: '开启或切换临时对话模式（不保存历史与记忆）' },
     { cmd: '/fork', icon: 'fa-code-branch', desc: '分支当前对话为新会话（/fork N 分支到第 N 条用户消息）' },
+    { cmd: '/undo', icon: 'fa-rotate-left', desc: '撤回最近一轮消息，恢复到输入框' },
+    { cmd: '/history', icon: 'fa-clock-rotate-left', desc: '打开对话历史', shortcut:'history' },
+    { cmd: '/topics', icon: 'fa-hashtag', desc: '打开话题集，可输入话题名称', shortcut:'topics' },
+    { cmd: '/usage', icon: 'fa-chart-bar', desc: '用量统计', shortcut:'usage' },
+    { cmd: '/logs', icon: 'fa-scroll', desc: '运行日志', shortcut:'logs' },
+    { cmd: '/todo', icon: 'fa-list-check', desc: '待办清单', shortcut:'todo' },
+    { cmd: '/stop', icon: 'fa-stop', desc: '停止当前任务', shortcut:'stop' },
+    { cmd: '/debug', icon: 'fa-bug', desc: '调试与性能监控', shortcut:'debug' },
     { cmd: '/clear', icon: 'fa-broom', desc: '清空上下文（保留可见聊天记录）' },
     { cmd: '/compact', icon: 'fa-compress', desc: '立即压缩当前上下文（可附加聚焦说明）' },
     { cmd: '/new', icon: 'fa-plus', desc: '新建同模式会话' },
@@ -179,6 +188,10 @@
     }
 
     const def = COMMAND_DEFS.find(c => c.cmd === cmd);
+    if (def?.shortcut) {
+      renderItems([{label:def.desc, icon:def.icon, action:def.shortcut, query:query.trim()}]);
+      showPanel();return;
+    }
     if (cmd === '/help') {
       renderItems(COMMAND_DEFS.map(c => ({ ...c, label: c.cmd })));
       showPanel();
@@ -267,6 +280,11 @@
       showPanel();
       return;
     }
+    if (cmd === '/undo') {
+      renderItems([{label:'撤回最近一轮消息',icon:'fa-rotate-left',desc:'停止当前生成并恢复草稿，已执行的文件操作不会回滚',action:'undo'}]);
+      showPanel();
+      return;
+    }
     if (cmd === '/clear') {
       renderItems([{
         label: '清空上下文（保留聊天记录）',
@@ -295,6 +313,23 @@
         desc: `模式：${getModeForInput(input) || 'chat'}`,
         action: 'new'
       }]);
+      showPanel();
+      return;
+    }
+    if (cmd === '/temp') {
+      const mode = getModeForInput(input);
+      if (mode !== 'chat') {
+        renderItems([{ label: '临时对话模式仅适用于 Chat 模式', icon: 'fa-user-secret', desc: '切换到 Chat 模式后使用' }]);
+      } else {
+        const isTemp = ag?.ephemeral === true;
+        const hasMsg = (ag?.contextManager?.getHistoryMessages?.() || []).some(m => m.role === 'user');
+        renderItems([{
+          label: isTemp ? (hasMsg ? '新建临时对话' : '关闭临时对话模式') : (hasMsg ? '新建临时对话' : '开启临时对话模式'),
+          icon: 'fa-user-secret',
+          desc: '不保存到历史记录，不读取也不写入长期记忆',
+          action: 'temp'
+        }]);
+      }
       showPanel();
       return;
     }
@@ -455,12 +490,40 @@
     }
 
     if (item && item.action) {
+      // Commit the command before any await. Its completion may happen on a
+      // different tab or after the user has started typing their next draft.
+      clearAndClose(input);
       try {
+        if (item.action === 'undo') {
+          const session = window.__sessionManager.getByAgent(ag);
+          if (!session) throw Error('没有可撤回的会话');
+          await ag._ensureBackend();
+          const result = await window.api.backendRequest('undo', ag.backendKey);
+          if (!result.ok) throw Error(result.error);
+          session.draft = result.text || '';
+          session.draftQuote = result.quote ? [].concat(result.quote) : null;
+          if (result.attachments?.length) {
+            session.draftAttachments = result.attachments;
+            if (session.active && session.mode==='chat') { currentAttachments=result.attachments; renderAttachments(); }
+            if (session.active && session.mode==='babe') { babeAttachments=result.attachments; renderBabeAttachments(); }
+          }
+          session.draftExcludedTopics = result.excludedTopics || [];
+          if (session.active) {
+            await activateSession(session.mode, session.key, {force:true});
+            if (!session.active) return;
+            input.value = session.draft;
+            window.CibypComposerMentions?.setSelection(input, [], session.draftExcludedTopics);
+            renderDraftQuote(session);
+            input.dispatchEvent(new Event('input'));
+            input.focus();
+          }
+          window.showToast?.('已撤回最近一轮消息，已执行的文件操作未回滚');
+          return;
+        }
         await runAction(item.action, item, input, ag);
       } catch (e) {
         if (typeof window.showToast === 'function') window.showToast('命令执行失败：' + (e && e.message ? e.message : e), 'error', 4000);
       }
-      clearAndClose(input);
       return;
     }
 
@@ -506,6 +569,8 @@
     // 先关闭面板再清空输入框，避免合成 input 事件与面板状态互相干扰
     closePanel();
     input.value = '';
+    const session = window.__sessionManager?.getActive(getModeForInput(input));
+    if (session) session.draft = '';
     // 仅在输入框所在页面可见时派发 input 事件并聚焦。
     // /config、/doctor 会切到设置页：此时 input 已隐藏，若派发合成 input，
     // 自动调高处理器会按 scrollHeight=0 把高度写成 0px，返回后输入框塌陷无法点击。
@@ -520,6 +585,14 @@
   async function runAction(action, item, input, ag) {
     const mode = getModeForInput(input);
     switch (action) {
+      case 'history': navigatePage('history'); setHistoryViewMode('all'); break;
+      case 'topics':
+        if(item.query) window.openHistoryTopic(item.query.replace(/^#/,''));
+        else {navigatePage('history'); setHistoryViewMode('topics');}
+        break;
+      case 'usage': case 'logs': case 'debug': openSettingsTab(action); break;
+      case 'todo': document.getElementById('btn-todo-sidebar')?.click(); break;
+      case 'stop': await ag.stop(); break;
       case 'goal': {
         await ag._ensureBackend();
         const goal = await window.api.backendRequest('goalCommand', ag.backendKey, item.goalAction, item.objective);
@@ -538,6 +611,7 @@
       case 'clear': await clearContext(ag); break;
       case 'compact': await compactContext(ag, item.focus); break;
       case 'new': createNewSessionForMode(mode); break;
+      case 'temp': await window.CibypTempChat?.toggle?.(); break;
       case 'config': openSettingsTab(item.tab); break;
       case 'doctor': openSettingsTab('environment'); break;
       case 'export': await exportConversation(ag, item.format || 'md'); break;
@@ -639,21 +713,46 @@
       if (typeof window.showToast === 'function') window.showToast('Agent 正在运行，请先停止再清空上下文', 'warn', 3500);
       return;
     }
-    if (typeof ag.clearContextOnly === 'function') ag.clearContextOnly();
+    if (typeof ag.clearContextOnly === 'function') await ag.clearContextOnly();
     if (typeof updateContextProgress === 'function') { try { updateContextProgress(); } catch (_) {} }
     if (typeof window.showToast === 'function') window.showToast('已清空上下文（可见聊天记录保留）', 'success', 3000);
   }
 
+  const compacting = new WeakSet();
   async function compactContext(ag, focus) {
-    if (!ag || typeof ag.compactNow !== 'function') return;
-    if (typeof window.showToast === 'function') window.showToast('正在压缩上下文…', 'info', 2000);
-    const res = await ag.compactNow(focus);
-    if (typeof updateContextProgress === 'function') { try { updateContextProgress(); } catch (_) {} }
-    const msg = (res && res.message) ? res.message : '压缩完成';
-    if (typeof window.showToast === 'function') {
-      window.showToast(msg, (res && res.ok && !res.skipped) ? 'success' : 'info', 4500);
+    if (!ag?.compactNow) return window.showToast?.('当前没有可压缩的会话', 'warn');
+    if (compacting.has(ag) || ag._compactionState?.phase === 'running')
+      return window.showToast?.('正在压缩上下文，请稍候', 'info');
+    if (ag.running) return window.showToast?.('请等待当前任务结束后再手动压缩', 'warn');
+    compacting.add(ag);
+    try {
+      const result = await ag.compactNow(focus);
+      if (!result?.ok && ag._compactionState?.phase !== 'error')
+        window.showToast?.(result?.message || '压缩失败', 'error');
+    } catch (error) {
+      window.showToast?.(error.message || '压缩失败', 'error');
+    } finally {
+      compacting.delete(ag);
+      window.CibypCompactionUI?.refresh();
+      updateContextProgress();
     }
   }
+
+  // The send buttons can be clicked after the command popup has lost focus.
+  window.CibypHandleCompactInput = input => {
+    const ag = getAgentForInput(input);
+    const { cmd, query } = parseCommandText(input.value);
+    if (cmd === '/compact') {
+      clearAndClose(input);
+      void compactContext(ag, query);
+      return true;
+    }
+    if (compacting.has(ag) || (ag?._compactionState?.source === 'manual' && ag._compactionState.phase === 'running')) {
+      window.showToast?.('正在压缩上下文，草稿已保留，请稍后发送', 'info');
+      return true;
+    }
+    return false;
+  };
 
   function createNewSessionForMode(mode) {
     if (typeof createNewSession === 'function') {

@@ -5,7 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const assert = require('node:assert/strict');
-app.disableHardwareAcceleration();
+const memoryProfile = process.argv.includes('--memory-profile');
+if (!memoryProfile) app.disableHardwareAcceleration();
 const nativeCodeOSS = process.argv.includes('--native-codeoss');
 if (!nativeCodeOSS) {
   // CI shell coverage does not download an IDE. The explicit native run uses the real runtime.
@@ -39,6 +40,13 @@ fs.writeFileSync(
     modalAnimations: false,
     theme: { frontend: 'v1', mode: 'light', accentColor: '#3d4148', backgroundColor: '#f7f8fa' },
     codeMode: { lastWorkspace: workspace },
+    imageGen: {
+      provider: 'openai',
+      model: 'studio-fixture',
+      apiUrl: 'http://image.fixture.local/v1/images/generations',
+      apiKey: 'fixture',
+      n: 2,
+    },
     llm: {
       provider: 'openai-compat',
       apiUrl: 'http://fixture.local/v1',
@@ -54,6 +62,19 @@ let calls = 0;
 require('../../src/main/net-proxy').install = () => {};
 const realFetch = global.fetch;
 global.fetch = async (url, options) => {
+  if (String(url).includes('image.fixture.local')) {
+    assert.equal(JSON.parse(options.body).n, 1);
+    const data = fs.readFileSync(
+      path.resolve(
+        __dirname,
+        JSON.parse(options.body).prompt.includes('frame only')
+          ? '../../src/renderer/assets/avatar-frames/bloom.png'
+          : '../../assets/icons/icons/512x512.png',
+      ),
+      'base64',
+    );
+    return Response.json({ data: [{ b64_json: data }] });
+  }
   if (String(url).includes('fixture.local')) {
     calls++;
     if (hold)
@@ -87,6 +108,7 @@ app.on('browser-window-created', (_event, win) => {
   win.setSkipTaskbar(true);
   win.webContents.setBackgroundThrottling(false);
   win.webContents.on('console-message', (event) => {
+    if (event.level === 'error') console.error('[renderer]', event.message.slice(0, 300));
     if (
       event.level === 'error' &&
       /Uncaught|Initialization failed|Failed to load /.test(event.message)
@@ -114,7 +136,7 @@ function finish(error) {
 }
 const checkHelpers = `
   const check = (v, message) => { if(!v) throw new Error(message); };
-  const until = async (fn, message = 'Condition timed out') => { const end = Date.now()+30000; while(!(await fn())) { if(Date.now()>end) throw new Error(message); await new Promise(r=>setTimeout(r,40)); } };
+  const until = async (fn, message = 'Condition timed out') => { const end = Date.now()+30000; while(!(await fn())) { if(Date.now()>end) throw new Error(message + ' (' + String(fn).slice(0,210) + ')'); await new Promise(r=>setTimeout(r,40)); } };
   const paint = () => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
 `;
 async function until(check, message, timeoutMs = 30000) {
@@ -147,6 +169,18 @@ ipcMain.once('app:renderer-ready', (event) =>
       contents.debugger.attach('1.3');
       await motionPreference('no-preference');
       win.setContentSize(1440, 940);
+      if (memoryProfile) {
+        await require('./memory-profile.cjs')(contents, checkHelpers, profile);
+        return finish();
+      }
+      if (process.argv.includes('--chat-only')) {
+        await require('./chat-interactions.cjs')(contents, checkHelpers, screenshot);
+        return finish();
+      }
+      if (process.argv.includes('--studio-only')) {
+        await require('./studio-and-cas.cjs')(contents, checkHelpers, screenshot);
+        return finish();
+      }
       await contents.executeJavaScript(`(async () => { ${checkHelpers}
       await until(()=>window.CibypFrontendShell && window.__sessionManager);
       check(document.documentElement.dataset.frontend==='v1','V1 default changed');
@@ -179,6 +213,17 @@ ipcMain.once('app:renderer-ready', (event) =>
       check(window.__sharedComponents.every(node=>node.isConnected),'Feature component was replaced');
       check(document.getElementById('session-tabs-host').closest('#sidebar'),'Sessions not in V2 sidebar');
       check(document.querySelector('.mode-switcher').closest('#sidebar'),'Modes not in V2 sidebar');
+      for (const value of ['v1', 'v2', 'v1', 'v2']) {
+        selector.value=value; selector.dispatchEvent(new Event('change',{bubbles:true}));
+        await until(()=>document.documentElement.dataset.frontend===value, 'Appearance switch failed ' + value);
+        await paint();
+        check((await window.api.getSettings()).theme.frontend===value, 'Appearance not saved ' + value);
+        check(window.__sharedAgent.running && window.__sharedManager===window.__sessionManager,'Switch interrupted the active session');
+        check(window.__sharedInput===document.getElementById('chat-input') && window.__sharedInput.value==='Draft survives the switch','Switch lost draft');
+        check(!!document.querySelector('#sidebar #session-tabs-host')===(value!=='v1'),'Wrong sidebar layout');
+        check(document.querySelectorAll('#session-tabs-host').length===1,'Duplicate sessions');
+        if (window.api.platform==='win32') check(!document.getElementById('open-rust-window').hidden, 'Rust launcher missing');
+      }
       window.navigatePage('chat'); await paint();
     })()`);
       assert.ok(release, 'The real model request was not held');
@@ -189,6 +234,17 @@ ipcMain.once('app:renderer-ready', (event) =>
       );
       await screenshot('v2-chat-light');
       await contents.executeJavaScript(`(async()=>{${checkHelpers}
+        const icons=[...document.querySelectorAll('.fa-solid,.fa-regular,.fa-brands,.fas,.far,.fab,.fa')];
+        const missing=icons.filter(el=>!getComputedStyle(el).getPropertyValue('--tabler-icon')).map(el=>el.className);
+        check(icons.length>50 && !missing.length,'V2 missing icons '+[...new Set(missing)].join(', '));
+        const dynamic=document.createElement('i');
+        dynamic.className='fa-solid fa-spinner fa-spin';
+        document.body.appendChild(dynamic);
+        const mask=()=>getComputedStyle(dynamic,'::before').maskImage;
+        const busy=mask();
+        dynamic.className='fa-solid fa-check';
+        check(busy.includes('data:image/svg+xml') && mask()!=='none' && busy!==mask(),'V2 dynamic icon replacement failed');
+        dynamic.remove();
         window.navigatePage('settings'); window.activateSettingsTab('network-privacy');
         await until(()=>document.querySelector('.settings-panel[data-tab="network-privacy"]').classList.contains('active'));
         const settings=await window.api.getSettings();
@@ -635,6 +691,11 @@ ipcMain.once('app:renderer-ready', (event) =>
         await window.api.setSettings({theme:{frontend:'v1'}});
         await until(()=>document.documentElement.dataset.frontend==='v1');
         check(document.querySelector('#main-content > #session-tabs-host'),'Browser V1 restore failed');
+        await window.api.setSettings({theme:{frontend:'v3'}});
+        await until(()=>document.documentElement.dataset.frontend==='v2','WebUI V3 maps to V2 layout');
+        check(document.querySelector('#sidebar #session-tabs-host'),'WebUI V2 sidebar layout missing');
+        check(!window.openRustDesktop && !window.desktopToolHost && !window.desktopDiagnostics, 'WebUI received native capabilities');
+        check(window.__webInput.value==='Browser draft', 'WebUI draft lost when normalizing v3 to v2');
         await window.api.setSettings({theme:{frontend:'v2'}});
         await until(()=>document.documentElement.dataset.frontend==='v2');
         check(window.__webInput===document.getElementById('chat-input') && window.__webInput.value==='Browser draft','Browser draft lost');
@@ -770,6 +831,33 @@ ipcMain.once('app:renderer-ready', (event) =>
         const next=window.__sessionManager.getActive('chat').agent;
         await next.sendMessage('Continue after deletion');
         check(!next._backendClosed && next.conversationId,'Replacement conversation is not usable');
+      })()`);
+      await require('./chat-interactions.cjs')(contents, checkHelpers, screenshot);
+      await contents.executeJavaScript(`(async () => { ${checkHelpers}
+        const $ = id => document.getElementById(id);
+        window.navigatePage('settings');
+        window.activateSettingsTab('debug');
+        check(window.desktopDiagnostics && !$('debug-devtools').disabled,'Desktop debugging controls unavailable');
+        for (const id of ['fps','cpu','memory','frame']) $('debug-'+id).click();
+        const overlay = $('debug-overlay');
+        await until(()=>!overlay.hidden && [...overlay.querySelectorAll('b')].every(el=>el.textContent!=='—'),'Performance overlay did not update');
+        check(getComputedStyle(overlay).pointerEvents==='none','Overlay intercepts clicks');
+        $('debug-processes').click();
+        await until(()=>$('debug-task-manager').querySelectorAll('tbody tr').length>=2,'Missing process metrics');
+        $('debug-pause').click();
+        await paint();
+      })()`);
+      await screenshot('debug-tasks');
+      await contents.executeJavaScript(`(async () => { ${checkHelpers}
+        document.getElementById('debug-task-manager').close();
+        await paint();
+      })()`);
+      await screenshot('debug');
+      await require('./studio-and-cas.cjs')(contents, checkHelpers, screenshot);
+      await contents.executeJavaScript(`(async () => { ${checkHelpers}
+        for (const el of document.querySelectorAll('[data-debug-stat]')) el.click();
+        check(document.getElementById('debug-overlay').hidden,'Performance overlay stayed active');
+        await paint();
       })()`);
       assert.ok(calls >= 2);
       assert.deepEqual(errors, []);

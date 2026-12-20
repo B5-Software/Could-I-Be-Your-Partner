@@ -84,6 +84,7 @@ class ContextManager {
     this._latestSystemPrompt = '';
     this._contextSources = new Map();
     this._transientSources = new Map(); // Recall is never persisted or summarized.
+    this._goalRecall = new WeakMap();
     this._admittedSources = null;
     this._epochCheckpoint = -1;
     this.summaries = []; // Compressed history summaries
@@ -141,6 +142,28 @@ class ContextManager {
     if (typeof content !== 'string' || this._transientSources.get(name) === content) return;
     this._transientSources.set(name, content);
     this.invalidateRealBasis();
+  }
+
+  // Recall follows its admitted user turn in a Goal. Keep the provider-only
+  // copy out of the transcript, checkpoint replay, undo and disk snapshots.
+  setGoalRecall(active, content, revision) {
+    if ((!active && this._hasGoalRecall) || revision !== this._recallRevision) {
+      if (this._hasGoalRecall) this.invalidateRealBasis();
+      this._goalRecall = new WeakMap();
+      this._hasGoalRecall = false;
+      this._recallRevision = revision;
+    }
+    this.setTransientContextSource('自动记忆', active ? '' : content);
+    if (!active) return;
+    const turn = this.messages.findLast(m => this._isUserTurn(m));
+    if (!turn || this._goalRecall.has(turn)) return;
+    if (!content) { this._goalRecall.set(turn, turn); return; }
+    const note = '【自动记忆 · 仅供参考，以本轮用户要求为准】\n' + content + '\n\n';
+    const parts = Array.isArray(turn.content)
+      ? [{ type: 'text', text: note }, ...turn.content] : note + turn.content;
+    this._goalRecall.set(turn, { ...turn, content: parts });
+    this._hasGoalRecall = true;
+    if (this.realBasis?.msgCount > this.messages.indexOf(turn)) this.invalidateRealBasis();
   }
 
   getRequestSystemPrompt() {
@@ -254,7 +277,7 @@ class ContextManager {
       total += this.estimateTokens(JSON.stringify(this.summaries));
     }
     for (const msg of this.messages) {
-      total += this.estimateMessageTokens(msg);
+      total += this.estimateMessageTokens(this._goalRecall.get(msg) || msg);
     }
     // 工具 schema 计入预算；估算整体乘校准因子
     return total + this.toolSchemaTokens;
@@ -295,7 +318,7 @@ class ContextManager {
     if (basis && basis.envelopeHash === this._envelopeHash() && this.messages.length >= basis.msgCount) {
       let appended = 0;
       for (let i = basis.msgCount; i < this.messages.length; i++) {
-        appended += this.estimateMessageTokens(this.messages[i]);
+        appended += this.estimateMessageTokens(this._goalRecall.get(this.messages[i]) || this.messages[i]);
       }
       return Math.ceil(basis.promptTokens + appended);
     }
@@ -326,6 +349,7 @@ class ContextManager {
    * @param {Array} messages 历史消息数组
    */
   loadFromHistory(messages, workingState) {
+    this._goalRecall = new WeakMap();
     this._transientSources.clear();
     this.invalidateRealBasis();
     const arr = Array.isArray(messages) ? messages.map(msg => ({ ...msg, metadata: { ...msg.metadata, messageId: msg.metadata?.messageId || `msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` } })) : [];
@@ -354,7 +378,7 @@ class ContextManager {
       this.compactionState = workingState.compaction?.phase === 'running' ? null : workingState.compaction || null;
       if (workingState.systemPrompt?.role === 'system') this.systemPrompt = workingState.systemPrompt;
       this._admittedSources = Array.isArray(workingState.admittedSources) ? new Map(workingState.admittedSources) : null;
-      this._epochCheckpoint = this.checkpointCount;
+      this._epochCheckpoint = workingState.epochCheckpoint ?? this.checkpointCount;
     }
   }
 
@@ -365,7 +389,8 @@ class ContextManager {
       // Unmodified tails reference the transcript; summaries and pruned results are separate.
       entries: this.messages.map(m => history.get(m.metadata?.messageId) === m ? { historyId: m.metadata.messageId } : { message: m }),
       summaries: this.summaries.slice(), boundaries: this.compactBoundaries.slice(),
-      checkpointCount: this.checkpointCount, prunedIndexes: [...this.prunedIndexes], pinnedMessages: this.pinnedMessages.slice(),
+      checkpointCount: this.checkpointCount, epochCheckpoint: this._epochCheckpoint,
+      prunedIndexes: [...this.prunedIndexes], pinnedMessages: this.pinnedMessages.slice(),
       systemPrompt: this.systemPrompt, admittedSources: this._admittedSources ? [...this._admittedSources] : null,
       compaction: this.compactionState
     };
@@ -518,89 +543,58 @@ class ContextManager {
 
   /**
    * 工具调用/结果配对切点分析。
-   * 返回 { safeAt: Set<number>, openerOf: Map<callId, idx> }
+   * 返回 { safeAt: Set<number>, pending: Set<callId> }
    * safeAt 包含所有"可以在此处切开"的下标（messages[i] 作为尾巴首条）。
    * 规则：messages[i] 是 tool 消息时不可切（其配对 opener 会被割走）。
    */
   _analyzeToolPairing() {
-    const safeAt = new Set();
-    const openers = new Map(); // tool_call_id -> assistant idx
+    const safeAt = new Set(), pending = new Set();
     for (let i = 0; i < this.messages.length; i++) {
       const m = this.messages[i];
-      if (m && m.role === 'assistant' && Array.isArray(m.tool_calls)) {
-        for (const tc of m.tool_calls) {
-          if (tc && tc.id) openers.set(tc.id, i);
-        }
+      if (!pending.size && m?.role !== 'tool') safeAt.add(i);
+      if (m?.role === 'assistant' && Array.isArray(m.tool_calls)) {
+        for (const tc of m.tool_calls) if (tc?.id) pending.add(tc.id);
       }
+      if (m?.role === 'tool') pending.delete(m.tool_call_id);
     }
-    for (let i = 0; i < this.messages.length; i++) {
-      const m = this.messages[i];
-      if (m && m.role === 'tool') {
-        // 切在 tool 消息前会把它的 opener 留在头里被替换 → 不允许
-        continue;
-      }
-      safeAt.add(i);
-    }
-    return { safeAt, openers };
+    return { safeAt, pending };
   }
 
-  /**
-   * 选择要压缩的头部范围 [start, end)（end 为保留尾巴的首条下标）。
-   * - 保留尾巴按 token 预算（retainTokens），而非"最近 N 条"。
-   * - 切点对齐 tool 配对：不允许 assistant.tool_calls 与其 tool 结果被切开。
-   * - 无安全范围（如尾部正在等工具结果、或头为空）返回 null。
-   */
-  findCompactRange(policy) {
-    const p = policy || this.resolvePolicy();
-    const n = this.messages.length;
-    if (n <= 1) return null;
-    const { safeAt, openers } = this._analyzeToolPairing();
-
-    let tailTokens = 0;
-    let cut = n;
-    for (let i = n - 1; i >= 0; i--) {
-      tailTokens += this.estimateMessageTokens(this.messages[i]);
-      cut = i;
-      if (tailTokens >= p.retainTokens) break;
-    }
-    if (cut >= n) cut = n - 1;
-
-    // 把切点调整到安全位置：cut 处若是 tool 消息，回退到其 opener
-    // （opener 是 assistant，一定是安全切点）。循环防多层异常结构。
-    let guard = 0;
-    while (cut > 0 && cut < n && this.messages[cut]?.role === 'tool' && guard++ < 64) {
-      const callId = this.messages[cut].tool_call_id;
-      const opener = callId != null ? openers.get(callId) : undefined;
-      cut = (typeof opener === 'number' && opener >= 0 && opener < cut) ? opener : cut - 1;
-    }
-    if (cut <= 0) return null; // 头部为空，无可压缩范围
-    if (!safeAt.has(cut)) {
-      // 最终兜底：向前找到最近的合法切点
-      let j = cut;
-      while (j > 0 && !safeAt.has(j)) j--;
-      cut = j;
-    }
-    if (cut <= 0 || cut >= n) return null;
-    return { start: 0, end: cut };
+  // A user-role checkpoint, tool image or Goal reminder isn't a new human turn.
+  _isUserTurn(msg) {
+    return msg?.role === 'user' && !['context-update', 'compaction-checkpoint'].includes(msg.metadata?.kind)
+      && (typeof msg.content === 'string' || typeof msg.metadata?.displayContent === 'string');
   }
 
-  /**
-   * /compact 强制压缩的切点：无视水位线，直接压掉最后一条用户消息之前的所有内容。
-   * 保留尾巴 = 最后一条用户消息及其之后的消息（含其工具调用闭环），
-   * 切点永远落在 user 消息上（天然安全切点，不会拆开 tool 配对）。
-   */
+  // Prefer complete recent turns. A very long single agent run can still
+  // compact at a settled step boundary, never between parallel tool results.
+  findCompactRange(policy = this.resolvePolicy()) {
+    const { safeAt, pending } = this._analyzeToolPairing();
+    if (pending.size) return null;
+    let tail = 0, cut = this.messages.length;
+    while (cut > 0 && tail < policy.retainTokens) {
+      const msg = this.messages[--cut];
+      tail += this.estimateMessageTokens(this._goalRecall.get(msg) || msg);
+    }
+    while (cut > 0 && !safeAt.has(cut)) cut--;
+    if (cut <= 0) return null;
+    for (let i = cut; i > 0; i--) {
+      if (safeAt.has(i) && this._isUserTurn(this.messages[i])) return { start: 0, end: i };
+    }
+    // The oldest turn alone may straddle the budget. Include its answer
+    // instead of leaving an orphan reply immediately after the checkpoint.
+    for (let i = cut + 1; i < this.messages.length; i++) {
+      if (safeAt.has(i) && this._isUserTurn(this.messages[i])) return { start: 0, end: i };
+    }
+    return cut < this.messages.length ? { start: 0, end: cut } : null;
+  }
+
   findForcedCompactRange() {
-    const n = this.messages.length;
-    if (n <= 2) return null;
-    let lastUser = -1;
-    for (let i = n - 1; i >= 0; i--) {
-      if (this.messages[i] && this.messages[i].role === 'user') { lastUser = i; break; }
-    }
-    if (lastUser <= 0) return null; // 没有更早的用户消息，无可压缩内容
-    const head = this.messages.slice(0, lastUser);
-    if (!head.some(m => m && (typeof m.content === 'string' ? m.content.trim() : true))) {
-      return null;
-    }
+    if (this.messages.length <= 2) return null;
+    const { safeAt, pending } = this._analyzeToolPairing();
+    if (pending.size) return null;
+    const lastUser = this.messages.findLastIndex(m => this._isUserTurn(m));
+    if (lastUser <= 0 || !safeAt.has(lastUser)) return null;
     return { start: 0, end: lastUser };
   }
 
@@ -611,7 +605,6 @@ class ContextManager {
    * @returns {number} 剪枝条数
    */
   pruneOldToolResults(policy, capChars = 800, keepHeadChars = 400) {
-    this.invalidateRealBasis();
     const p = policy || this.resolvePolicy();
     const n = this.messages.length;
     if (n === 0) return 0;
@@ -640,6 +633,7 @@ class ContextManager {
       this.prunedIndexes.add(i);
       pruned++;
     }
+    if (pruned) this.invalidateRealBasis();
     return pruned;
   }
 
@@ -728,10 +722,11 @@ class ContextManager {
     const transaction = { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, inProgress: true };
     this.compactionLock = transaction;
     const beforeTokens = this.getTotalTokens();
+    let summarizedCount = 0, retainedCount = this.messages.length;
     const report = (phase, extra = {}) => {
       if (this.compactionLock !== transaction) return;
       this.compactionState = {
-        id: transaction.id, phase, source: options.source || 'manual',
+        id: transaction.id, phase, source: options.source || 'manual', summarizedCount, retainedCount,
         beforeTokens, afterTokens: this.getTotalTokens(), startedAt: transaction.startedAt,
         ...extra
       };
@@ -746,24 +741,28 @@ class ContextManager {
     };
     try {
       const policy = this.resolvePolicy(options.policy);
-      let range = this.findCompactRange(policy);
-      // /compact 强制模式：普通范围不可用（例如总 token 低于保留预算）时，
-      // 退化为"压掉最后一条用户消息之前的全部内容"
-      if (!range && options.force) {
-        range = this.findForcedCompactRange();
-      }
+      const budgetRange = this.findCompactRange(policy);
+      const recentTurn = options.force ? this.findForcedCompactRange() : null;
+      // Manual compaction ignores the trigger threshold, but respects the
+      // configured suffix when possible and preserves the last human turn.
+      const range = recentTurn && (!budgetRange || recentTurn.end < budgetRange.end)
+        ? recentTurn : budgetRange;
       if (!range) {
-        return finish({ ok: true, message: '无可安全压缩的范围（消息不足或工具调用未闭合）', skipped: true });
+        return finish({ ok: true, message: this._analyzeToolPairing().pending.size
+          ? '还有工具调用未结束，请稍后重试' : '没有可压缩的早期对话，已保留最近一轮', skipped: true });
       }
       const { start, end } = range;
       const head = this.messages.slice(start, end);
-      if (!head.some(m => m && (typeof m.content === 'string' ? m.content.trim() : true))) {
-        return finish({ ok: true, message: '头部无实质内容可摘要', skipped: true });
+      if (!head.some(m => m && !['compaction-checkpoint','context-update'].includes(m.metadata?.kind)
+          && (m.tool_calls?.length || (typeof m.content === 'string' ? m.content.trim() : m.content)))) {
+        return finish({ ok: true, message: '上次摘要之后没有可压缩的新内容', skipped: true });
       }
+      summarizedCount = end - start;
+      retainedCount = this.messages.length - end;
       // Appends are safe; a reset, undo, prune or another checkpoint invalidates this prefix.
       const prefix = this.messages.slice(0, end);
       const valid = () => this.compactionLock === transaction && prefix.every((m, i) => this.messages[i] === m);
-      report('running', { summarizedCount: end - start, attempt: 1 });
+      // Report once per attempt below, including retries.
 
       // 合并旧 checkpoint：若头部已含此前压缩检查点，提醒摘要器它们是既定背景
       const priorCheckpoints = [];
@@ -851,11 +850,8 @@ class ContextManager {
       }
 
       const applied = this.applyCheckpoint(start, end, summary, { mechanical: false });
-      this.compactBoundaries.push({
-        timestamp: Date.now(), type: 'llm_checkpoint',
-        summarizedCount: end - start,
-        headTokens, summaryTokens: this.estimateTokens(summary)
-      });
+      Object.assign(this.compactBoundaries.at(-1), { summarizedCount, headTokens, summaryTokens: this.estimateTokens(summary) });
+      retainedCount = this.messages.length - 1;
       return finish({ ok: true, message: `已生成结构化检查点（压缩 ${end - start} 条消息）`, summary, checkpoint: applied });
     } catch (error) {
       report('error', { message: error.message || String(error), finishedAt: Date.now() });
@@ -870,8 +866,8 @@ class ContextManager {
   }
 
   /**
-   * 会话回放消息：与 getMessages() 前缀逐字节一致（system + 旧摘要块 + 头部消息），
-   * 末尾追加压缩指令。配合 tools 复用暖前缀缓存。
+   * 会话回放保留系统基线和早期工作消息，在末尾追加压缩指令。
+   * 排除仅限当前请求的记忆，避免把临时召回信息写入持久化摘要。
    */
   getReplayMessages(end, instruction) {
     const result = [];
@@ -1000,7 +996,7 @@ class ContextManager {
       });
     }
 
-    result.push(...this.messages);
+    for (const message of this.messages) result.push(this._goalRecall.get(message) || message);
     return result;
   }
 
@@ -1026,7 +1022,7 @@ class ContextManager {
       occupied,
       usageWithReserve,
       totalMessages: this.messages.length,
-      summaries: this.summaries.length,
+      summaries: this.summaries.length + this.checkpointIndexes.size,
       compactions: this.compactBoundaries.length,
       toolSchemaTokens: this.toolSchemaTokens,
       tokenCalibration: Number(this.tokenCalibration.toFixed(3)),
@@ -1050,12 +1046,14 @@ class ContextManager {
     const tools = this.toolSchemaTokens || 0;
     let chat = 0;
     let tool = 0;
+    let checkpoints = 0;
     for (const msg of this.messages) {
       if (!msg) continue;
       if (msg.role === 'tool') tool += estimateMsg(msg);
-      else if (msg.role === 'user' || msg.role === 'assistant') chat += estimateMsg(msg);
+      else if (msg.metadata?.kind === 'compaction-checkpoint') checkpoints += estimateMsg(msg);
+      else if (msg.role === 'user' || msg.role === 'assistant') chat += estimateMsg(this._goalRecall.get(msg) || msg);
     }
-    const summaries = (this.summaries || []).reduce((acc, s) => acc + this.estimateTokens(String(s || '')) + 4, 0);
+    const summaries = (this.summaries || []).reduce((acc, s) => acc + this.estimateTokens(String(s || '')) + 4, checkpoints);
     const rawSum = Math.max(1, system + tools + chat + tool + summaries);
     const used = stats.tokens;
     const scale = rawSum > 0 ? used / rawSum : 1;
@@ -1100,6 +1098,7 @@ class ContextManager {
   }
 
   clear() {
+    this._goalRecall = new WeakMap();
     this._transientSources.clear();
     this._admittedSources = null;
     this._contextSources.clear();
@@ -1123,6 +1122,8 @@ class ContextManager {
    * 可见聊天记录与持久化历史不动，下一次请求从全新上下文开始。
    */
   clearWorkingContext() {
+    this._goalRecall = new WeakMap();
+    this._transientSources.clear();
     this._admittedSources = null;
     this.invalidateRealBasis();
     this.messages = [];

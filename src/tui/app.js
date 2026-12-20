@@ -14,6 +14,11 @@
 'use strict';
 
 const { LineEditor } = require('./editor.js');
+const {
+  extractTopicsFromText,
+  extractConversationTopics,
+  filterHistoriesByTopic,
+} = require('../shared/topics');
 const { themeFromEnv, themeFromSettings } = require('./theme.js');
 const {
   parseInput,
@@ -1528,6 +1533,7 @@ class TuiApp {
       key,
       mode,
       workspacePath: mode === 'code' && this.runtime.prepareWorkspace ? null : workspacePath,
+      ...(options.temporary ? { temporary: true, ephemeral: true } : {}),
     });
     let hostWorkspace = '';
     let workspaceError = '';
@@ -1568,6 +1574,7 @@ class TuiApp {
       selection: null,
       workspace: workspacePath || '',
       minimalMode: false,
+      temporary: !!options.temporary,
       hostWorkspace,
       workspaceError,
     };
@@ -1661,6 +1668,7 @@ class TuiApp {
     this._startedAt = this.state.running ? this.clock() : 0;
     this.state.mode = session.mode || 'chat';
     this.state.minimalMode = session.minimalMode === true;
+    this.state.temporary = session.temporary === true;
     this.state.title = session.title || '';
     this.state.workspace = session.workspacePath || '';
     this.state.hostWorkspace = session.hostWorkspacePath || '';
@@ -1693,6 +1701,8 @@ class TuiApp {
   }
 
   async _submit(text) {
+    const restored = this.editor.undoContext;
+    delete this.editor.undoContext;
     const parsed = parseInput(text, { customCommands: this.customCommands });
     if (parsed.kind === 'command') {
       if (parsed.error) {
@@ -1716,10 +1726,13 @@ class TuiApp {
       return;
     }
     if ((!parsed.text || !parsed.text.trim()) && !this.attachments.length) return;
-    await this._send(parsed.text || '');
+    await this._send(
+      parsed.text || '',
+      restored && restored.text === text ? restored.options : undefined,
+    );
   }
 
-  async _send(text) {
+  async _send(text, options) {
     const state = this.state;
     const key = this.activeKey;
     if (state.mode === 'code' && state.workspaceError) {
@@ -1733,7 +1746,12 @@ class TuiApp {
     state.running = true;
     this._saveView();
     try {
-      const result = await this.runtime.sendMessage(key, text, attachments);
+      const result = await this.runtime.sendMessage(
+        key,
+        text,
+        attachments,
+        ...(options ? [options] : []),
+      );
       if (result?.ok === false) throw new Error(result.error || 'Request failed');
       if (result?.workspacePath) {
         state.workspace = result.workspacePath;
@@ -1862,6 +1880,104 @@ class TuiApp {
         await this.newSession(mode);
         return;
       }
+      case 'temp': {
+        const value = argText.trim().toLowerCase();
+        const on = value === 'on' || (!value && !this.state.temporary);
+        if (value && !['on', 'off'].includes(value)) throw Error('/temp [on|off]');
+        if (on && !this.state.temporary) {
+          this._beforeTemporary = this.activeKey;
+          await this.newSession('chat', undefined, { temporary: true });
+          this.pushEntry({
+            kind: 'notice',
+            text: '临时对话 · 不保存历史和记忆。/temp off 返回原会话。',
+          });
+        } else if (!on && this.state.temporary) {
+          if (this.runtime.getSession(this._beforeTemporary))
+            await this._switchSession(this._beforeTemporary);
+          else await this.newSession('chat');
+        }
+        return;
+      }
+      case 'plain': {
+        if (argText.trim())
+          await this._send(argText, { excludedTopics: extractTopicsFromText(argText) });
+        return;
+      }
+      case 'variant': {
+        const key = this.activeKey;
+        const choice = argText.trim();
+        if (!choice) {
+          const current = await this.runtime.getSessionModels(key);
+          this.pushEntry({
+            kind: 'notice',
+            text:
+              '推理强度 ' +
+              current.effort +
+              ' · ' +
+              (current.variants || []).map((v) => v.id).join(' / '),
+          });
+        } else {
+          const changed = await this.runtime.setSessionReasoning(
+            key,
+            choice === 'auto' ? null : choice,
+          );
+          if (!changed.ok) throw Error(changed.error);
+          this.pushEntry({ kind: 'notice', text: '推理强度已切换到 ' + choice });
+        }
+        return;
+      }
+      case 'doctor': {
+        const result = await this.runtime.api.detectEnvironment();
+        this.pushEntry({ kind: 'notice', text: JSON.stringify(result, null, 2) });
+        return;
+      }
+      case 'fork':
+      case 'export': {
+        const key = this.activeKey;
+        const view = await this.runtime.getView(key);
+        if (!view || this.activeKey !== key) return;
+        const { mode, title, conversationId, workspacePath, temporary } = view.session;
+        const data = { mode, id: conversationId, title, workspacePath, messages: view.messages };
+        if (name === 'export') {
+          const format = argText.trim() || 'md';
+          if (!['md', 'json'].includes(format)) throw Error('/export [md|json]');
+          const file = require('node:path').resolve('chat-' + Date.now() + '.' + format);
+          const content =
+            format === 'json'
+              ? JSON.stringify(data, null, 2)
+              : require('../main/services/conversation-archive').exportRows(
+                  [{ mode, data }],
+                  format,
+                );
+          await require('node:fs/promises').writeFile(file, content, { flag: 'wx', mode: 0o600 });
+          this.pushEntry({ kind: 'notice', text: file });
+          return;
+        }
+        if (mode === 'babe') throw Error('Babe 模式暂不支持分支');
+        const n = Number(argText.trim());
+        if (argText.trim() && (!Number.isInteger(n) || n < 1)) throw Error('/fork [N]');
+        const branch = n
+          ? require('../renderer/js/fork-utils').truncateToUserMessage(view.messages, n)
+          : { truncated: view.messages };
+        await this.newSession(mode, workspacePath, { temporary });
+        const next = this.activeKey;
+        await this.runtime.agentAction(next, 'loadFromHistory', [
+          {
+            ...data,
+            schemaVersion: 2,
+            id: require('node:crypto').randomUUID(),
+            parentId: conversationId,
+            title: (title || '新会话') + '（分支）',
+            messages: branch.truncated,
+            ts: Date.now(),
+            minimal: view.session.minimalMode,
+            llmOverride: view.llmOverride,
+          },
+        ]);
+        await this._switchSession(next, { reload: true });
+        if (branch.lastUserText) this.editor.setValue(branch.lastUserText);
+        return;
+      }
       case 'sessions': {
         const list = this.runtime
           .listSessions()
@@ -1877,6 +1993,7 @@ class TuiApp {
           options: list.map((s) => ({
             label:
               (s.title || 'New') +
+              (s.temporary ? ' · 临时' : '') +
               (s.key === this.activeKey ? ' · ' + t('ui.tui.currentSession', '当前') : '') +
               '  [' +
               (s.mode || 'chat') +
@@ -1891,8 +2008,12 @@ class TuiApp {
         };
         return;
       }
+      case 'topics': {
+        await this._openHistoryModal('open', '#' + argText.trim().replace(/^#/, ''));
+        return;
+      }
       case 'history': {
-        await this._openHistoryModal();
+        await this._openHistoryModal('open', argText.trim());
         return;
       }
       case 'open': {
@@ -2077,6 +2198,13 @@ class TuiApp {
         state.search = null;
         state.modal = null;
         editor.setValue(result.text || '');
+        if (result.attachments?.length && key === this.activeKey)
+          this.attachments = result.attachments;
+        if (result.quote || result.excludedTopics)
+          editor.undoContext = {
+            text: result.text,
+            options: { quote: result.quote, excludedTopics: result.excludedTopics },
+          };
         state.toast = {
           text: t('ui.tui.undone', '已撤回最近一条消息；已执行的文件修改不会回滚'),
         };
@@ -2270,6 +2398,11 @@ class TuiApp {
         return;
       }
       case 'clear': {
+        if (argText.trim() === 'context') {
+          await this.runtime.agentAction(this.activeKey, 'clearContextOnly');
+          this.pushEntry({ kind: 'notice', text: '已清空上下文，保留可见消息和历史记录。' });
+          return;
+        }
         this.state.messages = [];
         this.state.scrollOffset = 0;
         this._toolEntries.clear();
@@ -2697,14 +2830,17 @@ class TuiApp {
     }
     if (this.state !== state) return;
     const prefix = query.toLowerCase();
-    const options = list
+    const byTopic = prefix.startsWith('#');
+    const options = (byTopic ? filterHistoriesByTopic(list, null, prefix.slice(1), true) : list)
       .filter(
         (item) =>
+          byTopic ||
           !prefix ||
           String(item.title || 'New')
             .toLowerCase()
             .includes(prefix) ||
-          String(item.id).toLowerCase().includes(prefix),
+          String(item.id).toLowerCase().includes(prefix) ||
+          extractConversationTopics(item).some((t) => t.toLowerCase().includes(prefix)),
       )
       .map((item) => {
         const session = live.find((entry) => entry.conversationId === item.id);
@@ -2717,6 +2853,12 @@ class TuiApp {
         return {
           label:
             title +
+            (byTopic
+              ? '  ' +
+                extractConversationTopics(item)
+                  .map((t) => '#' + t)
+                  .join(' ')
+              : '') +
             (current ? ' · ' + t('ui.tui.currentSession', '当前') : '') +
             (date ? '  · ' + String(date).slice(0, 10) : ''),
           value: item.id,
@@ -2783,6 +2925,7 @@ class TuiApp {
   }
 
   async _openHistory(id) {
+    if (this.state.temporary) await this.newSession('chat');
     const state = this.state;
     const key = this.activeKey;
     try {

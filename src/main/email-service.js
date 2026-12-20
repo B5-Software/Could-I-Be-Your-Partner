@@ -6,13 +6,18 @@
  * TOTP-based authentication for email control
  */
 
-const nodemailer = require('nodemailer');
-const imapSimple = require('imap-simple');
-const { simpleParser } = require('mailparser');
-const { TOTP, Secret } = require('otpauth');
-const QRCode = require('qrcode');
 const crypto = require('crypto');
 const netProxy = require('./net-proxy');
+let _nodemailer;
+let _imapSimple;
+let _simpleParser;
+let _otpauth;
+let _qrcode;
+const getNodemailer = () => (_nodemailer ||= require('nodemailer'));
+const getImapSimple = () => (_imapSimple ||= require('imap-simple'));
+const getSimpleParser = () => (_simpleParser ||= require('mailparser').simpleParser);
+const getOtpAuth = () => (_otpauth ||= require('otpauth'));
+const getQRCode = () => (_qrcode ||= require('qrcode'));
 
 class EmailService {
   constructor() {
@@ -93,6 +98,7 @@ class EmailService {
    * Generate a new TOTP secret and return the provisioning URI + QR code data URL
    */
   async generateTOTPSecret(accountName = 'CIBYP-Email') {
+    const { TOTP, Secret } = getOtpAuth();
     const secret = new Secret({ size: 20 });
     const totp = new TOTP({
       issuer: 'CouldIBeYourPartner',
@@ -104,7 +110,7 @@ class EmailService {
     });
 
     const uri = totp.toString();
-    const qrDataUrl = await QRCode.toDataURL(uri);
+    const qrDataUrl = await getQRCode().toDataURL(uri);
 
     return {
       secret: secret.base32,
@@ -119,6 +125,7 @@ class EmailService {
   verifyTOTP(code, windowMinutes = 5) {
     if (!this.config?.totpSecret) return false;
 
+    const { TOTP, Secret } = getOtpAuth();
     const totp = new TOTP({
       issuer: 'CouldIBeYourPartner',
       label: 'CIBYP-Email',
@@ -139,6 +146,7 @@ class EmailService {
    */
   getCurrentTOTP() {
     if (!this.config?.totpSecret) return null;
+    const { TOTP, Secret } = getOtpAuth();
     const totp = new TOTP({
       issuer: 'CouldIBeYourPartner',
       label: 'CIBYP-Email',
@@ -161,7 +169,7 @@ class EmailService {
       if (proxyUrl) this.config.smtp.proxy = proxyUrl;
       else delete this.config.smtp.proxy;
     } catch { /* ignore */ }
-    this.transporter = nodemailer.createTransport(this.config.smtp);
+    this.transporter = getNodemailer().createTransport(this.config.smtp);
     await this.transporter.verify();
     return { ok: true, message: 'SMTP连接成功' };
   }
@@ -183,7 +191,7 @@ class EmailService {
   async connectIMAP() {
     if (!this.config) throw new Error('邮箱未配置');
     console.log('[Email] Connecting IMAP to', this.config.imap.imap.host + ':' + this.config.imap.imap.port, 'user:', this.config.imap.imap.user, 'tls:', this.config.imap.imap.tls);
-    this.imapConnection = await imapSimple.connect(this.config.imap);
+    this.imapConnection = await getImapSimple().connect(this.config.imap);
     await this.imapConnection.openBox('INBOX');
     console.log('[Email] IMAP connected and INBOX opened');
     return { ok: true, message: 'IMAP连接成功' };
@@ -220,7 +228,7 @@ class EmailService {
           console.log('[Email] Message has no body part, skipping UID:', msg.attributes?.uid);
           continue;
         }
-        const parsed = await simpleParser(all.body);
+        const parsed = await getSimpleParser()(all.body);
         const fromAddr = parsed.from?.text || '';
         console.log('[Email] Parsed message UID:', msg.attributes?.uid, 'from:', fromAddr, 'subject:', parsed.subject);
         // 白名单二次过滤：仅接受白名单内发件人的邮件

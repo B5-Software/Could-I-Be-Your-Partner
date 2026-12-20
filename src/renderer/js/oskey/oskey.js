@@ -147,7 +147,22 @@
         global.ImeEngineInstance.initZh(global.ImeZhDict);
         return true;
       }
-      // Prefer compact gzipped JSON (~16 MB vs 53 MB JS) via native DecompressionStream
+      // 1. Prefer main-process IPC loader: works reliably in packaged file:// Electron builds
+      //    where fetch('file:///...ime-dict-zh.json.gz') is blocked by Chromium/CSP and .js is excluded.
+      if (global.api && typeof global.api.imeLoadDict === 'function') {
+        try {
+          const res = await global.api.imeLoadDict('zh');
+          if (res && res.ok && typeof res.json === 'string' && res.json.length > 0) {
+            const data = JSON.parse(res.json);
+            global.ImeZhDict = data;
+            global.ImeEngineInstance.initZh(data);
+            return true;
+          }
+        } catch (_) {
+          /* Fall through to HTTP fetch / script fallback */
+        }
+      }
+      // 2. HTTP/WebUI path: compact gzipped JSON (~17 MB vs 56 MB JS) via native DecompressionStream
       if (typeof fetch === 'function' && typeof DecompressionStream === 'function') {
         try {
           const resp = await fetch('../../../assets/ime/ime-dict-zh.json.gz');
@@ -163,6 +178,7 @@
           /* Fall back to uncompressed JS in dev environments without .json.gz */
         }
       }
+      // 3. Dev fallback: uncompressed JS dictionary
       await loadScript('../../../assets/ime/ime-dict-zh.js');
       if (global.ImeZhDict) {
         global.ImeEngineInstance.initZh(global.ImeZhDict);
@@ -181,7 +197,7 @@
       ...auxFiles.map((f) => loadScript(f[0]).then(() => {
         const data = global[f[1]];
         if (data) f[2](data);
-      })),
+      }).catch(() => false)),
     ])
       .then(() => {
         this.dictLoaded = !!global.ImeZhDict;

@@ -132,10 +132,6 @@
       }
       if (codeHistorySearch) codeHistorySearch.refresh();
       else HistoryList.setItems(listEl, codeHistoryRawItems);
-      HistoryList.materializeAll();
-      const pageHtml = document.getElementById('page-code-history')?.innerHTML || '';
-      HistoryList.restoreAll();
-      WebUIMirror.pushDomEvent({ type: 'dom_replace', container: '#page-code-history', html: pageHtml });
     } catch (e) {
       HistoryList.showMessage(listEl, `<div class="empty-state"><i class="fa-solid fa-triangle-exclamation"></i><p>${escapeHtml(e.message)}</p></div>`);
     }

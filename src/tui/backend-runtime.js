@@ -95,6 +95,7 @@ async function createBackendRuntime(client) {
     refresh,
     getSession: (key) => sessions.get(key),
     getStats: (key) => views.get(key)?.stats,
+    getView: (key) => client.request('getView', key, { includeDisplay: false }),
     getSessionDetails: (key) => {
       const view = views.get(key);
       return view

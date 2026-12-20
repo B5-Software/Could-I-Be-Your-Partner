@@ -218,16 +218,8 @@ class VmFs {
   async readFile(filePath, encoding) {
     try {
       const buf = await this.readBuffer(filePath);
-      const iconv = require('iconv-lite');
-      if (encoding) {
-        const encName = fileEncoding.normalizeEncodingName(encoding);
-        if (iconv.encodingExists(encName)) {
-          return { ok: true, content: iconv.decode(buf, encName), encoding: encName, eol: fileEncoding.detectEolFromBuffer(buf) };
-        }
-        return { ok: true, content: buf.toString('utf-8'), encoding: 'utf-8', eol: fileEncoding.detectEolFromBuffer(buf) };
-      }
-      const enc = fileEncoding.detectEncodingName(buf);
-      return { ok: true, content: iconv.decode(buf, enc), encoding: enc, eol: fileEncoding.detectEolFromBuffer(buf) };
+      const enc = encoding ? fileEncoding.normalizeEncodingName(encoding) : fileEncoding.detectEncodingName(buf);
+      return fileEncoding.decodeEditableText(buf, enc, fileEncoding.detectEolFromBuffer(buf));
     } catch (e) {
       return { ok: false, error: '虚拟机文件读取失败: ' + e.message };
     }
@@ -265,9 +257,10 @@ class VmFs {
     if (!encoding) encoding = 'utf-8';
     if (!eol) eol = 'lf';
     let text = String(content == null ? '' : content);
-    const unified = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    text = eol === 'crlf' ? unified.replace(/\n/g, '\r\n') : unified;
-    const buf = iconv.encodingExists(encoding) ? iconv.encode(text, encoding) : Buffer.from(text, 'utf8');
+    if (!options?.preserveLineEndings) {
+      text = text.replace(/\r\n?|\n/g, eol === 'crlf' ? '\r\n' : eol === 'cr' ? '\r' : '\n');
+    }
+    const buf = iconv.encodingExists(encoding) ? iconv.encode(text, encoding, { addBOM: options?.bom === true }) : Buffer.from(text, 'utf8');
     return { buf, encoding, eol };
   }
 

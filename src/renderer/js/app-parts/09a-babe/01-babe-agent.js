@@ -29,11 +29,10 @@
       bubble.reasoningSection.style.display = 'block';
       if (stream.finalized) {
         bubble.reasoningSection.classList.add('collapsed');
-        bubble.reasoningEl.innerHTML = renderMarkdown(bubble.rawReasoning);
+        window.VirtualReasoning.set(bubble.reasoningEl, bubble.rawReasoning);
       } else {
         bubble.reasoningSection.classList.remove('collapsed');
-        const rCursor = bubble.contentStarted ? '' : '<span class="streaming-cursor"></span>';
-        bubble.reasoningEl.innerHTML = renderMarkdown(bubble.rawReasoning) + rCursor;
+        window.VirtualReasoning.set(bubble.reasoningEl, bubble.rawReasoning, { live: !bubble.contentStarted, follow: true });
       }
     }
     if (bubble.rawContent) {
@@ -103,24 +102,20 @@
           if (data.content) {
             const cleanContent = data.content.replace(/【好感度[+-]?\d+】/g, '');
             bubble.rawContent += cleanContent;
+            if (!bubble.contentStarted && bubble.rawReasoning) {
+              window.VirtualReasoning.set(bubble.reasoningEl, bubble.rawReasoning, { delta: '' });
+            }
             bubble.contentStarted = true;
             bubble.contentEl.innerHTML = renderMarkdown(bubble.rawContent) + '<span class="streaming-cursor"></span>';
-            if (bubble.rawReasoning) bubble.reasoningEl.innerHTML = renderMarkdown(bubble.rawReasoning);
           }
           setReasoningLabel(bubble.reasoningSection, data);
-          if (data.reasoning) {
-            bubble.rawReasoning += data.reasoning;
+          const thought = ReasoningData.presentation(data).reasoning;
+          if (thought) {
+            bubble.rawReasoning += thought;
             bubble.reasoningSection.style.display = 'block';
-            const rCursor = bubble.contentStarted ? '' : '<span class="streaming-cursor"></span>';
-            renderStreamingReasoning(bubble.reasoningEl, renderMarkdown(bubble.rawReasoning) + rCursor);
+            window.VirtualReasoning.set(bubble.reasoningEl, bubble.rawReasoning, { live: !bubble.contentStarted, delta: thought, follow: true });
           }
           scrollChatToBottom(msgsEl);
-          if (!bubble.renderTimer) {
-            bubble.renderTimer = setTimeout(() => {
-              bubble.renderTimer = null;
-              if (bubble.el?.isConnected && bubble.el.id) WebUIMirror.pushDomEvent({ type: 'dom_update', selector: '#' + bubble.el.id, html: bubble.el.outerHTML });
-            }, 120);
-          }
           break;
         }
         case 'stream-end': {
@@ -140,7 +135,7 @@
               }
             }
             const cleanFinal = String(data.content || '').replace(/【好感度[+-]?\d+】/g, '').trimEnd();
-            if (cleanFinal || data.reasoning) {
+            if (cleanFinal || ReasoningData.presentation(data).reasoning) {
               bubble = createBabeStreamBubble();
               if (bubble?.el && data.requestId) bubble.el.setAttribute('data-stream-request', String(data.requestId));
             }
@@ -151,7 +146,8 @@
           }
           if (bubble.renderTimer) { clearTimeout(bubble.renderTimer); bubble.renderTimer = null; }
           setReasoningLabel(bubble.reasoningSection, data);
-          const hasReasoning = !!(data.reasoning || bubble.rawReasoning);
+          const finalReasoning = ReasoningData.presentation(data).reasoning || bubble.rawReasoning;
+          const hasReasoning = !!finalReasoning;
           const finalContent = (data.content || bubble.rawContent).replace(/【好感度[+-]?\d+】/g, '').trimEnd();
           bubble.rawContent = finalContent;
           const hasContent = !!(finalContent && finalContent.trim());
@@ -159,7 +155,7 @@
           if (hasReasoning) {
             bubble.reasoningSection.classList.add('collapsed');
             bubble.reasoningSection.style.display = 'block';
-            bubble.reasoningEl.innerHTML = renderMarkdown(data.reasoning || bubble.rawReasoning);
+            window.VirtualReasoning.set(bubble.reasoningEl, finalReasoning);
           }
           if (hasContent) {
             bubble.contentEl.innerHTML = renderMarkdown(finalContent);
@@ -175,7 +171,7 @@
           }
           window.CibypMessages?.bind(bubble.el, {mode:'babe', role:'assistant', content:finalContent});
           bubble.el.classList.remove('streaming');
-          if (bubble.el.id) WebUIMirror.pushDomEvent({ type: 'dom_update', selector: '#' + bubble.el.id, html: bubble.el.outerHTML });
+          if (hasContent) window.VirtualScroller.observeBody(bubble.el, finalContent, true);
           babeStreamBubble = null;
           break;
         }

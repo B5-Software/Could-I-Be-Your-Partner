@@ -101,6 +101,9 @@ function detectEolFromBuffer(buf) {
  * @returns {string} 规范化的 iconv-lite 编码名
  */
 function detectEncodingName(buf) {
+  if (buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) return 'utf-8';
+  if (buf[0] === 0xfe && buf[1] === 0xff) return 'utf-16be';
+  if (buf[0] === 0xff && buf[1] === 0xfe && !(buf[2] === 0 && buf[3] === 0)) return 'utf-16le';
   try {
     const chardet = require('chardet');
     const candidates = chardet.analyse(buf) || [];
@@ -125,6 +128,19 @@ function detectEncodingName(buf) {
 function detectFileEncoding(filePath) {
   const buf = fs.readFileSync(filePath);
   return { encoding: detectEncodingName(buf), eol: detectEolFromBuffer(buf), buf };
+}
+
+// Keep a leading signature out of the editable text while carrying it through
+// a read/replace/write cycle. Also use decoded line breaks for UTF-16 files.
+function decodeEditableText(buf, encoding, eol) {
+  const iconv = require('iconv-lite');
+  const decoded = iconv.decode(buf, encoding, { stripBOM: false });
+  const bom = decoded.startsWith('\uFEFF');
+  const content = bom ? decoded.slice(1) : decoded;
+  if (/^utf-?(16|32)|^ucs-?2/i.test(encoding)) {
+    eol = content.includes('\r\n') ? 'crlf' : content.match(/[\r\n]/)?.[0] === '\r' ? 'cr' : 'lf';
+  }
+  return { ok: true, content, encoding, eol, ...(bom ? { bom: true } : {}) };
 }
 
 /**
@@ -172,13 +188,12 @@ function writeTextFileWithEncoding(filePath, content, options = {}) {
   if (eol !== 'crlf' && eol !== 'cr' && eol !== 'lf') eol = 'lf';
   // 统一换行后再按目标模式写回
   let text = String(content);
-  const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  if (eol === 'crlf') text = normalized.replace(/\n/g, '\r\n');
-  else if (eol === 'cr') text = normalized.replace(/\n/g, '\r');
-  else text = normalized;
+  if (!options?.preserveLineEndings) {
+    text = text.replace(/\r\n?|\n/g, eol === 'crlf' ? '\r\n' : eol === 'cr' ? '\r' : '\n');
+  }
   const iconv = require('iconv-lite');
   const encName = iconv.encodingExists(encoding) ? encoding : 'utf-8';
-  const buf = iconv.encode(text, encName);
+  const buf = iconv.encode(text, encName, { addBOM: options?.bom === true });
   fs.writeFileSync(filePath, buf);
   return { encoding: encName, eol };
 }
@@ -191,6 +206,7 @@ module.exports = {
   detectEolFromBuffer,
   detectEncodingName,
   detectFileEncoding,
+  decodeEditableText,
   inferEncodingForNewFile,
   inferEolForNewFile,
   writeTextFileWithEncoding

@@ -91,15 +91,9 @@
     if (!session || !message) return;
     const ag = session.agent;
     if (!ag) return;
-    if (session.mode === 'chat') {
-      ag.sendMessage(message.text, message.attachments || []).catch(err => {
-        if (ag.onMessage) ag.onMessage('error', err?.message || String(err));
-      });
-    } else if (session.mode === 'code') {
-      ag.sendMessage(message.text, message.attachments || []).catch(() => {});
-    } else if (session.mode === 'babe') {
-      ag.sendMessage(message.text, message.attachments || []).catch(() => {});
-    }
+    ag.sendMessage(message.text, message.attachments || [], { quote: message.quote, excludedTopics: message.excludedTopics }).catch(err => {
+      ag.onMessage?.('error', err?.message || String(err));
+    });
   });
   AppBus.on('session-title', () => {
     if (typeof renderAllSessionTabs === 'function') renderAllSessionTabs();
@@ -118,8 +112,31 @@
           ? document.getElementById('babe-chat-input')
           : chatInput;
       if (input) session.draft = input.value || '';
+      session.draftMentions = window.CibypComposerMentions?.getSelectedMentions(input);
+      session.draftExcludedTopics = window.CibypComposerMentions?.getExcludedTopics(input);
+      if (session.mode === 'chat') session.draftAttachments = currentAttachments;
+      if (session.mode === 'babe') session.draftAttachments = babeAttachments;
     }
     if (typeof renderAllSessionTabs === 'function') renderAllSessionTabs();
+  });
+  AppBus.on('session-activated', ({ detail: { session, previous } }) => {
+    if (previous === session) return;
+    const { mode } = session;
+    const input = mode === 'chat' ? chatInput : document.getElementById(mode + '-chat-input');
+    if (input) {
+      input.value = session.draft || '';
+      input.style.height = 'auto';
+      window.CibypComposerMentions?.setSelection(input, session.draftMentions || [], session.draftExcludedTopics || []);
+    }
+    if (mode === 'chat') {
+      currentAttachments = session.draftAttachments || [];
+      renderAttachments();
+      window.CibypTempChat?.sync?.(session);
+    } else if (mode === 'babe') {
+      babeAttachments = session.draftAttachments || [];
+      renderBabeAttachments();
+    }
+    renderDraftQuote(session);
   });
   AppBus.on('session-closed', () => {
     if (typeof renderAllSessionTabs === 'function') renderAllSessionTabs();

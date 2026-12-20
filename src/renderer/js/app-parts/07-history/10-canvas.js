@@ -4,7 +4,7 @@
   const btnCloseCanvas = document.getElementById('btn-close-canvas');
   const canvasObjects = new Map(); // Store object references
 
-  window.initCanvas = function() {
+  window.initCanvas = function(attrs = {}) {
     if (!canvasPanel || !canvasSvg) {
       return { ok: false, error: '画布元素未找到' };
     }
@@ -16,6 +16,11 @@
 
     // Auto-clear canvas when initializing
     window.clearCanvas();
+    const dimensions = String(attrs.viewBox || '').trim().split(/[\s,]+/).map(Number);
+    const width = Math.min(16384,Math.max(1, Number(attrs.width) || 800));
+    const height = Math.min(16384,Math.max(1, Number(attrs.height) || 600));
+    canvasSvg.setAttribute('viewBox', dimensions.length === 4 && dimensions.every(Number.isFinite) && dimensions[2] > 0 && dimensions[3] > 0
+      ? dimensions.join(' ') : `0 0 ${width} ${height}`);
 
     return { ok: true, message: '画布已初始化并清空' };
   };
@@ -34,6 +39,13 @@
     return { ok: true, message: '画布已清空' };
   };
 
+  function setDrawingAttributes(element, attributes) {
+    for (const [key,value] of Object.entries(attributes || {})) {
+      if (key === 'text' || key === 'textContent') { element.textContent = String(value); continue; }
+      if (!/^(?:[xy][12]?|d|c[xy]|r[xy]?|width|height|points|fill|stroke|stroke-width|stroke-dasharray|stroke-linecap|stroke-linejoin|stroke-opacity|fill-opacity|opacity|font-size|font-weight|font-family|text-anchor|dominant-baseline|transform|viewBox)$/.test(key) || /url\s*\(/i.test(String(value))) continue;
+      element.setAttribute(key, String(value));
+    }
+  }
   window.addCanvasObject = function(type, id, attributes) {
     if (!canvasSvg) {
       return { ok: false, error: '画布未初始化' };
@@ -44,13 +56,12 @@
     }
 
     try {
+      if (!['rect','circle','ellipse','line','polygon','polyline','path','text','g'].includes(type)) throw Error('不支持的图形类型');
       const element = document.createElementNS('http://www.w3.org/2000/svg', type);
-      element.setAttribute('id', id);
+      element.setAttribute('id', 'drawing-' + id);
 
       // Set attributes
-      for (const [key, value] of Object.entries(attributes || {})) {
-        element.setAttribute(key, value);
-      }
+      setDrawingAttributes(element, attributes);
 
       canvasSvg.appendChild(element);
       canvasObjects.set(id, element);
@@ -68,9 +79,7 @@
 
     try {
       const element = canvasObjects.get(id);
-      for (const [key, value] of Object.entries(attributes || {})) {
-        element.setAttribute(key, value);
-      }
+      setDrawingAttributes(element, attributes);
 
       return { ok: true, message: `对象 ${id} 已更新` };
     } catch (e) {

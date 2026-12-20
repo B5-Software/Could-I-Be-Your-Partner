@@ -44,6 +44,29 @@ test('compaction reports live progress and savings, retains transcript and cache
   assert.equal(JSON.stringify(cm.getHistoryMessages()), transcript);
   assert.equal(cm.messages.at(-1).content, 'current request');
 });
+test('manual compaction waits for complete tool batches and ignores synthetic user turns', async () => {
+  let calls = 0;
+  const cm = fixture((messages) => {
+    calls++;
+    assert.match(messages.at(-1).content, /keep tests/);
+    assert.ok(!messages.some((m) => m.content === 'current request'));
+    return { ok: true, content: 'Summary with tests.' };
+  });
+  cm.addAssistantMessage('', [{ id: 'left' }, { id: 'right' }]);
+  cm.addToolResult('right', 'read', 'result');
+  cm.addUserMessage('continue', { kind: 'context-update', source: 'goal-continuation' });
+  const run = () => cm.summarizeWithLLM({ force: true, focus: 'keep tests' });
+  assert.equal((await run()).skipped, true);
+  assert.equal(calls, 0);
+  cm.addToolResult('left', 'read', 'other');
+  const recent = cm.messages.slice(2);
+  assert.equal((await run()).ok, true);
+  assert.deepEqual(cm.messages.slice(1), recent);
+  assert.equal(cm.compactionState.summarizedCount, 2);
+  assert.equal(cm.compactionState.retainedCount, recent.length);
+  assert.equal((await run()).skipped, true);
+  assert.equal(calls, 1);
+});
 test('failed or oversized summaries preserve every working message and expose an error', async () => {
   for (const response of [
     { ok: false, error: 'rate limited' },

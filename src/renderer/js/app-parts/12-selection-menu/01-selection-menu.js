@@ -89,18 +89,16 @@
 
   function quoteToInput(scope) {
     const input = getModeInput();
-    if (!input) return false;
+    const session = sessionManager?.getActive(currentMode);
+    if (!input || !session) return false;
     const isUser = scope.msgEl && scope.msgEl.classList.contains('user');
-    const role = isUser ? tr('ui.chat.me', '我') : tr('ui.chat.ai', 'AI');
     const timeEl = scope.msgEl ? scope.msgEl.querySelector('.message-time, .babe-msg-time') : null;
     const time = timeEl ? String(timeEl.textContent || '').trim() : '';
-    const attribution = [tr('ui.chat.quote', '引用'), role, time].filter(Boolean).join(' · ');
-    const quoted = selectionPlainText(scope).split('\n').map((l) => '> ' + l).join('\n');
-    const block = `${quoted}\n> — ${attribution}`;
-    const existing = String(input.value || '');
-    input.value = existing.trim() ? `${existing.replace(/\s+$/, '')}\n${block}\n` : `${block}\n`;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    try { input.focus(); } catch { /* ignore */ }
+    const quote = { text: selectionPlainText(scope), role: isUser ? 'user' : 'assistant', time };
+    session.draftQuote = [...(session.draftQuote || []), quote];
+    window.getSelection()?.removeAllRanges();
+    renderDraftQuote(session, true);
+    input.focus({ preventScroll: true });
     return true;
   }
 
@@ -155,7 +153,7 @@
     });
     add('fa-quote-right', tr('ui.chat.quoteAction', '引用'), () => {
       menu.remove();
-      if (quoteToInput(scope)) toast(tr('ui.chat.quoted', '已引用到输入框'));
+      quoteToInput(scope);
     });
     const code = selectedCodeBlock(scope);
     if (code) {

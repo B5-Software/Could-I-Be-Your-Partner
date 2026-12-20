@@ -355,6 +355,7 @@ function agentDefaultHost() {
 const BABE_RELATIONSHIP_DATA = typeof BabeRelationshipData !== 'undefined' ? BabeRelationshipData : typeof require === 'function' ? require('../../shared/babe-relationship') : null;
 const AGENT_ITERATIONS = typeof AgentIterations !== 'undefined' ? AgentIterations : typeof require === 'function' ? require('../../shared/agent-iterations') : null;
 const INTERACTIVE_CONTENT = typeof InteractiveContent !== 'undefined' ? InteractiveContent : typeof require === 'function' ? require('../../shared/interactive-content') : null;
+const TEXT_EDIT = globalThis.window?.CibypTextEdit || (typeof require === 'function' ? require('../../shared/text-edit') : null);
 
 // Wire aliases are resolved before permission and delegated-scope checks.
 const OPENCODE_TOOL_ALIASES = { bash: 'runShellScriptCode', shell: 'runShellScriptCode', write: 'editFile', read: 'readFile', edit: 'editFile', glob: 'localSearch', grep: 'searchInFiles' };
@@ -393,6 +394,7 @@ class Agent {
     this.conversationId = null;
     this.messagingId = null;
     this.conversationTitle = null;
+    this.topics = [];
     this.sessionKey = null; // 会话级中止/流式路由 key（由 SessionManager 注入）
     this.onMessage = null; // callback(type, data)
     this.onStatusChange = null;
@@ -666,7 +668,7 @@ class Agent {
   // 为文件内容添加行号前缀（格式：N→内容）
   _addLineNumbers(content) {
     if (!content) return '';
-    const lines = content.split(/\r?\n/);
+    const lines = content.split(/\r\n?|\n/);
     const maxLen = String(lines.length).length;
     return lines.map((line, i) => {
       const num = String(i + 1).padStart(maxLen, ' ');
@@ -706,34 +708,22 @@ class Agent {
     const readRes = await this.host.api.readFile(filePath, encoding || '');
     if (!readRes.ok) return readRes;
     const content = readRes.content;
-    // 统计匹配次数
-    const count = content.split(oldString).length - 1;
-    if (count === 0) {
-      return { ok: false, error: typeof i18nToolReturn === 'function' ? i18nToolReturn('old_string_not_found', 'old_string 未在文件中找到匹配（请检查缩进、空格、换行符是否完全一致）') : 'old_string 未在文件中找到匹配（请检查缩进、空格、换行符是否完全一致）' };
-    }
-    if (!replaceAll && count > 1) {
-      return { ok: false, error: typeof i18nToolReturn === 'function' ? i18nToolReturn('old_string_multiple', `old_string 在文件中出现 ${count} 次。请提供更长的上下文使其唯一匹配，或设置 replace_all=true`, { count }) : `old_string 在文件中出现 ${count} 次。请提供更长的上下文使其唯一匹配，或设置 replace_all=true` };
-    }
-    // 执行替换
-    let newContent;
-    if (replaceAll) {
-      newContent = content.split(oldString).join(newString);
-    } else {
-      newContent = content.replace(oldString, newString);
-    }
+    const edit = TEXT_EDIT.replace(content, oldString, newString, replaceAll, readRes.eol);
+    if (!edit.ok) return edit;
+    const { content: newContent, count } = edit;
     // 未显式指定 encoding/eol 时保持原文件编码与换行模式（readFile 返回检测结果）
     const writeRes = await this.host.api.writeFile(filePath, newContent, {
       encoding: encoding || readRes.encoding || '',
-      eol: eol || readRes.eol || ''
+      eol: eol || readRes.eol || '', preserveLineEndings: !eol, bom: readRes.bom
     });
     if (!writeRes.ok) return writeRes;
     // 生成简单 diff 摘要
-    const oldLines = content.split('\n');
-    const newLines = newContent.split('\n');
+    const oldLines = content.split(/\r\n?|\n/);
+    const newLines = newContent.split(/\r\n?|\n/);
     return {
       ok: true,
-      message: `已替换 ${replaceAll ? count : 1} 处匹配${readRes.encoding ? `（编码 ${readRes.encoding}，换行 ${(readRes.eol || 'lf').toUpperCase()}）` : ''}`,
-      replacedCount: replaceAll ? count : 1,
+      message: `已替换 ${count} 处匹配${edit.adjustedIndent ? '，已按原文件对齐缩进' : ''}${writeRes.encoding ? `（编码 ${writeRes.encoding}，换行 ${(writeRes.eol || 'lf').toUpperCase()}）` : ''}`,
+      replacedCount: count,
       oldLineCount: oldLines.length,
       newLineCount: newLines.length
     };
@@ -1229,7 +1219,7 @@ Use the latest relationship dossier and shared memories provided with this reque
 4. 修改代码前先调用 readFile 阅读目标文件（返回带行号内容），理解上下文。
    - editFile 支持字符串替换模式（old_string/new_string/replace_all），精确匹配原文进行替换。
    - 多处修改用 multiEditFile 批量编辑（edits 数组按顺序依次应用）。
-   - old_string 必须与文件内容完全匹配（包括缩进和换行），出现多次时需提供更长上下文或设 replace_all=true。
+   - old_string 按正文精确匹配，自动兼容 LF、CRLF 和统一的行首缩进差异。多处匹配请提供上下文或设置 replace_all=true。
    - 修改后说明修改了什么、为什么改。
 5. 终端命令：普通脚本和命令使用 runShellScriptCode。仅在需要按键、输入或操作 TUI 时创建 PTY，再按 terminalId 操作。
 6. 提供代码时使用 markdown 代码块并标注语言；执行命令时优先使用工具而非让用户手动操作。
@@ -1429,14 +1419,25 @@ Use the latest relationship dossier and shared memories provided with this reque
 
   async observeRuntimeContext() {
     // This is a safe provider boundary: no model stream or unsettled tool batch is active.
-    let automaticMemory = '';
+    let automaticMemory = '', memoryRevision;
     if (!this.ephemeral && !this.isSubagent && typeof this.host.api.automaticMemoryRecall === 'function') {
       try {
         const recalled = await this.host.api.automaticMemoryRecall({ ...this.automaticMemoryScope(), query: this._automaticMemoryQuery || '', budgetChars: Math.floor(this.getTokenLimits().contextTokens * 0.05) });
         automaticMemory = recalled?.content || '';
+        const rev = recalled?.recallRevision !== undefined ? recalled.recallRevision : recalled?.revision;
+        memoryRevision = JSON.stringify([this.automaticMemoryScope(), this.settings?.automaticMemory, rev]);
       } catch { /* memory availability must not prevent a conversation */ }
     }
-    this.contextManager.setTransientContextSource('自动记忆', automaticMemory);
+    this.contextManager.setGoalRecall(
+      typeof GoalState !== 'undefined' && GoalState.isGoalActive(this.conversationId || this.sessionKey),
+      automaticMemory, memoryRevision
+    );
+    this.contextManager.setTransientContextSource(
+      '临时对话模式',
+      this.ephemeral && !this.isSubagent
+        ? '当前处于临时对话（无痕）模式：本次对话不会保存到历史记录，也不会读取或写入长期记忆。'
+        : ''
+    );
     if (this.mode === 'babe') await this.refreshBabeRelationship();
     if (!this.minimalMode && this.workspacePath && typeof this.host.api.workspaceGetFileTree === 'function') {
       try {
@@ -2156,7 +2157,36 @@ Use the latest relationship dossier and shared memories provided with this reque
     }
   }
 
+  _absorbTopicsFromText(text, excludedTopics) {
+    if (typeof text !== 'string' || !text.includes('#')) return;
+    const plain = new Set((Array.isArray(excludedTopics) ? excludedTopics : []).map(t => String(t).toLowerCase()));
+    let extracted = [];
+    try {
+      if (typeof require === 'function') {
+        const mod = require('../../shared/topics');
+        extracted = mod.extractTopicsFromText(text).filter(t => !plain.has(t.toLowerCase()));
+        this.topics = mod.mergeTopics(this.topics, extracted);
+        return;
+      }
+    } catch (_) { /* fallback below */ }
+    const cleaned = text.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]*`/g, ' ').replace(/https?:\/\/\S+/gi, ' ');
+    const re = /(^|[\s,，。；;、()（）【】[\]「」:])#(?!#)([^\s#.,，。；;、!?！？()（）【】[\]「」'"`<>]{1,40})/g;
+    const seen = new Set((this.topics || []).map(t => String(t).toLowerCase()));
+    if (!Array.isArray(this.topics)) this.topics = [];
+    let m;
+    while ((m = re.exec(cleaned)) !== null) {
+      const t = String(m[2] || '').trim();
+      if (!t || /^\d+$/.test(t) || (/^[0-9a-fA-F]{3,8}$/.test(t) && [3, 4, 6, 8].includes(t.length))) continue;
+      const key = t.toLowerCase();
+      if (!plain.has(key) && !seen.has(key)) {
+        seen.add(key);
+        this.topics.push(t);
+      }
+    }
+  }
+
   async sendMessage(userMessage, attachments = [], inputOptions = {}) {
+    if (!inputOptions.origin || inputOptions.origin === 'user') this._absorbTopicsFromText(userMessage, inputOptions.excludedTopics);
     const preparationRunId = this.runId;
     const firstWorkspaceUse = !this.ephemeral && !this.isSubagent && !this.workspaceExplicit && !this.conversationTitle &&
       this.workspacePath && this.host.api.workspaceRename &&
@@ -2250,7 +2280,7 @@ Use the latest relationship dossier and shared memories provided with this reque
     } catch { /* ignore */ }
 
     // Build message content with attachments
-    let fullMessage = userMessage;
+    let fullMessage = AttachmentData.withQuote(userMessage, inputOptions.quote);
     if (attachments.length > 0) {
       const attachInfo = attachments.map(a => {
         // 路径必须精确显示，禁止AI猜测或重拼文件名
@@ -2268,7 +2298,7 @@ Use the latest relationship dossier and shared memories provided with this reque
         if (a.isImage) return `[图片附件: ${a.name}]${exactPath}`;
         return `[文件附件: ${a.name}]${exactPath}`;
       }).join('\n');
-      fullMessage = userMessage + '\n\n' + attachInfo;
+      fullMessage += '\n\n' + attachInfo;
     }
 
     if (!this.minimalMode && this.settings?.autoOptimizeToolSelection && !this.sessionAutoOptimizeDisabled && !this.hasUsableOptimizedSelection()) {
@@ -2278,6 +2308,7 @@ Use the latest relationship dossier and shared memories provided with this reque
     if (!this.minimalMode) await this.refreshSkillsCatalog();
     this.contextManager.setSystemPrompt(this.getSystemPrompt());
 
+    const metadata = AttachmentData.userMetadata(userMessage, attachments, inputOptions.quote, inputOptions.excludedTopics);
     // 多模态：如果模型支持 vision 且有图片附件，构造 content 数组（OpenAI vision format）
     if (this.isVisionModel() && attachments.some(a => a.isImage && a.path)) {
       const contentParts = [{ type: 'text', text: fullMessage }];
@@ -2299,10 +2330,10 @@ Use the latest relationship dossier and shared memories provided with this reque
           }
         }
       }
-      this.contextManager.addUserMessage(contentParts, attachments.length ? { displayContent: userMessage, attachments: AttachmentData.normalize(attachments) } : undefined);
+      this.contextManager.addUserMessage(contentParts, metadata);
     // 非视觉模型：图片附件不处理（外置视觉仅通过 readImageFile 工具按需调用）
     } else {
-      this.contextManager.addUserMessage(fullMessage, attachments.length ? { displayContent: userMessage, attachments: AttachmentData.normalize(attachments) } : undefined);
+      this.contextManager.addUserMessage(fullMessage, metadata);
     }
 
     // Save immediately after user message so history exists even before agent finishes
@@ -2364,7 +2395,8 @@ Use the latest relationship dossier and shared memories provided with this reque
         llmOverride: this.isSubagent ? Object.fromEntries(Object.entries(this.llmOverride || {}).filter(([key]) => ['model','provider','poolEntryId','reasoningEffort','vision','contextLength'].includes(key))) : { ...(this.llmOverride || {}) },
         minimal: this.minimalMode === true,
         // 会话累计工作时长（Agent 实际工作区间的累计），历史列表/悬停弹窗展示
-        workingMs: this.workingMs || 0
+        workingMs: this.workingMs || 0,
+        topics: Array.isArray(this.topics) ? this.topics.slice() : []
       };
       // 子代理聊天记录持久化：序列化完整消息快照（去掉 subAgent 实例引用），
       // 重新打开该会话后可继续查看子代理详情模态框中的完整对话。
@@ -2405,6 +2437,7 @@ Use the latest relationship dossier and shared memories provided with this reque
     this.sessionLastError = typeof conversation.lastError === 'string' ? conversation.lastError : null;
     if (typeof GoalState !== 'undefined') GoalState.restoreGoal(this.conversationId, conversation.goal);
     this.conversationTitle = conversation.title;
+    this.topics = Array.isArray(conversation.topics) ? conversation.topics.slice() : [];
     this.workspaceName = conversation.workspaceName || '';
     this.resetOptimizedTools();
     this.resetSessionUsage();
@@ -2628,8 +2661,11 @@ Use the latest relationship dossier and shared memories provided with this reque
    * 消息会在下一次LLM调用前加入上下文
    */
   injectHotMessage(userMessage, attachments = [], inputOptions = {}) {
-    if (!inputOptions.origin || inputOptions.origin === 'user') this.observeAutomaticMemory(userMessage);
-    let fullMessage = userMessage;
+    if (!inputOptions.origin || inputOptions.origin === 'user') {
+      this._absorbTopicsFromText(userMessage, inputOptions.excludedTopics);
+      this.observeAutomaticMemory(userMessage, { queued: true });
+    }
+    let fullMessage = AttachmentData.withQuote(userMessage, inputOptions.quote);
     if (attachments.length > 0) {
       const attachInfo = attachments.map(a => {
         const exactPath = a.path ? `\n⚠️ 精确文件路径（必须逐字使用，禁止修改任何字符）: ${a.path}` : '';
@@ -2646,21 +2682,21 @@ Use the latest relationship dossier and shared memories provided with this reque
         if (a.isImage) return `[图片附件: ${a.name}]${exactPath}`;
         return `[文件附件: ${a.name}]${exactPath}`;
       }).join('\n');
-      fullMessage = userMessage + '\n\n' + attachInfo;
+      fullMessage += '\n\n' + attachInfo;
     }
     this.hotMessages.push({ content: fullMessage,
       origin: inputOptions.origin || 'user',
       displayText: userMessage,
       babeHumanText: (!inputOptions.origin || inputOptions.origin === 'user') ? userMessage : null,
-      ...(attachments.length ? { metadata: { displayContent: userMessage, attachments: AttachmentData.normalize(attachments) } } : {}) });
+      metadata: AttachmentData.userMetadata(userMessage, attachments, inputOptions.quote, inputOptions.excludedTopics) });
   }
 
   automaticMemoryScope() {
     return { mode: this.mode || 'chat', ephemeral: this.ephemeral, workspace: this.codeWorkspacePath || this.workspacePath || '' };
   }
 
-  observeAutomaticMemory(text) {
-    this._automaticMemoryQuery = String(text || '').slice(-4000);
+  observeAutomaticMemory(text, { queued = false } = {}) {
+    if (!queued) this._automaticMemoryQuery = String(text || '').slice(-4000);
     if (this.ephemeral || this.isSubagent || typeof this.host.api.automaticMemoryObserve !== 'function') return;
     // Only explicit human input enters the extractor. Attachment text, tool results,
     // plugin continuations and generated proactive messages are deliberately absent.
@@ -2686,7 +2722,8 @@ Use the latest relationship dossier and shared memories provided with this reque
   async _decisionPruneContext() {
     try {
       if (typeof this.host.api.decisionCall !== 'function') return 0;
-      const msgs = this.contextManager.getMessages();
+      // Candidate indices must reference the working list, without system/summary headers.
+      const msgs = this.contextManager.messages.slice();
       if (!Array.isArray(msgs) || msgs.length <= 10) return 0;
       const keepTail = 8;
       const candidates = [];
@@ -2694,7 +2731,7 @@ Use the latest relationship dossier and shared memories provided with this reque
         const m = msgs[i];
         if (!m || m.role !== 'tool') continue;
         if (typeof m.content !== 'string' || m.content.length <= 300) continue;
-        if (this.contextManager.prunedIndexes && this.contextManager.prunedIndexes.has(i)) continue;
+        if (this.contextManager.prunedIndexes?.has(i) || this.contextManager.pinnedMessages.includes(i)) continue;
         candidates.push(i);
       }
       const picks = candidates.slice(-8);
@@ -2716,7 +2753,7 @@ Use the latest relationship dossier and shared memories provided with this reque
       let pruned = 0;
       picks.forEach((idx, n) => {
         const p = Number(res.answers['k' + n]?.noul);
-        if (Number.isFinite(p) && p <= 0.35) {
+        if (Number.isFinite(p) && p <= 0.35 && this.contextManager.messages[idx] === msgs[idx]) {
           this.contextManager.messages[idx] = {
             ...this.contextManager.messages[idx],
             content: '[工具结果已按决策模型清理：与当前任务无关]'
@@ -2725,6 +2762,7 @@ Use the latest relationship dossier and shared memories provided with this reque
           pruned++;
         }
       });
+      if (pruned) this.contextManager.invalidateRealBasis();
       return pruned;
     } catch (e) {
       console.warn('[context] 决策清理失败:', e.message);
@@ -2930,6 +2968,7 @@ Use the latest relationship dossier and shared memories provided with this reque
       // 热对话：注入用户在Agent工作期间发送的新消息
       while (this.hotMessages.length > 0) {
         const hotMsg = this.hotMessages.shift();
+        if (hotMsg?.origin === 'user') this._automaticMemoryQuery = String(hotMsg.displayText || '').slice(-4000);
         if (typeof hotMsg === 'object' && hotMsg.babeHumanText) await this.beginBabeTurn(hotMsg.babeHumanText);
         this.contextManager.addUserMessage(`【用户追加消息】${typeof hotMsg === 'string' ? hotMsg : hotMsg.content}`, typeof hotMsg === 'object' ? hotMsg.metadata : undefined);
         this._notifyStoredMessage(typeof hotMsg === 'string' ? hotMsg : hotMsg.metadata?.displayContent || hotMsg.content);
@@ -4028,25 +4067,14 @@ Use the latest relationship dossier and shared memories provided with this reque
             if (edit.old_string === undefined || edit.new_string === undefined) {
               return { ok: false, error: typeof i18nToolReturn === 'function' ? i18nToolReturn('edit_missing_params', `第 ${i + 1} 个编辑缺少 old_string 或 new_string`, { index: i + 1 }) : `第 ${i + 1} 个编辑缺少 old_string 或 new_string` };
             }
-            const count = edit.replace_all
-              ? content.split(edit.old_string).length - 1
-              : content.includes(edit.old_string) ? 1 : 0;
-            if (count === 0) {
-              return { ok: false, error: typeof i18nToolReturn === 'function' ? i18nToolReturn('edit_not_found', `第 ${i + 1} 个编辑的 old_string 未在文件中找到`, { index: i + 1 }) : `第 ${i + 1} 个编辑的 old_string 未在文件中找到` };
-            }
-            if (!edit.replace_all && count > 1) {
-              return { ok: false, error: `第 ${i + 1} 个编辑的 old_string 在文件中出现 ${count} 次，请提供更长的上下文或设置 replace_all` };
-            }
-            if (edit.replace_all) {
-              content = content.split(edit.old_string).join(edit.new_string);
-            } else {
-              content = content.replace(edit.old_string, edit.new_string);
-            }
-            appliedEdits.push({ index: i + 1, replacements: edit.replace_all ? count : 1 });
+            const change = TEXT_EDIT.replace(content, edit.old_string, edit.new_string, edit.replace_all, readRes.eol);
+            if (!change.ok) return { ok: false, error: `第 ${i + 1} 个编辑：${change.error}` };
+            content = change.content;
+            appliedEdits.push({ index: i + 1, replacements: change.count });
           }
           const writeRes = await this.host.api.writeFile(fp, content, {
-            encoding: args.encoding || '',
-            eol: args.eol || ''
+            encoding: args.encoding || readRes.encoding || '',
+            eol: args.eol || readRes.eol || '', preserveLineEndings: !args.eol, bom: readRes.bom
           });
           if (!writeRes.ok) return writeRes;
           return { ok: true, message: `已应用 ${appliedEdits.length} 处编辑${writeRes.encoding ? `（编码 ${writeRes.encoding}，换行 ${(writeRes.eol || 'lf').toUpperCase()}）` : ''}`, edits: appliedEdits };
@@ -4468,16 +4496,16 @@ Use the latest relationship dossier and shared memories provided with this reque
           return await this.host.api.lean4Status();
         }
         case 'initCanvas': {
-          return this.host.gui.canvas.init();
+          return this.host.gui.canvas.init(args.attributes || args.attrs || args);
         }
         case 'clearCanvas': {
           return this.host.gui.canvas.clear();
         }
         case 'addCanvasObject': {
-          return this.host.gui.canvas.add(args.type, args.id, args.attributes);
+          return this.host.gui.canvas.add(args.type, args.id, args.attributes || args.attrs);
         }
         case 'updateCanvasObject': {
-          return this.host.gui.canvas.update(args.id, args.attributes);
+          return this.host.gui.canvas.update(args.id, args.attributes || args.attrs);
         }
         case 'deleteCanvasObject': {
           return this.host.gui.canvas.remove(args.id);
@@ -4933,6 +4961,7 @@ Use the latest relationship dossier and shared memories provided with this reque
             return { ok: false, error: typeof i18nToolReturn === 'function' ? i18nToolReturn('game_window_unavailable', '独立窗口小游戏在Web控制模式下不可用，请在主机上操作') : '独立窗口小游戏在Web控制模式下不可用，请在主机上操作' };
           }
           const invitation = await this.host.gui.showGameInvitation(args.game, args.message, args.suggestedAgents, this);
+          if (invitation.error) return {ok:false,error:invitation.error};
           if (!invitation.accepted) {
             return { ok: true, accepted: false, message: '用户忽略了游戏邀请' };
           }
@@ -5190,42 +5219,70 @@ Use the latest relationship dossier and shared memories provided with this reque
           return { ok: true, slept: ms };
         }
         case 'adjustAppearance': {
-          // 允许 LLM 主动调节深浅色模式 / 强调色 / 配色方案
           const current = await this.host.api.getSettings();
           const theme = { ...(current.theme || {}) };
+          const scope = this.conversationId || this.sessionKey || this;
+          if (args.action === 'describe') {
+            const live = await this.host.gui.describeAppearance?.();
+            this._cssDescribedFor = scope;
+            return {
+              ok: true, theme, mode: live?.mode || theme.mode, frontend: live?.frontend,
+              variables: live?.variables || {}, schemes: live?.schemes || [],
+              definitions: {
+                ':root': '--bg-primary 页面背景，--bg-secondary 面板，--bg-tertiary 次级表面，--bg-hover 悬停，--accent 强调色，--accent-bg 强调底色，--text-primary 主文字，--text-secondary 次文字，--border 边框',
+                '[data-theme="dark"]': '仅深色模式', '.chat-header': '会话标题栏',
+                '.chat-messages': '消息列表', '.message .message-content': '消息气泡', '.chat-input-area .input-wrapper': '输入框容器'
+              },
+              usage: '再次调用 adjustAppearance，传入 customCss 完整替换样式（空串清空），customCssEnabled 可独立开关。只允许本地样式，禁止外部资源。backgroundColor 与 accentColor 使用 #RRGGBB。'
+            };
+          }
+          if (args.action && args.action !== 'apply') return {ok:false,error:'action 仅支持 describe 或 apply'};
           const changes = [];
-          if (args.mode && ['light', 'dark', 'system'].includes(args.mode)) {
+          if (args.mode) {
+            if (!['light','dark','system'].includes(args.mode)) return {ok:false,error:'无效的外观模式'};
             theme.mode = args.mode;
-            changes.push(`模式→${args.mode}`);
+            changes.push('模式');
           }
-          // 配色方案优先于单独的 accentColor
           if (args.schemeName) {
-            const isDark = theme.mode === 'dark' ||
-              (theme.mode === 'system' && document.documentElement.getAttribute('data-theme') === 'dark');
-            const schemes = isDark
-              ? (typeof ThemeManager !== 'undefined' ? ThemeManager.darkSchemes : [])
-              : (typeof ThemeManager !== 'undefined' ? ThemeManager.lightSchemes : []);
-            const found = schemes.find(s => s.name === args.schemeName);
-            if (found) {
-              theme.accentColor = found.accent;
-              theme.backgroundColor = found.bg;
-              changes.push(`配色→${args.schemeName}`);
-            } else {
-              return { ok: false, error: typeof i18nToolReturn === 'function' ? i18nToolReturn('scheme_not_found', `未找到配色方案: ${args.schemeName}`, { name: args.schemeName }) : `未找到配色方案: ${args.schemeName}` };
+            const live = await this.host.gui.describeAppearance?.();
+            const scheme = live?.schemes?.find(s => s.name === args.schemeName);
+            if (!scheme) return {ok:false,error:'未找到配色方案，请先 describe 查看可用列表'};
+            theme.accentColor = scheme.accent;
+            theme.backgroundColor = scheme.bg;
+            changes.push(args.schemeName);
+          }
+          for (const field of ['accentColor','backgroundColor']) {
+            if (args[field] === undefined) continue;
+            if (!/^#[0-9a-f]{6}$/i.test(args[field])) return {ok:false,error:field + ' 请使用 #RRGGBB'};
+            theme[field] = args[field];
+            changes.push(field);
+          }
+          if (args.backgroundColor || args.schemeName) {
+            const [r,g,b] = theme.backgroundColor.slice(1).match(/../g).map(v => parseInt(v,16));
+            const mode = 0.299*r + 0.587*g + 0.114*b < 127.5 ? 'dark' : 'light';
+            if (!args.mode) theme.mode = mode;
+            else if (args.mode !== 'system' && args.mode !== mode)
+              return {ok:false,error:'背景亮度与模式不兼容，请省略 mode 以自动匹配'};
+          }
+          if (args.customCss !== undefined || args.customCssEnabled !== undefined) {
+            if (this._cssDescribedFor !== scope)
+              return {ok:false,error:'请先单独调用 adjustAppearance({action:"describe"}) 了解当前 CSS 定义'};
+            if (args.customCss !== undefined) {
+              const css = args.customCss;
+              if (typeof css !== 'string' || css.length > 200 * 1024 ||
+                  /@import|(?:url|image|image-set|src|expression)\s*\(|\\|<\/?style/i.test(css.replace(/\/\*[\s\S]*?\*\//g,'')))
+                return {ok:false,error:'仅支持 200 KiB 以内的本地 CSS，禁止加载资源、转义和 HTML 标签'};
+              theme.customCss = css;
+              theme.customCssEnabled = !!css.trim();
             }
-          } else if (args.accentColor && /^#[0-9a-fA-F]{6}$/.test(args.accentColor)) {
-            theme.accentColor = args.accentColor;
-            changes.push(`强调色→${args.accentColor}`);
+            if (typeof args.customCssEnabled === 'boolean') theme.customCssEnabled = args.customCssEnabled;
+            changes.push('自定义 CSS');
           }
-          if (changes.length === 0) {
-            return { ok: false, error: typeof i18nToolReturn === 'function' ? i18nToolReturn('no_changes_provided', '未提供任何可应用的更改（mode/accentColor/schemeName 至少一个）') : '未提供任何可应用的更改（mode/accentColor/schemeName 至少一个）' };
-          }
-          const merged = { ...current, theme };
-          await this.host.api.setSettings(merged);
-          if (typeof ThemeManager !== 'undefined') {
-            ThemeManager.apply(theme);
-          }
-          return { ok: true, applied: changes.join('，'), theme };
+          if (!changes.length) return {ok:false,error:'未提供可应用的更改'};
+          const saved = await this.host.api.setSettings({theme});
+          if (saved?.ok === false) return saved;
+          if (typeof ThemeManager !== 'undefined') ThemeManager.apply(theme);
+          return {ok:true, applied:changes.join('，'),theme};
         }
         // ---- Computer Use Protocol ----
         case 'computer': {
@@ -5557,6 +5614,7 @@ Use the latest relationship dossier and shared memories provided with this reque
     this.workspacePath = null;
     this.conversationId = null;
     this.conversationTitle = null;
+    this.topics = [];
     this.tarotCard = null; // Reset tarot card for new conversation
     this.resetOptimizedTools();
     this.resetSessionUsage(); // 重置会话级 token 统计
@@ -5572,16 +5630,17 @@ Use the latest relationship dossier and shared memories provided with this reque
    * 下一次请求从全新上下文开始，但聊天界面与历史记录不变。
    */
   clearContextOnly() {
+    this._cssDescribedFor = null;
     if (this.contextManager && typeof this.contextManager.clearWorkingContext === 'function') {
       this.contextManager.clearWorkingContext();
       this.contextManager.setSystemPrompt(this.getSystemPrompt());
     }
-    try { this.saveToHistory(); } catch (_) { /* 保存失败不阻断 */ }
+    return this.saveToHistory();
   }
 
   /**
    * /compact [focus]：立即压缩当前会话上下文。
-   * 上下文未达水位线时返回 skipped（提示无需压缩）。
+   * 手动压缩忽略自动阈值，仍要保留最近请求和完整的工具调用。
    */
   async _summarizeContext(ctx, options) {
     const result = await ctx.summarizeWithLLM({
@@ -5603,6 +5662,7 @@ Use the latest relationship dossier and shared memories provided with this reque
       return await this._summarizeContext(this.contextManager, {
         ...this._llmOptions(),
         source: 'manual',
+        policy: this.contextManager.resolvePolicy(this.settings?.contextCompaction),
         sessionKey: this.sessionKey || null,
         tools: this.getRuntimeToolSchemas(),
         focus: focus || null,

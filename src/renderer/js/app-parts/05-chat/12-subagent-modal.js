@@ -221,10 +221,11 @@
   function addSystemMessage(content, { persist = true } = {}) {
     const el = document.createElement('div');
     el.className = 'system-message';
-    el.innerHTML = `
-      <div class="system-icon"><i class="fa-solid fa-info-circle"></i></div>
-      <div class="system-content">${escapeHtml(content)}</div>`;
     appendChatElement(el);
+    const render = () => { el.innerHTML = `
+      <div class="system-icon"><i class="fa-solid fa-info-circle"></i></div>
+      <div class="system-content">${escapeHtml(content)}</div>`; };
+    if (!window.VirtualScroller.deferRow(el, render, 54)) render();
     // 同步保存到聊天历史（确保所有可见的系统消息都会持久化）
     if (persist && agent?.contextManager && agent.conversationId) {
       try {

@@ -38,6 +38,10 @@ module.exports = async function afterPack(context) {
     .readdirSync(path.join(__dirname, '../src/preload'))
     .filter((file) => file === 'preload.js' || file.endsWith('-preload.js'))
     .map((file) => `/src/preload/generated/${file}`);
+  const v3Preloads = fs
+    .readdirSync(path.join(__dirname, '../src/preload/generated'))
+    .filter((file) => file.startsWith('v3-') && file.endsWith('.js'))
+    .map((file) => `/src/preload/generated/${file}`);
   const codeoss = path.join(context.packager.getResourcesDir(context.appOutDir), 'codeoss/app');
   if (fs.existsSync(codeoss)) {
     const lock = require('../integrations/codeoss/runtime-lock.json');
@@ -89,6 +93,7 @@ module.exports = async function afterPack(context) {
     '/src/shared/generated/pricing.cjs',
     '/src/main/vm/generated/guest-tool-worker.cjs',
     ...preloads,
+    ...v3Preloads,
   ]) {
     if (!entries.has(required)) throw new Error(`Packaged runtime file missing: ${required}`);
   }
@@ -97,6 +102,12 @@ module.exports = async function afterPack(context) {
     !entries.has('/src/main/native/macos-computer/cibyp_computer.node')
   ) {
     throw new Error('Packaged macOS Computer Use native module missing');
+  }
+  if (context.electronPlatformName === 'win32') {
+    const guiV3 = path.join(context.packager.getResourcesDir(context.appOutDir), 'gui-v3/cibyp-gui.exe');
+    if (!fs.existsSync(guiV3)) {
+      throw new Error(`Packaged GUI V3 executable missing: ${guiV3}`);
+    }
   }
   const forbidden = [
     '/.git',
@@ -110,6 +121,8 @@ module.exports = async function afterPack(context) {
     '/native/quant-engine',
     '/assets/wallet-signer',
     '/native/wallet-signer',
+    '/assets/gui-v3',
+    '/native/gui-v3',
   ];
   for (const entry of entries) {
     if (forbidden.some((prefix) => entry === prefix || entry.startsWith(`${prefix}/`)))

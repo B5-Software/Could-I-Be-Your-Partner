@@ -2,6 +2,7 @@
 'use strict';
 
 const { dataPath } = require('../core/data-path');
+const { extractConversationTopics, mergeTopics, normalizeTopic } = require('../../shared/topics');
 
 module.exports = function createHistoryService({
   path,
@@ -27,7 +28,7 @@ module.exports = function createHistoryService({
   //    恢复会话（用于上下文/LLM 请求）时再 rehydrate 回 data URL。
   // 2) 列表元数据维护在 *-index.json，history:list/code:listHistory 不再解析全部历史文件。
   const historyImagesDir = path.join(imagesDir, 'history');
-  const HISTORY_INDEX_VERSION = 2;
+  const HISTORY_INDEX_VERSION = 3;
 
   function _historyIndexFile(kind, dir) {
     if (kind === 'chat') return path.join(dataDir, 'history-index.json');
@@ -98,7 +99,12 @@ module.exports = function createHistoryService({
   function _getHistoryIndex(dir, indexFile, metaBuilder) {
     let entries = _loadHistoryIndex(indexFile);
     const fileCount = _historyJsonFiles(dir, indexFile).length;
-    if (!entries || Object.keys(entries).length !== fileCount) {
+    if (
+      !entries ||
+      Object.keys(entries).length !== fileCount ||
+      (metaBuilder === _chatHistoryMeta &&
+        Object.values(entries).some((entry) => !Array.isArray(entry?.topics)))
+    ) {
       entries = _rebuildHistoryIndex(dir, indexFile, metaBuilder);
     }
     return entries;
@@ -356,6 +362,8 @@ module.exports = function createHistoryService({
       usage: data.usage || null,
       finishedAt: data.finishedAt || null,
       workingMs: Number(data.workingMs) || 0,
+      topics: extractConversationTopics(data),
+      topicsManual: data.topicsManual === true,
     };
   }
 
@@ -405,9 +413,10 @@ module.exports = function createHistoryService({
     const query = String(opts.query || '')
       .trim()
       .toLowerCase();
+    const topicFilter = opts.topic ? normalizeTopic(String(opts.topic)).toLowerCase() : '';
     const offset = Math.max(0, Number(opts.offset) || 0);
     const limit = Math.min(50, Math.max(1, Number(opts.limit) || 10));
-    if (!query) return { ok: true, total: 0, results: [], hasMore: false };
+    if (!query && !topicFilter) return { ok: true, total: 0, results: [], hasMore: false };
 
     let dir;
     if (mode === 'code') {
@@ -436,8 +445,10 @@ module.exports = function createHistoryService({
           const title = data.title || '未命名';
           const updatedAt = data.updatedAt || data.ts || null;
           const messages = Array.isArray(data.messages) ? data.messages : [];
-          if (field === 'title') {
-            if (!String(title).toLowerCase().includes(query)) continue;
+          const topics = extractConversationTopics(data);
+          if (opts.taggedOnly === true && !topics.length) continue;
+          if (topicFilter && !topics.some((t) => t.toLowerCase() === topicFilter)) continue;
+          if (!query) {
             matches.push({
               id,
               title,
@@ -445,6 +456,25 @@ module.exports = function createHistoryService({
               messageCount: messages.length,
               workspacePath: data.workspacePath || null,
               affection: data.affection ?? 0,
+              topics,
+              snippets: [],
+              snippetTotal: 0,
+            });
+            continue;
+          }
+          if (field === 'title') {
+            const titleMatch = String(title).toLowerCase().includes(query);
+            const topicQuery = query.replace(/^[#＃]+\s*/, '');
+            const topicMatch = topics.some((t) => t.toLowerCase().includes(topicQuery));
+            if (!titleMatch && !topicMatch) continue;
+            matches.push({
+              id,
+              title,
+              updatedAt,
+              messageCount: messages.length,
+              workspacePath: data.workspacePath || null,
+              affection: data.affection ?? 0,
+              topics,
               snippets: [],
               snippetTotal: 0,
             });
@@ -471,6 +501,7 @@ module.exports = function createHistoryService({
               messageCount: messages.length,
               workspacePath: data.workspacePath || null,
               affection: data.affection ?? 0,
+              topics,
               snippets,
               snippetTotal: snippets.length,
             });
@@ -502,6 +533,19 @@ module.exports = function createHistoryService({
     if (!conversation || !conversation.id) return { ok: false, error: 'invalid conversation' };
     conversation.updatedAt = new Date().toISOString();
     if (!conversation.createdAt) conversation.createdAt = new Date().toISOString();
+    const indexFile = _historyIndexFile('chat', historyDir);
+    const entries =
+      _loadHistoryIndex(indexFile) || _rebuildHistoryIndex(historyDir, indexFile, _chatHistoryMeta);
+    const previous = entries[conversation.id];
+    // An open agent may still be saving a snapshot taken before history:setTopics.
+    // Preserve the edited set and only discover tags in newly appended messages.
+    if (previous?.topicsManual) {
+      const messages = Array.isArray(conversation.messages)
+        ? conversation.messages.slice(previous.messageCount)
+        : [];
+      conversation.topics = mergeTopics(previous.topics, extractConversationTopics({ messages }));
+      conversation.topicsManual = true;
+    }
     conversation = _externalizeHistoryImages(conversation);
     queueHistorySave(
       'history:' + conversation.id,
@@ -509,11 +553,8 @@ module.exports = function createHistoryService({
       conversation,
       options,
     );
-    _putHistoryIndexEntry(
-      _historyIndexFile('chat', historyDir),
-      conversation.id,
-      _chatHistoryMeta(conversation.id, conversation),
-    );
+    entries[conversation.id] = _chatHistoryMeta(conversation.id, conversation);
+    _saveHistoryIndex(indexFile, entries);
     return { ok: true, queued: true };
   });
 
@@ -541,6 +582,20 @@ module.exports = function createHistoryService({
       return { ok: true };
     }
     return { ok: false };
+  });
+
+  ipcMain.handle('history:setTopics', (_, id, topics) => {
+    flushPendingHistorySaves();
+    const p = dataPath(historyDir, id, '.json');
+    const data = loadJSON(p, null);
+    if (!data) return { ok: false, error: '对话不存在' };
+    const normalized = mergeTopics(Array.isArray(topics) ? topics : []);
+    data.topics = normalized;
+    data.topicsManual = true;
+    data.updatedAt = new Date().toISOString();
+    saveJSON(p, data, false);
+    _putHistoryIndexEntry(_historyIndexFile('chat', historyDir), id, _chatHistoryMeta(id, data));
+    return { ok: true, topics: normalized };
   });
 
   return {

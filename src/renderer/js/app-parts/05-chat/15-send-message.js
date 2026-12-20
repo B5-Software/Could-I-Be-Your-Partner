@@ -48,14 +48,19 @@
   }
 
   async function sendMessage() {
+    if (window.CibypHandleCompactInput?.(chatInput)) return;
     const text = chatInput.value.trim();
-    if (!text && currentAttachments.length === 0) return;
-
     const targetAgent = agent;
+    const chatSession = sessionManager?.getByAgent(targetAgent);
+    if (!isRemoteMode && chatSession && (!chatSession.active || chatSession._replaying)) return;
+    const quote = chatSession?.draftQuote;
+    const excludedTopics = window.CibypComposerMentions?.getExcludedTopics(chatInput) || [];
+    if (!text && !quote && currentAttachments.length === 0) return;
     if (targetAgent._preparingMessage && !targetAgent.running) return;
 
     const pendingAttachments = [...currentAttachments];
     await Promise.all(pendingAttachments.map(att => att.pendingSave).filter(Boolean));
+    if (agent !== targetAgent || quote !== chatSession?.draftQuote || (!isRemoteMode && chatSession && !chatSession.active)) return;
     for (const att of pendingAttachments) {
       if (att && 'pendingSave' in att) delete att.pendingSave;
     }
@@ -66,6 +71,8 @@
 
     // Remote 模式：转发到远程 WS，不在本地执行 Agent
     if (isRemoteMode && remoteWs && remoteWs.readyState === WebSocket.OPEN) {
+      clearDraftQuote(chatSession, quote);
+      window.CibypComposerMentions?.clearExcludedTopics(chatInput);
       const attachments = typeof sanitizeAttachmentsForSend === 'function'
         ? sanitizeAttachmentsForSend(currentAttachments)
         : [...currentAttachments];
@@ -86,17 +93,18 @@
         }
       }
 
-      if (fullMsg) addMessageToChat('user', fullMsg);
+      if (fullMsg || quote) addMessageToChat('user', fullMsg, [], quote, excludedTopics);
       addThinkingIndicator();
-      remoteWs.send(JSON.stringify({ type: 'sendMessage', message: fullMsg }));
+      remoteWs.send(JSON.stringify({ type: 'sendMessage', message: AttachmentData.withQuote(fullMsg, quote) }));
       return;
     }
 
-    const chatSession = sessionManager?.getByAgent(targetAgent);
     const isTargetActive = () => !chatSession || chatSession.active;
 
     // 热对话：Agent工作中时注入新消息
     if (targetAgent.running) {
+      clearDraftQuote(chatSession, quote);
+      window.CibypComposerMentions?.clearExcludedTopics(chatInput);
       chatInput.value = '';
       chatInput.style.height = 'auto';
       WebUIMirror.pushDomEvent({ type: 'dom_value', selector: '#chat-input', value: '' });
@@ -107,17 +115,25 @@
         ? sanitizeAttachmentsForSend(rawAttachments)
         : rawAttachments;
 
-      if (isTargetActive()) addMessageToChat('user', text, previewAttachments);
+      if (isTargetActive()) addMessageToChat('user', text, previewAttachments, quote, excludedTopics);
       window.api.webControlPushMessage('user', text);
 
       try {
+        const mentionRes = await window.CibypComposerMentions?.consumeMentionsContext?.(chatInput, text, targetAgent);
         const cleanAttachments = await preprocessChatAttachments(rawAttachments, targetAgent);
+        if (mentionRes?.contextText) {
+          targetAgent._pendingExplicitMentionsContext = mentionRes.contextText;
+        }
         if (targetAgent.running) {
-          await targetAgent.injectHotMessage(text, cleanAttachments);
+          const hotAttachments = mentionRes?.contextText
+            ? [...cleanAttachments, { name: '@显式提及上下文', type: 'text/plain', extractedText: mentionRes.contextText }]
+            : cleanAttachments;
+          targetAgent._pendingExplicitMentionsContext = '';
+          await targetAgent.injectHotMessage(text, hotAttachments, { quote, excludedTopics });
         } else {
           // 附件预处理期间上一轮刚好结束：直接开启新一轮，避免热消息滞留
           if (isTargetActive() && !document.getElementById('thinking-indicator')) addThinkingIndicator();
-          await targetAgent.sendMessage(text, cleanAttachments);
+          await targetAgent.sendMessage(text, cleanAttachments, { quote, excludedTopics });
         }
       } catch (err) {
         console.error('[chat-send] hot message injection failed:', err);
@@ -141,14 +157,16 @@
     }
 
     if (chatSession && !targetAgent.running && !sessionManager.requestStart(chatSession)) {
+      clearDraftQuote(chatSession, quote);
+      window.CibypComposerMentions?.clearExcludedTopics(chatInput);
       const queuedAttachments = typeof sanitizeAttachmentsForSend === 'function'
         ? sanitizeAttachmentsForSend(currentAttachments)
         : [...currentAttachments];
       clearAttachments();
       chatInput.value = '';
       chatInput.style.height = 'auto';
-      if (isTargetActive()) addMessageToChat('user', text, queuedAttachments);
-      sessionManager.queue(chatSession, { text, attachments: queuedAttachments });
+      if (isTargetActive()) addMessageToChat('user', text, queuedAttachments, quote, excludedTopics);
+      sessionManager.queue(chatSession, { text, attachments: queuedAttachments, quote, excludedTopics });
       if (isTargetActive()) addSystemMessage('当前并发会话较多，本消息已排队，有空闲槽位后会自动开始。', { persist: false });
       return;
     }
@@ -169,6 +187,7 @@
 
     try {
       const limitCheck = await window.api.budgetCheck();
+      if (!isTargetActive() || agent !== targetAgent || quote !== chatSession?.draftQuote) return;
       if (limitCheck.exceeded && limitCheck.action !== 'warn') {
         if (isTargetActive()) {
           addSystemMessage(limitCheck.kind === 'tokens' ? '今日 Token 用量已达上限；请到设置 → 消费与用量上限调整。' : 'LLM 消费已达预算上限；请到设置 → 消费与用量上限调整。');
@@ -176,6 +195,8 @@
         return;
       }
 
+      clearDraftQuote(chatSession, quote);
+      window.CibypComposerMentions?.clearExcludedTopics(chatInput);
       chatInput.value = '';
       chatInput.style.height = 'auto';
       WebUIMirror.pushDomEvent({ type: 'dom_value', selector: '#chat-input', value: '' });
@@ -187,13 +208,20 @@
         : rawAttachments;
 
       if (isTargetActive()) {
-        addMessageToChat('user', text, previewAttachments);
+        addMessageToChat('user', text, previewAttachments, quote, excludedTopics);
         if (!document.getElementById('thinking-indicator')) addThinkingIndicator();
       }
       window.api.webControlPushMessage('user', text);
 
+      const mentionRes = await window.CibypComposerMentions?.consumeMentionsContext?.(chatInput, text, targetAgent);
+      if (mentionRes?.contextText) {
+        targetAgent._pendingExplicitMentionsContext = mentionRes.contextText;
+        targetAgent.contextManager?.setTransientContextSource?.('显式提及上下文', mentionRes.contextText);
+      } else {
+        targetAgent._pendingExplicitMentionsContext = '';
+      }
       const cleanAttachments = await preprocessChatAttachments(rawAttachments, targetAgent);
-      await targetAgent.sendMessage(text, cleanAttachments);
+      await targetAgent.sendMessage(text, cleanAttachments, { quote, excludedTopics });
     } catch (err) {
       console.error('[chat-send] sendMessage failed:', err);
       const msg = err?.message || String(err);

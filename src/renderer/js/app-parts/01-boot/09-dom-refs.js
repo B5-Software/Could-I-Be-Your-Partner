@@ -11,9 +11,33 @@
 
   // 命运之牌 UI 可见性：关闭时隐藏所有相关 UI，后端抽牌逻辑不变
   let tarotVisible = true;
+  const tarotDraw3D = new TarotDraw3DController({
+    getMountRoot: () => document.getElementById('page-chat'),
+    getHeaderTarget: () => agentTarot,
+    getLanguage: () => (typeof i18nGetLanguage === 'function' ? i18nGetLanguage() : 'zh-CN'),
+    isRemoteConnected: () => {
+      try {
+        if (typeof isRemoteMode !== 'undefined' && isRemoteMode) return true;
+        if (typeof remoteBaseUrl !== 'undefined' && Boolean(remoteBaseUrl)) return true;
+      } catch {
+        return true;
+      }
+      return Boolean(document.getElementById('conn-btn-remote')?.classList.contains('active'));
+    },
+    isTarotVisible: () => tarotVisible,
+  });
   function applyTarotVisibility(visible) {
     tarotVisible = visible !== false;
     if (agentTarot) agentTarot.classList.toggle('hidden', !tarotVisible);
+    if (!tarotVisible) tarotDraw3D.dismissAll();
+  }
+  if (agentTarot) {
+    agentTarot.addEventListener('click', () => {
+      const card = agent?.tarotCard;
+      if (card && tarotDraw3D.isEnabled()) {
+        tarotDraw3D.inspectCards(card);
+      }
+    });
   }
   // .no-tarot 构建版本：尽早异步检测并设置全局标志，添加 body.no-tarot class
   // 主进程已强制 settings.tarotVisible=false，所以 applyTarotVisibility(false) 会被自动调用；

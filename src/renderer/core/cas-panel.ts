@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
-import { parse, evaluateReal, diff } from '../../shared/cas';
+import { parse, evaluateReal, diff, features, sample3d } from '../../shared/cas';
 
 type CasHistoryEntry = {
   id: string;
@@ -118,6 +118,11 @@ export class CasPanel {
   private canvas2d: HTMLCanvasElement | null = null;
   private canvas3d: HTMLCanvasElement | null = null;
   private hoverCoord = '';
+  private targets: { x: number; y: number; label: string }[] = [];
+  private meshes = new WeakMap<
+    CasSceneObject,
+    { key: string; faces: ReturnType<typeof sample3d> }
+  >();
   private dragging = false;
   private dragStart = { x: 0, y: 0, vp2d: { ...this.snapshot.viewport2d }, yaw: 0.65, pitch: 0.55 };
 
@@ -134,7 +139,7 @@ export class CasPanel {
       if (payload?.snapshot) this.snapshot = payload.snapshot;
       if (payload?.tab) this.activeTab = payload.tab;
       if (payload?.openPanel) this.openPanel();
-      this.render();
+      else this.render();
     });
     (window as unknown as { __casPanel?: CasPanel }).__casPanel = this;
     window.addEventListener('cibyp:appearance-changed', () => this.redrawCanvases());
@@ -153,7 +158,6 @@ export class CasPanel {
     if (setOpen) setOpen('cas-panel', true);
     else this.panel?.classList.remove('hidden');
     this.render();
-    requestAnimationFrame(() => this.redrawCanvases());
   }
 
   async syncFromBackend(): Promise<void> {
@@ -310,10 +314,30 @@ export class CasPanel {
     });
   }
 
+  private attachPlotForm(form: HTMLFormElement, view: '2d' | '3d') {
+    const input = form.elements.namedItem('expr') as HTMLInputElement;
+    input.placeholder =
+      view === '2d'
+        ? 'f(x) = x² − 4; A = (2, 1); Circle(A, 2)'
+        : 'z = sin(x y); Sphere((0,0,0), 2)';
+    input.title = '支持多条 GeoGebra 绘图语句，用分号分隔';
+    input.oninput = () => input.setCustomValidity('');
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const expr = input.value.trim();
+      if (!expr) return;
+      try {
+        const result = await this.api.casPlot?.({ expr, view, openPanel: true });
+        if (!result?.ok) throw Error(result?.error || '绘图失败');
+        input.value = '';
+      } catch (error) {
+        input.setCustomValidity(String(error));
+        input.reportValidity();
+      }
+    };
+  }
   private render2dView(stage: HTMLElement): void {
-    const objs = this.snapshot.objects.filter(
-      (o) => o.kind !== 'surface3d' && o.kind !== 'curve3d',
-    );
+    const objs = this.snapshot.objects.filter((o) => !o.kind.endsWith('3d'));
     stage.innerHTML = `
       <div class="cas-graph-view">
         <form class="cas-input-bar" data-cas-plot2d-form>
@@ -349,21 +373,7 @@ export class CasPanel {
     this.canvas3d = null;
 
     const form = stage.querySelector<HTMLFormElement>('[data-cas-plot2d-form]')!;
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const inp = form.elements.namedItem('expr') as HTMLInputElement;
-      const raw = inp.value.trim();
-      if (!raw) return;
-      inp.value = '';
-      const isImplicit = raw.includes('=') && !/^\s*y\s*=/.test(raw);
-      const expr = isImplicit ? raw.replace('=', '- (') + ')' : raw.replace(/^\s*y\s*=\s*/, '');
-      void this.api.casPlot?.({
-        kind: isImplicit ? 'implicit2d' : 'function2d',
-        expr,
-        label: raw,
-        openPanel: true,
-      });
-    });
+    this.attachPlotForm(form, '2d');
 
     stage.querySelector('[data-cas-reset2d]')?.addEventListener('click', () => {
       this.snapshot.viewport2d = { xMin: -10, xMax: 10, yMin: -6.5, yMax: 6.5 };
@@ -414,7 +424,11 @@ export class CasPanel {
           vp.xMin + ((e.clientX - rect.left) / Math.max(1, rect.width)) * (vp.xMax - vp.xMin);
         const wy =
           vp.yMax - ((e.clientY - rect.top) / Math.max(1, rect.height)) * (vp.yMax - vp.yMin);
-        this.hoverCoord = `(${wx.toFixed(2)}, ${wy.toFixed(2)})`;
+        const near = this.targets.find(
+          (p) => Math.hypot(p.x - e.clientX + rect.left, p.y - e.clientY + rect.top) < 12,
+        );
+        cv.style.cursor = near ? 'pointer' : 'crosshair';
+        this.hoverCoord = near?.label || `(${wx.toFixed(2)}, ${wy.toFixed(2)})`;
         if (coordEl) coordEl.textContent = this.hoverCoord;
         if (!this.dragging) return;
         const dx =
@@ -460,9 +474,7 @@ export class CasPanel {
   }
 
   private render3dView(stage: HTMLElement): void {
-    const objs = this.snapshot.objects.filter(
-      (o) => o.kind === 'surface3d' || o.kind === 'curve3d',
-    );
+    const objs = this.snapshot.objects.filter((o) => o.kind.endsWith('3d'));
     stage.innerHTML = `
       <div class="cas-graph-view">
         <form class="cas-input-bar" data-cas-plot3d-form>
@@ -477,7 +489,7 @@ export class CasPanel {
           ${objs
             .map(
               (o) =>
-                `<div class="cas-obj-row"><i style="background:${esc(o.color)}"></i><span>z = ${esc(o.label)}</span><button type="button" class="cas-mini-btn" data-cas-del="${esc(o.id)}">×</button></div>`,
+                `<div class="cas-obj-row"><i style="background:${esc(o.color)}"></i><span>${esc(o.label)}</span><button type="button" class="cas-mini-btn" data-cas-del="${esc(o.id)}">×</button></div>`,
             )
             .join('')}
         </div>
@@ -486,20 +498,7 @@ export class CasPanel {
     this.canvas3d = stage.querySelector<HTMLCanvasElement>('[data-cas-canvas3d]');
     this.canvas2d = null;
     const form = stage.querySelector<HTMLFormElement>('[data-cas-plot3d-form]')!;
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const inp = form.elements.namedItem('expr') as HTMLInputElement;
-      const expr = inp.value.trim().replace(/^\s*z\s*=\s*/, '');
-      if (!expr) return;
-      inp.value = '';
-      void this.api.casPlot?.({
-        kind: 'surface3d',
-        expr,
-        label: expr,
-        openPanel: true,
-        view: '3d',
-      });
-    });
+    this.attachPlotForm(form, '3d');
     stage.querySelectorAll<HTMLButtonElement>('[data-cas-del]').forEach((btn) => {
       btn.addEventListener(
         'click',
@@ -576,7 +575,17 @@ export class CasPanel {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
-    const { xMin, xMax, yMin, yMax } = this.snapshot.viewport2d;
+    // Use the same unit length on both axes so circles remain circular in a narrow panel.
+    const bounds = this.snapshot.viewport2d;
+    const cx = (bounds.xMin + bounds.xMax) / 2,
+      cy = (bounds.yMin + bounds.yMax) / 2;
+    const unit = Math.max((bounds.xMax - bounds.xMin) / w, (bounds.yMax - bounds.yMin) / h);
+    if (!(unit > 0) || !Number.isFinite(unit)) return;
+    const xMin = cx - (w * unit) / 2,
+      xMax = cx + (w * unit) / 2,
+      yMin = cy - (h * unit) / 2,
+      yMax = cy + (h * unit) / 2;
+    this.snapshot.viewport2d = { xMin, xMax, yMin, yMax };
     const sx = (x: number) => ((x - xMin) / (xMax - xMin)) * w;
     const sy = (y: number) => h - ((y - yMin) / (yMax - yMin)) * h;
     const niceStep = (span: number) => {
@@ -636,8 +645,9 @@ export class CasPanel {
     }
 
     const scope = this.getScope();
+    this.targets = [];
     for (const obj of this.snapshot.objects) {
-      if (!obj.visible || obj.kind === 'surface3d' || obj.kind === 'curve3d') continue;
+      if (!obj.visible || obj.kind.endsWith('3d')) continue;
       ctx.save();
       ctx.strokeStyle = obj.color || '#e5488b';
       ctx.fillStyle = obj.color || '#e5488b';
@@ -647,13 +657,20 @@ export class CasPanel {
         if (obj.kind === 'function2d' && obj.expr) {
           const ast = parse(obj.expr);
           const v = obj.varName || 'x';
+          const lo = Math.max(xMin, obj.a ?? xMin),
+            hi = Math.min(xMax, obj.b ?? xMax);
+          if (hi <= lo) {
+            ctx.restore();
+            continue;
+          }
+          const fn = (x: number) => evaluateReal(ast, { ...scope, [v]: x });
           ctx.beginPath();
           let started = false;
           let prevPy = 0;
           const samples = Math.min(900, Math.max(300, w * 2));
           for (let i = 0; i <= samples; i++) {
-            const x = xMin + (i / samples) * (xMax - xMin);
-            const y = evaluateReal(ast, { ...scope, [v]: x });
+            const x = lo + (i / samples) * (hi - lo);
+            const y = fn(x);
             const py = sy(y);
             if (!Number.isFinite(y) || Math.abs(py) > h * 8) {
               started = false;
@@ -667,6 +684,24 @@ export class CasPanel {
             prevPy = py;
           }
           ctx.stroke();
+          for (const p of features(fn, lo, hi, samples)) {
+            if (p.y < yMin || p.y > yMax) continue;
+            const x = sx(p.x),
+              y = sy(p.y);
+            const format = (n: number) => String(+n.toFixed(6));
+            this.targets.push({
+              x,
+              y,
+              label: p.kind + ' (' + format(p.x) + ', ' + format(p.y) + ')',
+            });
+            ctx.beginPath();
+            ctx.arc(x, y, 3.8, 0, 2 * Math.PI);
+            ctx.stroke();
+            ctx.save();
+            ctx.fillStyle = bg;
+            ctx.fill();
+            ctx.restore();
+          }
         } else if (obj.kind === 'integral' && obj.expr && obj.a != null && obj.b != null) {
           const ast = parse(obj.expr);
           const a = Math.min(obj.a, obj.b);
@@ -707,8 +742,8 @@ export class CasPanel {
           let started = false;
           for (let i = 0; i <= 400; i++) {
             const t = t0 + (i / 400) * (t1 - t0);
-            const x = evaluateReal(ax, { ...scope, t });
-            const y = evaluateReal(ay, { ...scope, t });
+            const x = evaluateReal(ax, { ...scope, t, [obj.varName || 't']: t });
+            const y = evaluateReal(ay, { ...scope, t, [obj.varName || 't']: t });
             if (!Number.isFinite(x) || !Number.isFinite(y)) {
               started = false;
               continue;
@@ -799,10 +834,23 @@ export class CasPanel {
           ctx.ellipse(sx(cx!), sy(cy!), Math.abs(rx), Math.abs(ry), 0, 0, Math.PI * 2);
           ctx.stroke();
         } else if (
-          (obj.kind === 'segment' || obj.kind === 'polygon' || obj.kind === 'vector') &&
+          ['segment', 'polygon', 'vector', 'line', 'ray', 'polyline'].includes(obj.kind) &&
           Array.isArray(obj.points)
         ) {
-          const pts = obj.points as number[][];
+          let pts = obj.points as number[][];
+          if ((obj.kind === 'line' || obj.kind === 'ray') && pts.length === 2) {
+            const [a, b] = pts as [number[], number[]];
+            const dx = b[0]! - a[0]!,
+              dy = b[1]! - a[1]!;
+            const factor =
+              (2 *
+                (Math.hypot(xMax - xMin, yMax - yMin) + Math.hypot(a[0]! - xMin, a[1]! - yMin))) /
+              (Math.hypot(dx, dy) || 1);
+            pts = [
+              obj.kind === 'line' ? [a[0]! - dx * factor, a[1]! - dy * factor] : a,
+              [a[0]! + dx * factor, a[1]! + dy * factor],
+            ];
+          }
           if (pts.length >= 2) {
             ctx.beginPath();
             ctx.moveTo(sx(pts[0]![0]!), sy(pts[0]![1]!));
@@ -877,74 +925,59 @@ export class CasPanel {
     }
 
     const scope = this.getScope();
-    const surfaces = this.snapshot.objects.filter(
-      (obj) => obj.visible && obj.kind === 'surface3d' && obj.expr,
-    );
-    if (!surfaces.length) {
-      ctx.fillStyle = style.getPropertyValue('--text-secondary').trim() || '#94a3b8';
-      ctx.font = '13px sans-serif';
-      ctx.fillText('输入二元函数 z = f(x, y) 即可实时绘制可旋转 3D 曲面', 24, h - 24);
-      return;
-    }
-
-    for (const surf of surfaces) {
+    const key = JSON.stringify([vp.xMin, vp.xMax, vp.yMin, vp.yMax, scope]);
+    type Projected = ReturnType<typeof project>;
+    const paths: { points: Projected[]; depth: number; color: string; level: number }[] = [];
+    const missing: string[] = [];
+    for (const obj of this.snapshot.objects) {
+      if (!obj.visible || !obj.kind.endsWith('3d')) continue;
       try {
-        const ast = parse(surf.expr);
-        const n = 28;
-        const pts: { x: number; y: number; z: number; px: number; py: number; depth: number }[][] =
-          [];
-        let zMin = Infinity,
-          zMax = -Infinity;
-        for (let i = 0; i <= n; i++) {
-          const row = [];
-          const x = vp.xMin + (i / n) * (vp.xMax - vp.xMin);
-          for (let j = 0; j <= n; j++) {
-            const y = vp.yMin + (j / n) * (vp.yMax - vp.yMin);
-            const z = evaluateReal(ast, { ...scope, x, y });
-            if (Number.isFinite(z)) {
-              zMin = Math.min(zMin, z);
-              zMax = Math.max(zMax, z);
-            }
-            const pr = project(x, y, Number.isFinite(z) ? z : 0);
-            row.push({ x, y, z, ...pr });
-          }
-          pts.push(row);
+        let mesh = this.meshes.get(obj);
+        if (!mesh || mesh.key !== key) {
+          mesh = { key, faces: sample3d(obj, vp, scope) };
+          this.meshes.set(obj, mesh);
         }
-        const quads: { p: (typeof pts)[0]; depth: number; zAvg: number }[] = [];
-        for (let i = 0; i < n; i++) {
-          for (let j = 0; j < n; j++) {
-            const p00 = pts[i]![j]!,
-              p10 = pts[i + 1]![j]!,
-              p11 = pts[i + 1]![j + 1]!,
-              p01 = pts[i]![j + 1]!;
-            if (![p00.z, p10.z, p11.z, p01.z].every(Number.isFinite)) continue;
-            quads.push({
-              p: [p00, p10, p11, p01],
-              depth: (p00.depth + p10.depth + p11.depth + p01.depth) * 0.25,
-              zAvg: (p00.z + p10.z + p11.z + p01.z) * 0.25,
-            });
-          }
-        }
-        quads.sort((a, b) => a.depth - b.depth);
-        const zSpan = Math.max(1e-6, zMax - zMin);
-        for (const q of quads) {
-          const t = Math.max(0, Math.min(1, (q.zAvg - zMin) / zSpan));
-          const hue = 240 - t * 210;
-          ctx.fillStyle = `hsla(${hue.toFixed(0)}, 75%, 54%, 0.78)`;
-          ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
-          ctx.lineWidth = 0.6;
-          ctx.beginPath();
-          ctx.moveTo(q.p[0]!.px, q.p[0]!.py);
-          ctx.lineTo(q.p[1]!.px, q.p[1]!.py);
-          ctx.lineTo(q.p[2]!.px, q.p[2]!.py);
-          ctx.lineTo(q.p[3]!.px, q.p[3]!.py);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
+        if (!mesh.faces.length) missing.push(obj.label);
+        for (const face of mesh.faces) {
+          const points = face.map((p) => project(...p));
+          const depth = points.reduce((s, p) => s + p.depth, 0) / points.length;
+          const level = face.reduce((s, p) => s + p[2], 0) / face.length;
+          paths.push({ points, depth, color: obj.color, level });
         }
       } catch {
-        /* ignore invalid surface */
+        missing.push(obj.label);
       }
+    }
+    // Project a cached world-space mesh and sort all objects together when rotating.
+    paths.sort((a, b) => b.depth - a.depth);
+    for (const { points, color, level } of paths) {
+      const p = points[0]!;
+      ctx.beginPath();
+      ctx.moveTo(p.px, p.py);
+      for (const q of points.slice(1)) ctx.lineTo(q.px, q.py);
+      if (points.length === 1) ctx.arc(p.px, p.py, 5, 0, 2 * Math.PI);
+      if (points.length !== 2) {
+        ctx.closePath();
+        ctx.fillStyle = color;
+        ctx.globalAlpha = points.length === 1 ? 1 : 0.68 + 0.23 * Math.tanh(level);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      ctx.lineWidth = points.length === 2 ? 2.4 : 0.5;
+      ctx.strokeStyle = points.length < 3 ? color : 'rgba(15,23,42,.25)';
+      ctx.stroke();
+    }
+    if (!paths.length || missing.length) {
+      ctx.fillStyle = style.getPropertyValue('--text-secondary').trim() || '#94a3b8';
+      ctx.font = '13px sans-serif';
+      ctx.fillText(
+        missing.length
+          ? '当前范围无有效采样：' + missing.join('、')
+          : '输入 z = f(x, y)、曲线或曲面方程',
+        16,
+        h - 22,
+        w - 32,
+      );
     }
   }
 }

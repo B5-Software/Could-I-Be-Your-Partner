@@ -32,9 +32,11 @@
           const trngBadge = isTRNG ? '<span class="trng-badge" style="margin-left:6px;font-size:9px;padding:1px 6px"><i class="fa-solid fa-satellite-dish"></i> TRNG</span>' : '';
           agentTarot.innerHTML = `${iconHtml}<span>${_isZh ? '命运之牌：' : 'Tarot: '}${_cardName}(${position})</span>${trngBadge}`;
           agentTarot.title = `${_cardName}(${position}) - ${meaning || ''} [${eSource}]`;
+          agentTarot.classList.toggle('tarot3d-clickable', tarotDraw3D.isEnabled());
           // Add system message for tarot card
           const entropyNote = isTRNG ? (_isZh ? ' [TRNG 硬件真随机]' : ' [TRNG Hardware Random]') : '';
           addSystemMessage(`${_isZh ? '抽取了命运之牌：' : 'Drew Tarot: '}${_cardName}(${position})${_isZh ? '（' : ' ('}${data.nameEn}${_isZh ? '）' : ')'}${entropyNote}\n${meaning || ''}`);
+          tarotDraw3D.playFateCardDraw(data);
         }
         break;
       case 'user':
@@ -202,11 +204,30 @@
     window.api.webControlPushStatus(status);
   };
 
+  const normalizeToolTarotResult = (raw) => {
+    if (!raw || typeof raw !== 'object') return null;
+    if (raw.spread && Array.isArray(raw.cards) && raw.cards.length > 0) return raw;
+    if (raw.id !== undefined || raw.cardIndex !== undefined || raw.name || raw.nameEn) {
+      return {
+        spread: {
+          id: 'single',
+          name: '单张牌',
+          nameEn: 'Single Card',
+          description: '',
+          cardCount: 1,
+        },
+        cards: [raw],
+      };
+    }
+    return null;
+  };
+
   ag.onToolCall = (name, args, status, result, callId) => {
     if (!isActive()) {
       const session = sessionManager?.getByAgent(ag);
-      if (sessionManager && session && status === 'done' && name === 'getTarot' && result?.ok && result?.result?.spread) {
-        sessionManager.bufferUiEvent(session, { type: 'tarot-spread', result: result.result });
+      const tarotPayload = status === 'done' && name === 'getTarot' && result?.ok ? normalizeToolTarotResult(result.result) : null;
+      if (sessionManager && session && tarotPayload) {
+        sessionManager.bufferUiEvent(session, { type: 'tarot-spread', result: tarotPayload });
       }
       return;
     }
@@ -222,9 +243,12 @@
       if (name === 'generateImage' && result?.ok && result?.url) {
         addImageMessage(result.url, { path: result.path });
       }
-      // If getTarot returned a multi-card spread, display visual cards
-      if (name === 'getTarot' && result?.ok && result?.result?.spread) {
-        addTarotSpreadToChat(result.result);
+      // If getTarot returned a single card or multi-card spread, display visual cards (+ local 3D draw ritual)
+      if (name === 'getTarot' && result?.ok) {
+        const tarotPayload = normalizeToolTarotResult(result.result);
+        if (tarotPayload) {
+          addTarotSpreadToChat(tarotPayload, { playRitual: true });
+        }
       }
     } else if (status === 'denied') {
       updateToolCallResult(name, { ok: false, error: '用户拒绝了操作' }, true, callId);

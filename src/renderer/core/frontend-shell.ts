@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
-import { SETTINGS_ICON } from './generated-shell-icons';
+import { tablerIcon } from './interface-icon';
 import { type ModelChoices } from './model-picker';
 import { openReasoningPicker, effortLabel } from './reasoning-picker';
 
@@ -58,7 +58,6 @@ const labels = {
   chooseWorkspace: '打开工作区',
   model: '选择会话模型',
   resize: '调整侧栏宽度',
-  welcomeHint: '冷峻精密的工程工作台：对话、编码与多智能体任务。',
   inputHint: 'Enter 发送 · Shift+Enter 换行 · Ctrl+K 命令',
   commands: '快捷命令',
   commandPlaceholder: '跳转页面、切换会话或执行操作…',
@@ -84,53 +83,7 @@ const labels = {
 } as const;
 type Label = keyof typeof labels;
 
-const iconPaths: Record<string, string> = {
-  panel: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
-  inspector: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
-  chat: '<path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z"/>',
-  code: '<path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16"/>',
-  heart:
-    '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0l-1 1-1-1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/>',
-  history: '<path d="M3 11a9 9 0 1 1 2.6 7M3 4v7h7m2-4v5l3 2"/>',
-  tools:
-    '<rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V3h8v4M3 12h18m-11 0v3h4v-3"/>',
-  quant: '<path d="M4 3v17h17M8 12v4m4-9v6m4-9v12m4-8v3"/>',
-  superagent:
-    '<rect x="3" y="9" width="6" height="6" rx="2"/><rect x="15" y="3" width="6" height="6" rx="2"/><rect x="15" y="15" width="6" height="6" rx="2"/><path d="M9 12h3V6h3M12 12v6h3"/>',
-  skills:
-    '<path d="M9 18h6m-5 3h4M8.1 14.4a6 6 0 1 1 7.8 0c-.9.8-.9 1.6-.9 2.6H9c0-1 0-1.8-.9-2.6Z"/>',
-  knowledge: '<path d="M12 7C8 4 5 4 2 5v15c3-1 6-1 10 2 4-3 7-3 10-2V5c-3-1-6-1-10 2Zm0 0v15"/>',
-  memory:
-    '<path d="M12 4v16M8 4a3 3 0 0 0-5 3 4 4 0 0 0 0 7 4 4 0 0 0 5 5c2 3 4 1 4-1m4-14a3 3 0 0 1 5 3 4 4 0 0 1 0 7 4 4 0 0 1-5 5c-2 3-4 1-4-1M6 9l3 1m9-1-3 1M5 15l3-1m11 1-3-1"/>',
-  automation: '<path d="m13 2-9 12h7l-1 8 10-12h-7l1-8Z"/>',
-  todo: '<path d="m3 6 1 1 2-2m-3 7 1 1 2-2m-3 7 1 1 2-2M10 6h11m-11 6h11m-11 6h11"/>',
-  settings: SETTINGS_ICON,
-  about: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.1"/>',
-  folder:
-    '<path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/>',
-  workspaceSwitch:
-    '<path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M7 13h10m-3-3 3 3-3 3"/>',
-  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
-  command:
-    '<path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3Z"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  chevron: '<path d="m6 9 6 6 6-6"/>',
-  external:
-    '<path d="M14 3h7v7m0-7L10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/>',
-  attach:
-    '<path d="m21 11-8.5 8.5a6 6 0 0 1-8.5-8.5L13 2a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.4-8.4"/>',
-  camera:
-    '<path d="M8 5 10 2h4l2 3h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/>',
-  send: '<path d="M12 20V4m-6 6 6-6 6 6"/>',
-  terminal: '<path d="m4 5 6 6-6 6m9 1h7"/>',
-  download: '<path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/>',
-  trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>',
-  cpu: '<rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/>',
-  sparkles: '<path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/>',
-};
-
-const icon = (name: string) =>
-  `<svg class="v2-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name] || iconPaths.plus}</svg>`;
+const icon = (name: string) => tablerIcon(name, true);
 
 const esc = (value: unknown) =>
   String(value ?? '').replace(
@@ -204,7 +157,7 @@ export class FrontendShell {
         <section class="v2-nav-section">
           <div class="v2-nav-slot"></div>
           <button type="button" class="v2-more-nav-toggle" aria-expanded="false">
-            <span data-v2-text="moreTools"></span>${icon('chevron')}
+            ${icon('panels')}<span data-v2-text="moreTools"></span>${icon('chevron')}
           </button>
         </section>
         <section class="v2-open-sessions"><header><h2 data-v2-text="open"></h2></header><div class="v2-sessions-slot"></div></section>
@@ -287,7 +240,7 @@ export class FrontendShell {
 
     this.welcomeBrand.className = 'v2-welcome-brand v2-only';
     this.welcomeBrand.innerHTML =
-      '<div class="v2-welcome-eyebrow">AUTONOMOUS WORKSPACE</div><strong>CIBYP</strong><p data-v2-text="welcomeHint"></p>';
+      '<div class="v2-welcome-eyebrow">AUTONOMOUS WORKSPACE</div><strong>CIBYP</strong>';
 
     const chatMessagesEl = document.getElementById('chat-messages')!;
     new MutationObserver(() => this.syncWelcome()).observe(chatMessagesEl, { childList: true });
@@ -375,7 +328,7 @@ export class FrontendShell {
   }
 
   apply(): void {
-    const next = this.root.dataset.frontend === 'v2' ? 'v2' : 'v1';
+    const next = this.root.dataset.shellLayout === 'sidebar' ? 'v2' : 'v1';
     if (next !== this.frontend) {
       this.frontend = next;
       if (next === 'v2') {
@@ -818,6 +771,20 @@ export class FrontendShell {
           },
         },
         {
+          id: 'action:temp-chat',
+          group: this.text('commands'),
+          label: '临时对话模式（不保存历史与记忆）',
+          hint: '/temp',
+          icon: 'chat',
+          run: async () => {
+            this.actions.navigate('chat');
+            const w = window as Window & {
+              CibypTempChat?: { toggle?: () => Promise<void> | void };
+            };
+            await w.CibypTempChat?.toggle?.();
+          },
+        },
+        {
           id: 'action:workspace',
           group: this.text('commands'),
           label: this.text('chooseWorkspace'),
@@ -1078,9 +1045,6 @@ export class FrontendShell {
       return;
     }
     if (this.welcomeBrand.parentElement !== welcome) welcome.prepend(this.welcomeBrand);
-    const hintNode = this.welcomeBrand.querySelector<HTMLElement>('[data-v2-text]')!;
-    const hintText = this.text('welcomeHint');
-    if (hintNode.textContent !== hintText) hintNode.textContent = hintText;
     const quick = welcome.querySelector<HTMLElement>('.quick-actions');
     if (!quick) return;
     this.welcomeActions?.remove();

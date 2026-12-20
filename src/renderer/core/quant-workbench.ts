@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+import { tablerIcon } from './interface-icon';
 import marketIntervals from '../../shared/quant-market-intervals.json';
 import { products as spotProducts } from '../../shared/quant-native-venues.json';
 import { nativeVenueLabel, nativeVenueOptions, nativeSourceMatches } from './quant-native-venue';
@@ -49,29 +50,7 @@ const periodLabel = (seconds: number) =>
     : seconds % 3600 === 0
       ? seconds / 3600 + 'h'
       : seconds / 60 + 'm';
-const paths: Record<string, string> = {
-  chart: '<path d="M4 3v17h17M8 12v4m4-9v6m4-9v12m4-8v3"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  refresh: '<path d="M20 8A8 8 0 1 0 20 16M20 3v5h-5"/>',
-  expand: '<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/>',
-  settings:
-    '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="16" cy="17" r="3"/>',
-  chat: '<path d="M21 11a9 9 0 0 1-9 9H4l-2 2V11a9 9 0 0 1 19 0Z"/>',
-  upload: '<path d="M12 16V3m-5 5 5-5 5 5M4 17v4h16v-4"/>',
-  download: '<path d="M12 3v14m-5-5 5 5 5-5M4 17v4h16v-4"/>',
-  send: '<path d="M12 20V4m-6 6 6-6 6 6"/>',
-  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
-  close: '<path d="m6 6 12 12M6 18 18 6"/>',
-  history: '<path d="M3 11a9 9 0 1 1 2 7M3 4v7h7m2-4v5l3 2"/>',
-  panels: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 14h18M9 4v10"/>',
-  wallet:
-    '<path d="M20 8V6a2 2 0 0 0-2-2H6a3 3 0 0 0 0 6h14a1 1 0 0 1 1 1v7a2 2 0 0 1-2 2H6a3 3 0 0 1-3-3V7m18 6h-5a2 2 0 1 0 0 4h5"/>',
-  activity: '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
-  orders: '<path d="M4 7h16l-4-4m4 14H4l4 4"/>',
-  risk: '<path d="M12 22s7-3 7-11V6l-7-3-7 3v5c0 8 7 11 7 11Z M12 8v4m0 4h.01"/>',
-};
-const icon = (name: string) =>
-  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.chart}</svg>`;
+const icon = tablerIcon;
 
 export class QuantWorkbench {
   private workspace?: QuantWorkspace;

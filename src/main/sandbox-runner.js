@@ -23,7 +23,7 @@
 
 'use strict';
 
-const { spawnSync, execFileSync } = require('child_process');
+const { spawnSync, execFileSync, execFile } = require('child_process');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
@@ -95,9 +95,83 @@ function detectBackend() {
   return cachedBackend;
 }
 
+/**
+ * 异步探测当前平台可用后端（不阻塞主进程事件循环，带缓存与并发去重）。
+ * @returns {Promise<{backend: string|null, available: boolean, enforcement: string, detail: string}>}
+ */
+let pendingBackendDetect = null;
+function detectBackendAsync() {
+  if (cachedBackend) return Promise.resolve(cachedBackend);
+  if (pendingBackendDetect) return pendingBackendDetect;
+  const finish = (result) => {
+    cachedBackend = result;
+    pendingBackendDetect = null;
+    return result;
+  };
+  pendingBackendDetect = new Promise((resolve) => {
+    try {
+      if (process.platform === 'darwin') {
+        execFile(
+          'sandbox-exec',
+          ['-p', '(version 1)\n(allow default)\n', '--', '/usr/bin/true'],
+          { encoding: 'utf8', timeout: 5000 },
+          (error) => {
+            resolve(
+              finish(
+                !error
+                  ? { backend: 'seatbelt', available: true, enforcement: 'full', detail: 'sandbox-exec / Seatbelt' }
+                  : { backend: 'seatbelt', available: false, enforcement: 'none', detail: 'sandbox-exec 不可用' },
+              ),
+            );
+          },
+        );
+      } else if (process.platform === 'linux') {
+        execFile('which', ['bwrap'], { encoding: 'utf8', timeout: 5000 }, (error, stdout) => {
+          const p = !error && stdout ? stdout.trim() : '';
+          resolve(
+            finish(
+              p
+                ? { backend: 'bwrap', available: true, enforcement: 'full', detail: `bubblewrap: ${p}` }
+                : { backend: 'landlock', available: false, enforcement: 'none', detail: 'bwrap 缺失，Landlock 后端未编译' },
+            ),
+          );
+        });
+      } else if (process.platform === 'win32') {
+        const wrapper = resolveWrapperPath();
+        if (!wrapper) {
+          resolve(
+            finish({
+              backend: 'acl',
+              available: false,
+              enforcement: 'none',
+              detail: 'cibyp-sandbox.exe 未找到（assets/sandbox/win 或 resourcesPath/sandbox）',
+            }),
+          );
+          return;
+        }
+        execFile(wrapper, ['--self-test'], { encoding: 'utf8', timeout: 20000, windowsHide: true }, (error) => {
+          resolve(
+            finish(
+              !error
+                ? { backend: 'acl', available: true, enforcement: 'full', detail: 'cibyp-sandbox（受限令牌 + 低完整性 ACL）' }
+                : { backend: 'acl', available: false, enforcement: 'none', detail: `cibyp-sandbox 自检失败（code=${error.code ?? 'err'}）` },
+            ),
+          );
+        });
+      } else {
+        resolve(finish({ backend: null, available: false, enforcement: 'none', detail: '未知平台' }));
+      }
+    } catch (e) {
+      resolve(finish({ backend: null, available: false, enforcement: 'none', detail: e.message || String(e) }));
+    }
+  });
+  return pendingBackendDetect;
+}
+
 /** 重置后端探测缓存（测试用） */
 function resetBackendCache() {
   cachedBackend = null;
+  pendingBackendDetect = null;
 }
 
 /**
@@ -315,6 +389,7 @@ module.exports = {
   SANDBOX_UNAVAILABLE,
   resolvePolicy,
   detectBackend,
+  detectBackendAsync,
   resetBackendCache,
   resolveWrapperPath,
   aclScratchPath,

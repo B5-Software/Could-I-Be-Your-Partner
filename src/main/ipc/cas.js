@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
 
-const { CasSession, parse, evaluateReal } = require('../../shared/cas');
+const { CasSession, parse, evaluateReal, plotStatements } = require('../../shared/cas');
 
 const CAS_GUIDE = {
   overview: [
@@ -19,6 +19,7 @@ const CAS_GUIDE = {
     'gcd(a, b), lcm(a, b), egcd(a, b), isprime(n), factorint(n), phi(n), modpow(a, e, m), modinv(a, m), crt([r1, r2], [m1, m2]), factorial(n), binomial(n, k), fibonacci(n)',
   statistics:
     'mean(list), median(list), variance(list), std(list), linreg(xs, ys), normalpdf(x[, mu, sigma]), normalcdf(x[, mu, sigma])',
+  ggb: 'casPlot({expr:"f(x)=x²-4; Root(f); Extremum(f); A=(1,2); Circle(A,2)"})。3D 支持 z=、隐式方程、Curve、Surface、Sphere、Plane 等，参数可用 () 或 []，多条语句以分号或换行分隔。',
   plotting:
     'casPlot kinds: function2d (expr), parametric2d (exprX, exprY, tMin, tMax), polar (expr, tMin, tMax), implicit2d (expr = 0), integral (expr, a, b), tangent (expr, x0), surface3d (expr of x,y), curve3d (exprX, exprY, exprZ, tMin, tMax), point/segment/line/circle/polygon/vector',
 };
@@ -159,15 +160,49 @@ module.exports = function registerCasIpc({
   });
 
   ipcMain.handle('cas:plot', async (_, spec = {}) => {
+    const before = {
+      ...session.snapshot(),
+      objects: session.objects.slice(),
+      sliders: session.sliders.slice(),
+      history: session.history.slice(),
+    };
     try {
       const added = [];
       const items = Array.isArray(spec.objects)
         ? spec.objects
-        : spec.kind || spec.expr || spec.points || spec.center
+        : spec.kind || spec.expr || spec.expression || spec.points || spec.center
           ? [spec]
           : [];
       for (const item of items) {
-        added.push(session.addObject(item));
+        const { expr, expression, kind, ...style } = item;
+        const text = expr || expression;
+        if (
+          text &&
+          (!kind ||
+            ([
+              'ggb',
+              'explicit',
+              'function',
+              'function2d',
+              'surface',
+              'surface3d',
+              'implicit',
+              'implicit2d',
+              'implicit3d',
+            ].includes(kind) &&
+              /[=;\n]|^\w+[\[(]/.test(text) &&
+              !kind.startsWith('implicit')))
+        ) {
+          added.push(
+            ...plotStatements(session, text, kind?.startsWith('surface') ? '3d' : spec.view, style),
+          );
+        } else {
+          const formula =
+            kind?.startsWith('implicit') && text?.includes('=')
+              ? '(' + text.replace('=', ')-(') + ')'
+              : text;
+          added.push(session.addObject({ ...item, expr: formula }));
+        }
       }
       if (Array.isArray(spec.sliders)) {
         for (const sl of spec.sliders) session.setSlider(sl);
@@ -179,7 +214,7 @@ module.exports = function registerCasIpc({
         session.viewport3d = { ...session.viewport3d, ...spec.viewport3d };
       }
       const is3d =
-        added.some((o) => o.kind === 'surface3d' || o.kind === 'curve3d') || spec.view === '3d';
+        added.some((o) => o.kind.endsWith('3d')) || (!added.length && spec.view === '3d');
       notify('plot', { openPanel: spec.openPanel !== false, tab: is3d ? '3d' : '2d' });
       return {
         ok: true,
@@ -188,6 +223,7 @@ module.exports = function registerCasIpc({
         view: is3d ? '3d' : '2d',
       };
     } catch (error) {
+      session.loadSnapshot(before);
       return { ok: false, error: error.message };
     }
   });

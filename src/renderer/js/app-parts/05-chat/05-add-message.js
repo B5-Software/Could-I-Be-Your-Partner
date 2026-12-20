@@ -1,4 +1,4 @@
-  function addMessageToChat(role, content, attachments = []) {
+  function addMessageToChat(role, content, attachments = [], quote = content?.metadata?.quote || content?.quote, excludedTopics = content?.metadata?.excludedTopics || content?.excludedTopics) {
     const reasoningDisplay = ReasoningData.presentation(content);
     const messageId = typeof content === 'object' && content ? (content.metadata?.messageId || content.id) : '';
     const contextExcluded = content?.metadata?.contextExcluded === true;
@@ -16,44 +16,59 @@
     if (contextExcluded) msg.dataset.contextExcluded = 'true';
     const time = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
 
-    // Avatar handling（Remote 模式优先使用远端头像）
-    let avatarHTML = '';
-    if (role === 'user') {
-      avatarHTML = makeFramedAvatarHTML(isRemoteMode ? (remoteAvatars?.user || '') : agent.settings?.userProfile?.avatar, false);
-    } else {
-      avatarHTML = makeFramedAvatarHTML(isRemoteMode ? (remoteAvatars?.ai || '') : agent.settings?.aiPersona?.avatar, true);
-    }
+    appendChatElement(msg);
+    registerMessageRow(msg, role, content, reasoningDisplay, time, attachments, quote, excludedTopics, contextExcluded);
+  }
 
-    const bodyClass = role === 'assistant' ? 'message-content markdown-body' : 'message-content';
-    // 虚拟滚动优化：assistant 消息延迟渲染 markdown
-    // - 批量加载模式（历史回放）：先占位，可见时再渲染
-    // - 实时模式（新消息）：立即渲染（保持流式体验）
-    if (role === 'assistant' && typeof VirtualScroller !== 'undefined' && VirtualScroller.observeMessage) {
+  function registerFinalBubble(bubble, content, reasoning, data) {
+    const reasoningKind = data?.reasoningKind || bubble.reasoningKind;
+    registerMessageRow(bubble.el, 'assistant', content, {reasoning, reasoningKind},
+      bubble.timeEl?.textContent || '', [], null, null, false, true);
+  }
+
+  function registerMessageRow(msg, role, content, reasoningDisplay, time, attachments, quote, excludedTopics, contextExcluded, adopted = false) {
+    const assistant = role === 'assistant';
+    const render = () => {
+      const avatar = role === 'user'
+        ? (isRemoteMode ? remoteAvatars?.user : agent.settings?.userProfile?.avatar)
+        : (isRemoteMode ? remoteAvatars?.ai : agent.settings?.aiPersona?.avatar);
+      const rendered = assistant
+        ? renderMarkdown(content)
+        : formatUserRichTokensHtml(content, escapeHtml, excludedTopics);
       msg.innerHTML = `
-        <div class="message-avatar">${avatarHTML}</div>
+        <div class="message-avatar">${makeFramedAvatarHTML(avatar || '', assistant)}</div>
         <div class="message-body">
-          <div class="${bodyClass}"></div>
+          <div class="message-content${assistant ? ' markdown-body' : ''}">${rendered}</div>
           <div class="message-time">${time}</div>
         </div>`;
-      appendChatElement(msg);
-      // 注册到虚拟滚动器，原始内容存在 dataset 中，可见时才渲染
-      VirtualScroller.observeMessage(msg, content);
-    } else {
-      // user 消息或无虚拟滚动器：直接渲染
-      const rendered = role === 'assistant' ? renderMarkdown(content) : escapeHtml(content);
-      msg.innerHTML = `
-        <div class="message-avatar">${avatarHTML}</div>
-        <div class="message-body">
-          <div class="${bodyClass}">${rendered}</div>
-          <div class="message-time">${time}</div>
-        </div>`;
-      appendChatElement(msg);
-    }
-
-    renderMessageAttachments(msg.querySelector('.message-body'), attachments);
-    if (contextExcluded) { const badge = document.createElement('small'); badge.className = 'message-context-excluded'; badge.textContent = t('ui.messageEdit.excluded','已移出上下文'); msg.querySelector('.message-body').append(badge); }
-    if (role === 'assistant') renderMessageReasoning(msg.querySelector('.message-body'), reasoningDisplay);
-    window.CibypMessages?.bind(msg, {mode:'chat', role, content});
+      if (role === 'user') {
+        renderMessageQuote(msg, quote);
+        msg.querySelectorAll('.inline-topic-token').forEach(btn => {
+          btn.addEventListener('click', () => window.openHistoryTopic?.(btn.dataset.topic));
+        });
+      }
+      const body = msg.querySelector('.message-body');
+      renderMessageAttachments(body, attachments);
+      if (contextExcluded) {
+        const badge = document.createElement('small');
+        badge.className = 'message-context-excluded';
+        badge.textContent = t('ui.messageEdit.excluded','已移出上下文');
+        body.append(badge);
+      }
+      if (assistant) renderMessageReasoning(body, reasoningDisplay);
+      window.CibypMessages?.bind(msg, { mode: 'chat', role, content });
+      if (adopted && !content.trim() && reasoningDisplay.reasoning) {
+        msg.querySelector('.message-time').style.display = 'none';
+      }
+    };
+    const preview = {
+      text: content || attachments.map(file => file.name).join(' · '),
+      reasoning: reasoningDisplay.reasoning,
+      extras: [].concat(quote || []).map(q => q.text).concat(attachments.map(file => file.name)),
+      time,
+    };
+    if (window.VirtualScroller?.deferRow(msg, render, content && reasoningDisplay.reasoning ? 126 : 76, preview, adopted)) return;
+    if (!adopted) render();
   }
 
   function setReasoningLabel(section, data) {
@@ -66,7 +81,7 @@
     section.className = 'reasoning-section collapsed';
     section.innerHTML = '<div class="reasoning-header"><i class="fa-solid fa-brain"></i><span></span><i class="fa-solid fa-chevron-down reasoning-toggle-icon"></i></div><div class="reasoning-content markdown-body"></div>';
     setReasoningLabel(section, data);
-    section.querySelector('.reasoning-content').innerHTML = renderMarkdown(data.reasoning);
+    window.VirtualReasoning.set(section.querySelector('.reasoning-content'), data.reasoning);
     section.querySelector('.reasoning-header').addEventListener('click', () => section.classList.toggle('collapsed'));
     body.prepend(section);
   }

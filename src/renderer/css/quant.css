@@ -2254,7 +2254,7 @@
   height: calc(100vh - 40px);
   z-index: 10000;
 }
-html[data-frontend='v2'] #main-content:has(.quant-focus-fullscreen) {
+html[data-shell-layout='sidebar'] #main-content:has(.quant-focus-fullscreen) {
   z-index: 31;
 }
 .quant-layout[data-layout='immersive'] {

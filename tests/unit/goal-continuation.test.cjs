@@ -12,6 +12,7 @@ function fixture(t, responses) {
   const scope = {
     ContextManager,
     AgentHostKit,
+    AttachmentData: require('../../src/shared/attachments'),
     TokenUsage,
     GoalState,
     console,
@@ -106,6 +107,43 @@ test('a normal final response continues an active goal until the explicit comple
     calls[1][0].content,
     'progress counters must not churn the system prefix',
   );
+});
+test('a queued Goal message keeps the provider prefix and recall stays out of saved history', async (t) => {
+  const reply = {
+    ok: true,
+    data: {
+      choices: [{ message: { role: 'assistant', content: 'progress' }, finish_reason: 'stop' }],
+    },
+  };
+  const { agent, calls } = fixture(t, [
+    (a) => {
+      a.injectHotMessage('second question');
+      assert.equal(a._automaticMemoryQuery, 'first question');
+      return reply;
+    },
+    (a) => {
+      GoalState.pauseGoal(a.conversationId);
+      return reply;
+    },
+  ]);
+  delete agent.observeRuntimeContext;
+  agent._automaticMemoryQuery = 'first question';
+  agent.host.api.automaticMemoryRecall = async ({ query }) => ({
+    revision: 1,
+    content: 'Recall ' + query,
+  });
+  await agent.agentLoop(agent.runId);
+  assert.equal(calls.length, 2);
+  assert.match(JSON.stringify(calls[0]), /Recall first question/);
+  assert.deepEqual(calls[1].slice(0, calls[0].length), calls[0]);
+  assert.match(JSON.stringify(calls[1].slice(calls[0].length)), /Recall second question/);
+  const ctx = agent.contextManager;
+  assert.doesNotMatch(
+    JSON.stringify([ctx.getHistoryMessages(), ctx.exportWorkingState()]),
+    /Recall /,
+  );
+  ctx.setGoalRecall(true, '', 2);
+  assert.doesNotMatch(JSON.stringify(ctx.getMessages()), /Recall /);
 });
 test('stop/pause and token budgets stop continuation without claiming completion', async (t) => {
   const { agent, calls } = fixture(t, [

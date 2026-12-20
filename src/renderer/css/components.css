@@ -1060,8 +1060,8 @@ html[data-modal-animations="off"] .modal-fade-out {
 }
 
 /* 历史列表虚拟滚动：固定条目高度 + 上下 padding 占位，只渲染可视窗口 */
-.history-list-virtual {
-  display: block !important;
+.history-list-virtual:not(.hidden) {
+  display: block;
   gap: 0 !important;
   flex: 0 0 auto;
   position: relative;

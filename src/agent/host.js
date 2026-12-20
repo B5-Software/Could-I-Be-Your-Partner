@@ -285,7 +285,7 @@ function createRendererHost(options = {}) {
         return root.showGameInvitation(game, message, suggestedAgents, agent);
       },
       canvas: {
-        init: () => (root.initCanvas ? root.initCanvas() : unavailable('initCanvas')()),
+        init: (attrs) => (root.initCanvas ? root.initCanvas(attrs) : unavailable('initCanvas')()),
         clear: () => (root.clearCanvas ? root.clearCanvas() : unavailable('clearCanvas')()),
         add: (type, id, attributes) =>
           root.addCanvasObject

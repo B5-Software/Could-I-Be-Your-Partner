@@ -15,10 +15,12 @@ const EN_DICT = {
   'ui.tui.cmd.quant': 'Open the quant workbench summary',
   // ── UI Strings ──
   ui: {
-    frontend: {contentWidth:"Chat content width",widthHint:"Messages, tool cards and composers share this width in Professional. Smaller windows adapt automatically.",density:"Information density",compact:"Compact",comfortable:"Comfortable",spacious:"Spacious",
-      interface: 'Interface style', v1: 'Youth', v2: 'Professional',
-      hint: 'Switch immediately while keeping sessions, tasks, drafts and workspaces. Both interfaces share all features and settings.',
-      toggle: 'Toggle sidebar', close: 'Collapse sidebar', new: 'New conversation', search: 'Search sessions', open: 'Active', recent: 'Earlier', all: 'All history', empty: 'No conversation history yet', noMatches: 'No matching sessions', loading: 'Loading…', failed: 'History unavailable. Click to retry', untitled: 'Untitled conversation', workspace: 'Working directory', chooseWorkspace: 'Open workspace', model: 'Model settings', resize: 'Resize sidebar', host: 'Local', vm: 'VM', welcomeHint: 'Precision workspace for thinking, coding, and autonomous tasks.', inputHint: 'Enter to send · Shift+Enter newline · Ctrl+K commands', actionFailed: 'Action failed. Please try again', commands: 'Command palette', commandPlaceholder: 'Jump to page, session, or action…', commandEmpty: 'No matching commands', workspaceNav: 'Workspace', moreTools: 'Tools & capabilities', inspector: 'Inspector', inspectorOverview: 'Context', inspectorActivity: 'Activity', inspectorActions: 'Quick panels', inspectorEmpty: 'No tool calls or reasoning steps in this session yet.', openTerminal: 'Terminals', openTodo: 'Todo list', openDownloads: 'Downloads', searchChat: 'Search messages', manageMessages: 'Manage messages', contextLabel: 'Context window', messagesCount: 'Messages', stepsCount: 'Tool steps', modeSwitch: 'Switch mode', pageNav: 'Navigate', sessionNav: 'Sessions',
+    frontend: {contentWidth:"Chat content width",widthHint:"Messages, tool cards and composers share this width in Professional and V3. Smaller windows adapt automatically.",density:"Information density",compact:"Compact",comfortable:"Comfortable",spacious:"Spacious",
+      interface: 'Interface style', v1: 'Youth', v2: 'Professional', v3: 'V3 · Native (Rust)',
+      rustWindow: 'Open V3 in a Rust window',
+      closeElectron: 'Close Electron after opening V3',
+      hint: 'Switch immediately while keeping sessions, tasks, drafts and workspaces.',
+      toggle: 'Toggle sidebar', close: 'Collapse sidebar', new: 'New conversation', search: 'Search sessions', open: 'Active', recent: 'Earlier', all: 'All history', empty: 'No conversation history yet', noMatches: 'No matching sessions', loading: 'Loading…', failed: 'History unavailable. Click to retry', untitled: 'Untitled conversation', workspace: 'Working directory', chooseWorkspace: 'Open workspace', model: 'Model settings', resize: 'Resize sidebar', host: 'Local', vm: 'VM', inputHint: 'Enter to send · Shift+Enter newline · Ctrl+K commands', actionFailed: 'Action failed. Please try again', commands: 'Command palette', commandPlaceholder: 'Jump to page, session, or action…', commandEmpty: 'No matching commands', workspaceNav: 'Workspace', moreTools: 'Tools & capabilities', inspector: 'Inspector', inspectorOverview: 'Context', inspectorActivity: 'Activity', inspectorActions: 'Quick panels', inspectorEmpty: 'No tool calls or reasoning steps in this session yet.', openTerminal: 'Terminals', openTodo: 'Todo list', openDownloads: 'Downloads', searchChat: 'Search messages', manageMessages: 'Manage messages', contextLabel: 'Context window', messagesCount: 'Messages', stepsCount: 'Tool steps', modeSwitch: 'Switch mode', pageNav: 'Navigate', sessionNav: 'Sessions',
     },
     remoteDevices: {title: 'Remote devices', hint: 'Micro connects to this backend. Devices receive only the tools and resources explicitly granted here.', refresh: 'Refresh devices', pair: 'Pair / edit permissions', id: 'Device ID', add: 'Add tool grant', save: 'Save device', private: 'New credentials can only be recovered during this backend boot. Provision over trusted USB / serial; do not send them to an Agent.', tool: 'Tool name, e.g. gpio_write', resources: 'Resources, e.g. gpio:17 (comma separated)', write: 'Allow writes (approval and lease required)', remove: 'Remove', empty: 'No paired devices', online: 'Online', offline: 'Offline', writable: 'Writable', edit: 'Edit permissions', revoke: 'Revoke device', confirmRevoke: 'Click again to confirm revocation', duplicate: 'Tool names must be unique', saved: 'Saved. Configure the device with a WSS gateway URL and the new credentials.', unavailable: 'This backend does not support Remote devices'},
     terminal: { error: 'Terminal operation failed: {error}' },
@@ -788,7 +790,7 @@ ${p.customPrompt ? '\nUser custom prompt:\n' + p.customPrompt : ''}${p.toolListS
 4. Before modifying code, call readFile to read the target file (returns content with line numbers) and understand the context.
    - editFile supports string replace mode (old_string/new_string/replace_all), matching the original text precisely.
    - For multiple changes use multiEditFile for batch editing (edits array applied in order).
-   - old_string must match file content exactly (including indentation and newlines); when it appears multiple times, provide longer context or set replace_all=true.
+   - Match old_string literally. Line endings and a uniform block indent are handled automatically. For multiple matches supply more context or set replace_all=true.
    - After modification, explain what was changed and why.
 5. Use runShellScriptCode for ordinary shell commands. Set cwd and choose foreground for short commands or background for longer work. Poll the returned job ID. For interactive programs, create a PTY with makeTerminal and reuse its exact terminalId to read output, send keys, and wait.
 6. Use markdown code blocks with language tags when providing code; prefer using tools over asking the user to run things manually.
@@ -832,7 +834,7 @@ ${p.toolListSection}`;
     todo_text_required: 'Todo content cannot be empty',
     todo_operations_required: 'operations cannot be empty',
     'param_required': '{param} parameter is required',
-    'old_string_not_found': 'old_string not found in file (please check indentation, spaces, newlines for exact match)',
+    'old_string_not_found': 'No match after checking line endings and block indentation. Reread the file and check the text.',
     'old_string_multiple': 'old_string appears {count} times in file. Provide longer context for unique match, or set replace_all=true',
     'tool_disabled': 'This tool is disabled',
     'no_workspace': 'No workspace path set',
@@ -858,6 +860,27 @@ ${p.toolListSection}`;
 
   // ── Hardcoded UI text mappings (Chinese → English) ──
   _textMap: {
+    '调试': 'Debug',
+    '调试工具': 'Debugging tools',
+    '打开 DevTools': 'Open DevTools',
+    '应用任务管理器': 'App task manager',
+    '开发者工具和进程指标仅在桌面应用中可用。': 'Developer tools and process metrics are available in the desktop app.',
+    '性能浮层': 'Performance overlay',
+    '显示帧率 (FPS)': 'Show frame rate (FPS)',
+    '显示平均帧间隔 (ms)': 'Show average frame interval (ms)',
+    '显示应用 CPU 占用': 'Show app CPU usage',
+    '显示应用内存占用': 'Show app memory usage',
+    '浮层位置': 'Overlay position',
+    '右上角': 'Top right',
+    '左上角': 'Top left',
+    '右下角': 'Bottom right',
+    '左下角': 'Bottom left',
+    '刷新间隔（秒）': 'Refresh interval (seconds)',
+    '帧率来自当前窗口。CPU 和内存统计应用的所有 Electron 进程。': 'FPS measures this window. CPU and memory include all Electron processes in this app.',
+    '进程': 'Process',
+    '内存': 'Memory',
+    '峰值工作集': 'Peak working set',
+    '暂停刷新': 'Pause updates',
     '量化工作台': 'Quant workbench', '量化': 'Quant', '钱包': 'Wallet',
     '界面版本': 'Interface',
     'V1 · 经典界面': 'V1 · Classic',
@@ -1093,6 +1116,26 @@ ${p.toolListSection}`;
 
     // ── History ──
     '对话历史': 'Chat history',
+    '临时对话模式（不保存历史与记忆）': 'Temporary chat (no history or memory)',
+    '临时会话': 'Temporary chat',
+    '临时对话': 'Temporary chat',
+    '临时': 'Temporary',
+    '不保存历史，不读写长期记忆。关闭标签页后自动清除。': 'No history is saved. Long-term memory is off. Closing the tab clears this chat.',
+    '退出临时对话': 'Leave temporary chat',
+    '查看和继续以前的对话，或在话题集中按 #话题 检索': 'Resume previous chats or search by #topic in Topics',
+    '历史视图切换': 'History view',
+    '全部对话': 'All chats',
+    '话题集': 'Topics',
+    '话题目录': 'Topic list',
+    '筛选话题…': 'Filter topics…',
+    '全部话题': 'All topics',
+    '全部有话题对话': 'All tagged chats',
+    '在当前话题内搜索标题或内容…': 'Search titles or messages in this topic…',
+    '话题内搜索范围': 'Search scope in topic',
+    '标题与标签': 'Titles and tags',
+    '消息正文': 'Message text',
+    '取消引用': 'Remove quote',
+    '加载更多': 'Load more',
     '查看和继续以前的对话': 'View and continue previous conversations',
     '暂无对话历史': 'No chat history',
     '继续对话': 'Continue conversation',
@@ -4266,6 +4309,7 @@ Object.assign(EN_DICT, {
 });
 
 EN_DICT.ui.compaction = { running: 'Compacting context', done: 'Context compacted', error: 'Compaction failed · context preserved', skipped: 'No compaction needed', estimate: 'Token counts are estimates; the complete chat history is retained' };
+Object.assign(EN_DICT.ui.compaction, { scope: 'Summary of {count} messages · {kept} recent messages kept', retry: 'Attempt {n}' });
 EN_DICT.ui.attachment = { unavailable: 'Attachment unavailable' };
 Object.assign(EN_DICT.ui.history ||= {}, { deleteWait: 'Wait for the current task to finish before deleting messages', deleteTurn: 'Delete turn', deleteTurnConfirm: 'Delete this turn and its raw context? Content already merged into a summary will remain.' });
 
@@ -4491,7 +4535,7 @@ Object.assign(EN_DICT.ui, {"messageEdit":{"title":"Manage messages","close":"Clo
 Object.assign(EN_DICT.ui.models, {"reasoning":"Reasoning effort","reset":"Reset reasoning effort","fixedReasoning":"This model does not offer adjustable reasoning.","sessionEffort":"Applies to this conversation only","modelDefault":"Model default","savingEffort":"Saving…","effort":{"off":"Off","none":"Off","auto":"Auto","minimal":"Minimal","low":"Low","medium":"Medium","high":"High","xhigh":"Extra high","max":"Maximum","ultra":"Ultra"}});
 
 
-Object.assign(EN_DICT._textMap, Object.fromEntries(Object.entries({"interface":"界面风格","v1":"青春","v2":"专业","contentWidth":"聊天内容宽度","widthHint":"专业布局的消息、工具卡片和输入区共用此宽度；小窗口自动适配。","density":"信息密度","compact":"紧凑","comfortable":"舒适","spacious":"宽松"}).map(([key,source]) => [source,EN_DICT.ui.frontend[key]])));
+Object.assign(EN_DICT._textMap, Object.fromEntries(Object.entries({"interface":"界面风格","v1":"青春","v2":"专业","contentWidth":"聊天内容宽度","widthHint":"专业和 V3 布局的消息、工具卡片和输入区共用此宽度，小窗口自动适配。","density":"信息密度","compact":"紧凑","comfortable":"舒适","spacious":"宽松"}).map(([key,source]) => [source,EN_DICT.ui.frontend[key]])));
 EN_DICT.ui.frontend.model = "Choose model and reasoning effort";
 EN_DICT['ui.frontend.model'] = EN_DICT.ui.frontend.model;
 EN_DICT._tools.renameWorkspace = "Name the automatically created workspace";
@@ -4551,6 +4595,16 @@ Object.assign(EN_DICT._textMap, {
 });
 Object.assign(EN_DICT, {
   "ui.settingsHelp.overview": "Review configuration status and common settings.",
+  "ui.settingsHelp.debug": "Inspect app processes and live performance. Overlay preferences stay on this device.",
+  "ui.debug.main": "Main process",
+  "ui.debug.window": "Main window",
+  "ui.debug.renderer": "Renderer",
+  "ui.debug.utility": "Utility",
+  "ui.debug.count": "{count} processes",
+  "ui.debug.private": "Memory shows private usage. Peak is the highest recorded working set.",
+  "ui.debug.rss": "Memory shows the working set. Shared pages may count more than once.",
+  "ui.debug.resume": "Resume updates",
+  "ui.debug.pause": "Pause updates",
   "ui.settingsHelp.llm": "New conversations use the default model. Existing conversations keep their selected model. Connection changes save automatically.",
   "ui.settingsHelp.context": "Set the capacity, output limit, tool loading and history compaction for requests.",
   "ui.settingsHelp.budget": "Configure cumulative limits separately from per-response output. USD costs are estimated using the price table.",
@@ -4755,5 +4809,12 @@ Object.assign(EN_DICT._tools, {
 Object.assign(EN_DICT._categories, {
   "CIBYP-CAS": "CIBYP-CAS",
   "Lean 4": "Lean 4 Formal Proof",
+});
+Object.assign(EN_DICT._textMap, {
+  'V3 原生 (Rust)': EN_DICT.ui.frontend.v3,
+  '立即切换布局，保留当前会话、任务、草稿与工作区。': EN_DICT.ui.frontend.hint,
+  '打开独立 V3 原生窗口 (Rust)': EN_DICT.ui.frontend.rustWindow,
+  '启动 V3 后关闭 Electron': EN_DICT.ui.frontend.closeElectron,
+  '专业布局的消息、工具卡片和输入区共用此宽度，小窗口自动适配。': EN_DICT.ui.frontend.widthHint,
 });
 i18nRegister('en', EN_DICT);

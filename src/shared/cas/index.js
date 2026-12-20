@@ -402,6 +402,7 @@ class CasSession {
         return { ast: simplify(args[0]), exact: s, latex: s, numeric: s, kind: 'complex' };
       }
       case 'diff': {
+        if(args.length===2 && args[1].type==='num') args.splice(1,0,symNode('x'));
         const v = args[1]?.type === 'sym' ? args[1].name : ([...freeVars(args[0])][0] || 'x');
         const order = args[2] ? Number(asBigInt(args[2])) : 1;
         const out = diff(args[0], v, order);
@@ -425,6 +426,7 @@ class CasSession {
         return wrapAst(out, 'matrix');
       }
       case 'integrate': {
+        if(args.length===3) args.splice(1,0,symNode('x'));
         const v = args[1]?.type === 'sym' ? args[1].name : ([...freeVars(args[0])][0] || 'x');
         if (args.length >= 4) {
           const def = definiteIntegrate(args[0], v, args[2], args[3], scope);
@@ -816,7 +818,11 @@ class CasSession {
       exprX: spec.exprX || '',
       exprY: spec.exprY || '',
       exprZ: spec.exprZ || '',
-      varName: spec.varName || 'x',
+      varName: spec.varName || (['parametric2d','curve3d'].includes(rawKind) ? 't' : 'x'),
+      ...(spec.exprZ && ['surface','surface3d'].includes(rawKind) ? {
+        uName:spec.uName||'u', vName:spec.vName||'v',
+        uMin:spec.uMin??0,uMax:spec.uMax??2*Math.PI,vMin:spec.vMin??0,vMax:spec.vMax??2*Math.PI,
+      } : {}),
       tMin: spec.tMin ?? 0,
       tMax: spec.tMax ?? Math.PI * 2,
       a: spec.a ?? null,
@@ -899,6 +905,8 @@ class CasSession {
 }
 
 module.exports = {
+  ...require('./plots'),
+  ...require('./mesh'),
   CasSession,
   Rational,
   parse,

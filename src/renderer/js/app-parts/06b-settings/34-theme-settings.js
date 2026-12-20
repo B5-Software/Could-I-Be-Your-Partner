@@ -14,8 +14,69 @@
     return operation;
   }
 
-  document.getElementById('setting-frontend').addEventListener('change', e => {
-    updateAppearance({ frontend: e.target.value === 'v2' ? 'v2' : 'v1' })
+  const rustWindowButton = document.getElementById('open-rust-window');
+  const rustCloseWrap = document.getElementById('rust-close-electron-wrap');
+  const rustCloseCheck = document.getElementById('setting-rust-close-electron');
+  const frontendSelect = document.getElementById('setting-frontend');
+  if (typeof window.openRustDesktop === 'function') {
+    rustWindowButton.hidden = false;
+    if (rustCloseWrap) rustCloseWrap.hidden = false;
+    rustWindowButton.addEventListener('click', async () => {
+      const iconEl = rustWindowButton.querySelector('i');
+      const labelEl = rustWindowButton.querySelector('span');
+      const prevIconClass = iconEl ? iconEl.className : '';
+      const prevLabel = labelEl ? labelEl.textContent : rustWindowButton.textContent;
+      const closeElectron = rustCloseCheck ? rustCloseCheck.checked : true;
+      rustWindowButton.disabled = true;
+      rustWindowButton.setAttribute('aria-busy', 'true');
+      if (iconEl) iconEl.className = 'fa-solid fa-spinner fa-spin';
+      if (labelEl) labelEl.textContent = closeElectron ? '正在切换到 V3 并关闭 Electron…' : '正在打开 V3 窗口…';
+      else rustWindowButton.textContent = closeElectron ? '正在切换到 V3 并关闭 Electron…' : '正在打开 V3 窗口…';
+      try {
+        await appearanceQueue.catch(() => {});
+        const session = sessionManager.getActive(currentMode);
+        await window.openRustDesktop(session?.agent?.backendKey || session?.key, { closeElectron });
+        showToast(closeElectron ? '正在启动 V3 并关闭 Electron…' : '已打开 V3 独立窗口', 'success');
+      } catch (error) {
+        showToast(error.message, 'error');
+      } finally {
+        if (iconEl) iconEl.className = prevIconClass;
+        if (labelEl) labelEl.textContent = prevLabel;
+        else rustWindowButton.textContent = prevLabel;
+        rustWindowButton.disabled = false;
+        rustWindowButton.removeAttribute('aria-busy');
+      }
+    });
+  } else if (frontendSelect) {
+    const v3Opt = frontendSelect.querySelector('option[value="v3"]');
+    if (v3Opt) {
+      v3Opt.hidden = true;
+      v3Opt.disabled = true;
+    }
+  }
+  frontendSelect.addEventListener('change', async (e) => {
+    const chosen = e.target.value;
+    ThemeManager.initialFrontend = null;
+    if (chosen === 'v3') {
+      if (typeof window.openRustDesktop !== 'function') {
+        showToast('V3 原生窗口仅支持 Windows 桌面端', 'error');
+        e.target.value = 'v2';
+        return;
+      }
+      try {
+        await updateAppearance({ frontend: 'v3' });
+        showToast('正在启动 V3 原生窗口并关闭 Electron…', 'success');
+        const session = sessionManager.getActive(currentMode);
+        await window.openRustDesktop(session?.agent?.backendKey || session?.key, { closeElectron: true });
+      } catch (error) {
+        console.error('Switch to V3:', error);
+        showToast(error.message || '切换到 V3 失败', 'error');
+        await updateAppearance({ frontend: 'v2' }).catch(() => {});
+        e.target.value = 'v2';
+      }
+      return;
+    }
+    updateAppearance({ frontend: ThemeManager.resolveFrontend(chosen) })
       .catch(error => { console.error('Appearance:', error); showToast('保存失败', 'error'); });
   });
   document.getElementById('setting-content-width').addEventListener('input', e => {
@@ -34,18 +95,7 @@
     btn.addEventListener('click', async () => {
       const mode = btn.dataset.mode;
       document.querySelectorAll('.theme-mode-btn').forEach(b => b.classList.toggle('active', b === btn));
-      await updateAppearance(async theme => {
-        const oldDark = await ThemeManager.getCurrentDarkMode(theme.mode);
-        const newDark = await ThemeManager.getCurrentDarkMode(mode);
-        theme.mode = mode;
-        if (oldDark !== newDark || ThemeManager.isBackgroundDark(theme.backgroundColor) !== newDark) {
-          const scheme = ThemeManager.getRandomScheme(newDark);
-          theme.accentColor = scheme.accent;
-          theme.backgroundColor = scheme.bg;
-          document.getElementById('setting-accent-color').value = scheme.accent;
-          document.getElementById('setting-bg-color').value = scheme.bg;
-        }
-      });
+      await updateAppearance({ mode });
       updateColorSchemeVisibility();
     });
   });
@@ -58,14 +108,26 @@
     ['setting-accent-color', 'accent-presets', 'accentColor'],
     ['setting-bg-color', 'bg-presets', 'backgroundColor'],
   ]) {
+    const chooseColor = async color => {
+      const theme = await updateAppearance(next => {
+        next[field] = color;
+        if (field === 'backgroundColor' && next.mode !== 'system') {
+          next.mode = ThemeManager.isBackgroundDark(color) ? 'dark' : 'light';
+        }
+      });
+      if (field === 'backgroundColor') {
+        document.querySelectorAll('.theme-mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === theme.mode));
+        updateColorSchemeVisibility();
+      }
+    };
     document.getElementById(id).addEventListener('input', e => {
       const color = e.target.value;
-      updateAppearance({ [field]: color }).catch(error => console.error('Appearance:', error));
+      chooseColor(color).catch(error => console.error('Appearance:', error));
     });
     document.querySelectorAll('#' + presets + ' .color-dot').forEach(dot => {
       dot.addEventListener('click', async () => {
         document.getElementById(id).value = dot.dataset.color;
-        await updateAppearance({ [field]: dot.dataset.color });
+        await chooseColor(dot.dataset.color);
       });
     });
   }

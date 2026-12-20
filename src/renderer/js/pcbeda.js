@@ -37,7 +37,10 @@
       else showModal('pcb-save-prompt', false);
     });
     document.getElementById('btn-prompt-discard').addEventListener('click', () => window.pcbAPI.confirmClose('close'));
-    document.getElementById('btn-prompt-cancel').addEventListener('click', () => showModal('pcb-save-prompt', false));
+    document.getElementById('btn-prompt-cancel').addEventListener('click', () => {
+      showModal('pcb-save-prompt', false);
+      if (window.pcbAPI.confirmClose) window.pcbAPI.confirmClose('cancel');
+    });
   }
 
   function showModal(id, show) {

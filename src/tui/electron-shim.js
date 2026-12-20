@@ -366,6 +366,7 @@ function createElectronShim() {
   };
 
   const nativeImage = {
+    isShim: true,
     createFromPath: () => createImageStub(),
     createFromBuffer: () => createImageStub(),
     createFromDataURL: () => createImageStub(),

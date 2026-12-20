@@ -112,6 +112,23 @@ test('thread subscriptions bypass the Router and task recall is scoped', async (
   await assert.rejects(f.service.tool(key, 'super_recall', { id: 'foreign-task' }), /FORBIDDEN/);
   await f.finish(task.id);
 });
+test('retry can queue while the previous stopped generation drains', async (t) => {
+  const f = fixture(t);
+  await f.submit('retry while draining');
+  await until(() => f.running.size === 1);
+  const first = (await f.service.request('list')).items[0];
+  f.adapter.stop = () => {};
+  const old = f.running.get(first.id);
+  await f.service.request('stop', { id: first.id, generation: first.generation });
+  await f.service.request('retry', { id: first.id });
+  await f.service.request('retry', { id: first.id });
+  assert.equal((await f.service.request('get', { id: first.id })).task.status, 'queued');
+  assert.equal(old, f.running.get(first.id));
+  old.resolve();
+  await until(() => f.running.get(first.id) !== old);
+  assert.ok(f.running.get(first.id).task.generation > first.generation);
+  await f.finish(first.id);
+});
 test('a stop fences late reports and ordinary tools, including delayed worker initialization', async (t) => {
   const f = fixture(t);
   await f.submit('Stop this');

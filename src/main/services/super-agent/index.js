@@ -351,8 +351,9 @@ class SuperAgentService {
         const t = this.find(s, input.id);
         if (input.generation !== undefined && input.generation !== t.generation)
           throw Error('SUPER_TASK_CHANGED');
-        if (action === 'retry' && (this.active.has(t.id) || t.status === 'running'))
-          throw Error('SUPER_TASK_BUSY');
+        // stop() changes the generation immediately. A retired worker can still be
+        // draining. tick() already waits for its finally block before starting the retry.
+        if (action === 'retry' && ['running', 'queued'].includes(t.status)) return t;
         t.generation++;
         t.updatedAt = this.now();
         t.status = action === 'stop' ? 'stopped' : 'queued';

@@ -178,6 +178,28 @@ test(
   },
 );
 
+test('normal session close releases all model subscriptions and compact views omit only display copies', async (t) => {
+  const eventBus = createEventBus();
+  const runtime = createAgentRuntime({
+    ipcMain: createFakeIpcMain(baseHandlers({ llmChat: llmScript([]) })),
+    eventBus,
+  });
+  t.after(() => runtime.dispose());
+  const initial = eventBus.subscriberCount;
+  for (const mode of ['chat', 'code', 'babe']) {
+    const key = 'release:' + mode;
+    await runtime.initialize({ key, mode, minimalMode: true });
+    assert.ok(eventBus.subscriberCount > initial);
+    const view = runtime.getView(key, { includeDisplay: false });
+    assert.equal(view.displayMessages, undefined);
+    const full = runtime.getView(key);
+    assert.ok(Array.isArray(full.displayMessages));
+    assert.deepEqual(view.messages, full.messages);
+    runtime.close(key);
+    assert.equal(eventBus.subscriberCount, initial);
+  }
+});
+
 test('stopping a proactive Babe run during model selection prevents it from starting', async (t) => {
   const llmChat = llmScript([{ content: 'Unexpected reply' }]);
   const runtime = createAgentRuntime({

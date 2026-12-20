@@ -25,14 +25,10 @@
     if (bubble.rawReasoning) {
       bubble.reasoningEl.style.display = '';
       bubble.reasoningShown = true;
-      if (stream.finalized) {
-        bubble.reasoningEl.classList.toggle('collapsed', Boolean(bubble.rawContent.trim()));
-        bubble.reasoningContentEl.innerHTML = renderMarkdown(bubble.rawReasoning);
-      } else {
-        bubble.reasoningEl.classList.remove('collapsed');
-        const cursor = bubble.contentStarted ? '' : '<span class="streaming-cursor"></span>';
-        bubble.reasoningContentEl.innerHTML = renderMarkdown(bubble.rawReasoning) + cursor;
-      }
+      bubble.reasoningEl.classList.toggle('collapsed', !!stream.finalized && !!bubble.rawContent.trim());
+      window.VirtualReasoning.set(bubble.reasoningContentEl, bubble.rawReasoning, {
+        live: !stream.finalized && !bubble.contentStarted, follow: !stream.finalized
+      });
     }
     if (bubble.rawContent) {
       bubble.contentEl.innerHTML =
@@ -51,6 +47,7 @@
       }
       window.CibypMessages?.bind(bubble.el, { mode: 'chat', role: 'assistant', content: bubble.rawContent });
       bubble.el.classList.remove('streaming');
+      registerFinalBubble(bubble, bubble.rawContent, bubble.rawReasoning, stream);
     }
     scrollChatToBottom();
     return bubble;
@@ -116,10 +113,13 @@
     const chunkContent = typeof chunk === 'string' ? chunk : (chunk?.content || '');
     const chunkReasoning = typeof chunk === 'object' ? ReasoningData.presentation(chunk).reasoning : '';
     setReasoningLabel(bubble.reasoningEl, chunk);
+    if (chunk?.reasoningKind) bubble.reasoningKind = chunk.reasoningKind;
     if (!chunkContent && !chunkReasoning) return;
 
     if (chunkReasoning) {
       bubble.rawReasoning += chunkReasoning;
+      bubble.reasoningDelta = (bubble.reasoningDelta || '') + chunkReasoning;
+      bubble.reasoningDirty = true;
       if (!bubble.reasoningShown) {
         bubble.reasoningEl.style.display = '';
         bubble.reasoningShown = true;
@@ -127,6 +127,8 @@
     }
     if (chunkContent) {
       bubble.rawContent += chunkContent;
+      bubble.contentDirty = true;
+      if (!bubble.contentStarted && bubble.rawReasoning) bubble.reasoningDirty = true;
       bubble.contentStarted = true; // 标记 final content 开始，停止 reasoning 光标
     }
     if (!bubble.shown) {
@@ -140,27 +142,18 @@
       bubble.renderTimer = setTimeout(() => {
         bubble.renderTimer = null;
         if (!bubble.el?.isConnected) return;
-        if (bubble.contentEl) {
-          bubble.contentEl.innerHTML = bubble.rawContent
-            ? renderMarkdown(bubble.rawContent) + '<span class="streaming-cursor"></span>'
-            : '';
+        if (bubble.contentDirty) {
+          bubble.contentDirty = false;
+          bubble.contentEl.innerHTML = renderMarkdown(bubble.rawContent) + '<span class="streaming-cursor"></span>';
         }
-        if (bubble.reasoningContentEl && bubble.rawReasoning) {
-          // During streaming: show reasoning expanded (live)
-          // 一旦 final content 开始，就移除 reasoning 的光标（思考已结束）
-          const reasoningCursor = bubble.contentStarted ? '' : '<span class="streaming-cursor"></span>';
-          renderStreamingReasoning(bubble.reasoningContentEl, renderMarkdown(bubble.rawReasoning) + reasoningCursor);
+        if (bubble.reasoningDirty) {
+          bubble.reasoningDirty = false;
+          window.VirtualReasoning.set(bubble.reasoningContentEl, bubble.rawReasoning, {
+            live: !bubble.contentStarted, delta: bubble.reasoningDelta || '', follow: true
+          });
+          bubble.reasoningDelta = '';
         }
         scrollChatToBottom();
-        // 远程镜像推送进一步降频：每 ~480ms 推送一次（每 4 次渲染推送 1 次）
-        // outerHTML 序列化大元素开销大，是子代理运行时卡顿的主要来源
-        if (!isRemoteMode && bubble.el.id) {
-          bubble._mirrorCounter = (bubble._mirrorCounter || 0) + 1;
-          if (bubble._mirrorCounter >= 4) {
-            bubble._mirrorCounter = 0;
-            WebUIMirror.pushDomEvent({ type: 'dom_update', selector: '#' + bubble.el.id, html: bubble.el.outerHTML });
-          }
-        }
       }, 120);
     }
   }
@@ -208,15 +201,12 @@
       if (bubble.reasoningContentEl && reasoning.trim()) {
         bubble.reasoningEl.style.display = '';
         bubble.reasoningEl.classList.remove('collapsed'); // reasoning-only 时默认展开
-        bubble.reasoningContentEl.innerHTML = renderMarkdown(reasoning);
+        window.VirtualReasoning.set(bubble.reasoningContentEl, reasoning);
       }
       window.CibypMessages?.bind(bubble.el, {mode:'chat', role:'assistant', content:content});
       bubble.el.classList.remove('streaming');
+      registerFinalBubble(bubble, content, reasoning, data);
       scrollChatToBottom();
-      // 增量推送：更新流式气泡为最终状态
-      if (bubble.el.id) {
-        WebUIMirror.pushDomEvent({ type: 'dom_update', selector: '#' + bubble.el.id, html: bubble.el.outerHTML });
-      }
       return;
     }
     bubble.rawContent = content;
@@ -227,17 +217,12 @@
     if (bubble.reasoningContentEl && reasoning && reasoning.trim()) {
       bubble.reasoningEl.style.display = '';
       bubble.reasoningEl.classList.add('collapsed');
-      bubble.reasoningContentEl.innerHTML = renderMarkdown(reasoning);
-      // 即使折叠，也滚到底部，方便用户展开后看到最新内容
+      window.VirtualReasoning.set(bubble.reasoningContentEl, reasoning);
     }
-    window.CibypMessages?.bind(bubble.el, {mode:'chat', role:'assistant', content:content});
-      bubble.el.classList.remove('streaming');
-    // Attach context menu like a normal assistant message
+    window.CibypMessages?.bind(bubble.el, {mode:'chat', role:'assistant', content});
+    bubble.el.classList.remove('streaming');
+    registerFinalBubble(bubble, content, reasoning, data);
     scrollChatToBottom();
-    // 增量推送：更新流式气泡为最终状态
-    if (bubble.el.id) {
-      WebUIMirror.pushDomEvent({ type: 'dom_update', selector: '#' + bubble.el.id, html: bubble.el.outerHTML });
-    }
   }
 
   // ---- 图片操作公共实现（右键菜单 / 悬浮工具栏 / 预览工具栏共用）----

@@ -7,6 +7,19 @@ const { Rational } = require('./rational');
 function preprocessMathInput(raw) {
   let s = String(raw || '').trim();
   if (!s) return '';
+  // GeoGebra uses brackets for commands as well as braces for lists.
+  const brackets = [];
+  s = s.replace(/[\[\]{}]/g, (ch,i,raw) => {
+    if (ch === '[' || ch === '{') {
+      const call = ch === '[' && /[a-zA-Z_]\s*$/.test(raw.slice(0,i));
+      brackets.push(call);
+      return call ? '(' : '[';
+    }
+    return brackets.pop() ? ')' : ']';
+  }).replace(/([⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g, (_,digits) => '^'+[...digits].map(c=>'⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c)).join(''))
+    .replace(/°/g,'*(pi/180)').replace(/ℯ/g,'e').replace(/\b([xyztuv]{2,3})\b/g, m=>m.split('').join('*'))
+    .replace(/\b([xyztuv])\s*\(/g,'$1*(').replace(/\|([^|\n]+)\|/g,'abs($1)')
+    .replace(/\b(sin|cos|tan|ln|sqrt|abs)\s+([a-zA-Z0-9_.]+)/g,'$1($2)');
   // Normalize Unicode operators & constants
   s = s
     .replace(/[\u2212\u2013\u2014]/g, '-')
@@ -15,7 +28,9 @@ function preprocessMathInput(raw) {
     .replace(/≤/g, '<=')
     .replace(/≥/g, '>=')
     .replace(/≠/g, '!=')
+    .replace(/π(?=[a-zA-Z_(])/g, 'pi*')
     .replace(/π/g, 'pi')
+    .replace(/\b(sin|cos|tan|sec|cot|csc)\s*\^(\d+)\s*\(([^()]*)\)/g,'($1($3))^$2')
     .replace(/∞/g, 'inf')
     .replace(/√\s*\(/g, 'sqrt(')
     .replace(/√\s*([a-zA-Z0-9_]+)/g, 'sqrt($1)')
@@ -346,6 +361,8 @@ function parse(input) {
 
 function normalizeFnName(name) {
   const lower = name.toLowerCase();
+  const aliases={integral:'integrate',product:'prod',determinant:'det',invert:'inv',reducedrowechelonform:'rref',numeric:'n',substitute:'subs',if:'if',sgn:'sign',ceiling:'ceil',nroot:'nroot',logarithm:'log',mod:'mod',atan2:'atan2',binomialcoefficient:'binomial',isprime:'isprime',factorize:'factor',standarddeviation:'std'};
+  if (Object.hasOwn(aliases,lower)) return aliases[lower];
   if (lower === 'arcsin') return 'asin';
   if (lower === 'arccos') return 'acos';
   if (lower === 'arctan') return 'atan';

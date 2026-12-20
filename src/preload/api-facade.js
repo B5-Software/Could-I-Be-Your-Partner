@@ -417,6 +417,7 @@ function createApiFacade(ipcRenderer) {
     componentsFontFaces: () => ipcRenderer.invoke('resources:components:fontFaces'),
     componentsOpenDir: (id) => ipcRenderer.invoke('resources:components:openDir', id),
     onComponentsProgress: (cb) => onChannel('resources:components:progress', cb),
+    imeLoadDict: (lang) => ipcRenderer.invoke('ime:loadDict', lang),
 
     // ---- 决策模型（System One）----
     decisionCall: (payload) => ipcRenderer.invoke('decision:call', payload),
@@ -503,6 +504,7 @@ function createApiFacade(ipcRenderer) {
     historySave: (conv, options) => ipcRenderer.invoke('history:save', conv, options),
     historyDelete: (id) => ipcRenderer.invoke('history:delete', id),
     historyRename: (id, title) => ipcRenderer.invoke('history:rename', id, title),
+    historySetTopics: (id, topics) => ipcRenderer.invoke('history:setTopics', id, topics),
 
     // Babe History (独立持久化，含好感度等会话属性)
     babeHistoryList: () => ipcRenderer.invoke('babeHistory:list'),

@@ -20,6 +20,9 @@ exports.beforePack = async (context) => {
   require('./check-micro-firmware.cjs').verify();
   await require('./lib/quant-engine-runtime.cjs').prepareQuantEngine(platform, arch);
   await require('./lib/wallet-signer-runtime.cjs').prepareWalletSigner(platform, arch);
+  if (platform === 'win32') {
+    require('./lib/gui-v3-runtime.cjs').prepareGuiV3(platform, arch);
+  }
   // Tor & Code-OSS are on-demand downloadable components (CN-accelerated) by default.
   // Opt into offline bundling with CIBYP_BUNDLE_TOR=1 / CIBYP_BUNDLE_CODEOSS=1.
   if (process.env.CIBYP_BUNDLE_TOR === '1') {

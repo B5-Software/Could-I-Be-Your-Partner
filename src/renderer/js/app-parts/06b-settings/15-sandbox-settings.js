@@ -1,5 +1,5 @@
   // ---- 沙箱设置 + 后端自检 ----
-  async function loadSandboxSettings() {
+  async function loadSandboxSettings(probeStatus = false) {
     const s = await readSettings();
     const sb = s.sandbox || {};
     const setSel = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
@@ -9,7 +9,7 @@
     setSel('setting-sandbox-babe', sb.modeOverrides?.babe || '');
     const approvalEl = document.getElementById('setting-sandbox-approval');
     if (approvalEl) approvalEl.checked = sb.requireApproval !== false;
-    refreshSandboxStatus();
+    if (probeStatus) refreshSandboxStatus();
   }
   async function refreshSandboxStatus() {
     const el = document.getElementById('sandbox-backend-status');
@@ -74,4 +74,7 @@
       if (el) el.textContent = '自检失败：' + (e.message || e);
     }
   });
-  loadSandboxSettings();
+  loadSandboxSettings(false);
+  window.addEventListener('cibyp:page-changed', (ev) => {
+    if (ev?.detail?.page === 'settings') refreshSandboxStatus();
+  });

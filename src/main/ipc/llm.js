@@ -3,6 +3,7 @@
 const TokenPolicy = require('../../shared/token-policy');
 const { providerFailure } = require('../services/provider-failure');
 
+const { guardToolOutputs } = require('../../shared/tool-output-safety');
 module.exports = function registerLlmIpc({
   path,
   dataDir,
@@ -624,7 +625,9 @@ module.exports = function registerLlmIpc({
         poolEntryId: options.poolEntryId,
         contextLength: options.contextLength,
         minimalMode: options.minimalMode === true,
-        messages: normalizeMessagesForThinking(messages),
+        messages: normalizeMessagesForThinking(
+          guardToolOutputs(messages, options.cibypAgentStep === true),
+        ),
         tools: options.tools,
         tool_choice: options.tool_choice,
         temperature: options.temperature ?? llm.temperature,
@@ -803,7 +806,9 @@ module.exports = function registerLlmIpc({
         poolEntryId: options.poolEntryId,
         contextLength: options.contextLength,
         minimalMode: options.minimalMode === true,
-        messages: normalizeMessagesForThinking(messages),
+        messages: normalizeMessagesForThinking(
+          guardToolOutputs(messages, options.cibypAgentStep === true),
+        ),
         tools: options.tools,
         tool_choice: options.tool_choice,
         temperature: options.temperature ?? llm.temperature,
@@ -986,7 +991,9 @@ module.exports = function registerLlmIpc({
         poolEntryId: options.poolEntryId,
         contextLength: options.contextLength,
         minimalMode: options.minimalMode === true,
-        messages: normalizeMessagesForThinking(messages),
+        messages: normalizeMessagesForThinking(
+          guardToolOutputs(messages, options.purpose === 'compaction'),
+        ),
         temperature: options.temperature ?? 0.3,
         max_tokens: options.max_tokens ?? llm.maxResponseTokens ?? 8192,
         stream: false,
@@ -1350,7 +1357,11 @@ module.exports = function registerLlmIpc({
   });
 
   ipcMain.handle('llm:pricing', async (_event, model, provider, force = false) => {
-    await fetchModelsDevData(force);
+    if (force) {
+      await fetchModelsDevData(true);
+    } else {
+      fetchModelsDevData(false).catch(() => {});
+    }
     return {
       ok: true,
       ...require('../services/model-pricing').resolve(

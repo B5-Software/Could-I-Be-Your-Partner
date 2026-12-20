@@ -62,6 +62,7 @@ function createBackendDispatch({
     'respond',
     'answerQuestions',
     'setMinimalMode',
+    'setTemporaryMode',
     'setWorkspace',
     'syncWorkspace',
     'listLocalWorkspaceDirectories',

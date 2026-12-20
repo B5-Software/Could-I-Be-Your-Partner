@@ -3035,7 +3035,10 @@ test('各模式历史接入虚拟滚动与搜索', () => {
     const content = readAppParts(part);
     assert.ok(content.includes('HistoryList.attach'), `${part} 应接入 HistoryList 虚拟滚动`);
     assert.ok(content.includes('makeHistorySearch'), `${part} 应接入历史搜索`);
-    assert.ok(content.includes('materializeAll'), `${part} 镜像快照前应展开虚拟列表`);
+    // WebUI now renders backend state itself. The mirror stub never consumes a
+    // snapshot, so materializing hidden rows on every refresh defeats virtualization.
+    assert.ok(content.includes('HistoryList.setItems'), `${part} 应更新虚拟列表的数据源`);
+    assert.doesNotMatch(content, /HistoryList\.materializeAll\s*\(/, `${part} 不应为已停用的 DOM 镜像构建全部历史项`);
   }
   const historyList = fsLocal.readFileSync(pathLocal.join(__dirname, '../src/renderer/js/history-list.js'), 'utf-8');
   assert.ok(historyList.includes('window.HistoryList'), 'history-list.js 应暴露 HistoryList');

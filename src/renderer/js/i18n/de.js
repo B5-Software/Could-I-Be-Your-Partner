@@ -16,10 +16,12 @@ const DE_DICT = {
 
 // ── UI Strings ──────────────────────────────────────────────────────────────
 ui: {
-    frontend: {contentWidth:"Chat-Inhaltsbreite",widthHint:"Nachrichten, Werkzeugkarten und Eingaben teilen diese Breite im professionellen Stil. Kleine Fenster passen sich automatisch an.",density:"Informationsdichte",compact:"Kompakt",comfortable:"Komfortabel",spacious:"Großzügig",
-      interface: 'Oberflächenstil', v1: 'Jugendlich', v2: 'Professionell',
-      hint: 'Sofort wechseln und Sitzungen, Aufgaben, Entwürfe und Arbeitsbereiche behalten. Beide Oberflächen teilen alle Funktionen und Einstellungen.',
-      toggle: 'Seitenleiste umschalten', close: 'Seitenleiste einklappen', new: 'Neue Unterhaltung', search: 'Sitzungen suchen', open: 'Aktiv', recent: 'Früher', all: 'Gesamter Verlauf', empty: 'Noch keine Unterhaltungen', noMatches: 'Keine passenden Sitzungen', loading: 'Wird geladen…', failed: 'Verlauf nicht verfügbar. Zum Wiederholen klicken', untitled: 'Unbenannte Unterhaltung', workspace: 'Arbeitsverzeichnis', chooseWorkspace: 'Arbeitsbereich öffnen', model: 'Modelleinstellungen', resize: 'Breite der Seitenleiste ändern', host: 'Lokal', vm: 'VM', welcomeHint: 'Präziser Arbeitsbereich für Denken, Code und autonome Aufgaben.', inputHint: 'Enter senden · Shift+Enter Zeilenumbruch · Ctrl+K Befehle', actionFailed: 'Aktion fehlgeschlagen. Bitte erneut versuchen', commands: 'Befehlspalette', commandPlaceholder: 'Zu Seite, Sitzung oder Aktion springen…', commandEmpty: 'Keine passenden Befehle', workspaceNav: 'Arbeitsbereich', moreTools: 'Werkzeuge & Fähigkeiten', inspector: 'Inspektor', inspectorOverview: 'Kontext', inspectorActivity: 'Aktivität', inspectorActions: 'Schnellzugriff', inspectorEmpty: 'Noch keine Werkzeugaufrufe oder Denkschritte in dieser Sitzung.', openTerminal: 'Terminals', openTodo: 'Aufgaben', openDownloads: 'Downloads', searchChat: 'Nachrichten suchen', manageMessages: 'Nachrichten verwalten', contextLabel: 'Kontextfenster', messagesCount: 'Nachrichten', stepsCount: 'Werkzeugschritte', modeSwitch: 'Modus', pageNav: 'Navigation', sessionNav: 'Sitzungen',
+    frontend: {contentWidth:"Chat-Inhaltsbreite",widthHint:"Nachrichten, Werkzeugkarten und Eingaben teilen diese Breite im professionellen Stil und in V3. Kleine Fenster passen sich automatisch an.",density:"Informationsdichte",compact:"Kompakt",comfortable:"Komfortabel",spacious:"Großzügig",
+      interface: 'Oberflächenstil', v1: 'Jugendlich', v2: 'Professionell', v3: 'V3 · Nativ (Rust)',
+      rustWindow: 'V3 im Rust-Fenster öffnen',
+      closeElectron: 'Electron nach dem Öffnen von V3 schließen',
+      hint: 'Sofort wechseln und Sitzungen, Aufgaben, Entwürfe und Arbeitsbereiche behalten.',
+      toggle: 'Seitenleiste umschalten', close: 'Seitenleiste einklappen', new: 'Neue Unterhaltung', search: 'Sitzungen suchen', open: 'Aktiv', recent: 'Früher', all: 'Gesamter Verlauf', empty: 'Noch keine Unterhaltungen', noMatches: 'Keine passenden Sitzungen', loading: 'Wird geladen…', failed: 'Verlauf nicht verfügbar. Zum Wiederholen klicken', untitled: 'Unbenannte Unterhaltung', workspace: 'Arbeitsverzeichnis', chooseWorkspace: 'Arbeitsbereich öffnen', model: 'Modelleinstellungen', resize: 'Breite der Seitenleiste ändern', host: 'Lokal', vm: 'VM', inputHint: 'Enter senden · Shift+Enter Zeilenumbruch · Ctrl+K Befehle', actionFailed: 'Aktion fehlgeschlagen. Bitte erneut versuchen', commands: 'Befehlspalette', commandPlaceholder: 'Zu Seite, Sitzung oder Aktion springen…', commandEmpty: 'Keine passenden Befehle', workspaceNav: 'Arbeitsbereich', moreTools: 'Werkzeuge & Fähigkeiten', inspector: 'Inspektor', inspectorOverview: 'Kontext', inspectorActivity: 'Aktivität', inspectorActions: 'Schnellzugriff', inspectorEmpty: 'Noch keine Werkzeugaufrufe oder Denkschritte in dieser Sitzung.', openTerminal: 'Terminals', openTodo: 'Aufgaben', openDownloads: 'Downloads', searchChat: 'Nachrichten suchen', manageMessages: 'Nachrichten verwalten', contextLabel: 'Kontextfenster', messagesCount: 'Nachrichten', stepsCount: 'Werkzeugschritte', modeSwitch: 'Modus', pageNav: 'Navigation', sessionNav: 'Sitzungen',
     },
   remoteDevices: {title: 'Remote-Geräte', hint: 'Micro verbindet sich mit diesem Backend. Nur ausdrücklich freigegebene Werkzeuge und Ressourcen sind erlaubt.', refresh: 'Geräte aktualisieren', pair: 'Koppeln / Berechtigungen ändern', id: 'Geräte-ID', add: 'Werkzeug freigeben', save: 'Gerät speichern', private: 'Neue Zugangsdaten sind nur während dieses Backend-Starts abrufbar. Über vertrauenswürdiges USB / seriell übertragen, nicht an einen Agent senden.', tool: 'Werkzeugname, z. B. gpio_write', resources: 'Ressourcen, z. B. gpio:17 (kommagetrennt)', write: 'Schreiben erlauben (Genehmigung und Lease erforderlich)', remove: 'Entfernen', empty: 'Keine gekoppelten Geräte', online: 'Online', offline: 'Offline', writable: 'Schreibbar', edit: 'Berechtigungen ändern', revoke: 'Gerät widerrufen', confirmRevoke: 'Zum Bestätigen erneut klicken', duplicate: 'Werkzeugnamen müssen eindeutig sein', saved: 'Gespeichert. WSS-Gateway und neue Zugangsdaten am Gerät konfigurieren.', unavailable: 'Dieses Backend unterstützt keine Remote-Geräte'},
   terminal: { error: 'Terminalaktion fehlgeschlagen: {error}' },
@@ -820,7 +822,7 @@ ${p.customPrompt ? '\nBenutzerdefinierter Prompt:\n' + p.customPrompt : ''}${p.t
 4. Vor Codeänderung readFile aufrufen (gibt Inhalt mit Zeilennummern zurück).
    - editFile unterstützt String-Ersetzung (old_string/new_string/replace_all).
    - Für mehrere Änderungen multiEditFile verwenden.
-   - old_string muss exakt übereinstimmen (inklusive Einrückung und Zeilenumbrüchen).
+   - old_string muss im Wortlaut übereinstimmen. Zeilenenden und einheitliche Blockeinrückung werden automatisch berücksichtigt.
    - Nach Änderung erklären, was geändert wurde und warum.
 5. Nutze runShellScriptCode für normale Befehle. Setze cwd und wähle foreground für kurze Befehle oder background für längere Aufgaben. Frage den Status mit der zurückgegebenen Job-ID ab. Erstelle für interaktive Programme mit makeTerminal ein PTY und verwende dessen terminalId zum Lesen, Eingeben und Warten.
 6. Markdown-Codeblöcke mit Sprach-Tag verwenden; Werkzeuge gegenüber manuellem Ausführen bevorzugen.
@@ -864,7 +866,7 @@ _toolReturns: {
   todo_text_required: 'Aufgabeninhalt darf nicht leer sein',
   todo_operations_required: 'operations darf nicht leer sein',
   'param_required': '{param}-Parameter ist erforderlich',
-  'old_string_not_found': 'old_string in Datei nicht gefunden (Bitte Einrückung, Leerzeichen, Zeilenumbrüche exakt prüfen)',
+  'old_string_not_found': 'Kein Treffer nach Prüfung von Zeilenenden und Blockeinrückung. Datei erneut lesen und Text prüfen.',
   'old_string_multiple': 'old_string erscheint {count}-mal in der Datei. Längeren Kontext angeben oder replace_all=true setzen',
   'tool_disabled': 'Dieses Werkzeug ist deaktiviert',
   'no_workspace': 'Kein Arbeitsverzeichnis festgelegt',
@@ -890,6 +892,27 @@ _toolReturns: {
 
 // ── Text Map (Chinese → German hardcoded UI text) ───────────────────────────
 _textMap: {
+  '调试': 'Debugging',
+  '调试工具': 'Debugging-Werkzeuge',
+  '打开 DevTools': 'DevTools öffnen',
+  '应用任务管理器': 'App-Task-Manager',
+  '开发者工具和进程指标仅在桌面应用中可用。': 'Entwicklertools und Prozessdaten sind in der Desktop-App verfügbar.',
+  '性能浮层': 'Leistungsanzeige',
+  '显示帧率 (FPS)': 'Bildrate anzeigen (FPS)',
+  '显示平均帧间隔 (ms)': 'Mittleren Bildabstand anzeigen (ms)',
+  '显示应用 CPU 占用': 'CPU-Auslastung der App anzeigen',
+  '显示应用内存占用': 'Speicherverbrauch der App anzeigen',
+  '浮层位置': 'Position der Anzeige',
+  '右上角': 'Oben rechts',
+  '左上角': 'Oben links',
+  '右下角': 'Unten rechts',
+  '左下角': 'Unten links',
+  '刷新间隔（秒）': 'Aktualisierungsintervall (Sekunden)',
+  '帧率来自当前窗口。CPU 和内存统计应用的所有 Electron 进程。': 'Die Bildrate gilt für dieses Fenster. CPU und Speicher umfassen alle Electron-Prozesse dieser App.',
+  '进程': 'Prozess',
+  '内存': 'Speicher',
+  '峰值工作集': 'Max. Arbeitssatz',
+  '暂停刷新': 'Aktualisierung pausieren',
     '量化工作台': 'Quant-Arbeitsbereich', '量化': 'Quant', '钱包': 'Wallet',
     '界面版本': 'Oberfläche',
     'V1 · 经典界面': 'V1 · Klassisch',
@@ -1123,6 +1146,26 @@ _textMap: {
 
   // ── History ──
   '对话历史': 'Chat-Verlauf',
+  '临时对话模式（不保存历史与记忆）': 'Temporärer Chat (ohne Verlauf und Erinnerungen)',
+  '临时会话': 'Temporärer Chat',
+  '临时对话': 'Temporärer Chat',
+  '临时': 'Temporär',
+  '不保存历史，不读写长期记忆。关闭标签页后自动清除。': 'Kein Verlauf und kein Zugriff auf Langzeiterinnerungen. Beim Schließen des Tabs wird der Chat gelöscht.',
+  '退出临时对话': 'Temporären Chat verlassen',
+  '查看和继续以前的对话，或在话题集中按 #话题 检索': 'Frühere Chats fortsetzen oder unter Themen nach #Thema suchen',
+  '历史视图切换': 'Verlaufsansicht',
+  '全部对话': 'Alle Chats',
+  '话题集': 'Themen',
+  '话题目录': 'Themenliste',
+  '筛选话题…': 'Themen filtern…',
+  '全部话题': 'Alle Themen',
+  '全部有话题对话': 'Alle Chats mit Themen',
+  '在当前话题内搜索标题或内容…': 'Titel oder Nachrichten in diesem Thema suchen…',
+  '话题内搜索范围': 'Suchbereich im Thema',
+  '标题与标签': 'Titel und Tags',
+  '消息正文': 'Nachrichtentext',
+  '取消引用': 'Zitat entfernen',
+  '加载更多': 'Mehr laden',
   '查看和继续以前的对话': 'Frühere Gespräche ansehen und fortsetzen',
   '暂无对话历史': 'Kein Chat-Verlauf',
   '继续对话': 'Gespräch fortsetzen',
@@ -4296,6 +4339,7 @@ Object.assign(DE_DICT, {
 });
 
 DE_DICT.ui.compaction = { running: 'Kontext wird komprimiert', done: 'Kontext komprimiert', error: 'Komprimierung fehlgeschlagen · Kontext erhalten', skipped: 'Keine Komprimierung erforderlich', estimate: 'Tokenzahlen sind Schätzungen; der gesamte Chatverlauf bleibt erhalten' };
+Object.assign(DE_DICT.ui.compaction, { scope: 'Zusammenfassung von {count} Nachrichten · {kept} aktuelle beibehalten', retry: 'Versuch {n}' });
 DE_DICT.ui.attachment = { unavailable: 'Anhang nicht verfügbar' };
 Object.assign(DE_DICT.ui.history ||= {}, { deleteWait: 'Vor dem Löschen das Ende der aktuellen Aufgabe abwarten', deleteTurn: 'Dialogrunde löschen', deleteTurnConfirm: 'Diese Dialogrunde und ihren ursprünglichen Kontext löschen? Bereits zusammengefasste Inhalte bleiben erhalten.' });
 
@@ -4521,7 +4565,7 @@ Object.assign(DE_DICT.ui, {"messageEdit":{"title":"Nachrichten verwalten","close
 Object.assign(DE_DICT.ui.models, {"reasoning":"Denkaufwand","reset":"Standard-Denkaufwand wiederherstellen","fixedReasoning":"Dieses Modell bietet keinen einstellbaren Denkaufwand.","sessionEffort":"Gilt nur für diese Unterhaltung","modelDefault":"Modellstandard","savingEffort":"Wird gespeichert…","effort":{"off":"Aus","none":"Aus","auto":"Auto","minimal":"Minimal","low":"Niedrig","medium":"Mittel","high":"Hoch","xhigh":"Sehr hoch","max":"Maximum","ultra":"Ultra"}});
 
 
-Object.assign(DE_DICT._textMap, Object.fromEntries(Object.entries({"interface":"界面风格","v1":"青春","v2":"专业","contentWidth":"聊天内容宽度","widthHint":"专业布局的消息、工具卡片和输入区共用此宽度；小窗口自动适配。","density":"信息密度","compact":"紧凑","comfortable":"舒适","spacious":"宽松"}).map(([key,source]) => [source,DE_DICT.ui.frontend[key]])));
+Object.assign(DE_DICT._textMap, Object.fromEntries(Object.entries({"interface":"界面风格","v1":"青春","v2":"专业","contentWidth":"聊天内容宽度","widthHint":"专业和 V3 布局的消息、工具卡片和输入区共用此宽度，小窗口自动适配。","density":"信息密度","compact":"紧凑","comfortable":"舒适","spacious":"宽松"}).map(([key,source]) => [source,DE_DICT.ui.frontend[key]])));
 DE_DICT.ui.frontend.model = "Modell und Denkaufwand wählen";
 DE_DICT['ui.frontend.model'] = DE_DICT.ui.frontend.model;
 DE_DICT._tools.renameWorkspace = "Automatisch erstellten Arbeitsbereich benennen";
@@ -4581,6 +4625,16 @@ Object.assign(DE_DICT._textMap, {
 });
 Object.assign(DE_DICT, {
   "ui.settingsHelp.overview": "Konfigurationsstatus und häufig verwendete Einstellungen ansehen.",
+  "ui.settingsHelp.debug": "App-Prozesse und Leistung in Echtzeit anzeigen. Die Einstellungen der Anzeige bleiben auf diesem Gerät.",
+  "ui.debug.main": "Hauptprozess",
+  "ui.debug.window": "Hauptfenster",
+  "ui.debug.renderer": "Renderer",
+  "ui.debug.utility": "Hilfsprozess",
+  "ui.debug.count": "{count} Prozesse",
+  "ui.debug.private": "Speicher zeigt den privaten Verbrauch. Der Höchstwert bezieht sich auf den Arbeitssatz.",
+  "ui.debug.rss": "Der Arbeitssatz kann gemeinsam genutzte Seiten mehrfach enthalten.",
+  "ui.debug.resume": "Aktualisierung fortsetzen",
+  "ui.debug.pause": "Aktualisierung pausieren",
   "ui.settingsHelp.llm": "Neue Unterhaltungen verwenden das Standardmodell. Bestehende Unterhaltungen behalten ihr gewähltes Modell. Verbindungsdaten werden automatisch gespeichert.",
   "ui.settingsHelp.context": "Kapazität, Ausgabelimit, Laden von Werkzeugen und Verlaufskomprimierung konfigurieren.",
   "ui.settingsHelp.budget": "Gesamtlimits und Ausgabelimits pro Antwort getrennt festlegen. USD-Kosten werden anhand der Preistabelle geschätzt.",
@@ -4785,5 +4839,12 @@ Object.assign(DE_DICT._tools, {
 Object.assign(DE_DICT._categories, {
   "CIBYP-CAS": "CIBYP-CAS",
   "Lean 4": "Lean 4 Formale Beweise",
+});
+Object.assign(DE_DICT._textMap, {
+  'V3 原生 (Rust)': DE_DICT.ui.frontend.v3,
+  '立即切换布局，保留当前会话、任务、草稿与工作区。': DE_DICT.ui.frontend.hint,
+  '打开独立 V3 原生窗口 (Rust)': DE_DICT.ui.frontend.rustWindow,
+  '启动 V3 后关闭 Electron': DE_DICT.ui.frontend.closeElectron,
+  '专业布局的消息、工具卡片和输入区共用此宽度，小窗口自动适配。': DE_DICT.ui.frontend.widthHint,
 });
 i18nRegister('de', DE_DICT);

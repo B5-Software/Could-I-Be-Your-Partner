@@ -28,18 +28,19 @@
 
     let entries = [], active = null, showing = null, selectedTop = null, frame = 0, pendingStops = false;
     const markers = new Map();
+    let userRevision;
     const messageClass = id === 'babe-chat-messages' ? '.babe-message' : '.message';
     const userSelector = messageClass + '.user';
     const replySelector = messageClass + '.assistant:not(.streaming, .thinking-indicator)';
     const textFrom = (node, limit) => {
       const body = node.querySelector('.message-content, .babe-msg-bubble');
-      const visibleText = body?.querySelector('.vsc-placeholder-text') ? '' : body?.textContent;
-      const text = visibleText?.trim() || node.dataset.lazyRaw || node.dataset.vscRawContent ||
+      const visibleText = body?.textContent;
+      const text = visibleText?.trim() || window.VirtualScroller?.preview?.(node)?.text || node.dataset.lazyRaw || node.dataset.vscRawContent ||
         Array.from(node.querySelectorAll('.message-attachment-card strong'), name => name.textContent).join(' · ');
       return text.slice(0, limit * 4).replace(/\s+/g, ' ').trim().slice(0, limit);
     };
     const timeFrom = (node) => {
-      const raw = (node.querySelector('.message-time, .babe-msg-time')?.textContent || '').trim();
+      const raw = (node.querySelector('.message-time, .babe-msg-time')?.textContent || window.VirtualScroller?.preview?.(node)?.time || '').trim();
       return raw.replace(/^(\d{1,2}:\d{2}):\d{2}$/, '$1');
     };
     const replyChanges = new MutationObserver(records => {
@@ -65,16 +66,16 @@
 
     function updatePreview() {
       const entry = showing;
-      if (entry.target.parentElement !== transcript) return;
+      if (window.VirtualScroller.target(entry.message).parentElement !== transcript) return;
       heading.textContent = textFrom(entry.message, 180) || entry.button.getAttribute('aria-label');
       const index = entries.indexOf(entry);
       let reply = '';
-      const nextRequest = entries[index + 1]?.target;
-      const end = nextRequest ? nextRequest.previousElementSibling : transcript.lastElementChild;
-      for (let node = end; node && node !== entry.target; node = node.previousElementSibling) {
-        const message = node.originalMessage || node;
-        if (message.matches(replySelector)) reply = textFrom(message, 240);
-        if (reply) break;
+      const messages = window.VirtualScroller.list(transcript);
+      const start = messages.indexOf(entry.message);
+      for (let i = start + 1; i < messages.length; i++) {
+        const message = messages[i];
+        if (message.matches(userSelector)) break;
+        if (message.matches(replySelector)) reply = textFrom(message, 240) || reply;
       }
       excerpt.textContent = reply;
       excerpt.hidden = !reply;
@@ -126,7 +127,7 @@
       if (transcript.scrollTop + transcript.clientHeight >= transcript.scrollHeight - 2) low = high;
       while (low < high) {
         const mid = Math.ceil((low + high) / 2);
-        if (entries[mid].target.getBoundingClientRect().top <= edge) low = mid;
+        if (window.VirtualScroller.target(entries[mid].message).getBoundingClientRect().top <= edge) low = mid;
         else high = mid - 1;
       }
       setActive(entries[low]);
@@ -137,6 +138,7 @@
     }
 
     function jump(entry) {
+      entry.target = window.VirtualScroller.reveal(entry.message);
       if (!entry.target.isConnected) return;
       const offset = entry.target.getBoundingClientRect().top - transcript.getBoundingClientRect().top - 16;
       scrollChatToPosition(transcript, transcript.scrollTop + offset);
@@ -147,10 +149,11 @@
 
     function syncStops() {
       pendingStops = false;
+      userRevision = window.VirtualScroller.userRevision(transcript);
       entries = [];
       const retained = new Set();
-      for (const target of transcript.children) {
-        const message = target.originalMessage || target;
+      for (const message of window.VirtualScroller.list(transcript)) {
+        const target = window.VirtualScroller.target(message);
         if (!message.matches(userSelector)) continue;
         let entry = markers.get(message);
         if (!entry) {
@@ -167,9 +170,10 @@
         entry.target = target;
         const next = stops.children[entries.length];
         if (next !== entry.button) stops.insertBefore(entry.button, next || null);
-        entry.button.setAttribute('aria-label', t('ui.requestJump.entry', '请求 {index}', {
+        if (entry.index !== entries.length) entry.button.setAttribute('aria-label', t('ui.requestJump.entry', '请求 {index}', {
           index: entries.length + 1,
         }));
+        entry.index = entries.length;
         entries.push(entry);
         retained.add(message);
       }
@@ -198,10 +202,20 @@
     });
     layout.observe(shell);
     layout.observe(transcript);
-    new MutationObserver(() => {
-      if (pendingStops) return;
+    function queueStops() {
+      if (pendingStops || window.VirtualScroller.replaying(transcript)) return;
       pendingStops = true;
       requestAnimationFrame(syncStops);
+    }
+    transcript.addEventListener('transcript-ready', queueStops);
+    new MutationObserver(records => {
+      // Page swaps change marker positions, but not their logical order.
+      if (userRevision != null && userRevision === window.VirtualScroller.userRevision(transcript)
+          && records.some(record => [...record.addedNodes, ...record.removedNodes].some(node => node.matches?.('.vsc-spacer')))) {
+        queueActive();
+        return;
+      }
+      queueStops();
     }).observe(transcript, { childList: true });
     transcript.addEventListener('scroll', queueActive, { passive: true });
     stops.addEventListener('scroll', positionPreview, { passive: true });

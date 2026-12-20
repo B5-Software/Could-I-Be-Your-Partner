@@ -368,7 +368,9 @@ function renderStatusLine(theme, state, width) {
     paint(
       theme,
       accent,
-      (MODE_LABEL[state.mode] || state.mode) + (state.minimalMode ? ' · Minimal' : ''),
+      (MODE_LABEL[state.mode] || state.mode) +
+        (state.temporary ? ' · 临时对话' : '') +
+        (state.minimalMode ? ' · Minimal' : ''),
       { bold: true },
     ),
   );

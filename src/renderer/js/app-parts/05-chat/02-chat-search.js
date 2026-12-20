@@ -8,7 +8,9 @@
     let query = '';
     let marks = [];      // 所有高亮 <mark> 元素
     let activeIdx = -1;  // 当前激活的 mark 索引
-    let searchableMsgs = []; // 上次搜索的消息元素列表
+    let matchedCount = 0;
+    let ranges = [];
+    let totalHits = 0;
 
     // 获取当前模式对应的消息容器选择器
     function getContainer() {
@@ -33,6 +35,15 @@
 
     // 清理所有高亮标记
     function clearMarks() {
+      ranges = [];
+      totalHits = 0;
+      removeHighlights();
+      matchedCount = 0;
+      window.VirtualScroller?.releaseSearch?.();
+      activeIdx = -1;
+    }
+
+    function removeHighlights() {
       marks.forEach(m => {
         try {
           const parent = m.parentNode;
@@ -43,7 +54,6 @@
         } catch { /* ignore */ }
       });
       marks = [];
-      activeIdx = -1;
       restoreAutoExpandedReasoning();
     }
 
@@ -98,13 +108,88 @@
         if (child.nodeType === Node.TEXT_NODE) {
           highlightNode(child, query);
         } else if (child.nodeType === Node.ELEMENT_NODE) {
-          const cls = child.className || '';
+          const cls = child.getAttribute('class') || '';
           const tag = child.tagName;
           if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'BUTTON' ||
               cls.includes('message-time') || cls.includes('msg-time') || cls.includes('message-avatar')) continue;
           walkTextNodes(child);
         }
       }
+    }
+
+    // Store one range per matching field, even if a short query matches a million
+    // times. Reveal and highlight only the selected occurrence.
+    function indexSearch(messages) {
+      const needle = query.toLowerCase();
+      for (const msg of messages) {
+        if (!msg.matches('.message, .babe-message')) continue;
+        const preview = window.VirtualScroller.preview(msg);
+        const body = msg.querySelector('.message-content, .babe-msg-bubble');
+        const reasoning = preview?.reasoning || window.VirtualReasoning.raw(msg.querySelector('.reasoning-content'));
+        const before = totalHits;
+        for (const [field,text] of [
+          ['reasoning', reasoning], ['body', preview?.text || msg.dataset.lazyRaw || body?.textContent],
+          ['extras', preview?.extras?.join('\n')]
+        ]) {
+          if (!text) continue;
+          const lower = text.toLowerCase();
+          const start = totalHits;
+          for (let pos=lower.indexOf(needle); pos!==-1; pos=lower.indexOf(needle,pos+needle.length)) totalHits++;
+          if (totalHits>start) ranges.push({msg, field, text, start, end:totalHits});
+        }
+        if (before!==totalHits) matchedCount++;
+      }
+      if (totalHits) selectHit(0);
+      else countEl.textContent = '0 / 0';
+    }
+
+    function selectHit(index) {
+      removeHighlights();
+      activeIdx=(index+totalHits)%totalHits;
+      const {msg,field,text,start} = ranges.find(range=>range.end>activeIdx);
+      window.VirtualScroller.reveal(msg,true);
+      const needle=query.toLowerCase();
+      let skip=activeIdx-start;
+      let root=msg.querySelector('.message-content, .babe-msg-bubble') || msg;
+      if (field==='reasoning') {
+        const pane=msg.querySelector('.reasoning-content');
+        if (pane) {
+          const lower=text.toLowerCase();
+          let offset=lower.indexOf(needle);
+          for (let i=0;i<skip;i++) offset=lower.indexOf(needle,offset+needle.length);
+          const section=pane.closest('.reasoning-section');
+          lastExpandedReasoning={section,wasCollapsed:section.classList.contains('collapsed')};
+          window.VirtualReasoning.reveal(pane,offset);
+          const blocks=Array.from(pane.querySelectorAll('.reasoning-block'));
+          root=blocks.reverse().find(block=>Number(block.dataset.start)<=offset) || pane;
+          skip=0;
+          for (let i=lower.indexOf(needle,Number(root.dataset.start)||0);i>=0 && i<offset;i=lower.indexOf(needle,i+needle.length)) skip++;
+        }
+      } else if (field==='extras') root=msg;
+      const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+      let hit=root;
+      for (let node=walker.nextNode();node;node=walker.nextNode()) {
+        const lower=node.data.toLowerCase();
+        let pos=lower.indexOf(needle);
+        while (pos!==-1 && skip>0) {
+          skip--;
+          pos=lower.indexOf(needle,pos+needle.length);
+        }
+        if (pos===-1) continue;
+        const mark=document.createElement('mark');
+        mark.className='chat-search-mark active';
+        const match=node.splitText(pos);
+        match.splitText(query.length);
+        match.replaceWith(mark);
+        mark.append(match);
+        marks.push(mark);
+        hit=mark;
+        break;
+      }
+      const pane=hit.closest('.reasoning-content');
+      if (pane) pane.scrollTop+=hit.getBoundingClientRect().top-pane.getBoundingClientRect().top-pane.clientHeight/2;
+      scrollContainerToMark(hit);
+      countEl.textContent=(activeIdx+1)+' / '+totalHits+'（'+matchedCount+'条消息）';
     }
 
     // 执行搜索
@@ -115,7 +200,6 @@
       if (!container) { countEl.textContent = '0 / 0'; return; }
 
       // 收集消息元素（message / babe-message）
-      searchableMsgs = Array.from(container.querySelectorAll('.message, .babe-message'));
       if (!query) {
         marks = [];
         countEl.textContent = '0 / 0';
@@ -123,14 +207,15 @@
       }
 
       // 对每个消息元素内的文本节点做高亮
-      for (const msg of searchableMsgs) {
-        walkTextNodes(msg);
+      if (container.querySelector('.vsc-spacer, .reasoning-content, [data-lazy="0"]')) {
+        indexSearch(window.VirtualScroller.list(container));
+        return;
       }
-
-      // 过滤出包含匹配的消息
-      const matchedMsgs = [];
+      const searchableMsgs = container.querySelectorAll('.message, .babe-message');
       for (const msg of searchableMsgs) {
-        if (msg.querySelector('.chat-search-mark')) matchedMsgs.push(msg);
+        const before = marks.length;
+        walkTextNodes(msg);
+        if (marks.length > before) matchedCount++;
       }
 
       // 在匹配消息上打标记（隐藏不匹配消息，但保持布局简单：只滚动定位）
@@ -138,9 +223,8 @@
       countEl.textContent = marks.length > 0 ? `1 / ${marks.length}` : '0 / 0';
       if (marks.length > 0) {
         activeIdx = 0;
-        activateMark(0, matchedMsgs);
+        activateMark(0);
       }
-      searchableMsgs = matchedMsgs;
     }
 
     // 可靠地将 mark 滚动到滚动容器可视区域居中。
@@ -162,7 +246,7 @@
     }
 
     // 激活指定 mark，并滚动到可见
-    function activateMark(idx, matchedMsgs) {
+    function activateMark(idx) {
       if (!marks.length) return;
       idx = ((idx % marks.length) + marks.length) % marks.length;
       activeIdx = idx;
@@ -182,11 +266,11 @@
         } catch { /* ignore */ }
       }
       // 更新计数器：当前第几个 / 总数
-      const matchedCount = matchedMsgs ? matchedMsgs.length : searchableMsgs.length;
       countEl.textContent = `${idx + 1} / ${marks.length}（${matchedCount}条消息）`;
     }
 
     function next(step = 1) {
+      if (totalHits) { selectHit(activeIdx + step); return; }
       if (!marks.length) return;
       const idx = (activeIdx + step + marks.length) % marks.length;
       activateMark(idx);

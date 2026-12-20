@@ -89,8 +89,10 @@
   async function sendBabeMessage() {
     const input = document.getElementById('babe-chat-input');
     if (!input) return;
+    if (window.CibypHandleCompactInput?.(input)) return;
     const text = input.value.trim();
-    if (!text && babeAttachments.length === 0) return;
+    const quote = sessionManager?.getActive('babe')?.draftQuote;
+    if (!text && !quote && babeAttachments.length === 0) return;
     if (!babeAgent) {
       const ok = await initBabeAgent();
       if (!ok) return;
@@ -100,17 +102,19 @@
       return;
     }
     const babeSession = sessionManager?.getByAgent(babeAgent);
+    const owner = babeAgent;
     if (babeSession && !babeAgent.running && !sessionManager.requestStart(babeSession)) {
       const queued = babeAttachments.map(att => ({
         name: att.name,
         path: att.path,
         isImage: att.isImage
       }));
-      addBabeMessage('user', text, queued);
+      clearDraftQuote(babeSession, quote);
+      addBabeMessage('user', text, queued, quote);
       input.value = '';
       babeAttachments = [];
       renderBabeAttachments();
-      sessionManager.queue(babeSession, { text, attachments: queued });
+      sessionManager.queue(babeSession, { text, attachments: queued, quote });
       addBabeMessage('system', '当前并发会话较多，本消息已排队，有空闲槽位后会自动开始。');
       return;
     }
@@ -132,7 +136,7 @@
           const officeFormats = ['docx', 'xlsx', 'pptx', 'doc', 'xls', 'ppt', 'pdf', 'odt', 'ods', 'odp'];
           if (officeFormats.includes(ext)) {
             try {
-              const importResult = await window.api.knowledgeImportFile(att.path, babeAgent.workspacePath);
+              const importResult = await window.api.knowledgeImportFile(att.path, owner.workspacePath);
               if (importResult.ok && importResult.content) att.extractedText = importResult.content;
             } catch (e) { console.error('Document extraction error:', e); }
           }
@@ -142,16 +146,18 @@
         ? sanitizeAttachmentsForSend(attachments)
         : attachments;
       // 显示用户消息（含附件标记）
-      addBabeMessage('user', text, cleanAttachments);
-      input.value = '';
-      input.style.height = 'auto';
-      // 推送输入框清空到 WebUI
-      WebUIMirror.pushDomEvent({ type: 'dom_value', selector: '#babe-chat-input', value: '' });
+      clearDraftQuote(babeSession, quote);
+      if (!babeSession || babeSession.active) {
+        addBabeMessage('user', text, cleanAttachments, quote);
+        input.value = '';
+        input.style.height = 'auto';
+        WebUIMirror.pushDomEvent({ type: 'dom_value', selector: '#babe-chat-input', value: '' });
+      } else if (babeSession.draft.trim() === text) babeSession.draft = '';
       // 发送给 Agent（带附件，复用 Agent.sendMessage 的多模态注入逻辑）
-      await babeAgent.sendMessage(text, cleanAttachments);
+      await owner.sendMessage(text, cleanAttachments, { quote });
     } catch (e) {
       console.error('[babe-send] failed:', e);
-      addBabeMessage('system', '发送失败: ' + (e?.message || String(e)));
+      if (owner === babeAgent) addBabeMessage('system', '发送失败: ' + (e?.message || String(e)));
       if (typeof showToast === 'function') showToast(e?.message || '发送失败', 'error');
     }
   }

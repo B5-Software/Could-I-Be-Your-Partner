@@ -91,55 +91,55 @@
     const msg = document.createElement('div');
     msg.className = 'message assistant image-message';
     const time = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
-    const avatarHTML = makeFramedAvatarHTML(agent.settings?.aiPersona?.avatar, true);
-    const imgId = 'img-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
-    msg.innerHTML = `
-      <div class="message-avatar">${avatarHTML}</div>
-      <div class="message-body">
-        <div class="message-content chat-image-bubble">
-          <div class="chat-image-wrap">
-            <img id="${imgId}" class="chat-image" src="${escapeHtml(String(imageUrl))}" data-previewable="1" data-local-path="${escapeHtml(String(localPath))}" alt="${escapeHtml(t('ui.image.generated', 'AI 生成图片'))}" loading="lazy">
-            <div class="chat-image-toolbar">
-              <button class="chat-image-btn" data-act="preview" title="${escapeHtml(t('ui.image.preview', '图片预览'))}"><i class="fa-solid fa-magnifying-glass-plus"></i></button>
-              <button class="chat-image-btn" data-act="download" title="${escapeHtml(t('ui.image.saveTitle', '保存图片'))}"><i class="fa-solid fa-download"></i></button>
-              <button class="chat-image-btn" data-act="copy" title="${escapeHtml(t('ui.image.copy', '复制图片'))}"><i class="fa-regular fa-copy"></i></button>
-              <button class="chat-image-btn" data-act="folder" title="${escapeHtml(t('ui.image.openFolder', '打开所在文件夹'))}"><i class="fa-solid fa-folder-open"></i></button>
-            </div>
-          </div>
-          <div class="chat-image-caption"><i class="fa-solid fa-wand-magic-sparkles"></i> ${escapeHtml(t('ui.image.generated', 'AI 生成图片'))}</div>
-        </div>
-        <div class="message-time">${time}</div>
-      </div>`;
-
     appendChatElement(msg);
+    const render = () => {
+      const avatarHTML = makeFramedAvatarHTML(agent.settings?.aiPersona?.avatar, true);
+      const imgId = 'img-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+      msg.innerHTML = `
+        <div class="message-avatar">${avatarHTML}</div>
+        <div class="message-body">
+          <div class="message-content chat-image-bubble">
+            <div class="chat-image-wrap">
+              <img id="${imgId}" class="chat-image" src="${escapeHtml(String(imageUrl))}" data-previewable="1" data-local-path="${escapeHtml(String(localPath))}" alt="${escapeHtml(t('ui.image.generated', 'AI 生成图片'))}" loading="lazy">
+              <div class="chat-image-toolbar">
+                <button class="chat-image-btn" data-act="preview" title="${escapeHtml(t('ui.image.preview', '图片预览'))}"><i class="fa-solid fa-magnifying-glass-plus"></i></button>
+                <button class="chat-image-btn" data-act="download" title="${escapeHtml(t('ui.image.saveTitle', '保存图片'))}"><i class="fa-solid fa-download"></i></button>
+                <button class="chat-image-btn" data-act="copy" title="${escapeHtml(t('ui.image.copy', '复制图片'))}"><i class="fa-regular fa-copy"></i></button>
+                <button class="chat-image-btn" data-act="folder" title="${escapeHtml(t('ui.image.openFolder', '打开所在文件夹'))}"><i class="fa-solid fa-folder-open"></i></button>
+              </div>
+            </div>
+            <div class="chat-image-caption"><i class="fa-solid fa-wand-magic-sparkles"></i> ${escapeHtml(t('ui.image.generated', 'AI 生成图片'))}</div>
+          </div>
+          <div class="message-time">${time}</div>
+        </div>`;
 
-    const imgEl = msg.querySelector('.chat-image');
-    const open = () => openImageModal(imageUrl, { path: localPath });
-    if (imgEl) {
-      imgEl.addEventListener('click', open);
-      imgEl.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        showImageContextMenu(e, imageUrl, localPath);
-      });
-    }
-    msg.querySelectorAll('.chat-image-btn').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const act = btn.dataset.act;
-        if (act === 'preview') open();
-        else if (act === 'download') saveChatImage(imageUrl, localPath);
-        else if (act === 'copy') copyChatImage(imageUrl);
-        else if (act === 'folder') openImageInFolder(localPath || imageUrl);
-      });
-    });
 
-    requestAnimationFrame(() => {
-            scrollElementIntoView(msg);
-    });
+      const imgEl = msg.querySelector('.chat-image');
+      const open = () => openImageModal(imageUrl, { path: localPath });
+      if (imgEl) {
+        imgEl.addEventListener('click', open);
+        imgEl.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          showImageContextMenu(e, imageUrl, localPath);
+        });
+      }
+      msg.querySelectorAll('.chat-image-btn').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const act = btn.dataset.act;
+          if (act === 'preview') open();
+          else if (act === 'download') saveChatImage(imageUrl, localPath);
+          else if (act === 'copy') copyChatImage(imageUrl);
+          else if (act === 'folder') openImageInFolder(localPath || imageUrl);
+        });
+      });
+    };
+    if (!window.VirtualScroller.deferRow(msg, render, 320)) render();
+    requestAnimationFrame(() => { if (msg.isConnected) scrollElementIntoView(msg); });
   }
 
   // 显示塔罗牌阵卡片
-  function addTarotSpreadToChat(tarotResult) {
+  function addTarotSpreadToChat(tarotResult, options) {
     const spread = tarotResult.spread;
     const cards = tarotResult.cards || [];
     if (!spread || cards.length === 0) return;
@@ -154,7 +154,6 @@
     const cardsHtml = cards.map(c => {
       const meaning = c.isReversed ? c.meaningOfReversed : c.meaningOfUpright;
       const position = c.position?.name || '';
-      const posDesc = c.position?.description || '';
       const _lang2 = (typeof i18nGetLanguage === 'function' ? i18nGetLanguage() : 'zh-CN');
       const _isZh2 = (_lang2 === 'zh-CN');
       const _cardName2 = _isZh2 ? c.name : (c.nameEn || c.name);
@@ -182,7 +181,16 @@
         '<div class="message-time">' + time + '</div>' +
       '</div>';
     appendChatElement(msg);
-          scrollElementIntoView(msg);
+    scrollElementIntoView(msg);
+    const spreadContainer = msg.querySelector('.tarot-spread-display');
+    if (spreadContainer && typeof tarotDraw3D !== 'undefined') {
+      tarotDraw3D.enhanceChatSpread(spreadContainer, tarotResult, {
+        animateEntrance: options?.animateEntrance !== false,
+      });
+      if (options?.playRitual) {
+        tarotDraw3D.playSpreadDraw(tarotResult);
+      }
+    }
   }
 
   // 显示图片右键菜单

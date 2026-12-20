@@ -137,10 +137,13 @@ function createAgentRuntime({
       title: session.title,
       model: session.agent?.getActiveModelId() || '',
       minimalMode: session.agent?.minimalMode === true,
+      temporary: session.agent?.ephemeral === true && session.profile === 'default',
+      ephemeral: session.agent?.ephemeral === true,
       workspacePath: session.agent ? session.agent.workspacePath : null,
       workspaceName: session.agent?.workspaceName || '',
       hostWorkspacePath: session.hostWorkspacePath || null,
       conversationId: session.agent ? session.agent.conversationId : null,
+      topics: Array.isArray(session.agent?.topics) ? session.agent.topics : [],
       affection: session.agent ? session.agent.babeAffection : null,
       pendingInteraction: pendingView(session)?.kind ?? null,
       createdAt: session.createdAt,
@@ -316,6 +319,7 @@ function createAgentRuntime({
       affection: typeof agent.babeAffection === 'number' ? agent.babeAffection : null,
       relationship: agent.babeRelationship || null,
       workingMs: agent.workingMs || 0,
+      workStartAt: agent._workStartAt ?? null,
       compaction: agent.contextManager?.compactionState || null,
     };
   }
@@ -516,6 +520,8 @@ function createAgentRuntime({
     workspacePath = null,
     codeWorkspacePath = null,
     minimalMode = false,
+    ephemeral = false,
+    temporary = false,
     profile = 'default',
     conversationId = null,
   } = {}) {
@@ -554,7 +560,7 @@ function createAgentRuntime({
     };
     sessions.set(sessionKey, session);
 
-    session.agent = createRuntimeAgent(session, minimalMode);
+    session.agent = createRuntimeAgent(session, minimalMode, Boolean(ephemeral || temporary));
     if (conversationId) {
       session.agent.conversationId = conversationId;
       session.agent.messagingId = conversationId;
@@ -592,14 +598,14 @@ function createAgentRuntime({
     return session;
   }
 
-  function createRuntimeAgent(session, minimalMode) {
+  function createRuntimeAgent(session, minimalMode, ephemeral = false) {
     const helper = session.profile === 'settings-assistant';
     const quant = session.profile === 'quant';
     const superAgent = session.profile.startsWith('superagent-');
     const coordinator = superAgent && session.profile !== 'superagent-worker';
     const helperTools = helper ? require('../shared/settings-assistant-tools') : null;
     const agent = new core.Agent({
-      ephemeral: helper || coordinator,
+      ephemeral: Boolean(ephemeral || helper || coordinator),
       allowedToolNames: helper
         ? helperTools.map((tool) => tool.function.name)
         : quant || coordinator
@@ -1098,11 +1104,17 @@ function createAgentRuntime({
 
     // Serializable view state; no executor, credential or Promise crosses the
     // frontend boundary. All views observe the same owner and history.
-    getView(key) {
+    getView(key, options) {
       const session = sessions.get(key);
       if (!session) return null;
       const a = session.agent;
       const historyMessages = a.contextManager?.getHistoryMessages() || [];
+      const working = a.contextManager?.messages || [];
+      // Deduplicate shared entries before serialization, keeping pruned tools and
+      // checkpoints intact. Existing clients still get the complete arrays.
+      const positions = options?.compactWorking
+        ? new Map(historyMessages.map((message, index) => [message, index]))
+        : null;
       const hasUnadmitted =
         session.unadmittedInput &&
         !historyMessages
@@ -1124,6 +1136,10 @@ function createAgentRuntime({
           ? {
               text: session.unadmittedInput.text,
               attachments: session.unadmittedInput.attachments || [],
+              ...(session.unadmittedInput.quote ? { quote: session.unadmittedInput.quote } : {}),
+              ...(session.unadmittedInput.excludedTopics?.length
+                ? { excludedTopics: session.unadmittedInput.excludedTopics }
+                : {}),
             }
           : null,
         pendingHotMessages: (a.hotMessages || [])
@@ -1134,15 +1150,25 @@ function createAgentRuntime({
                 ? m.displayText
                 : m.metadata?.displayContent || m.content || '',
             attachments: m.metadata?.attachments || [],
+            ...(m.metadata?.quote ? { quote: m.metadata.quote } : {}),
+            ...(m.metadata?.excludedTopics?.length
+              ? { excludedTopics: m.metadata.excludedTopics }
+              : {}),
           })),
         session: sessionSnapshot(session),
         runtimeOverride: session.runtimeOverride || null,
         stats: getStats(key),
         messages: historyMessages,
-        workingMessages: a.contextManager?.messages || [],
-        displayMessages: flattenMessages({
-          messages: historyMessages,
-        }),
+        ...(options?.includeWorking === false
+          ? {}
+          : positions
+            ? { workingEntries: working.map((message) => positions.get(message) ?? message) }
+            : { workingMessages: working }),
+        // The desktop renderer already presents the original messages. Avoid sending
+        // a second flattened transcript over IPC on every status/usage update.
+        ...(options?.includeDisplay === false
+          ? {}
+          : { displayMessages: flattenMessages({ messages: historyMessages }) }),
         llmOverride: a.llmOverride,
         modelRevision: session.modelRevision || 0,
         systemPrompt: a.contextManager?.systemPrompt || '',
@@ -1167,6 +1193,7 @@ function createAgentRuntime({
           messages: r.messages || [],
         })),
         cachedWorkspaceTree: a.cachedWorkspaceTree,
+        topics: Array.isArray(a.topics) ? a.topics : [],
         pendingInteraction: pendingView(session),
       };
     },
@@ -1493,6 +1520,11 @@ function createAgentRuntime({
       }
       if (typeof values.editorContext === 'string')
         a.contextManager.setContextSource('当前编辑器', values.editorContext);
+      if (typeof values.explicitMentionsContext === 'string')
+        a.contextManager.setTransientContextSource(
+          '显式提及上下文',
+          values.explicitMentionsContext,
+        );
       return this.getView(key);
     },
 
@@ -1514,6 +1546,7 @@ function createAgentRuntime({
         'proactiveSend',
         'setModelOverride',
         'clearModelOverride',
+        'clearContextOnly',
         'compactNow',
       ]);
       if (action === 'executeTool' || action === 'compactNow') {
@@ -1523,9 +1556,9 @@ function createAgentRuntime({
         session.finished = new Promise((resolve) => {
           session.finish = resolve;
         });
+        let result;
         try {
-          const result = await a[action](...args);
-          return { result, view: this.getView(key) };
+          result = await a[action](...args);
         } finally {
           session.busy = false;
           session.compacting = false;
@@ -1533,12 +1566,13 @@ function createAgentRuntime({
           this.emitUsageStats(key);
           emit({ type: 'view-changed', key });
         }
+        return { result, view: this.getView(key) };
       }
       if (!allowed.has(action) || typeof a[action] !== 'function')
         throw new Error('Unknown Agent action');
       if (
         (session.busy || session.workspaceChanging) &&
-        ['loadFromHistory', 'proactiveSend'].includes(action)
+        ['loadFromHistory', 'proactiveSend', 'clearContextOnly'].includes(action)
       )
         throw new Error('The session is busy');
       if (action === 'proactiveSend') {
@@ -1565,6 +1599,7 @@ function createAgentRuntime({
         return { result, view: this.getView(key) };
       }
       const result = await a[action](...args);
+      if (action === 'clearContextOnly') this.emitUsageStats(key);
       if (action === 'loadFromHistory') {
         session.status = a.sessionStatus;
         session.lastError = a.sessionLastError;
@@ -1641,6 +1676,8 @@ function createAgentRuntime({
     },
     async sendMessage(key, message, attachments = [], options = {}) {
       const session = createSession({ key, mode: 'chat' });
+      const quote = require('../shared/attachments').normalizeQuote(options.quote);
+      const excludedTopics = require('../shared/topics').mergeTopics(options.excludedTopics);
       if (session.workspaceChanging) return { ok: false, error: 'The workspace is being changed' };
       if (pendingView(session)?.scope === 'quant-questionnaire')
         return { ok: false, error: 'QUANT_QUESTIONNAIRE_PENDING' };
@@ -1660,6 +1697,8 @@ function createAgentRuntime({
           role: 'user',
           content: message,
           attachments: require('../shared/attachments').normalize(attachments),
+          ...(quote ? { quote } : {}),
+          ...(excludedTopics.length ? { excludedTopics } : {}),
           injected: true,
         });
         return { ok: true, injected: true };
@@ -1685,6 +1724,8 @@ function createAgentRuntime({
       session.unadmittedInput = {
         text: message,
         attachments: normalizedAttachments,
+        quote,
+        excludedTopics,
         start: session.agent.contextManager.getHistoryMessages().length,
       };
       session.finished = new Promise((resolve) => {
@@ -1700,6 +1741,8 @@ function createAgentRuntime({
         role: 'user',
         content: message,
         attachments: normalizedAttachments,
+        ...(quote ? { quote } : {}),
+        ...(excludedTopics.length ? { excludedTopics } : {}),
       });
       emit({ type: 'status', key: session.key, status: 'running' });
       const execute = async () => {
@@ -1721,7 +1764,10 @@ function createAgentRuntime({
             const nextText =
               nextHot.displayText ?? nextHot.metadata?.displayContent ?? nextHot.content ?? '';
             const nextAtts = nextHot.metadata?.attachments || [];
-            await session.agent.sendMessage(nextText, nextAtts);
+            await session.agent.sendMessage(nextText, nextAtts, {
+              quote: nextHot.metadata?.quote,
+              excludedTopics: nextHot.metadata?.excludedTopics,
+            });
           }
           if (workspaceBefore && session.hostWorkspacePath === workspaceBefore)
             session.hostWorkspacePath = session.agent.workspacePath;
@@ -1782,14 +1828,16 @@ function createAgentRuntime({
     },
 
     /** 热消息注入（工作中追加指令）；会话空闲时等价 sendMessage */
-    async inject(key, message, attachments = []) {
-      return this.sendMessage(key, message, attachments);
+    async inject(key, message, attachments = [], { quote, excludedTopics } = {}) {
+      return this.sendMessage(key, message, attachments, { quote, excludedTopics });
     },
 
     /** 应答挂起的交互请求（审批 true/false、授权 'allow-always'|'allow-once'|'deny'、提问 {answers}） */
-    respond(key, response) {
+    respond(key, response, expectedId) {
       const session = sessions.get(key);
       if (!session) return { ok: false, error: `unknown session: ${key}` };
+      if (expectedId !== undefined && session.pendingInteraction?.id !== expectedId)
+        return { ok: false, error: 'Interaction changed. Please review the current request.' };
       if (response?.questionnaireId !== undefined) {
         const quant = quantQuestionService(session);
         if (!quant) return { ok: false, error: 'QUANT_QUESTIONNAIRE_STALE' };
@@ -1930,9 +1978,15 @@ function createAgentRuntime({
         if (session.busy) await session.finished;
         const context = session.agent.contextManager;
         if (!pending.length && session.unadmittedInput) {
-          const text = session.unadmittedInput.text;
+          const { text, quote, excludedTopics, attachments } = session.unadmittedInput;
           session.unadmittedInput = null;
-          return { ok: true, text };
+          return {
+            ok: true,
+            text,
+            ...(attachments?.length ? { attachments } : {}),
+            ...(quote ? { quote } : {}),
+            ...(excludedTopics?.length ? { excludedTopics } : {}),
+          };
         }
         if (pending.length) {
           for (const message of pending.slice(0, -1))
@@ -1946,6 +2000,13 @@ function createAgentRuntime({
           return {
             ok: true,
             text: typeof last === 'object' ? (last.metadata?.displayContent ?? last.content) : last,
+            ...(last.metadata?.quote ? { quote: last.metadata.quote } : {}),
+            ...(last.metadata?.attachments?.length
+              ? { attachments: last.metadata.attachments }
+              : {}),
+            ...(last.metadata?.excludedTopics
+              ? { excludedTopics: last.metadata.excludedTopics }
+              : {}),
           };
         }
         const history = context.getHistoryMessages();
@@ -1953,7 +2014,8 @@ function createAgentRuntime({
           (message) => message.role === 'user' && message.metadata?.kind !== 'context-update',
         );
         if (index < 0) return { ok: false, error: 'No user message to undo' };
-        const content = history[index].content;
+        const metadata = history[index].metadata;
+        const content = metadata?.displayContent ?? history[index].content;
         const text =
           typeof content === 'string'
             ? content
@@ -1966,9 +2028,33 @@ function createAgentRuntime({
         const removed = context.removeHistoryMessages(
           history.slice(index).map((m) => m.metadata?.messageId),
         );
+        const { extractConversationTopics } = require('../shared/topics');
+        const withdrawn = new Set(
+          extractConversationTopics({ messages: history.slice(index) }).map((t) => t.toLowerCase()),
+        );
+        if (withdrawn.size) {
+          const retained = extractConversationTopics({ messages: context.getHistoryMessages() });
+          for (const topic of retained) withdrawn.delete(topic.toLowerCase());
+          session.agent.topics = (session.agent.topics || []).filter(
+            (topic) => !withdrawn.has(topic.toLowerCase()),
+          );
+        }
         await session.agent.saveToHistory();
         this.emitUsageStats(key);
-        return { ok: true, text, retainedInSummary: removed.retainedInSummary };
+        emit({
+          type: 'messages-deleted',
+          key,
+          scope: 'both',
+          ids: history.slice(index).map((m) => m.metadata?.messageId),
+        });
+        return {
+          ok: true,
+          text,
+          retainedInSummary: removed.retainedInSummary,
+          ...(metadata?.quote ? { quote: metadata.quote } : {}),
+          ...(metadata?.attachments?.length ? { attachments: metadata.attachments } : {}),
+          ...(metadata?.excludedTopics ? { excludedTopics: metadata.excludedTopics } : {}),
+        };
       } finally {
         session.rewinding = false;
       }
@@ -1979,10 +2065,10 @@ function createAgentRuntime({
       const session = sessions.get(key);
       if (!session) return { ok: false, error: `unknown session: ${key}` };
       this.stop(key);
-      if (session.profile === 'settings-assistant') {
-        session.agent.unsubscribeStreams();
-        session.initializing?.finally(() => session.agent.unsubscribeStreams()).catch(() => {});
-      }
+      // The shared event bus outlives every session. A pending init can subscribe
+      // after close, so release late subscriptions too, even when init fails.
+      session.agent.unsubscribeStreams();
+      session.initializing?.finally(() => session.agent.unsubscribeStreams()).catch(() => {});
       sessions.delete(key);
       subscriptionStates.delete(key);
       emit({ type: 'session-closed', key });
@@ -2041,7 +2127,36 @@ function createAgentRuntime({
       }
     },
 
-    /** 设置会话工作区 */
+    async setTemporaryMode(key, enabled) {
+      const session = sessions.get(key);
+      if (!session) return { ok: false, error: 'Unknown session' };
+      if (session.profile !== 'default')
+        return { ok: false, error: 'Temporary mode is only available for standard conversations' };
+      if (session.busy || session.workspaceChanging)
+        return { ok: false, error: 'Stop the current task before changing temporary mode' };
+      await ensureInitialized(session);
+      const hasUserMessages = (session.agent.contextManager?.getHistoryMessages() || []).some(
+        (m) => m.role === 'user',
+      );
+      if (hasUserMessages && Boolean(enabled) !== Boolean(session.agent.ephemeral)) {
+        return {
+          ok: false,
+          error: '已有消息的对话无法切换临时模式，请直接新建临时对话',
+        };
+      }
+      session.busy = true;
+      try {
+        session.agent.ephemeral = Boolean(enabled);
+        if (session.agent.settings && typeof session.agent.observeRuntimeContext === 'function') {
+          await session.agent.observeRuntimeContext();
+        }
+        emit({ type: 'temporary', key, temporary: session.agent.ephemeral });
+        emit({ type: 'view-changed', key });
+        return { ok: true, temporary: session.agent.ephemeral };
+      } finally {
+        session.busy = false;
+      }
+    },
     listLocalWorkspaceDirectories: (directory) => api.workspaceListLocalDirectories(directory),
 
     async syncWorkspace(key) {
@@ -2393,7 +2508,11 @@ function createAgentRuntime({
     const walletStopped = runtime.walletService?.dispose();
     runtime.firmwareService?.dispose();
     unsubscribeProactive();
-    for (const session of sessions.values()) if (session.busy) runtime.stop(session.key);
+    for (const session of sessions.values()) {
+      if (session.busy) runtime.stop(session.key);
+      session.agent.unsubscribeStreams();
+      session.initializing?.finally(() => session.agent.unsubscribeStreams()).catch(() => {});
+    }
     return Promise.allSettled([walletStopped, superStopped]);
   };
   runtime.persistInterruptedSessions = () =>

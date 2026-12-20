@@ -46,6 +46,57 @@ if (resolvedUserData.userDataDir && resolvedUserData.userDataDir !== rawDefaultU
   app.setPath('userData', resolvedUserData.userDataDir);
 }
 const backgroundMode = process.argv.includes('--cibyp-headless') || process.argv.includes('--headless');
+if (
+  process.versions.electron &&
+  process.platform === 'win32' &&
+  !backgroundMode &&
+  !process.argv.includes('--tui') &&
+  !process.argv.includes('--backend-owner') &&
+  !process.argv.includes('--electron') &&
+  process.env.CIBYP_FORCE_ELECTRON !== '1'
+) {
+  try {
+    const _v3NodeFs = require('node:fs');
+    const _v3NodePath = require('node:path');
+    const _v3SettingsPath = _v3NodePath.join(app.getPath('userData'), 'data', 'settings.json');
+    if (_v3NodeFs.existsSync(_v3SettingsPath)) {
+      const _v3Parsed = JSON.parse(_v3NodeFs.readFileSync(_v3SettingsPath, 'utf8'));
+      if (_v3Parsed?.theme?.frontend === 'v3') {
+        const rustLauncher = require('./core/rust-launcher');
+        const { root, dir, executable } = rustLauncher.resolveRustPaths(app);
+        const ready =
+          _v3NodeFs.existsSync(executable) &&
+          (app.isPackaged || !rustLauncher.needsRustBuild(dir, executable));
+        if (ready) {
+          const { spawn } = require('node:child_process');
+          const env = { ...process.env, CIBYP_USER_DATA: app.getPath('userData') };
+          delete env.ELECTRON_RUN_AS_NODE;
+          if (app.isPackaged) env.CIBYP_PACKAGED_RESOURCES = process.resourcesPath;
+          const child = spawn(executable, [], {
+            cwd: app.isPackaged ? dir : root,
+            env,
+            stdio: 'ignore',
+            windowsHide: false,
+            detached: true,
+          });
+          child.unref();
+          app.exit(0);
+          return;
+        }
+        rustLauncher
+          .openRustWindow(app)
+          .then(() => app.exit(0))
+          .catch((error) => {
+            console.error('[v3-startup]', error.message);
+            app.exit(1);
+          });
+        return;
+      }
+    }
+  } catch (error) {
+    console.warn('[v3-startup] Falling back to Electron:', error.message);
+  }
+}
 // --headless is also a Chromium switch. Keep the public legacy CLI spelling,
 // but never let Chromium suppress windows subsequently opened by a TUI owner.
 if (process.versions.electron && backgroundMode) app.commandLine.removeSwitch('headless');
@@ -300,15 +351,15 @@ const webControlService = new WebControlService();
 // 语音模型运行时下载管理器（不自动下载；aria2 优先，失败回退普通下载）
 const voiceModelManager = new VoiceModelManager({ app, getSettings: () => settings });
 voiceModelManager.on('progress', (p) => {
-  try { mainWindow?.webContents.send('resources:voiceModels:progress', p); } catch (_) {}
+  try { publishEvent('resources:voiceModels:progress', p); } catch (_) {}
 });
 voiceModelManager.on('done', (e) => {
   // 下载完成后热重载模型清单，语音功能无需重启即可用
   try { voiceIpc?.engine?.resolveModels?.(); } catch (_) {}
-  try { mainWindow?.webContents.send('resources:voiceModels:progress', { modelId: e?.modelId, phase: 'done', percent: 100 }); } catch (_) {}
+  try { publishEvent('resources:voiceModels:progress', { modelId: e?.modelId, phase: 'done', percent: 100 }); } catch (_) {}
 });
 voiceModelManager.on('error', (e) => {
-  try { mainWindow?.webContents.send('resources:voiceModels:progress', { modelId: e?.modelId, phase: 'error', error: e?.error || '下载失败' }); } catch (_) {}
+  try { publishEvent('resources:voiceModels:progress', { modelId: e?.modelId, phase: 'error', error: e?.error || '下载失败' }); } catch (_) {}
 });
 // 可选运行时组件按需下载管理器（Code-OSS / FFmpeg / OCR / Tor / CJK 字体，支持中国高速镜像）
 const runtimeComponents = new RuntimeComponentsManager({
@@ -1125,7 +1176,7 @@ async function startVmBootForSplash() {
 }
 
 function createSplashWindow(forWeb = false) {
-  if ((forWeb ? splashWindow && !splashWindow.isDestroyed() : splashCreated) || (!forWeb && (!mainWindow || mainWindow.isDestroyed()))) return;
+  if (forWeb ? splashWindow && !splashWindow.isDestroyed() : splashCreated || mainWindowShownOnce) return;
   splashCreated = true;
   webStartupSplash = forWeb;
   const vmMode = !!(settings.runtime && settings.runtime.location === 'vm');
@@ -1189,7 +1240,7 @@ function createSplashWindow(forWeb = false) {
     } catch { /* ignore */ }
   });
   splashWindow.once('ready-to-show', () => {
-    if (!splashWindow || splashWindow.isDestroyed()) return;
+    if (!splashWindow || splashWindow.isDestroyed() || (!forWeb && mainWindowShownOnce)) return;
     splashWindow.center();
     splashWindow.show();
   });
@@ -1470,9 +1521,9 @@ function closeCrashReportWindow() {
 }
 
 ipcMain.handle('crash:info', () => buildCrashInfo());
-ipcMain.handle('crash:copy', () => {
+ipcMain.handle('crash:copy', async () => {
   const info = buildCrashInfo();
-  clipboard.writeText(JSON.stringify({ meta: info.meta, detectedAt: info.detectedAt, previousCleanExit: info.previousCleanExit, crashedSessionCount: info.crashedSessionCount, records: info.records, dumps: info.dumps, logTail: info.logTail }, null, 2));
+  await clipboard.writeText(JSON.stringify({ meta: info.meta, detectedAt: info.detectedAt, previousCleanExit: info.previousCleanExit, crashedSessionCount: info.crashedSessionCount, records: info.records, dumps: info.dumps, logTail: info.logTail }, null, 2));
   return { ok: true };
 });
 ipcMain.handle('crash:openLogsDir', async () => {
@@ -1568,6 +1619,16 @@ let vmDesktopWindow = null;
 let vmDesktopCompanion = null;
 function openVmDesktopWindow() {
   if (!process.versions.electron) {
+    const surfaceHost = require('electron').__cibypHost;
+    if (surfaceHost?.openSurface) {
+      const theme = settings.theme || {};
+      const dark = theme.mode === 'dark' || (theme.mode !== 'light' && nativeTheme.shouldUseDarkColors);
+      const accent = /^#[0-9a-f]{6}$/i.test(theme.accentColor || '') ? theme.accentColor.slice(1) : '4f8cff';
+      const bg = /^#[0-9a-f]{6}$/i.test(theme.backgroundColor || '') ? theme.backgroundColor.slice(1) : (dark ? '17181d' : 'f5f7fa');
+      return surfaceHost.openSurface('vm-desktop', {
+        query: String(new URLSearchParams({ dark: dark ? '1' : '0', accent, bg })),
+      });
+    }
     if (!vmDesktopCompanion) {
       const { VmDesktopCompanion } = require('../tui/vm-desktop');
       const { createIpcDispatch } = require('./core/ipc-dispatch');
@@ -1924,10 +1985,10 @@ app.whenReady().then(async () => {
   // Establish the VM gate before renderer loading can report readiness.
   vmRuntimeGate.required = settings.runtime?.location === 'vm';
   vmRuntimeGate.ready = !vmRuntimeGate.required;
+  // Splash 启动画面优先展示，再并行创建主窗口进行预渲染
+  if (!HEADLESS) createSplashWindow();
   // 无头模式（--headless）：不起窗口/启动画面，仅运行服务与 WebUI（见下方 headless 启动块）
   if (!HEADLESS) createWindow();
-  // Splash 启动画面：主窗口预渲染完成前展示品牌画面（主窗口 show 时自动关闭）
-  if (!HEADLESS) createSplashWindow();
   // 运行位置=虚拟机：Splash 阶段完成 VM 启动编排（就绪后才放行主窗口）
   if (settings.runtime && settings.runtime.location === 'vm') {
     vmRuntimeGate.required = true;
@@ -1962,6 +2023,7 @@ app.whenReady().then(async () => {
       persistSettings: () => { try { saveJSON(settingsPath, settings); } catch {} },
       getMainWindow: () => mainWindow,
       showWindowFromTray,
+      publishEvent,
       onVoiceEvent: (channel, payload) => {
         // P2：转发到 WebUI（web-control-service 注册回调）
         try { if (webControlService && typeof webControlService.pushVoiceEvent === 'function') webControlService.pushVoiceEvent(channel, payload); } catch {}
@@ -2017,7 +2079,44 @@ app.on('activate', () => {
 });
 
 // ---- IPC: Window Controls ----
+let rustHandoff = null;
+ipcMain.handle('window:openRust', async (event, key, options) => {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
+      event.senderFrame !== event.sender.mainFrame) throw Error('Desktop window required');
+  const rustLauncher = require('./core/rust-launcher');
+  if (!options?.closeElectron) {
+    return rustLauncher.openRustWindow(app, key);
+  }
+  await rustLauncher.prepareRustBinary(app);
+  try { flushSettingsPersist(); } catch { /* ignore */ }
+  rustHandoff = { key: typeof key === 'string' ? key : '' };
+  isQuitting = true;
+  pendingSaveDone = true;
+  setImmediate(() => app.quit());
+  return { ok: true, closingElectron: true };
+});
 ipcMain.handle('window:minimize', () => { if (mainWindow) mainWindow.minimize(); });
+ipcMain.handle('window:diagnostics', (event, action) => {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
+      event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('Desktop window required');
+  if (action === 'devtools') {
+    event.sender.openDevTools({ mode: 'detach', activate: true });
+    return true;
+  }
+  if (action !== 'metrics') throw new Error('Unknown diagnostics request');
+  const metrics = app.getAppMetrics();
+  const usePrivate = metrics.length > 0 && metrics.every(m => Number.isFinite(m.memory.privateBytes));
+  const mainRenderer = event.sender.getOSProcessId();
+  return {
+    privateMemory: usePrivate,
+    processes: metrics.map(({pid, type, name, cpu, memory}) => ({
+      pid, type: pid === mainRenderer ? 'MainWindow' : type, name: name || '',
+      cpu: Math.max(0, cpu.percentCPUUsage || 0),
+      memory: usePrivate ? memory.privateBytes : memory.workingSetSize,
+      peak: memory.peakWorkingSetSize,
+    })),
+  };
+});
 ipcMain.handle('window:maximize', () => { if (mainWindow) { mainWindow.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize(); return mainWindow.isMaximized(); } });
 ipcMain.handle('window:close', () => { if (mainWindow) mainWindow.close(); });
 ipcMain.handle('window:isMaximized', () => mainWindow ? mainWindow.isMaximized() : false);
@@ -2589,7 +2688,7 @@ ipcMain.handle('clipboard:read', async () => {
         return { ok: false, error: '虚拟机剪贴板不可用: ' + e.message + '（需要图形栈：设置页可一键准备）' };
       }
     }
-    return { ok: true, content: clipboard.readText(), location: 'host' };
+    return { ok: true, content: await clipboard.readText(), location: 'host' };
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -2604,7 +2703,7 @@ ipcMain.handle('clipboard:write', async (_, text) => {
         return { ok: false, error: '虚拟机剪贴板不可用: ' + e.message + '（需要图形栈：设置页可一键准备）' };
       }
     }
-    clipboard.writeText(text);
+    await clipboard.writeText(text);
     return { ok: true, location: 'host' };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -2741,8 +2840,8 @@ ipcMain.handle('calc:fractionBaseConvert', async (_, value, fromBase, toBase, pr
 });
 
 // ---- IPC: 沙箱状态/自检 ----
-ipcMain.handle('sandbox:getStatus', () => {
-  const backend = sandboxRunner.detectBackend();
+ipcMain.handle('sandbox:getStatus', async () => {
+  const backend = await sandboxRunner.detectBackendAsync();
   return {
     ok: true,
     config: settings.sandbox || {},
@@ -3037,10 +3136,16 @@ ipcMain.handle('code:runPython', (_, script, cwd, sandboxMode) => {
 });
 
 // ---- IPC: Image Generation（多厂商适配见 image-gen.js）----
-ipcMain.handle('image:generate', async (_, prompt, workspacePath) => {
+ipcMain.handle('image:generate', (_, prompt, workspacePath) => generateImage(prompt,workspacePath));
+ipcMain.handle('window:avatarGenerate', (event,prompt) => {
+  if(!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) throw Error('Desktop window required');
+  return generateImage(prompt,undefined,true);
+});
+async function generateImage(prompt, workspacePath, portrait=false) {
   try {
     const imageGen = require('./image-gen');
     const g = imageGen.normalizeImageGenConfig(settings.imageGen);
+    if (portrait) g.n = 1;
     if (!g.apiUrl) return { ok: false, error: '请先在设置中配置生图 API URL' };
     if (!g.model) return { ok: false, error: '请先在设置中配置生图模型名称' };
 
@@ -3077,6 +3182,12 @@ ipcMain.handle('image:generate', async (_, prompt, workspacePath) => {
       return { ok: false, error: parsed.error || '生图APIno valid image returned' };
     }
 
+    if (portrait) {
+      settings.imageGen.dailyImagesUsed = (settings.imageGen.dailyImagesUsed || 0) + parsed.images.length;
+      persistSettings();
+      const img = parsed.images[0];
+      return {ok:true, dataUrl:'data:'+img.mime+';base64,'+Buffer.from(img.buffer).toString('base64')};
+    }
     // Save to workspace if provided, otherwise use imagesDir
     const saveDir = workspacePath || (toolFiles.active() ? '/workspace/_images' : imagesDir);
     await toolFiles.mkdir(saveDir);
@@ -3100,7 +3211,7 @@ ipcMain.handle('image:generate', async (_, prompt, workspacePath) => {
     console.error(`[IMG ${logTs()}] ✗ request failed: ${e.message}`);
     return { ok: false, error: e.message };
   }
-});
+}
 
 // ---- IPC: Image providers（生图厂商预设，供设置页 UI 展示）----
 ipcMain.handle('image:providers', () => {
@@ -4834,12 +4945,15 @@ app.whenReady().then(async () => {
   // One owner for Agent execution, tools, VM, settings and history. Native,
   // terminal and browser clients only attach views to this owner.
   const { createAgentRuntime, INTERACTION_POLICY } = require('./agent-runtime');
+  const desktopTools = require('./core/desktop-tools')(ipcMain, () => mainWindow);
   agentRuntime = createAgentRuntime({ ipcMain, eventBus, getSettings: () => settings,
+    decorateAgent: desktopTools.decorate,
     artifactFile: path.join(dataDir, 'presented-artifacts.jsonl'),
     interactionPolicy: process.env.CIBYP_AUTO_APPROVE === '1' ? INTERACTION_POLICY.AUTO_APPROVE : INTERACTION_POLICY.PROMPT });
   agentRuntime.entropyPools = entropyPools;
   nativeSubagents = new (require('./services/native-subagents').NativeSubagents)({ file: path.join(dataDir, 'native-subagents.json'), host: pluginManager.host, getRuntime: () => agentRuntime, sync: syncOwnerAgents });
   agentRuntime.onEvent(event => {
+    desktopTools.event(event);
     nativeSubagents.event(event);
     try { pluginManager.consumeRuntimeEvent(event); }
     catch (error) { console.warn('[plugin-session-event]', error.message); }
@@ -4935,7 +5049,14 @@ app.whenReady().then(async () => {
   // cannot delay core IPC handlers past mainWindow's first renderer boot request.
   await syncOwnerAgents();
   const token = require('node:crypto').randomBytes(32).toString('hex');
-  backendServer = new (require('./core/backend-server').BackendServer)({ dispatch: backendDispatch, eventBus, token, codeoss: codeOSSWeb });
+  backendServer = new (require('./core/backend-server').BackendServer)({
+    dispatch: backendDispatch, eventBus, token, codeoss: codeOSSWeb,
+    desktop: require('./core/desktop-endpoint')({
+      desktopTools,
+      avatarPresets: pwService.avatarPresets,
+      avatarGenerate: prompt => generateImage(prompt, undefined, true),
+    }),
+  });
   const address = await backendServer.start();
   const discovery = require('./core/backend-discovery');
   const activeUserData = app.getPath('userData');
@@ -5077,6 +5198,12 @@ app.on('before-quit', (event) => {
     try { appLog.flush(); } catch { /* ignore */ }
     try { decisionService.flushPersist(); } catch { /* ignore */ }
     try { flushSettingsPersist(); } catch { /* ignore */ }
+    if (rustHandoff) {
+      try {
+        await activeInstanceLease?.release?.();
+        activeInstanceLease = null;
+      } catch { /* ignore */ }
+    }
     try { await disposeOcrEngines(); } catch { /* ignore */ }
     // CIBYP-IM：退出前立即落盘加密状态（ratchet/OPK 变更不丢）
     try { saveCibypImState(true); } catch { /* ignore */ }
@@ -5126,6 +5253,15 @@ app.on('before-quit', (event) => {
     console.error('[main] Exit preparation failed:', error);
   }).finally(() => {
     quitPrepared = true;
+    if (rustHandoff) {
+      const handoff = rustHandoff;
+      rustHandoff = null;
+      require('./core/rust-launcher')
+        .spawnRustWindow(app, handoff.key)
+        .catch((error) => console.error('[v3-handoff]', error.message))
+        .finally(() => app.exit(0));
+      return;
+    }
     app.quit();
   });
 });

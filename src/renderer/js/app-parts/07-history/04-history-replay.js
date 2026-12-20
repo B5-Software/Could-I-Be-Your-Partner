@@ -40,7 +40,7 @@
     const total = list.length;
     const chunkSize = opts.chunkSize || 40; // 每批处理 40 条，避免长任务阻塞
     const cancelCheck = opts.cancelCheck || null; // 可选取消检查函数
-    const toolCallMap = {};
+    const toolCallMap = new Map();
     const needChunking = total > chunkSize;
     if (needChunking) showHistoryProgress(total);
     let done = 0;
@@ -63,17 +63,18 @@
                 try { args = JSON.parse(tc.function?.arguments || '{}'); } catch {}
                 const toolDef = TOOL_DEFINITIONS.find(t => t.name === toolName);
                 const displayName = toolDef?.desc || toolName;
-                addToolCallToChat(displayName, toolName, args, tc.id);
-                if (tc.id) toolCallMap[tc.id] = toolName;
+                const card = addToolCallToChat(displayName, toolName, args, tc.id);
+                if (tc.id) toolCallMap.set(tc.id, {toolName, card});
               }
             }
           } else if (msg.role === 'tool') {
-            const toolName = msg.name || toolCallMap[msg.tool_call_id] || 'tool';
+            const tool = toolCallMap.get(msg.tool_call_id);
+            const toolName = msg.name || tool?.toolName || 'tool';
             // 兼容旧版多模态 tool 消息 content 为数组的情况：提取文本，避免显示 [object Object]
             let result = msg.content;
             if (Array.isArray(result)) result = extractTextContent(result);
             try { result = JSON.parse(result); } catch {}
-            updateToolCallResult(toolName, result, false, msg.tool_call_id);
+            updateToolCallResult(toolName, result, false, msg.tool_call_id, tool?.card);
             // 历史回放：恢复 AI 生图气泡（结果 JSON 中含 url/path）
             if (toolName === 'generateImage' && result && typeof result === 'object' && result.ok && result.url) {
               addImageMessage(result.url, { path: result.path });
@@ -109,7 +110,7 @@
     // 清空并回放消息
     chatMessages.innerHTML = '';
     if (typeof VirtualScroller !== 'undefined') VirtualScroller.reset();
-    if (typeof VirtualScroller !== 'undefined') VirtualScroller.markBatchStart();
+    if (typeof VirtualScroller !== 'undefined') VirtualScroller.markBatchStart(conv?.messages?.length);
     if (typeof WebUIMirror !== 'undefined' && WebUIMirror.pushDomEvent) {
       WebUIMirror.pushDomEvent({ type: 'dom_clear', container: '#chat-messages' });
       WebUIMirror.pushDomEvent({ type: 'dom_remove', selector: '#thinking-indicator' });
@@ -150,16 +151,16 @@
         });
       }
     }
-    if (conv?.unadmittedInput && (conv.unadmittedInput.text || conv.unadmittedInput.attachments?.length)) {
-      addMessageToChat('user', conv.unadmittedInput.text || '', conv.unadmittedInput.attachments || []);
+    if (conv?.unadmittedInput && (conv.unadmittedInput.text || conv.unadmittedInput.quote || conv.unadmittedInput.attachments?.length)) {
+      addMessageToChat('user', conv.unadmittedInput.text || '', conv.unadmittedInput.attachments || [], conv.unadmittedInput.quote, conv.unadmittedInput.excludedTopics);
     }
     if (conv?.activeStream && typeof restoreChatStreamBubble === 'function') {
       restoreChatStreamBubble(conv.activeStream);
     }
     if (Array.isArray(conv?.pendingHotMessages) && conv.pendingHotMessages.length > 0) {
       for (const pendingHot of conv.pendingHotMessages) {
-        if (!pendingHot || (!pendingHot.text && !pendingHot.attachments?.length)) continue;
-        addMessageToChat('user', pendingHot.text || '', pendingHot.attachments || []);
+        if (!pendingHot || (!pendingHot.text && !pendingHot.quote && !pendingHot.attachments?.length)) continue;
+        addMessageToChat('user', pendingHot.text || '', pendingHot.attachments || [], pendingHot.quote, pendingHot.excludedTopics);
       }
     }
     if (typeof window.forceScrollToBottom === 'function') window.forceScrollToBottom(chatMessages);

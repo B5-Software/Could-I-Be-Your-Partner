@@ -89,8 +89,12 @@
     loadDecisionSettings(s);
 
     document.getElementById('setting-accent-color').value = s.theme.accentColor;
-    document.getElementById('setting-frontend').value = s.theme.frontend === 'v2' ? 'v2' : 'v1';
-    document.getElementById('setting-bg-color').value = s.theme.backgroundColor;
+    const frontendSelect = document.getElementById('setting-frontend');
+    if (frontendSelect) {
+      const hasFrontendOpt = Array.from(frontendSelect.options).some((opt) => opt.value === s.theme.frontend && !opt.hidden);
+      frontendSelect.value = hasFrontendOpt ? s.theme.frontend : ThemeManager.resolveFrontend(s.theme.frontend);
+    }
+    document.getElementById('setting-bg-color').value = document.documentElement.style.getPropertyValue('--bg-primary') || s.theme.backgroundColor;
     document.getElementById('setting-ui-animations').checked = s.animations !== false;
     document.getElementById('setting-focus-outlines').checked = s.theme?.focusOutlines !== false;
     const customCssToggle = document.getElementById('setting-custom-css-enabled');

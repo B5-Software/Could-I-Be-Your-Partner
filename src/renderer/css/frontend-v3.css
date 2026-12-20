@@ -1,0 +1,165 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Alpine uses the shared sidebar and live views. Only the empty state loads
+ * the illustration, so it has no cost while scrolling long transcripts. */
+.v3-greeting,
+#open-rust-window[hidden] {
+  display: none;
+}
+html[data-frontend='v3'] {
+  --v2-canvas: color-mix(in srgb, #fdfdfe 78%, var(--bg-primary));
+  --v2-sidebar: color-mix(in srgb, #f3f5fb 74%, var(--bg-primary));
+  --v2-shell: var(--v2-canvas);
+  --v2-surface: color-mix(in srgb, #fff 88%, var(--bg-primary));
+  --v2-raised: color-mix(in srgb, #eaf0fc 70%, var(--bg-primary));
+  --v2-hover: rgb(58 80 156 / 6%);
+  --v2-active: color-mix(in srgb, var(--accent) 12%, transparent);
+  --v2-shadow-composer: 0 3px 16px rgb(40 66 130 / 7%), 0 1px 3px rgb(38 69 128 / 5%);
+  --text-primary: #19233c;
+  --text-secondary: #455675;
+  --text-tertiary: #677592;
+  --border: rgb(71 97 165 / 19%);
+  --border-light: rgb(71 97 165 / 11%);
+  --v3-action: color-mix(in srgb, var(--accent) 40%, #3749be);
+  --v3-ink: #354ba9;
+  --v3-art: url('../assets/v3/alpine-day.png');
+  --radius-sm: 7px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+}
+html[data-frontend='v3'][data-theme='dark'] {
+  --v2-canvas: color-mix(in srgb, #171a22 75%, var(--bg-primary));
+  --v2-sidebar: color-mix(in srgb, #121623 76%, var(--bg-primary));
+  --v2-shell: var(--v2-canvas);
+  --v2-surface: color-mix(in srgb, #202635 78%, var(--bg-primary));
+  --v2-raised: color-mix(in srgb, #2a3248 76%, var(--bg-primary));
+  --v2-hover: rgb(172 191 255 / 8%);
+  --v2-active: color-mix(in srgb, var(--accent) 17%, transparent);
+  --v2-shadow-composer: 0 5px 18px rgb(5 9 22 / 22%);
+  --text-primary: #e8edfb;
+  --text-secondary: #bbc7e0;
+  --text-tertiary: #99a8c6;
+  --border: rgb(172 193 242 / 20%);
+  --border-light: rgb(172 193 242 / 11%);
+  --v3-action: color-mix(in srgb, var(--accent) 24%, #3749b7);
+  --v3-ink: #bdcaff;
+  --v3-art: url('../assets/v3/alpine-night.png');
+}
+html[data-frontend='v3'] #v2-new-session {
+  min-height: 36px;
+  border: none;
+  border-radius: 10px;
+  color: white;
+  background: var(--v3-action);
+  font-weight: 600;
+  font-size: 13px;
+}
+html[data-frontend='v3'] #sidebar .app-logo,
+html[data-frontend='v3'] #sidebar .app-logo img {
+  width: 25px;
+  height: 25px;
+}
+html[data-frontend='v3'] #sidebar .app-logo img {
+  content: url('../assets/v3/alpine.svg');
+}
+html[data-frontend='v3'] #sidebar .app-title {
+  font-size: 15px;
+  letter-spacing: 0;
+}
+html[data-frontend='v3'] #sidebar .sidebar-header {
+  min-height: 50px;
+  padding-inline: 12px 10px;
+}
+html[data-frontend='v3'] :is(#chat-input, #babe-chat-input, #code-input)::placeholder {
+  color: var(--text-tertiary);
+  opacity: 1;
+}
+html[data-frontend='v3'] #v2-new-session:hover,
+html[data-frontend='v3'] .input-actions #btn-send:hover,
+html[data-frontend='v3'] .v2-babe-composer #btn-babe-send:hover {
+  background: color-mix(in srgb, var(--v3-action), #18226a 20%);
+}
+html[data-frontend='v3'] #v2-new-session kbd {
+  color: #f5f6ff;
+}
+html[data-frontend='v3'] :is(.session-tab, .v2-nav-slot .nav-item, .v2-history-item, .v2-session-search) {
+  border-radius: 9px;
+}
+html[data-frontend='v3'] :is(.session-tab.active, .v2-nav-slot .nav-item.active, .v2-sidebar-bottom .nav-item.active) {
+  background: var(--v2-active);
+  color: var(--v3-ink);
+}
+html[data-frontend='v3'] .v2-nav-slot .nav-item.active::before {
+  background: var(--v3-action);
+}
+html[data-frontend='v3'] .input-wrapper,
+html[data-frontend='v3'] .v2-babe-composer {
+  background: var(--v2-surface);
+  border-radius: 18px;
+}
+html[data-frontend='v3'] .input-actions #btn-send,
+html[data-frontend='v3'] .v2-babe-composer #btn-babe-send {
+  border-radius: 50%;
+  background: var(--v3-action);
+  color: white;
+}
+html[data-frontend='v3'] .v2-welcome-brand > :is(.v2-welcome-eyebrow, strong:not(.v3-greeting), p) {
+  display: none;
+}
+html[data-frontend='v3'] #chat-messages > .welcome-message,
+html[data-frontend='v3'] .v2-welcome-brand {
+  width: 100%;
+}
+html[data-frontend='v3'] .v2-welcome-brand::before {
+  content: '';
+  display: block;
+  width: min(100%, 746px, 94vh);
+  aspect-ratio: 4;
+  background: var(--v3-art) center / contain no-repeat;
+  mask-image: radial-gradient(ellipse 50% 50%, black 68%, transparent 100%);
+  margin-bottom: clamp(8px, 2vh, 20px);
+}
+html[data-frontend='v3'] .v2-welcome-brand strong.v3-greeting {
+  display: block;
+  font-size: clamp(21px, 2.5vw, 32px);
+  line-height: 1.35;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+html[data-frontend='v3'] .chat-container:has(> #chat-messages > .welcome-message:not(.welcome-message-temporary)) .chat-messages {
+  padding-top: clamp(12px, calc((100vh - 570px) * 0.34), 160px);
+}
+html[data-frontend='v3'] .chat-container:has(> #chat-messages > .welcome-message) .chat-input-area {
+  width: min(100%, 824px, calc(var(--chat-content-width) + 48px));
+  margin: clamp(12px, 2.5vh, 26px) auto auto;
+  align-self: center;
+  padding-inline: clamp(12px, 2.6vw, 24px);
+}
+html[data-frontend='v3'] .quick-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 18px;
+}
+html[data-frontend='v3'] .quick-action-btn {
+  border-radius: 24px;
+  border-color: var(--border);
+  padding-inline: 16px;
+}
+html[data-frontend='v3'] .quick-action-btn i {
+  color: var(--v3-ink);
+}
+html[data-frontend='v3'] .quick-action-btn:hover {
+  border-color: var(--accent);
+  color: var(--v3-ink);
+}
+@media (max-height: 580px) {
+  html[data-frontend='v3'] .v2-welcome-brand::before {
+    width: min(100%, 51vh);
+  }
+  html[data-frontend='v3'] .quick-actions {
+    margin-top: 8px;
+  }
+}

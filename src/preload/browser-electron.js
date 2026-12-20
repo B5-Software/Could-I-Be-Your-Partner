@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
 const { BackendClient } = require('../shared/backend-client');
-const client = new BackendClient({ url: window.location.origin, onError: error => console.error('[backend]', error) });
+const rust = typeof __CIBYP_RUST__ !== 'undefined' && __CIBYP_RUST__;
+const client = rust ? require('../gui-v3/webview-client').createClient()
+  : new BackendClient({ url: window.location.origin, onError: error => console.error('[backend]', error) });
 const listeners = new Map();
 const voiceControls = new Map();
 function finishVoiceControl(id, result, error) {
@@ -104,22 +106,85 @@ function chooseAvatar() {
 const picker = require('../shared/client-file-picker').createClientFilePicker(
   (channel,...args) => client.request('ipc:invoke', channel,...args),
   (channel,payload) => { for (const listener of listeners.get(channel) || []) listener({},payload); });
-const editorFiles = require('./browser-editor-files').createBrowserEditorFiles((...args) => client.request(...args), picker);
-client.onEvent(event => {
+const editorPicker = {
+  async invoke(channel, ...args) {
+    if (rust && channel.startsWith('dialog:') && (await client.request('desktop:useHostPicker')))
+      return client.request('ipc:invoke', channel, ...args);
+    return picker.invoke(channel, ...args);
+  },
+};
+const editorFiles = require('./browser-editor-files').createBrowserEditorFiles((...args) => client.request(...args), editorPicker);
+const UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+async function uploadRustFile(name, data) {
+  let bytes;
+  if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
+  else if (ArrayBuffer.isView(data)) bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  else return client.request('ipc:invoke', 'fs:saveUploadedFile', name, data);
+  if (bytes.byteLength > MAX_UPLOAD_BYTES) throw new Error('Attachment exceeds 100 MiB');
+  if (bytes.byteLength <= UPLOAD_CHUNK_BYTES)
+    return client.request('ipc:invoke', 'fs:saveUploadedFile', name, bytes);
+  const { uploadId } = await client.request('desktop:upload-start', name, bytes.byteLength);
+  try {
+    let index = 0;
+    for (let offset = 0; offset < bytes.byteLength; offset += UPLOAD_CHUNK_BYTES) {
+      const slice = bytes.subarray(offset, Math.min(offset + UPLOAD_CHUNK_BYTES, bytes.byteLength));
+      await client.request('desktop:upload-chunk', uploadId, index++, slice);
+    }
+    return await client.request('desktop:upload-finish', uploadId);
+  } catch (error) {
+    await client.request('desktop:upload-abort', uploadId).catch(() => {});
+    throw error;
+  }
+}
+const detachClientEvents = client.onEvent(event => {
   if (event.type === 'voice-control-result') finishVoiceControl(event.id, event.result, event.error);
   if (event.type === 'connection' && !event.connected) for (const id of voiceControls.keys()) finishVoiceControl(id, null, 'Audio connection interrupted');
   if (event.type === 'snapshot') for (const listener of listeners.get('backend:reconnected') || []) listener({}, event.snapshot);
   if (event.type === 'connection') for (const listener of listeners.get('backend:connection') || []) listener({}, event);
-  if (event.type === 'authentication-required') window.location.replace('/login');
+  if (!rust && event.type === 'authentication-required') window.location.replace('/login');
   for (const listener of listeners.get(event.channel) || []) listener({}, event.payload);
 });
-const ready = client.connect().then(snapshot => { window.cibypBackend = client; window.cibypPlatform = snapshot.platform; return snapshot; });
-window.addEventListener('pagehide', () => { recognitionSession?.recognition.abort(); picker.close(); client.close(); window.speechSynthesis?.cancel(); });
+const ready = client.connect().then(snapshot => {
+  if (!rust) window.cibypBackend = client;
+  window.cibypPlatform = snapshot.platform;
+  return snapshot.platform;
+});
+window.addEventListener('pagehide', () => {
+  recognitionSession?.recognition.abort();
+  picker.close();
+  detachClientEvents?.();
+  for (const pending of voiceControls.values()) clearTimeout(pending.timer);
+  voiceControls.clear();
+  listeners.clear();
+  client.close();
+  window.speechSynthesis?.cancel();
+});
 window.addEventListener('pageshow', event => { if (event.persisted) window.location.reload(); });
-ready.catch(error => { if (/Authentication|401/.test(error.message)) window.location.replace('/login'); });
+ready.catch(error => { if (!rust && /Authentication|401/.test(error.message)) window.location.replace('/login'); });
 const ipcRenderer = {
+  isRust: rust,
   async invoke(channel, ...args) {
     await ready;
+    if (rust) {
+      if (channel === 'backend:request') return client.request(...args);
+      if (channel === 'dialog:confirm') return window.confirm(String(args[0] || ''));
+      if (channel === 'fs:saveUploadedFile') return uploadRustFile(args[0], args[1]);
+      if (surfaces.handles(channel) || channel === 'vm:openDesktop' || channel === 'voice:bar:open' || channel === 'voice:bar:close')
+        return client.request('desktop:surface', channel, ...args);
+      if (editorFiles.handles(channel)) return editorFiles.invoke(channel, ...args);
+      if (picker.handles(channel)) {
+        if (channel.startsWith('dialog:') && (await client.request('desktop:useHostPicker')))
+          return client.request('ipc:invoke', channel, ...args);
+        return picker.invoke(channel, ...args);
+      }
+      if (/^(sanguosha|flyingflower|undercover|idiom|guesscharacter):getConfig$/.test(channel)) {
+        const params = new URLSearchParams(location.search);
+        return {aiCount: Number(params.get('aiCount')) || 3, category: params.get('category') || 'mixed'};
+      }
+      if (channel === 'avatar:pickAndEncode') return chooseAvatar();
+      return client.request('ipc:invoke', channel, ...args);
+    }
     if (channel === 'avatar:pickAndEncode') return chooseAvatar();
     if (channel === 'dialog:pickLocalFiles') return chooseFiles(args[0]);
     if (channel === 'workspace:openInExplorer' || channel === 'shell:openFileExplorer') return openWorkspace(args[0]);
@@ -153,7 +218,7 @@ const ipcRenderer = {
     return client.request('ipc:invoke', channel, ...args);
   },
   send(channel, ...args) {
-    if (channel === 'voice:audio') {
+    if (!rust && channel === 'voice:audio') {
       const value = args[0], socket = client.socket;
       if (!socket || socket.readyState !== 1 || socket.bufferedAmount > 1024 * 1024) { publish('voice:error', { sessionId: value.sessionId, error: 'Audio connection interrupted; reconnect and try again' }); return; }
       socket.send(JSON.stringify({ type: 'voice-audio', sessionId: value.sessionId, samples: value.samples }, require('../shared/wire-values').replacer));

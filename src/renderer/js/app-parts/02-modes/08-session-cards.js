@@ -43,7 +43,7 @@
         if (ev.type === 'present-file' && typeof addFilePresentCard === 'function') {
           addFilePresentCard(ev.data);
         } else if (ev.type === 'tarot-spread' && typeof addTarotSpreadToChat === 'function') {
-          addTarotSpreadToChat(ev.result);
+          addTarotSpreadToChat(ev.result, { playRitual: false, animateEntrance: true });
         } else if (ev.type === 'tarot' && ev.data && agentTarot) {
           // 后台期间命运牌文本未写入聊天记录，这里以 UI-only 方式补渲染
           const data = ev.data;
@@ -58,6 +58,7 @@
           const trngBadge = isTRNG ? '<span class="trng-badge" style="margin-left:6px;font-size:9px;padding:1px 6px"><i class="fa-solid fa-satellite-dish"></i> TRNG</span>' : '';
           agentTarot.innerHTML = `${iconHtml}<span>${_isZh ? '命运之牌：' : 'Tarot: '}${_cardName}(${position})</span>${trngBadge}`;
           agentTarot.title = `${_cardName}(${position}) - ${meaning || ''} [${eSource}]`;
+          agentTarot.classList.toggle('tarot3d-clickable', tarotDraw3D.isEnabled());
           const entropyNote = isTRNG ? (_isZh ? ' [TRNG 硬件真随机]' : ' [TRNG Hardware Random]') : '';
           addSystemMessage(`${_isZh ? '抽取了命运之牌：' : 'Drew Tarot: '}${_cardName}(${position})${_isZh ? '（' : ' ('}${data.nameEn}${_isZh ? '）' : ')'}${entropyNote}\n${meaning || ''}`, { persist: false });
         }
@@ -118,6 +119,7 @@
         agentStatus.className = 'agent-status working';
       }
       // 多会话镜像：同步状态栏与发送/停止按钮到 WebUI
+      window.CibypTempChat?.sync?.(session);
       if (!isRemoteMode) {
         try {
           WebUIMirror.pushDomEvent({ type: 'dom_update', selector: '#agent-status', html: agentStatus.outerHTML });

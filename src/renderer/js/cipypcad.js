@@ -4343,7 +4343,7 @@
       });
       document.getElementById('cad-prompt-cancel').addEventListener('click', () => {
         hideSavePrompt();
-        // 取消关闭，不做任何事
+        if (window.cadAPI.confirmClose) window.cadAPI.confirmClose('cancel');
       });
       // 接收主进程的 close-requested 事件（用户点了窗口 X 按钮 或 Agent 调用 closeCipypCad）
       if (window.cadAPI.onCloseRequested) {

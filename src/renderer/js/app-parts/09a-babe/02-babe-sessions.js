@@ -139,8 +139,8 @@
         }
       }
       if (isCancelled()) return false;
-      if (unadmittedInput && (unadmittedInput.text || unadmittedInput.attachments?.length)) {
-        addBabeMessage('user', unadmittedInput.text || '', unadmittedInput.attachments || []);
+      if (unadmittedInput && (unadmittedInput.text || unadmittedInput.quote || unadmittedInput.attachments?.length)) {
+        addBabeMessage('user', unadmittedInput.text || '', unadmittedInput.attachments || [], unadmittedInput.quote);
       }
       if (activeStream && typeof restoreBabeStreamBubble === 'function') {
         restoreBabeStreamBubble(activeStream);
@@ -152,7 +152,6 @@
       if (isCancelled()) return;
       if (typeof window.forceScrollToBottom === 'function') window.forceScrollToBottom(msgsEl);
       else scrollChatToBottom(msgsEl);
-      WebUIMirror.pushDomEvent({ type: 'dom_replace', container: '#babe-chat-messages', html: msgsEl.innerHTML });
     });
     updateBabeAffection(session.agent.babeAffection);
     return true;

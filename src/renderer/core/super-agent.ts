@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+import { tablerIcon } from './interface-icon';
 import { superText } from '../../shared/super-agent-text';
 
 type Task = {
@@ -345,7 +346,7 @@ export class SuperAgentPanel {
         <header class="super-topbar">
           <div class="super-topbar-brand">
             <span class="super-brand-mark" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="9" width="6" height="6" rx="1.8"/><rect x="15" y="3" width="6" height="6" rx="1.8"/><rect x="15" y="15" width="6" height="6" rx="1.8"/><path d="M9 12h3V6h3M12 12v6h3"/></svg>
+              ${tablerIcon('superagent')}
             </span>
             <div>
               <div class="super-brand-row">
@@ -374,7 +375,7 @@ export class SuperAgentPanel {
           <aside class="super-list-pane">
             <div class="super-list-controls">
               <label class="super-search-box">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
+                ${tablerIcon('search')}
                 <input type="search" data-task-search autocomplete="off" spellcheck="false">
               </label>
               <button type="button" class="super-sort-btn" data-sort-toggle></button>
@@ -406,7 +407,7 @@ export class SuperAgentPanel {
                   <div class="super-workspace-bar" data-workspace-bar hidden>
                     <span class="super-workspace-env" data-workspace-env data-env="host"></span>
                     <label class="super-workspace-field">
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+                      ${tablerIcon('folder')}
                       <input type="text" name="workspacePath" data-workspace-input autocomplete="off" spellcheck="false" maxlength="1024">
                       <button type="button" class="super-workspace-clear" data-clear-workspace hidden>×</button>
                     </label>

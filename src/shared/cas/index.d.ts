@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 
 export type CasAstNode = Record<string, unknown>;
+export function features(fn:(x:number)=>number,lo:number,hi:number,samples?:number): {x:number;y:number;kind:string}[];
+export function sample3d(obj:object,viewport:object,variables:Record<string,number>):[number,number,number][][];
 
 export function parse(input: string): CasAstNode;
 export function simplify(node: CasAstNode): CasAstNode;

@@ -18,27 +18,32 @@ const { spawn, spawnSync } = require('child_process');
 const yaml = require('js-yaml');
 const { PluginHost } = require('./plugin-host');
 
-const SHIMS = {
-  '@deepseek-ai/dsh-tools': path.join(__dirname, 'shims', 'dsh-tools'),
-  '@deepseek-ai/cordis': path.join(__dirname, 'shims', 'cordis'),
-  ...Object.fromEntries(
-    Object.keys(require('./sdk-catalog'))
-      .filter((name) => !['cordis', 'schemastery', 'dsh-tools'].includes(name))
-      .map((name) => [
-        '@deepseek-ai/' + name,
-        path.join(__dirname, '..', '..', '..', 'node_modules', '@deepseek-ai', name),
-      ]),
-  ),
-  '@deepseek-ai/schemastery': path.join(
-    __dirname,
-    '..',
-    '..',
-    '..',
-    'node_modules',
-    '@deepseek-ai',
-    'schemastery',
-  ),
-};
+let cachedShims = null;
+function getShims() {
+  if (cachedShims) return cachedShims;
+  cachedShims = {
+    '@deepseek-ai/dsh-tools': path.join(__dirname, 'shims', 'dsh-tools'),
+    '@deepseek-ai/cordis': path.join(__dirname, 'shims', 'cordis'),
+    ...Object.fromEntries(
+      Object.keys(require('./sdk-catalog'))
+        .filter((name) => !['cordis', 'schemastery', 'dsh-tools'].includes(name))
+        .map((name) => [
+          '@deepseek-ai/' + name,
+          path.join(__dirname, '..', '..', '..', 'node_modules', '@deepseek-ai', name),
+        ]),
+    ),
+    '@deepseek-ai/schemastery': path.join(
+      __dirname,
+      '..',
+      '..',
+      '..',
+      'node_modules',
+      '@deepseek-ai',
+      'schemastery',
+    ),
+  };
+  return cachedShims;
+}
 
 // ---- workspace:* 协议清理 ----
 // npm 不认识 pnpm/yarn monorepo 的 workspace: 协议（EUNSUPPORTEDPROTOCOL）。
@@ -590,7 +595,7 @@ class PluginManager {
     } catch {
       /* ignore */
     }
-    for (const [name, target] of Object.entries(SHIMS)) {
+    for (const [name, target] of Object.entries(getShims())) {
       const dest = path.join(scope, name.replace('@deepseek-ai/', ''));
       try {
         // cordis 必须强制指向 CIBYP shim：npm 安装会顺带装真实的 cordis peer，

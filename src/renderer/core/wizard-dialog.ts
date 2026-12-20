@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+import { tablerIcon } from './interface-icon';
 
 export type WizardLocale = 'zh' | 'en' | 'de';
 
@@ -102,8 +103,7 @@ export function wizardText(language: string, key: WizardTextKey): string {
   return WIZARD_TEXT[wizardLocale(language)][key];
 }
 
-export const closeIconSvg =
-  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>';
+export const closeIconSvg = tablerIcon('close');
 
 const esc = (value: unknown) =>
   String(value ?? '').replace(

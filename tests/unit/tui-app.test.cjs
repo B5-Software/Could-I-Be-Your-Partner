@@ -296,6 +296,35 @@ function typeText(app, text) {
   for (const char of text) app.editor.insert(char);
 }
 
+test('temporary TUI sessions isolate drafts and topic exclusions affect only one message', async () => {
+  const { app, runtime } = await makeApp();
+  const source = app.activeKey;
+  typeText(app, 'keep this draft');
+  await app._runCommand('temp', 'on');
+  assert.equal(runtime.getSession(app.activeKey).temporary, true);
+  assert.match(frameText(app), /临时对话/);
+  let sent;
+  runtime.sendMessage = async (...args) => {
+    sent = args;
+    return { ok: true };
+  };
+  await app._runCommand('plain', 'Discuss #platform');
+  assert.equal(sent[1], 'Discuss #platform');
+  assert.deepEqual(sent[3].excludedTopics, ['platform']);
+  await app._runCommand('temp', 'off');
+  assert.equal(app.activeKey, source);
+  assert.equal(app.editor.value, 'keep this draft');
+  runtime.listHistory = async () => [
+    { id: '1', title: 'unrelated' },
+    { id: '2', title: 'selected', topics: ['平台'] },
+  ];
+  await app._runCommand('topics', '平台');
+  assert.deepEqual(
+    app.state.modal.options.map((i) => i.value),
+    ['2'],
+  );
+  app.dispose();
+});
 test('Minimal command is per session, visible in the footer and restored from history', async () => {
   const { app, runtime } = await makeApp();
   runtime.setMinimalMode = async (key, enabled) => {

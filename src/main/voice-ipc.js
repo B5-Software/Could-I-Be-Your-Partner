@@ -39,13 +39,27 @@ function voiceSettings() {
   return s.voice || {};
 }
 
+function surfaceHost() {
+  if (process.versions.electron) return null;
+  try {
+    return require('electron').__cibypHost || null;
+  } catch {
+    return null;
+  }
+}
+
 /** 向所有相关渲染窗口广播语音事件（接收方按 id 过滤） */
 function broadcast(channel, payload) {
-  const targets = [ctx.getMainWindow(), voiceBarWindow];
-  for (const w of targets) {
+  if (typeof ctx.publishEvent === 'function') {
+    try { ctx.publishEvent(channel, payload); } catch (_) {}
+  } else {
+    const mainWin = ctx.getMainWindow();
     try {
-      if (w && !w.isDestroyed()) w.webContents.send(channel, payload);
+      if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send(channel, payload);
     } catch (_) {}
+  }
+  if (voiceBarWindow && !voiceBarWindow.isDestroyed()) {
+    try { voiceBarWindow.webContents.send(channel, payload); } catch (_) {}
   }
   // WebUI 推送（P2：web-control-service 通过 onVoiceEvent 钩子订阅）
   if (typeof ctx.onVoiceEvent === 'function') {
@@ -55,6 +69,11 @@ function broadcast(channel, payload) {
 
 // ---------- 置顶语音条窗口 ----------
 function openVoiceBar() {
+  const host = surfaceHost();
+  if (host) {
+    host.openSurface('voice-bar').catch((e) => log('open voice-bar surface failed:', e.message));
+    return null;
+  }
   if (voiceBarWindow && !voiceBarWindow.isDestroyed()) {
     try { voiceBarWindow.show(); voiceBarWindow.focus(); } catch (_) {}
     return voiceBarWindow;
@@ -96,6 +115,11 @@ function closeVoiceBar() {
     try { engine.cancelStt(`${SESSION_BAR_PREFIX}-stt`); } catch (_) {}
   }
   barAudioShared = false;
+  const host = surfaceHost();
+  if (host) {
+    host.closeSurface('voice-bar').catch(() => {});
+    return;
+  }
   if (voiceBarWindow && !voiceBarWindow.isDestroyed()) {
     try { voiceBarWindow.close(); } catch (_) {}
   }
@@ -104,6 +128,11 @@ function closeVoiceBar() {
 
 // ---------- 隐藏常驻采集窗口（后台唤醒的麦克风来源） ----------
 function ensureCaptureWindow() {
+  const host = surfaceHost();
+  if (host) {
+    host.openSurface('voice-capture').catch((e) => log('open voice-capture surface failed:', e.message));
+    return null;
+  }
   if (captureWindow && !captureWindow.isDestroyed()) return captureWindow;
   captureWindow = new BrowserWindow({
     width: 10,
@@ -126,6 +155,11 @@ function ensureCaptureWindow() {
 }
 
 function destroyCaptureWindow() {
+  const host = surfaceHost();
+  if (host) {
+    host.closeSurface('voice-capture').catch(() => {});
+    return;
+  }
   if (captureWindow && !captureWindow.isDestroyed()) {
     try { captureWindow.destroy(); } catch (_) {}
   }
@@ -142,17 +176,25 @@ async function startWake() {
   }
   try {
     await engine.startWake(words);
-    ensureCaptureWindow();
-    // 采集窗口加载完成后通知其开始推流
-    const startPushing = () => {
-      if (captureWindow && !captureWindow.isDestroyed()) {
-        captureWindow.webContents.send('voice-capture:control', { command: 'start' });
+    const host = surfaceHost();
+    if (host) {
+      await host.openSurface('voice-capture');
+      if (typeof ctx.publishEvent === 'function') {
+        ctx.publishEvent('voice-capture:control', { command: 'start' });
       }
-    };
-    if (captureWindow.webContents.isLoading()) {
-      captureWindow.webContents.once('did-finish-load', startPushing);
     } else {
-      startPushing();
+      ensureCaptureWindow();
+      // 采集窗口加载完成后通知其开始推流
+      const startPushing = () => {
+        if (captureWindow && !captureWindow.isDestroyed()) {
+          captureWindow.webContents.send('voice-capture:control', { command: 'start' });
+        }
+      };
+      if (captureWindow.webContents.isLoading()) {
+        captureWindow.webContents.once('did-finish-load', startPushing);
+      } else {
+        startPushing();
+      }
     }
   } catch (e) {
     const msg = String((e && e.message) || e);
@@ -165,7 +207,9 @@ async function startWake() {
 }
 
 async function stopWake() {
-  if (captureWindow && !captureWindow.isDestroyed()) {
+  if (surfaceHost() && typeof ctx.publishEvent === 'function') {
+    try { ctx.publishEvent('voice-capture:control', { command: 'stop' }); } catch (_) {}
+  } else if (captureWindow && !captureWindow.isDestroyed()) {
     try { captureWindow.webContents.send('voice-capture:control', { command: 'stop' }); } catch (_) {}
   }
   destroyCaptureWindow();
@@ -199,8 +243,10 @@ async function onWake({ keyword, phrase, action }) {
   // 命中即停止正在播放的 TTS（barge-in）
   try { engine.cancelAllTts(); } catch (_) {}
   broadcast('voice:wake', { keyword, phrase, action });
+  const host = surfaceHost();
   if (action === 'mainwindow') {
-    ctx.showWindowFromTray();
+    if (host) host.showMainWindow().catch(() => {});
+    else ctx.showWindowFromTray();
     return;
   }
   // 默认动作：弹出置顶语音条并进入听写
@@ -218,6 +264,13 @@ async function onWake({ keyword, phrase, action }) {
   } catch (e) {
     barAudioShared = false;
     log('wake pass-through STT start failed:', e.message);
+  }
+  if (host) {
+    await host.openSurface('voice-bar').catch((e) => log('open voice-bar failed:', e.message));
+    if (typeof ctx.publishEvent === 'function') {
+      ctx.publishEvent('voicebar:wake-hit', { keyword, phrase, shared: true });
+    }
+    return;
   }
   const bar = openVoiceBar();
   const notify = () => {
@@ -239,6 +292,12 @@ function registerHotkey() {
   if (!acc || v.pushToTalk === false) return;
   try {
     const ok = globalShortcut.register(acc, () => {
+      const host = surfaceHost();
+      if (host) {
+        host.showMainWindow().catch(() => {});
+        if (typeof ctx.publishEvent === 'function') ctx.publishEvent('voice:hotkey-toggle', {});
+        return;
+      }
       const win = ctx.getMainWindow();
       if (!win || win.isDestroyed()) return;
       ctx.showWindowFromTray();

@@ -64,19 +64,22 @@
 
   btnSend.addEventListener('click', sendMessage);
   chatInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault();
       sendMessage();
     }
   });
 
-  // Auto-resize textarea
-  chatInput.addEventListener('input', () => {
-    // 输入框所在页面隐藏时跳过：scrollHeight 为 0，会把高度写成 0px 导致返回后塌陷
-    if (chatInput.offsetParent === null) return;
-    chatInput.style.height = 'auto';
-    chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
-  });
+  // Fallback for browsers without native auto-growing textareas.
+  if (!CSS.supports('field-sizing', 'content')) {
+    for (const input of document.querySelectorAll('#chat-input, #code-chat-input, #babe-chat-input')) {
+      input.addEventListener('input', () => {
+        if (!input.offsetParent) return;
+        input.style.height = 'auto';
+        input.style.height = input.scrollHeight + 'px';
+      });
+    }
+  }
 
   // Quick actions
   document.querySelectorAll('.quick-action-btn').forEach(btn => {

@@ -40,15 +40,23 @@
   <link rel="stylesheet" href="../css/focus.css">
   <script defer src="../js/motion-policy.js"></script>
   <link rel="stylesheet" href="../css/frontend-v2.css">
+  <link rel="stylesheet" href="../css/generated-interface-icons.css">
   <link rel="stylesheet" href="../css/quant.css">
   <link rel="stylesheet" href="../css/super-agent.css">
   <link rel="stylesheet" href="../css/wallet.css">
   <link rel="stylesheet" href="../css/firmware.css">
   <link rel="stylesheet" href="../css/lite-editor.css">
   <link rel="stylesheet" href="../css/entropy-observatory.css">
+  <link rel="stylesheet" href="../css/tarot-draw-3d.css">
+  <link rel="stylesheet" href="../css/composer-mentions.css">
   <script>
     // A paint hint only; shared backend settings are authoritative after bootstrap.
-    try { document.documentElement.dataset.frontend = localStorage.getItem('cibyp.frontend') === 'v2' ? 'v2' : 'v1'; } catch {}
+    try {
+      const saved = localStorage.getItem('cibyp.frontend');
+      const frontend = saved === 'v2' || saved === 'v3' ? 'v2' : 'v1';
+      document.documentElement.dataset.frontend = frontend;
+      document.documentElement.dataset.shellLayout = frontend === 'v1' ? 'tabs' : 'sidebar';
+    } catch {}
   </script>
 </head>
 <body>
@@ -236,12 +244,26 @@
               <button class="btn-icon" id="btn-choose-chat-workspace" type="button" title="选择 Chat 工作目录" data-i18n-title="ui.workspace.chooseChat" data-i18n-aria-label="ui.workspace.chooseChat">
                 <i class="fa-solid fa-folder-tree" aria-hidden="true"></i>
               </button>
+              <button class="btn-icon" id="btn-temp-chat" type="button" title="临时对话模式（不保存历史与记忆）" aria-pressed="false">
+                <i class="fa-solid fa-user-secret" aria-hidden="true"></i>
+              </button>
               <button class="btn-icon" id="btn-new-chat" title="新对话">
                 <i class="fa-solid fa-plus"></i>
               </button>
               <button class="btn-icon" id="btn-clear-chat" title="清空对话">
                 <i class="fa-solid fa-trash-can"></i>
               </button>
+            </div>
+          </div>
+
+          <div class="temp-chat-banner hidden" id="temp-chat-banner" role="status">
+            <div class="temp-chat-banner-info">
+              <i class="fa-solid fa-user-secret" aria-hidden="true"></i>
+              <span class="temp-chat-banner-title">临时会话</span>
+              <span class="temp-chat-banner-desc">不保存历史，不读写长期记忆。关闭标签页后自动清除。</span>
+            </div>
+            <div class="temp-chat-banner-actions">
+              <button type="button" class="btn-secondary btn-xs" id="btn-temp-chat-exit">退出临时对话</button>
             </div>
           </div>
 
@@ -290,6 +312,7 @@
           </div>
 
           <div class="chat-input-area">
+            <div id="chat-quote-preview" class="quote-preview" aria-live="polite"></div>
             <div class="input-wrapper">
               <textarea id="chat-input" placeholder="输入消息，让AI Agent帮你完成任务..." rows="1"></textarea>
               <div class="input-actions">
@@ -377,9 +400,18 @@
       <section id="page-history" class="page">
         <div class="page-header">
           <h2><i class="fa-solid fa-clock-rotate-left"></i> 对话历史</h2>
-          <p class="page-desc">查看和继续以前的对话</p>
+          <p class="page-desc">查看和继续以前的对话，或在话题集中按 #话题 检索</p>
           <div class="page-header-actions">
-            <div class="search-bar page-search-bar">
+            <div class="history-view-switch" role="tablist" aria-label="历史视图切换">
+              <button type="button" class="history-view-btn active" id="btn-history-view-all" data-view="all" role="tab" aria-selected="true">
+                <i class="fa-solid fa-list" aria-hidden="true"></i> 全部对话
+              </button>
+              <button type="button" class="history-view-btn" id="btn-history-view-topics" data-view="topics" role="tab" aria-selected="false">
+                <i class="fa-solid fa-hashtag" aria-hidden="true"></i> 话题集
+                <span class="history-view-count hidden" id="history-topics-total-badge">0</span>
+              </button>
+            </div>
+            <div class="search-bar page-search-bar" id="history-all-search-bar">
               <div class="search-field">
                 <i class="fa-solid fa-magnifying-glass"></i>
                 <input type="text" id="history-search-input" class="history-search-input" placeholder="搜索历史（Ctrl+F）..." autocomplete="off" spellcheck="false">
@@ -392,6 +424,32 @@
           <div class="empty-state">
             <i class="fa-solid fa-clock-rotate-left"></i>
             <p>暂无对话历史</p>
+          </div>
+        </div>
+        <div class="history-topics-view hidden" id="history-topics-view">
+          <aside class="history-topics-sidebar" aria-label="话题目录">
+            <div class="history-topics-filter-wrap">
+              <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+              <input type="text" id="history-topics-filter-input" placeholder="筛选话题…" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="history-topics-list" id="history-topics-list"></div>
+          </aside>
+          <div class="history-topics-content">
+            <div class="history-topics-toolbar">
+              <div class="history-topics-active-heading">
+                <i class="fa-solid fa-hashtag" aria-hidden="true"></i>
+                <span id="history-topics-active-title">全部话题</span>
+                <span class="history-topics-active-count" id="history-topics-active-count"></span>
+              </div>
+              <div class="history-topics-search-group">
+                <input type="text" id="history-topics-search-input" class="history-topics-search-input" placeholder="在当前话题内搜索标题或内容…" autocomplete="off" spellcheck="false">
+                <select id="history-topics-search-mode" class="history-topics-search-mode" aria-label="话题内搜索范围">
+                  <option value="title">标题与标签</option>
+                  <option value="content">消息正文</option>
+                </select>
+              </div>
+            </div>
+            <div class="history-topics-items" id="history-topics-items"></div>
           </div>
         </div>
       </section>
@@ -445,6 +503,7 @@
             <div class="code-agent-composer">
               <label class="code-editor-context"><input id="code-include-editor" type="checkbox" checked><span id="code-editor-context-label">附带当前编辑器上下文</span></label>
               <div id="code-attachments-preview" class="attachments-preview hidden"></div>
+              <div id="code-quote-preview" class="quote-preview" aria-live="polite"></div>
               <textarea id="code-chat-input" rows="3" placeholder="描述编程任务… Enter 发送，Shift+Enter 换行" aria-label="编程任务"></textarea>
               <div class="code-agent-composer-actions">
                 <button class="btn-icon" id="btn-code-attach-file" title="添加文件到上下文" aria-label="添加文件到上下文"><i class="fa-solid fa-paperclip"></i></button>
@@ -538,6 +597,7 @@
         </div>
         <!-- Babe Attachments Preview -->
         <div class="attachments-preview hidden" id="babe-attachments-preview"></div>
+        <div id="babe-quote-preview" class="quote-preview" aria-live="polite"></div>
         <div class="babe-chat-input">
           <textarea id="babe-chat-input" placeholder="对TA说点什么..." rows="1"></textarea>
           <button class="btn-icon btn-mic" id="btn-babe-mic" title="语音输入" hidden>
@@ -774,6 +834,7 @@
             <div class="settings-tab-group" data-i18n="ui.settings.groups.maintenance">维护</div>
             <button class="settings-tab" data-tab="resources"><i class="fa-solid fa-download"></i> 资源下载</button>
             <button class="settings-tab" data-tab="environment"><i class="fa-solid fa-stethoscope"></i> 环境检测</button>
+            <button class="settings-tab" data-tab="debug"><i class="fa-solid fa-bug"></i> 调试</button>
             <button class="settings-tab" data-tab="logs"><i class="fa-solid fa-file-lines"></i> <span data-i18n="ui.settings.tabs.logs">日志</span></button>
             <button class="settings-tab" data-tab="app-data"><i class="fa-solid fa-hard-drive"></i> <span data-i18n="ui.settings.tabs.appData">应用数据</span></button>
             <button class="settings-tab" data-tab="updates"><i class="fa-solid fa-arrows-rotate"></i> 更新</button>
@@ -782,6 +843,35 @@
             <div class="settings-panel active" data-tab="overview"><div class="settings-group"><h3>常用设置</h3><p class="setting-hint">从这里查看配置状态，或搜索具体设置。普通字段修改后自动保存；连接、安装和维护操作使用各页按钮。</p><div id="settings-overview-cards" class="settings-overview-grid"></div></div><div class="settings-group"><h3>限额分别控制什么</h3><div class="settings-limit-guide"><p><strong>Token 与上下文</strong><br>单次请求容量、输出预留、工具加载和历史压缩。</p><p><strong>消费与用量上限</strong><br>每天累计 Token、生成图片张数、System One 调用次数，以及按价格表估算的日／周／月 LLM 费用。</p><p><strong>任务目标预算</strong><br>只作用于当前目标任务，在任务界面设置，保留独立的任务范围。</p></div><button class="btn-secondary" type="button" data-settings-open="context">调整 Token 分配</button> <button class="btn-secondary" type="button" data-settings-open="budget">调整累计限额</button></div></div>
             <div class="settings-panel" data-tab="wallet"><div id="settings-wallet" class="settings-group wallet-settings"></div></div>
             <div class="settings-panel" data-tab="logs"><div id="settings-logs" class="settings-group logs-settings"></div></div>
+            <div class="settings-panel" data-tab="debug">
+              <div class="settings-group">
+                <h3><i class="fa-solid fa-screwdriver-wrench"></i> 调试工具</h3>
+                <div class="debug-tools">
+                  <div class="setting-item"><button class="btn-secondary" type="button" id="debug-devtools"><i class="fa-solid fa-code"></i> 打开 DevTools</button></div>
+                  <div class="setting-item"><button class="btn-secondary" type="button" id="debug-processes"><i class="fa-solid fa-list-check"></i> 应用任务管理器</button></div>
+                </div>
+                <p class="setting-hint" id="debug-desktop-only" hidden>开发者工具和进程指标仅在桌面应用中可用。</p>
+              </div>
+              <div class="settings-group">
+                <h3><i class="fa-solid fa-gauge-high"></i> 性能浮层</h3>
+                <div class="setting-item"><label for="debug-fps">显示帧率 (FPS)</label><input type="checkbox" id="debug-fps" data-debug-stat="fps"></div>
+                <div class="setting-item"><label for="debug-frame">显示平均帧间隔 (ms)</label><input type="checkbox" id="debug-frame" data-debug-stat="frame"></div>
+                <div class="setting-item"><label for="debug-cpu">显示应用 CPU 占用</label><input type="checkbox" id="debug-cpu" data-debug-stat="cpu"></div>
+                <div class="setting-item"><label for="debug-memory">显示应用内存占用</label><input type="checkbox" id="debug-memory" data-debug-stat="memory"></div>
+                <div class="debug-options">
+                  <div class="setting-item"><label for="debug-position">浮层位置</label>
+                    <select id="debug-position">
+                      <option value="tr">右上角</option><option value="tl">左上角</option>
+                      <option value="br">右下角</option><option value="bl">左下角</option>
+                    </select>
+                  </div>
+                  <div class="setting-item"><label for="debug-period">刷新间隔（秒）</label>
+                    <select id="debug-period"><option value="1">1</option><option value="2">2</option><option value="5">5</option></select>
+                  </div>
+                </div>
+                <p class="setting-hint">帧率来自当前窗口。CPU 和内存统计应用的所有 Electron 进程。</p>
+              </div>
+            </div>
             <div class="settings-panel" data-tab="app-data"><div id="settings-app-data" class="settings-group app-data-settings"></div></div>
             <div class="settings-panel automatic-memory-settings" data-tab="automatic-memory">
               <div class="settings-group">
@@ -1739,13 +1829,21 @@
                   <select id="setting-frontend" data-setting="theme.frontend">
                     <option value="v1" data-i18n="ui.frontend.v1">青春</option>
                     <option value="v2" data-i18n="ui.frontend.v2">专业</option>
+                    <option value="v3" data-i18n="ui.frontend.v3">V3 原生 (Rust)</option>
                   </select>
-                  <p class="setting-hint" data-i18n="ui.frontend.hint">立即切换布局，保留当前会话、任务、草稿与工作区。两套界面共用全部功能和设置。</p>
+                  <p class="setting-hint" data-i18n="ui.frontend.hint">立即切换布局，保留当前会话、任务、草稿与工作区。</p>
+                  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px;">
+                    <button type="button" class="btn btn-secondary" id="open-rust-window" hidden><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i><span data-i18n="ui.frontend.rustWindow">打开独立 V3 原生窗口 (Rust)</span></button>
+                    <label class="setting-inline-check" id="rust-close-electron-wrap" hidden style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
+                      <input type="checkbox" id="setting-rust-close-electron" checked>
+                      <span data-i18n="ui.frontend.closeElectron">启动 V3 后关闭 Electron</span>
+                    </label>
+                  </div>
                 </div>
                 <div class="setting-item">
                   <label for="setting-content-width" data-i18n="ui.frontend.contentWidth">聊天内容宽度</label>
                   <div class="appearance-width-control"><input id="setting-content-width" type="range" min="720" max="1920" step="40" value="1280" data-setting="theme.contentWidth"><output id="setting-content-width-value" for="setting-content-width">1280 px</output></div>
-                  <p class="setting-hint" data-i18n="ui.frontend.widthHint">专业布局的消息、工具卡片和输入区共用此宽度；小窗口自动适配。</p>
+                  <p class="setting-hint" data-i18n="ui.frontend.widthHint">专业布局的消息、工具卡片和输入区共用此宽度，小窗口自动适配。</p>
                 </div>
                 <div class="setting-item">
                   <label for="setting-ui-density" data-i18n="ui.frontend.density">信息密度</label>
@@ -3706,7 +3804,7 @@
       </div>
       <div class="image-modal-body" id="image-modal-viewport">
         <div class="image-modal-frame" id="image-modal-frame">
-          <img id="image-preview-img" src="" alt="预览" draggable="false">
+          <img id="image-preview-img" alt="预览" draggable="false">
         </div>
       </div>
     </div>
@@ -4214,6 +4312,7 @@
   <script src="../../shared/token-policy.js"></script>
   <script src="../../shared/token-usage.js"></script>
   <script src="../../shared/attachments.js"></script>
+  <script src="../../shared/text-edit.js"></script>
   <script src="../../shared/avatar-source.js"></script>
   <script src="../../shared/reasoning.js"></script>
   <script src="../../shared/babe-relationship.js"></script>
@@ -4227,6 +4326,7 @@
   <script src="../js/skill-parsers.js"></script>
   <script src="../js/session-manager.js"></script>
   <script src="../js/spreadsheet.js"></script>
+  <script src="../js/virtual-reasoning.js"></script>
   <script src="../js/virtual-scroller.js"></script>
   <script src="../js/history-list.js"></script>
   <script src="../js/download-manager.js"></script>
@@ -4238,6 +4338,31 @@
   <script type="module" src="../js/app.js"></script>
   <!-- 全局 Toast 容器：主题化、渐显渐隐、位于顶部搜索框位置 -->
   <div id="toast-container"></div>
+  <div id="debug-overlay" data-position="tr" hidden aria-hidden="true">
+    <span data-stat="fps">FPS <b>—</b></span>
+    <span data-stat="frame"><b>—</b> ms</span>
+    <span data-stat="cpu">CPU <b>—</b></span>
+    <span data-stat="memory">RAM <b>—</b></span>
+  </div>
+  <dialog id="debug-task-manager" aria-labelledby="debug-task-title">
+    <header><h2 id="debug-task-title">应用任务管理器</h2>
+      <form method="dialog"><button class="btn-icon" aria-label="关闭" autofocus><i class="fa-solid fa-xmark"></i></button></form>
+    </header>
+    <div class="debug-totals"><span id="debug-count"></span><strong id="debug-total-cpu"></strong><strong id="debug-total-memory"></strong></div>
+    <div class="debug-table">
+      <table>
+        <thead><tr>
+          <th scope="col">进程</th>
+          <th scope="col"><button type="button" data-sort="pid">PID</button></th>
+          <th scope="col"><button type="button" data-sort="cpu">CPU</button></th>
+          <th scope="col"><button type="button" data-sort="memory">内存</button></th>
+          <th scope="col"><button type="button" data-sort="peak">峰值工作集</button></th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <footer><span id="debug-task-info"></span><button class="btn-secondary" id="debug-pause" type="button">暂停刷新</button></footer>
+  </dialog>
 <template id="vm-file-dialog-template"><div class="vm-file-dialog-content">
     <header>
       <h1 id="title">选择文件</h1>

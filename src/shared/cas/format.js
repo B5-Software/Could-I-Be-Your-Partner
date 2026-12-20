@@ -241,6 +241,11 @@ function erfApprox(x) {
 // Fast real-valued numeric evaluator for 60fps 2D/3D Canvas plotting & numerical methods
 function evaluateReal(node, scope = {}) {
   if (!node) return NaN;
+  if (node.type === 'ineq' || node.type === 'eq') {
+    const a=evaluateReal(node.left,scope), b=evaluateReal(node.right,scope);
+    if(!Number.isFinite(a)||!Number.isFinite(b)) return NaN;
+    return Number(({'>':a>b,'<':a<b,'>=':a>=b,'<=':a<=b,'!=':a!==b})[node.op] ?? a===b);
+  }
   if (node.type === 'num') return node.exact ? node.value.toNumber() : node.value;
   if (node.type === 'sym') {
     if (node.name === 'pi') return Math.PI;
@@ -272,6 +277,10 @@ function evaluateReal(node, scope = {}) {
     return Math.pow(b, e);
   }
   if (node.type === 'fn') {
+    if(node.name==='if') {
+      const cond=evaluateReal(node.args[0],scope);
+      return Number.isNaN(cond)?NaN:evaluateReal(node.args[cond?1:2],scope);
+    }
     const a = node.args.map((x) => evaluateReal(x, scope));
     const x = a[0];
     switch (node.name) {
@@ -299,6 +308,9 @@ function evaluateReal(node, scope = {}) {
       case 'cbrt': return Math.cbrt(x);
       case 'abs': return Math.abs(x);
       case 'sign': return Math.sign(x);
+      case 'mod': return ((x % a[1]) + a[1]) % a[1];
+      case 'atan2': return Math.atan2(x,a[1]);
+      case 'nroot': return x<0&&Math.abs(a[1]%2)===1?-Math.pow(-x,1/a[1]):Math.pow(x,1/a[1]);
       case 'floor': return Math.floor(x);
       case 'ceil': return Math.ceil(x);
       case 'round': return Math.round(x);

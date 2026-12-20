@@ -51,6 +51,13 @@ function buildSettingsCatalog(root) {
   };
   const explicitLabels = {
     'setting-theme-mode': '外观模式',
+    'setting-budget-peak-enabled': '启用峰时段价格',
+    'setting-budget-peak-start': '开始时间（小时）',
+    'setting-budget-peak-end': '结束时间（小时）',
+    'setting-budget-peak-input-mul': '输入价格倍率',
+    'setting-budget-peak-cacheread-mul': '缓存读取价格倍率',
+    'setting-budget-peak-output-mul': '输出价格倍率',
+    'setting-budget-peak-cachewrite-mul': '缓存写入价格倍率',
     'setting-llm-external-vision-url': '外置视觉 API 地址',
     'setting-llm-external-vision-key': '外置视觉 API Key',
     'setting-llm-external-vision-model': '外置视觉模型名称',
@@ -67,14 +74,18 @@ function buildSettingsCatalog(root) {
       const item = ancestor(node, (n) => n.attribs?.class?.split(' ').includes('setting-item'));
       const panel = ancestor(node, (n) => n.attribs?.class?.split(' ').includes('settings-panel'));
       const labels = item?.children?.filter((n) => n.name === 'label') || [];
+      const nestedLabel = ancestor(node, (n) => n.name === 'label');
+      const caption = nestedLabel?.children?.find((n) => n.name === 'span' && text(n));
+      const group = ancestor(node, (n) => n.attribs?.class?.split(' ').includes('settings-group'));
+      const heading = group?.children?.find((n) => n.name === 'h3');
       const name =
         labels.find((n) => n.attribs?.for === node.attribs.id) ||
         labels.find((n) => text(n)) ||
         node;
       const section = ancestor(node, (n) => n.name === 'details');
       const summary = section?.children?.find((n) => n.name === 'summary');
-      const help = item?.children
-        ?.filter((n) => ['p', 'small'].includes(n.name))
+      const help = (nestedLabel || item)?.children
+        ?.filter((n) => ['p', 'small'].includes(n.name) || /\b(?:setting-hint|privacy-trigger-desc)\b/.test(n.attribs?.class || ''))
         .map(text)
         .join(' ');
       return {
@@ -83,6 +94,7 @@ function buildSettingsCatalog(root) {
         category: panel.attribs['data-tab'],
         label:
           explicitLabels[node.attribs.id] ||
+          (caption && text(caption)) ||
           (['button', 'summary'].includes(node.name) &&
             (text(node) || node.attribs['aria-label'] || node.attribs.title)) ||
           text(name) ||
@@ -90,17 +102,19 @@ function buildSettingsCatalog(root) {
           node.attribs.title ||
           node.attribs.placeholder ||
           node.attribs.id,
-        section: summary ? text(summary).slice(0, 160) : undefined,
+        section: summary || heading ? text(summary || heading).slice(0, 160) : undefined,
         help: help ? help.slice(0, 280) : undefined,
         type: node.attribs.type || node.name,
         min: node.attribs.min,
         max: node.attribs.max,
+        step: node.attribs.step,
+        placeholder: node.attribs.placeholder,
         options:
           node.name === 'select'
             ? node.children
                 .filter((n) => n.name === 'option')
                 .map((n) => ({
-                  value: n.attribs.value || text(n),
+                  value: n.attribs.value ?? text(n),
                   label: text(n),
                   labels: translations(text(n)),
                 }))
@@ -203,6 +217,7 @@ function buildSettingsCatalog(root) {
     walk(tree);
   }
   const extras = {
+    'setting-voice-hotkey': 'voice.hotkey',
     'setting-reasoning-summary': 'llm.requestReasoningSummary',
     'setting-reasoning-preserve': 'llm.preserveEncryptedReasoning',
     'setting-wc-host': 'webControl.host',
@@ -227,6 +242,27 @@ function buildSettingsCatalog(root) {
   const target = path.join(root, 'src/shared/generated/settings-catalog.json');
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, JSON.stringify({ categories, fields }, null, 2) + '\n');
+  // Only UI strings go to the native renderer. Never ship agent prompts or
+  // execute the browser language packs inside the desktop window.
+  const native = {};
+  for (const [language, dictionary] of Object.entries(dictionaries)) {
+    const ui = dictionary.ui.frontend;
+    native[language] = {
+      ...dictionary._textMap,
+      '新对话': ui.new, '搜索会话': ui.search, '打开工作区': ui.chooseWorkspace,
+      '本机': ui.host, '工具与能力': ui.moreTools, '活跃会话': ui.open,
+      '更早的对话': ui.recent, '没有匹配的会话': ui.noMatches,
+      '未命名会话': ui.untitled, '未命名对话': ui.untitled,
+      'Enter 发送 · Shift+Enter 换行 · Ctrl+K 命令': ui.inputHint,
+      '轨迹': ui.inspectorActivity, '面板': ui.inspectorActions,
+      '上下文窗口': ui.contextLabel, '消息数': ui.messagesCount, '工具步数': ui.stepsCount,
+      '当前会话尚无思考或工具调用轨迹。': ui.inspectorEmpty,
+      '搜索消息': ui.searchChat, '管理消息': ui.manageMessages,
+      '快捷命令': ui.commands, '没有匹配的命令': ui.commandEmpty,
+      '切换侧栏': ui.toggle, '上下文检查器': ui.inspector,
+    };
+  }
+  fs.writeFileSync(path.join(path.dirname(target), 'gui-v3-i18n.json'), JSON.stringify(native) + '\n');
   return { categories, fields };
 }
 module.exports = { buildSettingsCatalog };

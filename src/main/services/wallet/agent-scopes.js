@@ -3,7 +3,8 @@
 const fs = require('node:fs'),
   path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
-const { parseEther } = require('ethers');
+let _ethers;
+const parseEther = (value) => (_ethers ||= require('ethers')).parseEther(value);
 const policy = require('./policy');
 const { validEvmChainId } = require('../../../shared/wallet-chain');
 const fail = (code) => {

@@ -65,6 +65,7 @@
     state._onScroll = onScroll;
 
     const onClick = (e) => {
+      if (state.messageMode) return;
       const btn = e.target.closest('[data-action]');
       if (!btn || !container.contains(btn)) return;
       const itemEl = btn.closest('.history-item[data-id]');
@@ -374,6 +375,7 @@
 
     function render() {
       if (!query) {
+        listEl.onclick = null;
         if (typeof config.restoreItems === 'function') config.restoreItems();
         updateCount();
         updatePager();
@@ -397,8 +399,8 @@
     }
 
     async function run() {
-      if (!query) { render(); return; }
       const seq = ++requestSeq;
+      if (!query) { render(); return; }
       if (field === 'title') {
         const raw = (typeof config.getRawItems === 'function') ? config.getRawItems() : [];
         const getTitle = typeof config.getTitleText === 'function'

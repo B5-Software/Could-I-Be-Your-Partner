@@ -29,6 +29,12 @@
   }
   if (window.CibypBackendViews) {
     await synchronizeBackendSessions(true);
+    const requestedSession = window.cibypDesktop?.sessionKey;
+    const requested = requestedSession && sessionManager.get(requestedSession);
+    if (requested) {
+      await activateSession(requested.mode, requested.key, { force: true });
+      navigatePage(requested.mode);
+    }
     window.api.onBackendReconnected(() => synchronizeBackendSessions(true).catch(console.error));
     window.api.onBackendEvent(event => {
       if (event.type === 'session-created' && event.session?.profile !== 'settings-assistant') synchronizeBackendSessions().catch(console.error);

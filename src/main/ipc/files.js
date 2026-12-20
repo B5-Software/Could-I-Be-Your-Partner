@@ -2,6 +2,7 @@
 'use strict';
 
 const { FileSearchService } = require('../services/file-search-service');
+const { decodeEditableText } = require('../file-encoding');
 
 module.exports = function registerFilesIpc({
   ipcMain,
@@ -21,33 +22,13 @@ module.exports = function registerFilesIpc({
   ipcMain.handle('fs:readFile', (_, filePath, encoding) => {
     try {
       if (encoding) {
-        const iconv = require('iconv-lite');
         const buf = fs.readFileSync(filePath);
         const encName = normalizeEncodingName(encoding);
-        if (iconv.encodingExists(encName)) {
-          return {
-            ok: true,
-            content: iconv.decode(buf, encName),
-            encoding: encName,
-            eol: detectEolFromBuffer(buf),
-          };
-        }
-        return {
-          ok: true,
-          content: buf.toString('utf-8'),
-          encoding: 'utf-8',
-          eol: detectEolFromBuffer(buf),
-        };
+        return decodeEditableText(buf, encName, detectEolFromBuffer(buf));
       }
       // 自动检测编码 + 换行模式
       const info = detectFileEncoding(filePath);
-      const iconv = require('iconv-lite');
-      return {
-        ok: true,
-        content: iconv.decode(info.buf, info.encoding),
-        encoding: info.encoding,
-        eol: info.eol,
-      };
+      return decodeEditableText(info.buf, info.encoding, info.eol);
     } catch (e) {
       return { ok: false, error: e.message };
     }

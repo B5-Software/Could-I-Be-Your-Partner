@@ -1,10 +1,10 @@
   window.api.onSavePending(async () => {
     try {
       const runningSessions = sessionManager
-        ? sessionManager.list().filter(s => s.status === SessionStatus.RUNNING
+        ? sessionManager.list().filter(s => !s.agent?.ephemeral && (s.status === SessionStatus.RUNNING
             || s.status === SessionStatus.WAITING_APPROVAL
             || s.status === SessionStatus.WAITING_TOOL_AUTH
-            || s.status === SessionStatus.QUEUED)
+            || s.status === SessionStatus.QUEUED))
         : [];
       if (runningSessions.length === 0) {
         await window.api.skipPending();

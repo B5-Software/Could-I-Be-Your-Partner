@@ -53,6 +53,20 @@ async function capture(memory, value = input()) {
   return result;
 }
 
+test('a new memory can accompany a hot message without invalidating earlier facts', async (t) => {
+  const { memory } = fixture(t);
+  const first = memory.recall(input());
+  await capture(memory);
+  const second = memory.recall(input());
+  assert.ok(second.revision > first.revision);
+  assert.equal(second.recallRevision, first.recallRevision);
+  const id = memory.snapshot().items[0].id;
+  memory.edit({ id, content: '请用中文回答。', revision: second.revision });
+  const edited = memory.recall(input());
+  assert.notEqual(edited.recallRevision, second.recallRevision);
+  memory.remove({ id, revision: edited.revision });
+  assert.notEqual(memory.recall(input()).recallRevision, edited.recallRevision);
+});
 test('automatically extracts, persists separately and recalls across sessions with bounded input', async (t) => {
   let request;
   const { memory, args, dir } = fixture(t, async (messages, options) => {

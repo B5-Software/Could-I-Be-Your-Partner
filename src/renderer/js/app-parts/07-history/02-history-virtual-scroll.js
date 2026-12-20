@@ -1,6 +1,17 @@
-  // ============ 历史虚拟滚动 + Ctrl/Cmd+F 搜索 ============
+  // ============ 历史虚拟滚动 + Ctrl/Cmd+F 搜索 + #话题集 ============
   let historyRawItems = [];
   let historySearch = null;
+  let historyViewMode = 'all'; // 'all' | 'topics'
+  let selectedHistoryTopic = null; // null = 全部带话题的对话
+  let topicsContentSearchTimer = null;
+  let topicsSearchSeq = 0;
+
+  function renderHistoryTopicPillsHtml(topics) {
+    if (!Array.isArray(topics) || !topics.length) return '';
+    return `<div class="history-topic-tags">${topics.slice(0, 8).map(tp =>
+      `<button type="button" class="history-topic-pill" data-action="filter-topic" data-topic="${escapeHtml(tp)}" title="在话题集中查看 #${escapeHtml(tp)}">#${escapeHtml(tp)}</button>`
+    ).join('')}</div>`;
+  }
 
   function formatHistoryTime(h) {
     let timeStr = '未知时间';
@@ -32,12 +43,18 @@
         listId: 'history-list',
         searchMode: 'chat',
         getRawItems: () => historyRawItems,
-        getTitleText: (item) => item.title || '',
+        getTitleText: (item) => `${item.title || ''} ${(Array.isArray(item.topics) ? item.topics.map(tp => '#' + tp).join(' ') : '')}`,
         renderItem: renderHistoryItem,
         renderContentItem: renderHistoryContentItem,
         onAction: handleHistoryAction,
         restoreItems: () => HistoryList.setItems(list, historyRawItems)
       }) : null;
+      if (historySearch) window.registerPageSearch?.('history', {
+        ...historySearch,
+        open: () => historyViewMode === 'topics'
+          ? document.getElementById('history-topics-search-input')?.focus()
+          : historySearch.open()
+      });
     }
     return true;
   }
@@ -50,14 +67,19 @@
     const status = live ? live.status : h.status;
     const attention = live ? live.attention : null;
     const lastError = live ? live.lastError : h.lastError;
+    const topicsHtml = renderHistoryTopicPillsHtml(h.topics);
     return `
       <div class="history-item" data-id="${escapeHtml(h.id)}">
         <div class="history-info">
-          <div class="history-title">${escapeHtml(h.title || '未命名对话')} ${sessionStatusBadge(status, lastError, attention)}</div>
+          <div class="history-title-row">
+            <div class="history-title">${escapeHtml(h.title || '未命名对话')} ${sessionStatusBadge(status, lastError, attention)}</div>
+            ${topicsHtml}
+          </div>
           <div class="history-time">${timeStr}${countText}${workText}</div>
         </div>
         <div class="history-actions">
           <button class="btn-icon" data-action="continue" title="继续对话"><i class="fa-solid fa-play"></i></button>
+          <button class="btn-icon" data-action="edit-topics" title="管理话题标签"><i class="fa-solid fa-hashtag"></i></button>
           <button class="btn-icon" data-action="open-workspace" title="打开工作目录"><i class="fa-solid fa-folder-open"></i></button>
           <button class="btn-icon" data-action="export-json" title="导出为JSON"><i class="fa-solid fa-file-code"></i></button>
           <button class="btn-icon" data-action="export-md" title="导出为Markdown"><i class="fa-solid fa-file-lines"></i></button>
@@ -76,15 +98,18 @@
     const moreHtml = (h.snippetTotal && h.snippetTotal > 10)
       ? `<div class="history-snippet-more">还有 ${h.snippetTotal - 10} 处命中</div>`
       : '';
+    const topicsHtml = renderHistoryTopicPillsHtml(h.topics);
     return `
       <div class="history-item history-item-content" data-id="${escapeHtml(h.id)}">
         <div class="history-info">
           <div class="history-title">${escapeHtml(h.title || '未命名对话')} ${sessionStatusBadge(live ? live.status : h.status, live ? live.lastError : h.lastError, live ? live.attention : null)}</div>
           <div class="history-time">${timeStr}${countText}${workText}</div>
+          ${topicsHtml}
           <div class="history-snippets">${snippetsHtml}${moreHtml}</div>
         </div>
         <div class="history-actions">
           <button class="btn-icon" data-action="continue" title="继续对话"><i class="fa-solid fa-play"></i></button>
+          <button class="btn-icon" data-action="edit-topics" title="管理话题标签"><i class="fa-solid fa-hashtag"></i></button>
           <button class="btn-icon" data-action="open-workspace" title="打开工作目录"><i class="fa-solid fa-folder-open"></i></button>
           <button class="btn-icon" data-action="export-json" title="导出为JSON"><i class="fa-solid fa-file-code"></i></button>
           <button class="btn-icon" data-action="export-md" title="导出为Markdown"><i class="fa-solid fa-file-lines"></i></button>
@@ -159,9 +184,100 @@
     return null;
   }
 
-  async function handleHistoryAction(action, item) {
+  async function openEditTopicsModal(item) {
+    if (!item || !item.id || typeof window.api.historySetTopics !== 'function') return;
+    let draft = mergeTopics(Array.isArray(item.topics) ? item.topics : []);
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.style.cssText = 'display:flex;align-items:center;justify-content:center;z-index:9600;background:rgba(0,0,0,0.48);';
+    const card = document.createElement('div');
+    card.className = 'modal-content';
+    card.style.cssText = 'width:min(460px,92vw);padding:20px;border-radius:14px;background:var(--bg-elevated,var(--bg-secondary));border:1px solid var(--border);box-shadow:var(--shadow-lg);';
+    card.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+        <h3 style="margin:0;font-size:15px;"><i class="fa-solid fa-hashtag" style="color:var(--accent);margin-right:6px;"></i>管理对话话题</h3>
+        <button type="button" class="btn-icon" data-close aria-label="关闭"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div style="font-size:12px;color:var(--text-secondary);margin-bottom:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(item.title || '未命名对话')}</div>
+      <div class="history-topic-tags" data-chips style="min-height:28px;margin-bottom:12px;"></div>
+      <div style="display:flex;gap:8px;margin-bottom:14px;">
+        <input type="text" data-input placeholder="输入话题名（可用空格或逗号分隔多个），回车添加" style="flex:1;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-primary);color:var(--text-primary);font-size:13px;" autocomplete="off">
+        <button type="button" class="btn-secondary" data-add>添加</button>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="btn-secondary" data-close>取消</button>
+        <button type="button" class="btn-primary" data-save>保存话题</button>
+      </div>`;
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+
+    const chipsEl = card.querySelector('[data-chips]');
+    const inputEl = card.querySelector('[data-input]');
+    const renderChips = () => {
+      if (!draft.length) {
+        chipsEl.innerHTML = '<span style="font-size:12px;color:var(--text-tertiary);">暂无话题标签</span>';
+        return;
+      }
+      chipsEl.innerHTML = draft.map((tp, idx) =>
+        `<span class="history-topic-pill">#${escapeHtml(tp)} <button type="button" data-rm="${idx}" style="border:none;background:none;color:inherit;cursor:pointer;padding:0 0 0 4px;" aria-label="移除">×</button></span>`
+      ).join('');
+      chipsEl.querySelectorAll('[data-rm]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          draft.splice(Number(btn.dataset.rm), 1);
+          renderChips();
+        });
+      });
+    };
+    const addFromInput = () => {
+      const raw = String(inputEl.value || '').trim();
+      if (!raw) return;
+      const pieces = raw.split(/[\s,，;；]+/).map(s => normalizeTopic(s)).filter(Boolean);
+      draft = mergeTopics(draft, pieces);
+      inputEl.value = '';
+      renderChips();
+    };
+    renderChips();
+    inputEl.focus();
+
+    const closeModal = () => overlay.remove();
+    overlay.addEventListener('click', e => { if (e.target === overlay) closeModal(); });
+    card.querySelectorAll('[data-close]').forEach(btn => btn.addEventListener('click', closeModal));
+    card.querySelector('[data-add]').addEventListener('click', addFromInput);
+    inputEl.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); addFromInput(); }
+      else if (e.key === 'Escape') closeModal();
+    });
+    card.querySelector('[data-save]').addEventListener('click', async () => {
+      addFromInput();
+      const res = await window.api.historySetTopics(item.id, draft).catch(err => ({ ok: false, error: err.message }));
+      if (!res?.ok) {
+        showToast(res?.error || '保存话题失败', 'error');
+        return;
+      }
+      item.topics = res.topics || draft;
+      const existing = historyRawItems.find(h => String(h.id) === String(item.id));
+      if (existing) Object.assign(existing, { topics: item.topics, topicsManual: true });
+      window.CibypComposerMentions?.invalidateTopicCache?.();
+      closeModal();
+      refreshHistoryViews();
+      showToast('话题标签已更新', 'success', 2000);
+    });
+  }
+
+  async function handleHistoryAction(action, item, eventOrBtn) {
+    if (action === 'filter-topic') {
+      const btnEl = eventOrBtn?.target?.closest?.('[data-action]') || eventOrBtn;
+      const topic = btnEl?.dataset?.topic || item?.topic;
+      if (topic) openHistoryTopic(topic);
+      return;
+    }
     if (!item || !item.id) return;
     const id = item.id;
+
+    if (action === 'edit-topics') {
+      await openEditTopicsModal(item);
+      return;
+    }
 
     if (action === 'continue') {
       const existing = sessionManager ? sessionManager.list('chat').find(s => String(s.id) === String(id)) : null;
@@ -208,21 +324,222 @@
     }
   }
 
+  function setHistoryViewMode(mode, topicToSelect) {
+    clearTimeout(topicsContentSearchTimer);
+    topicsSearchSeq++;
+    historyViewMode = mode === 'topics' ? 'topics' : 'all';
+    if (topicToSelect !== undefined) selectedHistoryTopic = topicToSelect;
+    const btnAll = document.getElementById('btn-history-view-all');
+    const btnTopics = document.getElementById('btn-history-view-topics');
+    const listEl = document.getElementById('history-list');
+    const topicsViewEl = document.getElementById('history-topics-view');
+    const allSearchBar = document.getElementById('history-all-search-bar');
+    if (btnAll) {
+      btnAll.classList.toggle('active', historyViewMode === 'all');
+      btnAll.setAttribute('aria-selected', String(historyViewMode === 'all'));
+    }
+    if (btnTopics) {
+      btnTopics.classList.toggle('active', historyViewMode === 'topics');
+      btnTopics.setAttribute('aria-selected', String(historyViewMode === 'topics'));
+    }
+    listEl?.classList.toggle('hidden', historyViewMode === 'topics');
+    allSearchBar?.classList.toggle('hidden', historyViewMode === 'topics');
+    topicsViewEl?.classList.toggle('hidden', historyViewMode !== 'topics');
+    HistoryList.scrollToTop(listEl);
+    if (historyViewMode === 'topics') {
+      renderHistoryTopicsView();
+    } else historySearch?.refresh();
+  }
+
+  function renderHistoryTopicsSidebar() {
+    const listEl = document.getElementById('history-topics-list');
+    const badgeEl = document.getElementById('history-topics-total-badge');
+    if (!listEl) return;
+    const index = buildTopicIndex(historyRawItems);
+    if (badgeEl) {
+      badgeEl.textContent = String(index.topics.length);
+      badgeEl.classList.toggle('hidden', index.topics.length === 0);
+    }
+    const filterQ = String(document.getElementById('history-topics-filter-input')?.value || '').trim().replace(/^[#＃]+\s*/, '').toLowerCase();
+    const visibleTopics = filterQ
+      ? index.topics.filter(t => t.topic.toLowerCase().includes(filterQ))
+      : index.topics;
+
+    const rows = [];
+    rows.push(`
+      <button type="button" class="history-topic-nav-item${selectedHistoryTopic === null ? ' active' : ''}" data-topic-nav="">
+        <span class="history-topic-nav-name"><i class="fa-solid fa-layer-group" style="margin-right:6px;"></i>全部有话题对话</span>
+        <span class="history-topic-nav-count">${index.taggedCount}</span>
+      </button>`);
+    if (!visibleTopics.length) {
+      rows.push(`<div class="composer-mention-empty">${index.topics.length ? '未找到匹配的话题' : '还没有话题标签。在对话中输入 #话题名 即可自动归类，或点击历史项的 # 按钮添加。'}</div>`);
+    } else {
+      for (const bucket of visibleTopics) {
+        const active = selectedHistoryTopic && selectedHistoryTopic.toLowerCase() === bucket.topic.toLowerCase();
+        rows.push(`
+          <button type="button" class="history-topic-nav-item${active ? ' active' : ''}" data-topic-nav="${escapeHtml(bucket.topic)}">
+            <span class="history-topic-nav-name">#${escapeHtml(bucket.topic)}</span>
+            <span class="history-topic-nav-count">${bucket.count}</span>
+          </button>`);
+      }
+    }
+    listEl.innerHTML = rows.join('');
+    listEl.querySelectorAll('[data-topic-nav]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        selectedHistoryTopic = btn.dataset.topicNav || null;
+        renderHistoryTopicsView();
+      });
+    });
+  }
+
+  async function renderHistoryTopicsItems(offset = 0) {
+    const seq = ++topicsSearchSeq;
+    const itemsEl = document.getElementById('history-topics-items');
+    const titleEl = document.getElementById('history-topics-active-title');
+    const countEl = document.getElementById('history-topics-active-count');
+    if (!itemsEl) return;
+    if (!offset) {
+      itemsEl.scrollTop = 0;
+      if (countEl) countEl.textContent = '';
+    }
+
+    const searchQuery = String(document.getElementById('history-topics-search-input')?.value || '').trim();
+    const searchMode = document.getElementById('history-topics-search-mode')?.value || 'title';
+
+    if (titleEl) {
+      titleEl.textContent = selectedHistoryTopic ? selectedHistoryTopic : '全部话题';
+    }
+
+    if (searchQuery && searchMode === 'content' && typeof window.api.historySearch === 'function') {
+      if (!offset) itemsEl.innerHTML = '<div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i><p>正在搜索话题内消息正文…</p></div>';
+      const res = await window.api.historySearch({
+        mode: 'chat',
+        field: 'content',
+        taggedOnly: true,
+        topic: selectedHistoryTopic || undefined,
+        query: searchQuery,
+        offset,
+        limit: 40,
+      }).catch(err => ({ ok: false, error: err.message }));
+      if (seq !== topicsSearchSeq) return;
+      if (!res?.ok) {
+        itemsEl.innerHTML = `<div class="empty-state"><i class="fa-solid fa-triangle-exclamation"></i><p>${escapeHtml(res?.error || '搜索失败')}</p></div>`;
+        return;
+      }
+      const list = filterHistoriesByTopic(
+        (Array.isArray(res.results) ? res.results : []).filter(h => h.topics?.length),
+        selectedHistoryTopic,
+      );
+      if (countEl) countEl.textContent = `${res.total ?? list.length} 条命中`;
+      if (!list.length) {
+        itemsEl.innerHTML = '<div class="empty-state"><i class="fa-solid fa-magnifying-glass"></i><p>该话题内没有匹配的消息正文</p></div>';
+        return;
+      }
+      if (!offset) itemsEl.replaceChildren();
+      itemsEl.querySelector('.history-topics-more')?.remove();
+      itemsEl.insertAdjacentHTML('beforeend', list.map(h => renderHistoryContentItem(h)).join(''));
+      if (res.hasMore) {
+        const more = document.createElement('button');
+        more.className = 'btn btn-sm history-topics-more';
+        more.type = 'button';
+        more.textContent = '加载更多';
+        more.addEventListener('click', () => {
+          if (seq !== topicsSearchSeq) return;
+          more.disabled = true;
+          void renderHistoryTopicsItems(offset + res.results.length);
+        });
+        itemsEl.append(more);
+      }
+      return;
+    }
+
+    const basePool = filterHistoriesByTopic(historyRawItems, selectedHistoryTopic, searchQuery, true);
+    if (countEl) countEl.textContent = `${basePool.length} 条对话`;
+    if (!basePool.length) {
+      itemsEl.innerHTML = `<div class="empty-state"><i class="fa-solid fa-hashtag"></i><p>${
+        searchQuery
+          ? '没有匹配的对话，尝试切换为「消息正文」搜索'
+          : '暂无归入该话题的对话。在聊天中输入 #话题名 即可自动归类。'
+      }</p></div>`;
+      return;
+    }
+    itemsEl.innerHTML = basePool.map(h => renderHistoryItem(h)).join('');
+  }
+
+  function renderHistoryTopicsView() {
+    renderHistoryTopicsSidebar();
+    void renderHistoryTopicsItems();
+  }
+
+  function refreshHistoryViews() {
+    const list = document.getElementById('history-list');
+    if (list) {
+      if (historySearch) historySearch.refresh();
+      else HistoryList.setItems(list, historyRawItems);
+    }
+    // Only a fresh index may invalidate a deep link opened from a message.
+    if (selectedHistoryTopic && !filterHistoriesByTopic(historyRawItems, selectedHistoryTopic).length) {
+      selectedHistoryTopic = null;
+    }
+    renderHistoryTopicsSidebar();
+    if (historyViewMode === 'topics') {
+      void renderHistoryTopicsItems();
+    }
+  }
+
+  function openHistoryTopic(topic) {
+    const norm = normalizeTopic(topic);
+    if (!norm) return;
+    const filter = document.getElementById('history-topics-filter-input');
+    const query = document.getElementById('history-topics-search-input');
+    if (filter) filter.value = '';
+    if (query) query.value = '';
+    if (!document.getElementById('page-history')?.classList.contains('active')) navigatePage('history');
+    setHistoryViewMode('topics', norm);
+  }
+  window.openHistoryTopic = openHistoryTopic;
+
+  function ensureHistoryTopicsControlsWired() {
+    const viewAllBtn = document.getElementById('btn-history-view-all');
+    if (!viewAllBtn || viewAllBtn.dataset.topicsWired) return;
+    viewAllBtn.dataset.topicsWired = '1';
+    viewAllBtn.addEventListener('click', () => setHistoryViewMode('all'));
+    document.getElementById('btn-history-view-topics')?.addEventListener('click', () => setHistoryViewMode('topics'));
+    document.getElementById('history-topics-filter-input')?.addEventListener('input', () => renderHistoryTopicsSidebar());
+    const topicSearchInput = document.getElementById('history-topics-search-input');
+    const topicSearchMode = document.getElementById('history-topics-search-mode');
+    const scheduleTopicsSearch = () => {
+      topicsSearchSeq++;
+      clearTimeout(topicsContentSearchTimer);
+      topicsContentSearchTimer = setTimeout(() => void renderHistoryTopicsItems(), 180);
+    };
+    topicSearchInput?.addEventListener('input', scheduleTopicsSearch);
+    topicSearchMode?.addEventListener('change', () => void renderHistoryTopicsItems());
+    document.getElementById('history-topics-items')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      const action = btn.dataset.action;
+      if (action === 'filter-topic') {
+        if (btn.dataset.topic) openHistoryTopic(btn.dataset.topic);
+        return;
+      }
+      const card = btn.closest('.history-item');
+      const id = card?.dataset?.id;
+      const item = historyRawItems.find(h => String(h.id) === String(id)) || (id ? { id } : null);
+      if (item) void handleHistoryAction(action, item, btn);
+    });
+  }
+
   async function loadHistoryPageVirtual() {
     const list = document.getElementById('history-list');
     if (!list) return;
     ensureHistoryListAttached();
+    ensureHistoryTopicsControlsWired();
     HistoryList.showMessage(list, '<div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i><p>加载历史…</p></div>');
     try {
       const histories = await window.api.historyList();
       historyRawItems = Array.isArray(histories) ? histories : [];
-      if (historySearch) historySearch.refresh();
-      else HistoryList.setItems(list, historyRawItems);
-      // 推送完整页面快照前展开虚拟列表，避免 WebUI 只看到当前窗口
-      HistoryList.materializeAll();
-      const pageHtml = document.getElementById('page-history')?.innerHTML || '';
-      HistoryList.restoreAll();
-      WebUIMirror.pushDomEvent({ type: 'dom_replace', container: '#page-history', html: pageHtml });
+      refreshHistoryViews();
     } catch (e) {
       HistoryList.showMessage(list, `<div class="empty-state"><i class="fa-solid fa-triangle-exclamation"></i><p>加载历史失败: ${escapeHtml(e.message || '')}</p></div>`);
     }

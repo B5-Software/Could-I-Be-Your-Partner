@@ -48,7 +48,7 @@
     };
   }
 
-  function addCodeMessage(role, content, track = true, attachments = []) {
+  function addCodeMessage(role, content, track = true, attachments = [], quote = content?.metadata?.quote || content?.quote) {
     const reasoningDisplay = ReasoningData.presentation(content);
     const messageId = content?.metadata?.messageId || content?.id;
     const contextExcluded = content?.metadata?.contextExcluded === true;
@@ -69,27 +69,25 @@
     const avatarHTML = role === 'system' ? `<i class="fa-solid ${avatarIcon}"></i>` : makeFramedAvatarHTML(
       isRemoteMode ? (role === 'assistant' ? remoteAvatars?.ai : remoteAvatars?.user) :
         (role === 'assistant' ? codeAgent?.settings?.aiPersona?.avatar : codeAgent?.settings?.userProfile?.avatar), role === 'assistant');
-    const rendered = (role === 'assistant') ? renderMarkdown(content) : escapeHtml(content);
-    // 懒渲染用：保留原始内容与角色，离屏折叠后滚回时重新渲染
-    msg.dataset.lazyRaw = content;
-    msg.dataset.lazyRole = (role === 'assistant') ? 'md' : 'text';
+    const markdown = role === 'assistant';
+    const rendered = markdown ? '' : escapeHtml(content);
     msg.innerHTML = `
       <div class="message-avatar">${avatarHTML}</div>
       <div class="message-body">
         <div class="message-content markdown-body">${rendered}</div>
         <div class="message-time">${new Date().toLocaleTimeString('zh-CN', {hour12: false})}</div>
       </div>`;
+    renderMessageQuote(msg, quote);
     msgsEl.appendChild(msg);
+    if (markdown) window.VirtualScroller.observeBody(msg, content);
     renderMessageAttachments(msg.querySelector('.message-body'), attachments);
     if (contextExcluded) { const badge = document.createElement('small'); badge.className = 'message-context-excluded'; badge.textContent = t('ui.messageEdit.excluded','已移出上下文'); msg.querySelector('.message-body').append(badge); }
     if (role === 'assistant') renderMessageReasoning(msg.querySelector('.message-body'), reasoningDisplay);
     window.CibypMessages?.bind(msg, {mode:'code', role, content});
-    // 增量推送：Code 消息追加到 WebUI
-    WebUIMirror.pushDomEvent({ type: 'dom_append', container: '#code-chat-messages', html: msg.outerHTML });
     scrollChatToBottom(msgsEl);
 
     // Track for history
-    if (track) codeMessages.push({ role, content, attachments: AttachmentData.normalize(attachments) });
+    if (track) codeMessages.push({ role, content, attachments: AttachmentData.normalize(attachments), quote });
   }
 
   function addCodeToolCall(data) {

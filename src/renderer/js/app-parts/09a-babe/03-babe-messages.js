@@ -39,7 +39,7 @@
     };
   }
 
-  function addBabeMessage(role, content, attachments = []) {
+  function addBabeMessage(role, content, attachments = [], quote = content?.metadata?.quote || content?.quote) {
     const reasoningDisplay = ReasoningData.presentation(content);
     const messageId = content?.metadata?.messageId || content?.id;
     const contextExcluded = content?.metadata?.contextExcluded === true;
@@ -56,10 +56,8 @@
     msg.className = 'babe-message ' + role;
     if (messageId) msg.dataset.messageId = messageId;
     if (contextExcluded) msg.dataset.contextExcluded = 'true';
-    const rendered = (role === 'assistant' || role === 'system') ? renderMarkdown(content) : escapeHtml(content);
-    // 懒渲染用：保留原始内容与角色，离屏折叠后滚回时重新渲染
-    msg.dataset.lazyRaw = content;
-    msg.dataset.lazyRole = (role === 'assistant' || role === 'system') ? 'md' : 'text';
+    const markdown = role === 'assistant' || role === 'system';
+    const rendered = markdown ? '' : escapeHtml(content);
     // 头像：assistant 用 Babe 头像（含头像框），user 用用户头像（含头像框），system 用图标
     let avatarHTML;
     if (role === 'assistant') {
@@ -77,15 +75,15 @@
         <div class="babe-msg-bubble markdown-body">${rendered}</div>
         <div class="babe-msg-time">${new Date().toLocaleTimeString('zh-CN', {hour12: false})}</div>
       </div>`;
+    renderMessageQuote(msg, quote);
     msgsEl.appendChild(msg);
+    if (markdown) window.VirtualScroller.observeBody(msg, content);
     renderMessageAttachments(msg.querySelector('.babe-msg-body'), attachments);
     if (contextExcluded) { const badge = document.createElement('small'); badge.className = 'message-context-excluded'; badge.textContent = t('ui.messageEdit.excluded','已移出上下文'); msg.querySelector('.babe-msg-body').append(badge); }
     if (role === 'assistant') renderMessageReasoning(msg.querySelector('.babe-msg-body'), reasoningDisplay);
     window.CibypMessages?.bind(msg, {mode:'babe', role, content});
-    // 增量推送：Babe 消息追加到 WebUI
-    WebUIMirror.pushDomEvent({ type: 'dom_append', container: '#babe-chat-messages', html: msg.outerHTML });
     scrollChatToBottom(msgsEl);
-    babeMessages.push({ role, content, attachments: AttachmentData.normalize(attachments) });
+    babeMessages.push({ role, content, attachments: AttachmentData.normalize(attachments), quote });
   }
 
   function addBabeToolCall(data) {

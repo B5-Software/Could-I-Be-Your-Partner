@@ -26,6 +26,12 @@ async function buildApp() {
     fs.readFileSync(path.join(root, 'src/renderer/legacy-parts.json'), 'utf8'),
   );
   const header = [
+    'import { tablerIcon } from ' +
+      JSON.stringify(path.join(root, 'src/renderer/core/interface-icon.ts')) +
+      ';',
+    'import builtinAvatarFrames from ' +
+      JSON.stringify(path.join(root, 'src/shared/avatar-frames.json')) +
+      ';',
     'import updateRestartLabels from ' +
       JSON.stringify(path.join(root, 'src/shared/update-restart-labels.json')) +
       ';',
@@ -46,6 +52,18 @@ async function buildApp() {
       ';',
     'import { EntropyObservatory } from ' +
       JSON.stringify(path.join(root, 'src/renderer/core/entropy-observatory.ts')) +
+      ';',
+    'import { TarotDraw3DController } from ' +
+      JSON.stringify(path.join(root, 'src/renderer/core/tarot-draw-3d.ts')) +
+      ';',
+    'import { renderDraftQuote, clearDraftQuote, renderMessageQuote } from ' +
+      JSON.stringify(path.join(root, 'src/renderer/core/composer-quote.ts')) +
+      ';',
+    'import { ComposerMentionsController, formatUserRichTokensHtml } from ' +
+      JSON.stringify(path.join(root, 'src/renderer/core/composer-mentions.ts')) +
+      ';',
+    'import { buildTopicIndex, filterHistoriesByTopic, mergeTopics, normalizeTopic } from ' +
+      JSON.stringify(path.join(root, 'src/shared/topics.js')) +
       ';',
     'import { CasPanel } from ' +
       JSON.stringify(path.join(root, 'src/renderer/core/cas-panel.ts')) +
@@ -138,7 +156,7 @@ async function buildApp() {
     format: 'iife',
     target: 'chrome120',
     alias: { electron: path.join(preloadDirectory, 'browser-electron.js') },
-    define: { 'process.platform': 'window.cibypPlatform' },
+    define: { 'process.platform': 'window.cibypPlatform', __CIBYP_RUST__: 'false' },
   });
   const preloads = fs
     .readdirSync(preloadDirectory)
@@ -155,7 +173,32 @@ async function buildApp() {
       format: 'iife',
       target: 'chrome120',
       alias: { electron: path.join(preloadDirectory, 'browser-electron.js') },
-      define: { 'process.platform': 'window.cibypPlatform' },
+      define: { 'process.platform': 'window.cibypPlatform', __CIBYP_RUST__: 'false' },
+    });
+  }
+  const surfaces = require('../src/gui-v3/surfaces.cjs').pages;
+  for (const page of ['', ...Object.values(surfaces)]) {
+    const preload = page ? page + '-preload.js' : 'preload.js';
+    const source = page.startsWith('voice-') ? 'voice-preload.js' : preload;
+    const isolated = page === 'vm-desktop' || page.startsWith('voice-');
+    const preamble =
+      "window.cibypPlatform='win32';" +
+      (page ? `window.cibypSurface=${JSON.stringify(page)};` : '');
+    await esbuild.build({
+      stdin: {
+        contents:
+          preamble +
+          (isolated ? '' : "require('./preload.js');") +
+          (page ? "require('./" + source + "');" : ''),
+        resolveDir: preloadDirectory,
+      },
+      outfile: path.join(preloadDirectory, 'generated/v3-' + preload),
+      bundle: true,
+      platform: 'browser',
+      format: 'iife',
+      target: 'chrome120',
+      alias: { electron: path.join(preloadDirectory, 'browser-electron.js') },
+      define: { 'process.platform': '"win32"', __CIBYP_RUST__: 'true' },
     });
   }
   await esbuild.build({

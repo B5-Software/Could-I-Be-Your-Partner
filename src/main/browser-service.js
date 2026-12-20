@@ -1022,28 +1022,20 @@ ipcMain.handle('pw:closeBrowser', async () => {
 });
 
 // ---- 头像框系统 ----
-// 列出所有内置 SVG 头像框
+// Avatar frames and custom presets share the same catalogue.
+const presets = require('./services/avatar-presets').createAvatarPresets(path.join(getUserDataPath(),'data'),getSettings,require('electron').nativeImage);
 ipcMain.handle('avatar-frames:list', async () => {
-  try {
-    const framesDir = path.join(__dirname, '..', 'renderer', 'assets', 'avatar-frames');
-    const files = await fs.promises.readdir(framesDir);
-    const list = files
-      .filter(f => f.endsWith('.svg'))
-      .sort()
-      .map(f => ({ id: f.replace(/\.svg$/, ''), file: f }));
-    return { ok: true, frames: list };
-  } catch (e) { return { ok: false, frames: [], error: e.message }; }
+  try {return {ok:true, frames:await presets.frames()};}
+  catch (e) {return {ok:false,frames:[],error:e.message};}
 });
-
-// 读取单个 SVG 头像框内容
-ipcMain.handle('avatar-frames:get', async (_, id) => {
-  try {
-    if (typeof id !== 'string' || !/^[\w-]+(?:\.svg)?$/.test(id)) return { ok: false, error: 'Invalid avatar frame' };
-    const file = id.endsWith('.svg') ? id : `${id}.svg`;
-    const filePath = path.join(__dirname, '..', 'renderer', 'assets', 'avatar-frames', file);
-    const content = await fs.promises.readFile(filePath, 'utf8');
-    return { ok: true, content };
-  } catch (e) { return { ok: false, error: e.message }; }
+ipcMain.handle('avatar-frames:get', async (_,id) => {
+  try {return {ok:true,content:await presets.frame(id)};}
+  catch (e) {return {ok:false,error:e.message};}
+});
+ipcMain.handle('window:avatarPresets', async (event,action,args) => {
+  if (!getMainWindow() || event.sender !== getMainWindow().webContents || event.senderFrame !== event.sender.mainFrame)
+    throw Error('Desktop window required');
+  return presets.request(action,args);
 });
 
 // 隐藏 Playwright 横幅（不关闭浏览器）— Agent 工作完成时调用
@@ -1069,5 +1061,5 @@ ipcMain.handle('pw:hideBanner', () => {
       return { ...meta, screenshotPath, screenshotUrl: screenshotPath ? `file://${screenshotPath}` : '', location: 'vm' };
     } finally { await context.close(); }
   }
-  return { _hidePwBanner, ensureBrowser, renderVm, _getPwSettings, _defaultUserDataDir, dirStats, copyDirWithProgress, _getPersistentProfileDir, _getCloneProfileDir };
+  return { _hidePwBanner, ensureBrowser, renderVm, _getPwSettings, _defaultUserDataDir, dirStats, copyDirWithProgress, _getPersistentProfileDir, _getCloneProfileDir, avatarPresets: presets.request };
 };

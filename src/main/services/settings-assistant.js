@@ -60,7 +60,7 @@ const FIELDS = [
     'boolean',
   ],
   ['language', 'language', 'setting-language', 'Language', ['zh-CN', 'en', 'de']],
-  ['theme.frontend', 'theme', 'setting-frontend', 'Interface', ['v1', 'v2']],
+  ['theme.frontend', 'theme', 'setting-frontend', 'Interface', ['v1', 'v2', 'v3']],
   ['theme.contentWidth', 'theme', 'setting-content-width', 'Chat content width', [720, 1920]],
   [
     'theme.density',

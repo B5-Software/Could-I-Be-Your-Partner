@@ -6,7 +6,7 @@
     return `<span class="attachment-copy"><span class="attachment-name" title="${escapeHtml(att.name)}">${escapeHtml(att.name)}</span><small>${escapeHtml(detail)}</small></span>`;
   }
   async function chooseAttachmentFiles(button, options = { multiple: true }) {
-    const browser = /^https?:$/.test(location.protocol);
+    const browser = /^https?:$/.test(location.protocol) && (!window.cibypDesktop || !!remoteBaseUrl);
     const vm = (await window.api.runtime.getLocation()).location === 'vm';
     if (!browser && !vm) return window.api.openFileDialog(options);
     const local = await new Promise(resolve => {
@@ -143,6 +143,7 @@
   // Attach file button
   if (btnAttachFile) {
     btnAttachFile.addEventListener('click', async () => {
+      const draft = currentAttachments;
       const result = await chooseAttachmentFiles(btnAttachFile, { multiple: true });
       if (result.ok && result.paths) {
         for (const p of result.paths) {
@@ -152,7 +153,7 @@
           const vmPath = (typeof window.api?.runtimeToVmPath === 'function')
             ? (await window.api.runtimeToVmPath(p).then(r => (r && r.ok && r.path) ? r.path : p).catch(() => p))
             : p;
-          currentAttachments.push({ name, path: vmPath, hostPath: p, isImage });
+          draft.push({ name, path: vmPath, hostPath: p, isImage });
         }
         renderAttachments();
       }
@@ -162,12 +163,13 @@
   // WebUI 上传文件后通知渲染器刷新附件列表
   if (typeof window.api?.onWebControlFileUploaded === 'function') {
     window.api.onWebControlFileUploaded(async (data) => {
+      const draft = currentAttachments;
       if (data && data.path) {
         const hostPath = data.path;
         const vmPath = (typeof window.api?.runtimeToVmPath === 'function')
           ? await window.api.runtimeToVmPath(hostPath).then(r => (r && r.ok && r.path) ? r.path : hostPath).catch(() => hostPath)
           : hostPath;
-        currentAttachments.push({ name: data.name, path: vmPath, hostPath, isImage: data.isImage });
+        draft.push({ name: data.name, path: vmPath, hostPath, isImage: data.isImage });
         renderAttachments();
       }
     });
@@ -227,6 +229,7 @@
 
   // Paste image
   chatInput.addEventListener('paste', async (e) => {
+    const draft = currentAttachments;
     const items = e.clipboardData?.items;
     if (!items) return;
     for (const item of items) {
@@ -239,7 +242,7 @@
           const arrayBuffer = await file.arrayBuffer();
           const result = await window.api.saveUploadedFile(name, arrayBuffer);
           if (result.ok) {
-            currentAttachments.push({ name, path: result.path, isImage: true });
+            draft.push({ name, path: result.path, isImage: true });
             renderAttachments();
           }
         }

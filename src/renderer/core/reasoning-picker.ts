@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+import { tablerIcon } from './interface-icon';
 import { openModelPicker, type ModelChoices } from './model-picker';
 
 const effortLabels: Record<string, string> = {
@@ -43,8 +44,7 @@ export function openReasoningPicker(anchor: HTMLButtonElement, actions: Actions)
   const bolt = document.createElement('span');
   bolt.className = 'reasoning-picker-bolt';
   bolt.setAttribute('aria-hidden', 'true');
-  bolt.innerHTML =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m13 3-8 10h6l-1 8 9-12h-6Z"/></svg>';
+  bolt.innerHTML = tablerIcon('automation');
   const copy = document.createElement('div'),
     level = document.createElement('strong'),
     model = document.createElement('button'),
@@ -54,8 +54,7 @@ export function openReasoningPicker(anchor: HTMLButtonElement, actions: Actions)
   reset.className = 'reasoning-picker-reset';
   reset.title = text('reset', '恢复默认强度');
   reset.setAttribute('aria-label', reset.title);
-  reset.innerHTML =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>';
+  reset.innerHTML = tablerIcon('reset');
   copy.append(level, model);
   header.append(bolt, copy, reset);
   const track = document.createElement('div');

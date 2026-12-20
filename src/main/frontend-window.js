@@ -66,8 +66,14 @@ async function startFrontend(address) {
   bootTimer.unref();
   const source = ['api-facade.js', 'splash-preload.js'].map(file => fs.readFileSync(path.join(__dirname, '../preload', file), 'utf8')).join('\n');
   const channels = new Set([...source.matchAll(/ipcRenderer\.(?:invoke|send)\(['"]([^'"]+)['"]/g)].map(m => m[1]));
+  channels.add('window:openRust');
   const invokeChannels = new Set([...source.matchAll(/ipcRenderer\.invoke\(['"]([^'"]+)['"]/g)].map(m => m[1]));
   async function local(event, channel, args) {
+    if (channel === 'window:openRust') {
+      if (event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame)
+        throw Error('Desktop window required');
+      return require('./core/rust-launcher').openRustWindow(app, args[0]);
+    }
     if (channel === 'window:minimize') return window.minimize();
     if (channel === 'window:maximize') return window.isMaximized() ? window.unmaximize() : window.maximize();
     if (channel === 'window:close') return window.close();
