@@ -167,7 +167,11 @@ export class QuantWorkbench {
     window.addEventListener('cibyp:page-changed', (event) => {
       const page = (event as CustomEvent<{ page: string }>).detail.page;
       this.active = page === 'quant';
-      if (this.active) void this.open().catch((error) => this.error(error));
+      const gating = (
+        window as unknown as { CibypBackendGating?: { isSupported?: (f: string) => boolean } }
+      ).CibypBackendGating;
+      if (this.active && gating?.isSupported?.('quant') !== false)
+        void this.open().catch((error) => this.error(error));
       else {
         this.exitChart();
         this.layout.cancel();

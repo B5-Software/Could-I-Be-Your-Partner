@@ -813,3 +813,12 @@ html[data-animations="off"] .eo-bit,
 html[data-animations="off"] .eo-canvas-actions button {
   transition: none;
 }
+
+.settings-panel[data-tab="entropy"].backend-panel-gated {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 6px 8px 8px 6px;
+  color: var(--text-primary);
+}

@@ -28,7 +28,7 @@
     const loaders = {
       tools: () => { codeEditorModeFilter = currentMode || 'chat'; return loadToolsPage(); },
       skills: () => loadSkillsPage(), knowledge: () => loadKnowledgePage(), memory: () => loadMemoryPage(),
-      automation: () => loadAutomationPage(), settings: () => loadSettingsPage(), history: () => loadHistoryPage(),
+      automation: () => window.CibypBackendGating?.isSupported?.('automation') === false ? undefined : loadAutomationPage(), settings: () => loadSettingsPage(), history: () => loadHistoryPage(),
       code: async () => { await loadCodePage(); await ensureCodeFirstSession(); },
       'code-history': () => loadCodeHistoryPage(), babe: () => initBabeAgent(), 'babe-history': () => loadBabeHistoryPage()
     };

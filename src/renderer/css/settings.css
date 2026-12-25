@@ -1833,3 +1833,115 @@ input[id^="setting-budget-peak-"][type="text"]:focus {
   align-items: center;
   gap: 8px;
 }
+
+/* ---- Rust 轻量后端功能门控指示（1:1 对齐 V3） ---- */
+.settings-tab.backend-feature-gated {
+  color: var(--text-tertiary);
+  opacity: 0.78;
+}
+.settings-tab.backend-feature-gated:hover,
+.settings-tab.backend-feature-gated.active {
+  opacity: 1;
+}
+.settings-tab.backend-feature-gated > .backend-gate-lock {
+  margin-left: auto;
+  font-size: 11px;
+  width: auto;
+  color: var(--text-tertiary);
+  opacity: 0.85;
+  flex: none;
+}
+
+/* V1 左侧窄图标栏：右上角微缩锁标 */
+.nav-item.backend-feature-gated {
+  position: relative;
+  color: var(--text-tertiary);
+  opacity: 0.76;
+}
+.nav-item.backend-feature-gated:hover,
+.nav-item.backend-feature-gated.active {
+  opacity: 1;
+}
+.nav-item.backend-feature-gated > .backend-gate-lock {
+  position: absolute;
+  top: 5px;
+  right: 7px;
+  font-size: 9px;
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+
+/* V2 侧栏导航项：右侧锁标（与 V3 侧栏/设置栏完全一致） */
+html[data-shell-layout='sidebar'] .v2-nav-slot .nav-item.backend-feature-gated > .backend-gate-lock {
+  position: static;
+  margin-left: auto;
+  font-size: 11px;
+  width: auto;
+  color: var(--text-tertiary);
+  opacity: 0.85;
+  flex: none;
+}
+
+/* 门控页面 / 设置面板内嵌居中提示卡（与 V3 render_gated_feature 视觉一致） */
+.backend-panel-gated > :not(.backend-gated-overlay) {
+  display: none !important;
+}
+.page.backend-panel-gated.active {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+}
+.settings-panel.backend-panel-gated.active {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+}
+.backend-gated-overlay {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 240px;
+  padding: 24px;
+}
+.backend-gated-card {
+  width: 100%;
+  max-width: 540px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  padding: 24px 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+.backend-gated-icon {
+  font-size: 30px;
+  color: var(--text-tertiary);
+  margin-bottom: 2px;
+}
+.backend-gated-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.backend-gated-body {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  max-width: 440px;
+}
+.backend-gated-switch-btn {
+  margin-top: 8px;
+  min-width: 168px;
+  height: 34px;
+  padding: 0 18px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 6px;
+}

@@ -1,5 +1,14 @@
   async function loadSettingsPage() {
-    const s = await readSettings();
+    const s = (await readSettings()) || {};
+    s.llm = s.llm || {};
+    s.imageGen = s.imageGen || {};
+    s.aiPersona = s.aiPersona || {};
+    s.userProfile = s.userProfile || {};
+    s.babe = s.babe || {};
+    s.theme = s.theme || {};
+    s.security = s.security || {};
+    s.proxy = s.proxy || {};
+    s.runtime = s.runtime || {};
     refreshChatGPTAccounts();
     loadWebResearchSettings(s);
     loadTuiPreferences(s);

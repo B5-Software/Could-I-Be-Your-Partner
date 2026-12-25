@@ -260,7 +260,10 @@ export class SuperAgentPanel {
     window.addEventListener('cibyp:page-changed', (e) => {
       const active = (e as CustomEvent<{ page: string }>).detail?.page === 'superagent';
       this.pageActive = active;
-      if (active) {
+      const gating = (
+        window as unknown as { CibypBackendGating?: { isSupported?: (f: string) => boolean } }
+      ).CibypBackendGating;
+      if (active && gating?.isSupported?.('superAgent') !== false) {
         void this.refresh();
       } else {
         this.stopAutoPoll();
