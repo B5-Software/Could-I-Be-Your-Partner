@@ -467,7 +467,7 @@ function buildMacosDmgInstaller(stageRoot, outFile, { version, arch }) {
       path.join(stageRoot, 'slim-manifest.json'),
       path.join(resourcesDir, 'slim-manifest.json'),
     );
-    for (const helper of ['native-tray', 'wallet-signer', 'quant-engine']) {
+    for (const helper of ['aria2', 'native-tray', 'wallet-signer', 'quant-engine']) {
       const src = path.join(stageRoot, helper);
       if (fs.existsSync(src)) {
         copyFilteredDir(src, path.join(resourcesDir, helper));
@@ -582,7 +582,13 @@ function buildLinuxDebInstaller(stageRoot, outFile, { version, arch }) {
 
   try {
     copyFilteredDir(stageRoot, optDir);
-    for (const bin of ['cibyp', 'cibyp-backend-rs', 'cibyp-tui-rs', 'install-desktop.sh']) {
+    for (const bin of [
+      'cibyp',
+      'cibyp-backend-rs',
+      'cibyp-tui-rs',
+      'install-desktop.sh',
+      'aria2/aria2c',
+    ]) {
       const target = path.join(optDir, bin);
       if (fs.existsSync(target)) fs.chmodSync(target, 0o755);
     }
@@ -836,16 +842,45 @@ async function packageSlim(rawOpts = {}) {
     };
   }
 
-  // Copy optional pre-prepared Rust native helper resources if present for this target
+  // Copy target-specific native helper resources (aria2c, wallet-signer, quant-engine, macOS tray).
+  // Asset folders use electron-builder naming (`win-x64`, `mac-arm64`, `linux-x64`), with `win32-x64` fallback.
   const targetKey = `${opts.platform}-${opts.arch}`;
+  const includedHelpers = [];
   for (const helper of [
-    { from: `assets/wallet-signer/${targetKey}`, to: 'wallet-signer' },
-    { from: `assets/quant-engine/${targetKey}`, to: 'quant-engine' },
-    { from: `assets/native-tray/${targetKey}`, to: 'native-tray' },
+    {
+      base: 'assets/aria2',
+      to: 'aria2',
+      exec: opts.platform === 'win32' ? 'aria2c.exe' : 'aria2c',
+    },
+    { base: 'assets/wallet-signer', to: 'wallet-signer' },
+    { base: 'assets/quant-engine', to: 'quant-engine' },
+    { base: 'assets/native-tray', to: 'native-tray', exec: 'cibyp-tray' },
   ]) {
-    const absFrom = path.join(PROJECT_ROOT, helper.from);
-    if (fs.existsSync(absFrom)) {
-      copyFilteredDir(absFrom, path.join(stageRoot, helper.to));
+    const absFrom =
+      [
+        path.join(PROJECT_ROOT, helper.base, label),
+        path.join(PROJECT_ROOT, helper.base, targetKey),
+      ].find((p) => fs.existsSync(p)) || null;
+    if (absFrom) {
+      const dstDir = path.join(stageRoot, helper.to);
+      copyFilteredDir(absFrom, dstDir);
+      includedHelpers.push(helper.to);
+      if (helper.exec && opts.platform !== 'win32') {
+        const execPath = path.join(dstDir, helper.exec);
+        if (fs.existsSync(execPath)) {
+          fs.chmodSync(execPath, 0o755);
+          if (opts.platform === 'darwin' && process.platform === 'darwin') {
+            spawnSync(
+              '/usr/bin/codesign',
+              ['--force', '--sign', '-', '--timestamp=none', execPath],
+              {
+                encoding: 'utf8',
+                timeout: 30000,
+              },
+            );
+          }
+        }
+      }
     }
   }
 
@@ -869,6 +904,7 @@ async function packageSlim(rawOpts = {}) {
     integrityFileCount: integrityManifest.fileCount,
     launcher: copiedBinaries.cibyp?.file || 'cibyp' + ext,
     binaries: copiedBinaries,
+    helpers: includedHelpers,
     runtimeResources: {
       node: {
         version: nodeLock.version,

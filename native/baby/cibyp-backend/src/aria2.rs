@@ -74,7 +74,12 @@ impl Aria2Manager {
 
     fn find_aria2c(&self) -> Option<PathBuf> {
         let exe = if cfg!(windows) { "aria2c.exe" } else { "aria2c" };
-        let os = match std::env::consts::OS {
+        let label_os = match std::env::consts::OS {
+            "windows" => "win",
+            "macos" => "mac",
+            other => other,
+        };
+        let raw_os = match std::env::consts::OS {
             "windows" => "win32",
             "macos" => "darwin",
             other => other,
@@ -85,13 +90,23 @@ impl Aria2Manager {
             other => other,
         };
         let mut cands = vec![
-            self.repo_root.join("assets").join("aria2").join(format!("{os}-{arch}")).join(exe),
+            self.repo_root
+                .join("assets")
+                .join("aria2")
+                .join(format!("{label_os}-{arch}"))
+                .join(exe),
+            self.repo_root
+                .join("assets")
+                .join("aria2")
+                .join(format!("{raw_os}-{arch}"))
+                .join(exe),
         ];
         if let Ok(cur) = std::env::current_exe()
             && let Some(dir) = cur.parent()
         {
             cands.insert(0, dir.join("aria2").join(exe));
-            cands.insert(1, dir.join("../aria2").join(exe));
+            cands.insert(1, dir.join("../Resources/aria2").join(exe));
+            cands.insert(2, dir.join("../aria2").join(exe));
         }
         cands.into_iter().find(|p| p.is_file())
     }
