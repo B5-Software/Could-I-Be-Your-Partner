@@ -28,6 +28,7 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
+      - run: npm run build:backend
       - name: Install the wallet signer's pinned Rust toolchain and target
         run: node scripts/lib/wallet-signer-runtime.cjs --install-toolchain
       - name: Install the native musl linker
@@ -97,6 +98,7 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      - run: npm run build:backend
       - run: npm run build:computer
       - run: node --test tests/unit/computer-use.test.cjs
       - run: npx electron tests/integration/macos-computer-smoke.cjs

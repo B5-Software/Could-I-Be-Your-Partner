@@ -38,6 +38,8 @@ jobs:
           JS
       - run: npm ci
         if: steps.version.outputs.needed == 'true'
+      - run: npm run build:backend
+        if: steps.version.outputs.needed == 'true'
       - name: Verify local signing with real Electron helpers and renderer
         if: steps.version.outputs.needed == 'true'
         run: node --test tests/unit/npm-macos-sign.test.cjs tests/unit/npm-distribution.test.cjs tests/unit/npm-download.test.cjs tests/integration/npm-macos-sign.cjs

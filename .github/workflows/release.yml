@@ -40,6 +40,8 @@ jobs:
           node-version: '24'
       - name: 安装依赖
         run: npm ci
+      - name: 编译 TypeScript 后端产物
+        run: npm run build:backend
       - name: 验证生产依赖与脱离开发依赖的启动加载
         run: npm run check:runtime-deps
       - name: 验证随包固件与源码指纹
@@ -191,6 +193,8 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+      - name: Build TypeScript backend outputs
+        run: npm run build:backend
 
       - name: Install pinned native quant toolchain and target
         run: node scripts/lib/quant-engine-runtime.cjs --install-toolchain

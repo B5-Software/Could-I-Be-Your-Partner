@@ -11,7 +11,7 @@
     "test:gui:v3": "cargo test --manifest-path native/gui-v3/Cargo.toml && node --test tests/unit/gui-v3.test.cjs",
     "test:superagent": "npm run build-app-bundle && node --test tests/unit/super-agent.test.cjs && node tests/integration/super-agent-backend.cjs && node scripts/electron-test.cjs tests/integration/super-agent-ui.cjs",
     "test:superagent:bundle": "npm run build:node-core && node tests/integration/super-agent-backend.cjs --bundled",
-    "check:runtime-deps": "node scripts/check-runtime-deps.cjs",
+    "check:runtime-deps": "npm run build:backend && node scripts/check-runtime-deps.cjs",
     "test:quant:chain": "node scripts/test-quant-chain.cjs",
     "test:wallet:networks": "npm run prepare:wallet-signer && node scripts/test-quant-chain.cjs --networks",
     "test:wallet:apps": "npm run prepare:wallet-signer && node scripts/test-quant-chain.cjs --apps",

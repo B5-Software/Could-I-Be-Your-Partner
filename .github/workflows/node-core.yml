@@ -22,6 +22,7 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      - run: npm run build:backend
       - run: node scripts/sync-remote.cjs --check
       - run: node scripts/generate-api-capabilities.cjs --check
       - run: npm run build-app-bundle
