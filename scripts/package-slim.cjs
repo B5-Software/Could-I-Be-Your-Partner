@@ -191,7 +191,14 @@ function stageNodeSourceTree(appDstRoot, { platform }) {
       return !SKIPPED_SRC_SUBDIRS.has(entry.name);
     }
     const ext = path.extname(entry.name).toLowerCase();
-    if (ext === '.map' || ext === '.ts' || ext === '.md' || ext === '.mm' || ext === '.gyp') {
+    if (
+      ext === '.map' ||
+      ext === '.ts' ||
+      ext === '.cts' ||
+      ext === '.md' ||
+      ext === '.mm' ||
+      ext === '.gyp'
+    ) {
       return false;
     }
     const posix = fullPath.split(path.sep).join('/');

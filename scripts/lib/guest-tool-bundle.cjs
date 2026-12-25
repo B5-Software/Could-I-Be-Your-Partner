@@ -2,6 +2,7 @@
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { tsSourceFirstPlugin } = require('./ts-source-resolve.cjs');
 
 // ESM SDKs read their own package metadata with createRequire(import.meta.url).
 // A deployed worker has no node_modules or package.json beside it. Preserve
@@ -43,7 +44,7 @@ async function buildGuestToolWorker(root) {
     platform: 'node',
     format: 'cjs',
     target: 'node20.19',
-    plugins: [sdkMetadataPlugin()],
+    plugins: [tsSourceFirstPlugin(), sdkMetadataPlugin()],
     // Other ESM dependencies may need a require rooted in the deployed worker.
     define: { 'import.meta.url': '__cibypGuestModuleUrl' },
     banner: {

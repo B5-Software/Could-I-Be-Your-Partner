@@ -11,7 +11,8 @@ async function build(output = path.join(root, 'dist/wallet-browser')) {
   const assets = ['manifest.json', 'popup.html', 'popup.css'];
   const entries = ['background', 'content', 'provider', 'popup'];
   for (const file of assets) fs.copyFileSync(path.join(source, file), path.join(output, file));
-  const { getPrefixSlice } = require('../src/shared/i18n.cjs');
+  await Promise.resolve(require('./build-backend-ts.cjs').buildBackend({ quiet: true }));
+  const { getPrefixSlice } = require('../build/backend/shared/i18n.cjs');
   const walletBrowserLabels = getPrefixSlice('panel.walletBrowser');
   for (const name of entries)
     await require('esbuild').build({

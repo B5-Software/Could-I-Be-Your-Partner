@@ -32,7 +32,7 @@
     "build:computer": "node scripts/build-macos-computer.js",
     "test": "npm run test:unit && npm run test:legacy",
     "build-app-bundle": "npm run build:backend && node scripts/build-app-bundle.js",
-    "build:node-core": "node scripts/sync-remote.cjs --check && node scripts/build-node-core.cjs",
+    "build:node-core": "node scripts/build-backend-ts.cjs --quiet && node scripts/sync-remote.cjs --check && node scripts/build-node-core.cjs",
     "build:rust-core": "node scripts/build-rust-core.cjs",
     "package:slim": "npm run build:backend && node scripts/package-slim.cjs",
     "build:slim:win:x64": "node scripts/package-slim.cjs --platform win32 --arch x64",

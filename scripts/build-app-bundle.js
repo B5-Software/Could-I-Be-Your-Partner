@@ -9,7 +9,40 @@ const { assembleLegacy } = require('./lib/renderer-parts.cjs');
 const root = path.resolve(__dirname, '..');
 const partsDirectory = path.join(root, 'src/renderer/js/app-parts');
 
+const LEGACY_SHARED_SCRIPTS = [
+  'agent-iterations.js',
+  'interactive-content.js',
+  'provider-limits.js',
+  'token-policy.js',
+  'approval-policy.js',
+  'settings-overview.js',
+  'environment-panel.js',
+  'token-usage.js',
+  'attachments.js',
+  'text-edit.js',
+  'avatar-source.js',
+  'reasoning.js',
+  'babe-relationship.js',
+  'tor-bridges.js',
+  'editor-colors.js',
+];
+
+function emitLegacySharedScripts() {
+  const outDir = path.join(root, 'src/shared/generated');
+  fs.mkdirSync(outDir, { recursive: true });
+  for (const name of LEGACY_SHARED_SCRIPTS) {
+    const src = path.join(root, 'build/backend/shared', name);
+    if (!fs.existsSync(src)) throw new Error('Missing compiled shared script: ' + name);
+    fs.copyFileSync(src, path.join(outDir, name));
+  }
+  const prompts = path.join(root, 'build/backend/shared/locales/agent-prompts.js');
+  if (!fs.existsSync(prompts)) throw new Error('Missing compiled shared script: agent-prompts.js');
+  fs.copyFileSync(prompts, path.join(outDir, 'agent-prompts.js'));
+}
+
 async function buildApp() {
+  await require('./build-backend-ts.cjs').buildBackend({ quiet: true });
+  emitLegacySharedScripts();
   if (process.platform === 'win32') require('./lib/ime-index.cjs').prepareImeIndex(root);
   require('./lib/i18n-build.cjs').buildI18nArtifacts(root);
   require('./lib/settings-catalog.cjs').buildSettingsCatalog(root);
@@ -71,7 +104,7 @@ async function buildApp() {
       JSON.stringify(path.join(root, 'src/renderer/core/composer-mentions.ts')) +
       ';',
     'import { buildTopicIndex, filterHistoriesByTopic, mergeTopics, normalizeTopic } from ' +
-      JSON.stringify(path.join(root, 'src/shared/topics.js')) +
+      JSON.stringify(path.join(root, 'src/shared/topics.ts')) +
       ';',
     'import { CasPanel } from ' +
       JSON.stringify(path.join(root, 'src/renderer/core/cas-panel.ts')) +
@@ -161,7 +194,7 @@ async function buildApp() {
     target: 'chrome120',
     define: {
       CIBYP_BROWSER_DIALOG_LABELS: JSON.stringify(
-        require('../src/shared/i18n.cjs').getPrefixSlice('ui.vmFileDialog'),
+        require('../build/backend/shared/i18n.cjs').getPrefixSlice('ui.vmFileDialog'),
       ),
     },
   });
@@ -178,7 +211,7 @@ async function buildApp() {
   const preloads = fs
     .readdirSync(preloadDirectory)
     .filter((file) => file === 'preload.js' || file.endsWith('-preload.js'));
-  for (const page of Object.values(require('../src/shared/browser-pages'))) {
+  for (const page of Object.values(require('../build/backend/shared/browser-pages.js'))) {
     await esbuild.build({
       stdin: {
         contents: "require('./preload.js'); require('./" + page + "-preload.js');",
@@ -239,7 +272,7 @@ async function buildApp() {
     external: ['vscode'],
     define: {
       CIBYP_CODEOSS_EXT_LABELS: JSON.stringify(
-        require('../src/shared/i18n.cjs').getPrefixSlice('ext.codeoss'),
+        require('../build/backend/shared/i18n.cjs').getPrefixSlice('ext.codeoss'),
       ),
     },
   });

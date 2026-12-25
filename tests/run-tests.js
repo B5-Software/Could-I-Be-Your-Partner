@@ -18,8 +18,18 @@ function readMainSource() {
   const fs = require('node:fs'), path = require('node:path');
   const root = path.join(__dirname, '../src/main');
   const dirs = ['ipc', 'services', 'settings'];
-  return fs.readFileSync(path.join(root, 'main.js'), 'utf8') + '\n' + dirs.flatMap(dir =>
-    fs.readdirSync(path.join(root, dir)).filter(file => file.endsWith('.js')).sort().map(file => fs.readFileSync(path.join(root, dir, file), 'utf8'))).join('\n');
+  const sourceFiles = (dir) =>
+    fs
+      .readdirSync(path.join(root, dir))
+      .filter((file) => /\.(?:js|ts|cts)$/.test(file) && !file.endsWith('.d.ts'))
+      .sort()
+      .map((file) => fs.readFileSync(path.join(root, dir, file), 'utf8'))
+      .join('\n');
+  return (
+    fs.readFileSync(path.join(root, 'main.js'), 'utf8') +
+    '\n' +
+    dirs.flatMap((dir) => sourceFiles(dir)).join('\n')
+  );
 }
 function readPreloadSource() {
   const fs = require('node:fs'), path = require('node:path');

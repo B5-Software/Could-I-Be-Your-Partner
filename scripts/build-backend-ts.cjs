@@ -24,7 +24,7 @@ const esbuild = require('esbuild');
 const ROOT = path.resolve(__dirname, '..');
 const BUILD_ROOT = path.join(ROOT, 'build', 'backend');
 const MANIFEST_FILE = path.join(ROOT, '.cache', 'backend-build-manifest.json');
-const MANIFEST_VERSION = 1;
+const MANIFEST_VERSION = 2;
 
 const SRC_DIRS = ['shared', 'main', 'agent', 'gui-v3', 'tui', 'preload', 'data', 'tools'];
 const SKIPPED_EXTENSIONS = new Set(['.map', '.md', '.mm', '.gyp', '.tsx', '.mts']);
@@ -119,8 +119,12 @@ function collectAll() {
     if (SKIPPED_EXTENSIONS.has(ext)) return;
     // A TypeScript source shadows its legacy JS/CJS file (e.g. compatibility shim).
     if (ext === '.js' || ext === '.cjs') {
-      const twin = abs.slice(0, -ext.length) + (ext === '.cjs' ? '.cts' : '.ts');
-      if (fs.existsSync(twin)) return;
+      const stem = abs.slice(0, -ext.length);
+      const twins =
+        ext === '.cjs'
+          ? [stem + '.cts']
+          : [stem + '.ts', stem + '.cts'];
+      if (twins.some((twin) => fs.existsSync(twin))) return;
     }
     copyEntries.push({
       srcAbs: abs,
@@ -211,27 +215,32 @@ function collectAll() {
 async function compileTs(changed) {
   if (!changed.length) return;
   const srcRoot = path.join(ROOT, 'src');
-  const groups = new Map(); // outbase -> { entries: [], outdir }
-  for (const item of changed) {
-    const isBin = item.srcRel.startsWith('bin/');
-    const outbase = isBin ? path.join(ROOT, 'bin') : srcRoot;
-    const outdir = isBin ? path.join(BUILD_ROOT, 'bin') : BUILD_ROOT;
-    const key = outbase + '|' + outdir;
-    if (!groups.has(key)) groups.set(key, { outbase, outdir, entries: [] });
-    groups.get(key).entries.push(item.srcAbs);
-  }
-  for (const group of groups.values()) {
-    await esbuild.build({
-      entryPoints: group.entries,
-      outbase: group.outbase,
-      outdir: group.outdir,
-      bundle: false,
-      platform: 'node',
-      format: 'cjs',
-      target: 'node24',
-      sourcemap: true,
-      logLevel: 'silent',
-    });
+  for (const kind of ['ts', 'cts']) {
+    const subset = changed.filter((item) => (item.ext === '.cts' ? 'cts' : 'ts') === kind);
+    if (!subset.length) continue;
+    const groups = new Map(); // outbase|outdir -> { entries: [], outbase, outdir }
+    for (const item of subset) {
+      const isBin = item.srcRel.startsWith('bin/');
+      const outbase = isBin ? path.join(ROOT, 'bin') : srcRoot;
+      const outdir = isBin ? path.join(BUILD_ROOT, 'bin') : BUILD_ROOT;
+      const key = outbase + '|' + outdir;
+      if (!groups.has(key)) groups.set(key, { outbase, outdir, entries: [] });
+      groups.get(key).entries.push(item.srcAbs);
+    }
+    for (const group of groups.values()) {
+      await esbuild.build({
+        entryPoints: group.entries,
+        outbase: group.outbase,
+        outdir: group.outdir,
+        bundle: false,
+        platform: 'node',
+        format: 'cjs',
+        target: 'node24',
+        sourcemap: true,
+        ...(kind === 'cts' ? { outExtension: { '.js': '.cjs' } } : {}),
+        logLevel: 'silent',
+      });
+    }
   }
 }
 

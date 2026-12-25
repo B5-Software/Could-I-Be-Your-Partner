@@ -1,5 +1,4 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
-const validEvmChainId = (id) => Number.isSafeInteger(id) && id > 0;
-const chainLabel = (id) => (id === 8453 ? 'Base' : id === 84532 ? 'Base Sepolia' : 'eip155:' + id);
-module.exports = { validEvmChainId, chainLabel };
+// Transitional CommonJS redirect to the compiled TypeScript source.
+module.exports = require('../../build/backend/shared/wallet-chain.js');

@@ -173,7 +173,7 @@ function walkProtectedDir(appRoot, relDir, outFiles) {
         stack.push(childRel);
       } else if (st.isFile()) {
         const ext = path.extname(ent.name).toLowerCase();
-        if (ext === '.map' || ext === '.ts' || ext === '.md') continue;
+        if (ext === '.map' || ext === '.ts' || ext === '.cts' || ext === '.md') continue;
         outFiles.push(toPosix(childRel));
       }
     }

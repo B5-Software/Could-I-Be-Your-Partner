@@ -14,6 +14,8 @@
  *   cibyp-tui --headless --web         只跑服务（不开终端界面）
  */
 'use strict';
+// Temporary Wave 0+ bridge: resolve migrated TypeScript modules from build/backend.
+require('../scripts/ts-backend-resolve.cjs');
 
 const args = process.argv.slice(2);
 if (args[0] === 'alias') {

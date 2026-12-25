@@ -21,8 +21,13 @@ function mapToBuild(filePath) {
   const resolved = path.resolve(filePath);
   const relative = path.relative(SRC_ROOT, resolved);
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return null;
-  const candidate = path.join(BUILD_ROOT, relative);
-  if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+  const variants = [relative];
+  if (relative.endsWith('.js')) variants.push(relative.slice(0, -3) + '.cjs');
+  else if (relative.endsWith('.cjs')) variants.push(relative.slice(0, -4) + '.js');
+  for (const variant of variants) {
+    const candidate = path.join(BUILD_ROOT, variant);
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+  }
   return null;
 }
 

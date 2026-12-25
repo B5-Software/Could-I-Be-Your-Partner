@@ -5,6 +5,7 @@ const fs = require('node:fs'),
   crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const esbuild = require('esbuild');
+const { tsSourceFirstPlugin } = require('./lib/ts-source-resolve.cjs');
 const workerBuilds = ['quant/research-worker.js'].map((name) =>
   esbuild.buildSync({
     entryPoints: [path.resolve(__dirname, '../src/main/services', name)],
@@ -53,7 +54,7 @@ require('esbuild')
       '@anthropic-ai/claude-agent-sdk',
       '@opencode/ai',
     ],
-    plugins: [require('./lib/guest-tool-bundle.cjs').sdkMetadataPlugin()],
+    plugins: [tsSourceFirstPlugin(), require('./lib/guest-tool-bundle.cjs').sdkMetadataPlugin()],
     define: {
       CIBYP_QUANT_WORKER_SOURCE: JSON.stringify(workerBuilds[0].outputFiles[0].text),
       CIBYP_AVATAR_FRAMES: JSON.stringify(frames),

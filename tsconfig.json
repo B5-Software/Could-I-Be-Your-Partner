@@ -15,5 +15,32 @@
     "skipLibCheck": true
   },
   "include": ["src/shared/**/*.ts", "src/renderer/core/**/*.ts"],
-  "exclude": ["src/shared/repo-paths.ts"]
+  "exclude": [
+    "src/shared/repo-paths.ts",
+    "src/shared/agent-iterations.ts",
+    "src/shared/approval-policy.ts",
+    "src/shared/attachments.ts",
+    "src/shared/avatar-source.ts",
+    "src/shared/babe-relationship.ts",
+    "src/shared/backend-capabilities.ts",
+    "src/shared/backend-client.ts",
+    "src/shared/browser-pages.ts",
+    "src/shared/client-file-picker.ts",
+    "src/shared/editor-colors.ts",
+    "src/shared/environment-panel.ts",
+    "src/shared/interactive-content.ts",
+    "src/shared/provider-limits.ts",
+    "src/shared/reasoning.ts",
+    "src/shared/settings-assistant-tools.ts",
+    "src/shared/settings-overview.ts",
+    "src/shared/super-agent-text.ts",
+    "src/shared/text-edit.ts",
+    "src/shared/token-policy.ts",
+    "src/shared/token-usage.ts",
+    "src/shared/tool-output-safety.ts",
+    "src/shared/tor-bridges.ts",
+    "src/shared/usage-indicator.ts",
+    "src/shared/wire-values.ts",
+    "src/shared/locales/agent-prompts.ts"
+  ]
 }
