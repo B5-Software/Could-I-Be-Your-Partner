@@ -68,3 +68,47 @@ test('invalid actions leave persistent todos unchanged', async (t) => {
   assert.equal((await service.mutate({ action: 'toggle', id: 22 })).ok, false);
   assert.deepEqual(await service.get(), before);
 });
+
+test('legacy raw-array todos with UUID IDs auto-migrate losslessly to v1 schema', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cibyp-todos-legacy-array-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'todos.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify([
+      { id: 1, text: 'Keep existing ID', done: true },
+      { id: 105, text: 'High integer ID', done: false },
+      {
+        id: '57ba0bd8-f837-466b-b79b-78fdfeb20a0d',
+        text: 'Legacy Rust UUID todo',
+        done: false,
+        completed: false,
+        createdAt: 1798160000000,
+      },
+      {
+        id: 'e7673948-2769-462b-af56-397f596b0c32',
+        text: 'Second UUID todo',
+        completed: true,
+      },
+    ]),
+  );
+  const service = new TodoService({ file });
+  const state = await service.get();
+  assert.equal(state.schemaVersion, 1);
+  assert.equal(state.revision, 1);
+  assert.equal(state.counter, 107);
+  assert.deepEqual(state.items, [
+    { id: 1, text: 'Keep existing ID', done: true },
+    { id: 105, text: 'High integer ID', done: false },
+    { id: 106, text: 'Legacy Rust UUID todo', done: false },
+    { id: 107, text: 'Second UUID todo', done: true },
+  ]);
+  const persisted = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual(persisted, state);
+
+  // Completely invalid non-todo objects still fail cleanly.
+  const badFile = path.join(root, 'bad-todos.json');
+  fs.writeFileSync(badFile, JSON.stringify({ unrelated: true }));
+  const badService = new TodoService({ file: badFile });
+  await assert.rejects(badService.get(), /Invalid persistent todo file/);
+});

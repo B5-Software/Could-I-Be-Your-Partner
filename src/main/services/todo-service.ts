@@ -61,7 +61,7 @@ class TodoService {
     this.queue = this.ready;
   }
   async initialize(directories: string[]) {
-    let stored: TodoState | undefined;
+    let stored: unknown;
     try {
       stored = JSON.parse(await fs.readFile(this.file, 'utf8'));
     } catch (error) {
@@ -69,30 +69,12 @@ class TodoService {
         throw new Error('Unable to read persistent todos: ' + (error as Error).message);
     }
     if (stored !== undefined) {
-      if (!stored || stored.schemaVersion !== 1 || !Array.isArray(stored.items))
-        throw new Error('Invalid persistent todo file');
-      if (
-        !Number.isSafeInteger(stored.revision) ||
-        stored.revision < 0 ||
-        !Number.isSafeInteger(stored.counter) ||
-        stored.counter < 0 ||
-        stored.items.some(
-          (item) =>
-            !item ||
-            !Number.isSafeInteger(item.id) ||
-            item.id < 1 ||
-            typeof item.text !== 'string' ||
-            !item.text.trim() ||
-            typeof item.done !== 'boolean',
-        ) ||
-        new Set(stored.items.map((item) => item.id)).size !== stored.items.length
-      )
-        throw new Error('Invalid persistent todo state');
-      stored.counter = stored.items.reduce(
-        (counter, item) => Math.max(counter, item.id),
-        stored.counter,
-      );
-      this.state = stored;
+      const migrated = this.normalizeStoredState(stored);
+      if (!migrated) throw new Error('Invalid persistent todo file');
+      this.state = migrated.state;
+      if (migrated.changed) {
+        saveJSON(this.file, this.state);
+      }
       return;
     }
     // Import old conversation snapshots exactly once. Later history restores and
@@ -125,6 +107,116 @@ class TodoService {
     }
     this.state.items = [...seen.values()];
     saveJSON(this.file, this.state);
+  }
+  normalizeStoredState(stored: unknown): { state: TodoState; changed: boolean } | null {
+    if (!stored || typeof stored !== 'object') return null;
+    const isLegacyArray = Array.isArray(stored);
+    const obj = isLegacyArray ? null : (stored as Record<string, unknown>);
+    if (!isLegacyArray) {
+      if (obj!.schemaVersion !== undefined && obj!.schemaVersion !== 1) return null;
+      if (!Array.isArray(obj!.items)) return null;
+    }
+    const rawItems: unknown[] = isLegacyArray ? (stored as unknown[]) : (obj!.items as unknown[]);
+    // Reject arrays/objects that do not look like todo items at all.
+    if (
+      rawItems.length > 0 &&
+      !rawItems.some(
+        (item) =>
+          item &&
+          typeof item === 'object' &&
+          (typeof (item as Record<string, unknown>).text === 'string' ||
+            typeof (item as Record<string, unknown>).title === 'string'),
+      )
+    ) {
+      return null;
+    }
+    const parsePositiveInt = (value: unknown): number | null => {
+      if (typeof value === 'number') {
+        return Number.isSafeInteger(value) && value >= 1 ? value : null;
+      }
+      if (typeof value === 'string' && /^\s*\d+\s*$/.test(value)) {
+        const n = Number(value.trim());
+        return Number.isSafeInteger(n) && n >= 1 ? n : null;
+      }
+      return null;
+    };
+
+    let revision =
+      obj && Number.isSafeInteger(obj.revision) && (obj.revision as number) >= 0
+        ? (obj.revision as number)
+        : 0;
+    let counter =
+      obj && Number.isSafeInteger(obj.counter) && (obj.counter as number) >= 0
+        ? (obj.counter as number)
+        : 0;
+    let changed =
+      isLegacyArray ||
+      obj!.schemaVersion !== 1 ||
+      !Number.isSafeInteger(obj!.revision) ||
+      (obj!.revision as number) < 0 ||
+      !Number.isSafeInteger(obj!.counter) ||
+      (obj!.counter as number) < 0;
+
+    for (const rawItem of rawItems) {
+      if (!rawItem || typeof rawItem !== 'object') continue;
+      const n = parsePositiveInt((rawItem as Record<string, unknown>).id);
+      if (n !== null && n > counter) counter = n;
+    }
+
+    const seenIds = new Set<number>();
+    const items: TodoItem[] = [];
+    for (const rawItem of rawItems) {
+      if (!rawItem || typeof rawItem !== 'object') {
+        changed = true;
+        continue;
+      }
+      const rec = rawItem as Record<string, unknown>;
+      const rawText =
+        typeof rec.text === 'string' ? rec.text : typeof rec.title === 'string' ? rec.title : '';
+      const text = rawText.trim();
+      if (!text) {
+        changed = true;
+        continue;
+      }
+      const done =
+        typeof rec.done === 'boolean'
+          ? rec.done
+          : typeof rec.completed === 'boolean'
+            ? rec.completed
+            : false;
+      const parsedId = parsePositiveInt(rec.id);
+      let id: number;
+      if (parsedId !== null && !seenIds.has(parsedId)) {
+        id = parsedId;
+        if (typeof rec.id !== 'number') changed = true;
+      } else {
+        counter += 1;
+        id = counter;
+        changed = true;
+      }
+      seenIds.add(id);
+      if (
+        typeof rec.text !== 'string' ||
+        rec.text !== text ||
+        typeof rec.done !== 'boolean' ||
+        Object.keys(rec).some((k) => k !== 'id' && k !== 'text' && k !== 'done')
+      ) {
+        changed = true;
+      }
+      items.push({ id, text, done });
+    }
+
+    const maxCounter = items.reduce((max, item) => Math.max(max, item.id), counter);
+    if (changed) revision += 1;
+    return {
+      state: {
+        schemaVersion: 1,
+        revision,
+        counter: maxCounter,
+        items,
+      },
+      changed,
+    };
   }
   async get() {
     await this.ready;
