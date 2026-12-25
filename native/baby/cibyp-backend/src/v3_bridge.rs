@@ -136,11 +136,12 @@ fn summarize_tool_args(args: &Value) -> String {
 
 fn format_tool_detail(name: &str, args: &Value, status: &str, result: &str) -> String {
     let mut out = format!("Tool: {name}\nStatus: {status}");
-    if !args.is_null() && args != &json!({}) {
-        if let Ok(pretty) = serde_json::to_string_pretty(args) {
-            out.push_str("\n\nArguments:\n");
-            out.push_str(&pretty);
-        }
+    if !args.is_null()
+        && args != &json!({})
+        && let Ok(pretty) = serde_json::to_string_pretty(args)
+    {
+        out.push_str("\n\nArguments:\n");
+        out.push_str(&pretty);
     }
     if !result.trim().is_empty() {
         out.push_str("\n\nResult:\n");
@@ -447,10 +448,11 @@ fn view_frame(view: &Value, live_tools: &[LiveTool]) -> Value {
                 .or_else(|| call_meta.map(|(n, _)| n.as_str()))
                 .unwrap_or("tool");
             let mut tool_status = "done";
-            if let Ok(parsed) = serde_json::from_str::<Value>(&content) {
-                if parsed["ok"] == false || (parsed.get("error").is_some_and(|e| !e.is_null()) && parsed["ok"] != true) {
-                    tool_status = if parsed["declined"] == true { "denied" } else { "error" };
-                }
+            if let Ok(parsed) = serde_json::from_str::<Value>(&content)
+                && (parsed["ok"] == false
+                    || (parsed.get("error").is_some_and(|e| !e.is_null()) && parsed["ok"] != true))
+            {
+                tool_status = if parsed["declined"] == true { "denied" } else { "error" };
             }
             let single_line: String = content
                 .split_whitespace()
@@ -2927,17 +2929,16 @@ impl Bridge {
                                     .or_else(|| call_meta.map(|(n, _)| n.as_str()))
                                     .unwrap_or("tool");
                                 let mut tool_status = "done";
-                                if let Ok(parsed) = serde_json::from_str::<Value>(&content) {
-                                    if parsed["ok"] == false
+                                if let Ok(parsed) = serde_json::from_str::<Value>(&content)
+                                    && (parsed["ok"] == false
                                         || (parsed.get("error").is_some_and(|e| !e.is_null())
-                                            && parsed["ok"] != true)
-                                    {
-                                        tool_status = if parsed["declined"] == true {
-                                            "denied"
-                                        } else {
-                                            "error"
-                                        };
-                                    }
+                                            && parsed["ok"] != true))
+                                {
+                                    tool_status = if parsed["declined"] == true {
+                                        "denied"
+                                    } else {
+                                        "error"
+                                    };
                                 }
                                 let args_ref = call_meta.map(|(_, a)| a).unwrap_or(&Value::Null);
                                 detail_text = format_tool_detail(tool_name, args_ref, tool_status, &content);

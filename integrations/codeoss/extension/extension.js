@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* global CIBYP_CODEOSS_EXT_LABELS */
 'use strict';
 const vscode = require('vscode');
 const crypto = require('node:crypto');
@@ -307,9 +308,7 @@ class Changes {
     if (!item) return;
     const document = await vscode.workspace.openTextDocument(item.uri);
     if (document.isDirty || document.getText() !== item.after) {
-      void vscode.window.showWarningMessage(
-        extT('revertConflict'),
-      );
+      void vscode.window.showWarningMessage(extT('revertConflict'));
       return { ok: false, conflict: true };
     }
     const edit = new vscode.WorkspaceEdit();

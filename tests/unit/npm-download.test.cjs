@@ -271,3 +271,79 @@ test('automatic updates fall back to the verified cache, explicit updates fail, 
     /requires network/,
   );
 });
+
+test('release discovery prefers cibyp-slim-manifest.json and validates partial platform sets', async () => {
+  const version = '2.0.0-alpha.1';
+  const base =
+    'https://github.com/B5-Software/Could-I-Be-Your-Partner/releases/download/v' + version + '/';
+  const winFile = `cibyp-slim-${version}-win-x64.zip`;
+  const macFile = `cibyp-slim-${version}-mac-arm64.tar.gz`;
+  const manifest = {
+    v: 2,
+    kind: 'slim-rust-first',
+    version,
+    includesNode: false,
+    includesElectron: false,
+    includesNodeSource: true,
+    targets: {
+      'win32-x64': {
+        file: winFile,
+        sha256: 'c'.repeat(64),
+        size: 1234,
+        binaries: {
+          cibyp: { file: 'cibyp.exe' },
+          'cibyp-backend-rs': { file: 'cibyp-backend-rs.exe' },
+          'cibyp-tui-rs': { file: 'cibyp-tui-rs.exe' },
+          'cibyp-gui': { file: 'cibyp-gui.exe' },
+        },
+      },
+      'darwin-arm64': {
+        file: macFile,
+        sha256: 'd'.repeat(64),
+        size: 5678,
+        binaries: {
+          cibyp: { file: 'cibyp' },
+          'cibyp-backend-rs': { file: 'cibyp-backend-rs' },
+          'cibyp-tui-rs': { file: 'cibyp-tui-rs' },
+        },
+      },
+    },
+  };
+  const release = {
+    tag_name: 'v' + version,
+    prerelease: true,
+    published_at: '2026-12-25T00:00:00Z',
+    assets: [
+      {
+        name: winFile,
+        size: 1234,
+        digest: 'sha256:' + 'c'.repeat(64),
+        browser_download_url: base + winFile,
+      },
+      {
+        name: macFile,
+        size: 5678,
+        digest: 'sha256:' + 'd'.repeat(64),
+        browser_download_url: base + macFile,
+      },
+      {
+        name: 'cibyp-slim-manifest.json',
+        browser_download_url: base + 'cibyp-slim-manifest.json',
+      },
+    ],
+  };
+  const fetchJSON = async (url) =>
+    new Response(JSON.stringify(url.includes('api.github.com') ? [release] : manifest));
+  const foundWin = await discoverRelease({ platform: 'win32', arch: 'x64', fetchJSON });
+  assert.equal(foundWin.kind, 'slim-rust-first');
+  assert.equal(foundWin.targets['win32-x64'].url, base + winFile);
+  await assert.rejects(
+    discoverRelease({ platform: 'linux', arch: 'arm64', fetchJSON }),
+    /does not include linux-arm64/,
+  );
+  release.assets[0].digest = 'sha256:' + 'e'.repeat(64);
+  await assert.rejects(
+    discoverRelease({ platform: 'win32', arch: 'x64', fetchJSON }),
+    /official release asset/,
+  );
+});

@@ -27,7 +27,11 @@ function buildSettingsCatalog(root) {
     if (node.attribs?.['data-i18n']) {
       return lookup(lang, node.attribs['data-i18n']);
     }
-    return (node.children || []).map((child) => textFor(lang, child)).join(' ').replace(/\s+/g, ' ').trim();
+    return (node.children || [])
+      .map((child) => textFor(lang, child))
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
   };
   const text = (node) => textFor('zh-CN', node);
 
@@ -158,13 +162,17 @@ function buildSettingsCatalog(root) {
         ? item
         : nestedLabel || item;
       const helpNodes = (helpSource?.children || []).filter(
-          (n) =>
-            ['p', 'small'].includes(n.name) ||
-            /\b(?:setting-hint|privacy-trigger-desc)\b/.test(n.attribs?.class || ''),
-        );
+        (n) =>
+          ['p', 'small'].includes(n.name) ||
+          /\b(?:setting-hint|privacy-trigger-desc)\b/.test(n.attribs?.class || ''),
+      );
       const helpLabels = Object.fromEntries(
         LANGS.map((lang) => [
-          lang, helpNodes.map((child) => textFor(lang, child)).filter(Boolean).join(' '),
+          lang,
+          helpNodes
+            .map((child) => textFor(lang, child))
+            .filter(Boolean)
+            .join(' '),
         ]),
       );
       const help = helpLabels['zh-CN'];

@@ -126,7 +126,11 @@ export function openModelPicker(anchor: HTMLButtonElement, actions: Actions): vo
       row.title = entry.model;
       copy.append(title, detail);
       badge.className = 'model-picker-badge';
-      badge.textContent = selected ? '✓' : entry.default ? text('default', t('ui.models.default')) : '';
+      badge.textContent = selected
+        ? '✓'
+        : entry.default
+          ? text('default', t('ui.models.default'))
+          : '';
       row.append(copy, badge);
       row.onclick = async () => {
         if (choosing) return;

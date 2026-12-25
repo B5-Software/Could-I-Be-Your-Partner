@@ -103,13 +103,16 @@ test('GUI command launches the installed executable and forwards paths with spac
   t.after(() => fs.rmSync(profile, { recursive: true, force: true }));
   process.env.CIBYP_USER_DATA = profile;
   delete process.env.APPIMAGE;
-  let snapshot, closed = false;
+  let snapshot,
+    closed = false;
   t.mock.method(require('../../src/tui/backend-connect'), 'ensureBackend', async () => ({
     async request(...args) {
       snapshot = args;
       return { pid: 1234 };
     },
-    close() { closed = true; },
+    close() {
+      closed = true;
+    },
   }));
   let call;
   await launch('gui', ['--workspace=C:\\a folder'], {

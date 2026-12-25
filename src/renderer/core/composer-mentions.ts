@@ -170,8 +170,7 @@ export function filterMentionCandidates(
  */
 export function formatExplicitMentionsContext(blocks: ResolvedMentionBlock[]): string {
   if (!Array.isArray(blocks) || blocks.length === 0) return '';
-  const intro =
-    i18nT('core.composermentions.e7420ac4');
+  const intro = i18nT('core.composermentions.e7420ac4');
   const parts: string[] = [intro];
   let total = intro.length;
 
@@ -436,9 +435,14 @@ export class ComposerMentionsController {
             if (res?.ok && typeof res.content === 'string') {
               const snippet =
                 res.content.length > MAX_FILE_CHARS
-                  ? i18nT('core.composermentions.46c890ea', { p0: String(res.content.slice(0, MAX_FILE_CHARS)) })
+                  ? i18nT('core.composermentions.46c890ea', {
+                      p0: String(res.content.slice(0, MAX_FILE_CHARS)),
+                    })
                   : res.content;
-              content = i18nT('core.composermentions.dd42c3ff', { p0: String(fullPath), p1: String(snippet) });
+              content = i18nT('core.composermentions.dd42c3ff', {
+                p0: String(fullPath),
+                p1: String(snippet),
+              });
             }
           }
           blocks.push({ item, content });
@@ -452,7 +456,11 @@ export class ComposerMentionsController {
               const names = res.items
                 .slice(0, MAX_DIR_ENTRIES)
                 .map((it) => `${it.name}${it.isDirectory || it.type === 'directory' ? '/' : ''}`);
-              content = i18nT('core.composermentions.43944d73', { p0: String(fullPath), p1: String(res.items.length), p2: String(names.join('\n')) });
+              content = i18nT('core.composermentions.43944d73', {
+                p0: String(fullPath),
+                p1: String(res.items.length),
+                p2: String(names.join('\n')),
+              });
             }
           }
           blocks.push({ item, content });
@@ -479,7 +487,10 @@ export class ComposerMentionsController {
           const desc = String(item.payload?.description || item.detail || '');
           blocks.push({
             item,
-            content: i18nT('core.composermentions.cdfb71b3', { p0: String(item.label), p1: String(desc ? `：${desc}` : '') }),
+            content: i18nT('core.composermentions.cdfb71b3', {
+              p0: String(item.label),
+              p1: String(desc ? `：${desc}` : ''),
+            }),
           });
         } else if (item.kind === 'context') {
           const ctxKey = String(item.payload?.contextKey || '');
@@ -514,7 +525,10 @@ export class ComposerMentionsController {
       } catch {
         blocks.push({
           item,
-          content: i18nT('core.composermentions.504006e7', { p0: String(item.label), p1: String(item.detail ? ` (${item.detail})` : '') }),
+          content: i18nT('core.composermentions.504006e7', {
+            p0: String(item.label),
+            p1: String(item.detail ? ` (${item.detail})` : ''),
+          }),
         });
       }
     }
@@ -689,7 +703,9 @@ export class ComposerMentionsController {
         category: 'context',
         label: i18nT('core.composermentions.22097081'),
         insertText: i18nT('core.composermentions.22097081'),
-        detail: i18nT('core.composermentions.3ee68b59', { p0: String((ag?.todoItems || []).length) }),
+        detail: i18nT('core.composermentions.3ee68b59', {
+          p0: String((ag?.todoItems || []).length),
+        }),
         badge: i18nT('ui.frontend.inspectorOverview'),
         icon: 'fa-list-check',
         payload: { contextKey: 'todos' },
@@ -715,7 +731,9 @@ export class ComposerMentionsController {
           label: entry.name,
           insertText: entry.path,
           detail: entry.path,
-          badge: entry.isDir ? i18nT('core.composermentions.41e5243e') : i18nT('ui.attachments.file'),
+          badge: entry.isDir
+            ? i18nT('core.composermentions.41e5243e')
+            : i18nT('ui.attachments.file'),
           icon: entry.isDir ? 'fa-folder' : 'fa-file-code',
           payload: { path: entry.path, isDir: entry.isDir },
         }));
@@ -762,7 +780,9 @@ export class ComposerMentionsController {
           .filter((d) => d && (d.title || d.content))
           .slice(0, 120)
           .map((d, idx) => {
-            const title = String(d.title || i18nT('core.composermentions.86434235', { p0: String(idx + 1) })).trim();
+            const title = String(
+              d.title || i18nT('core.composermentions.86434235', { p0: String(idx + 1) }),
+            ).trim();
             return {
               id: `knowledge:${d.id || idx}`,
               kind: 'knowledge' as const,
@@ -883,9 +903,7 @@ export class ComposerMentionsController {
               `<button type="button" class="composer-mention-tab${this.activeCategory === tab.id ? ' active' : ''}" data-cat="${tab.id}"><i class="fa-solid ${tab.icon}"></i>${tab.label}</button>`,
           ).join('')}</div>`
         : `<div class="composer-mention-header"><i class="fa-solid fa-hashtag"></i><span>${i18nT('core.composermentions.c08b0258')}</span>${
-            this.plainTopic(input, trigger)
-              ? i18nT('core.composermentions.4789e46d')
-              : ''
+            this.plainTopic(input, trigger) ? i18nT('core.composermentions.4789e46d') : ''
           }</div>`;
 
     const listHtml = items.length

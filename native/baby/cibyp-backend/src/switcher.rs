@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Seamless Node <-> Rust engine switcher for Desktop Owner and CIBYP-Mini.
-use crate::runtime_resources::{install_runtime_component, resolve_verified_component_binary};
+use crate::runtime_resources::{
+    ensure_node_deps_hydrated, install_runtime_component, resolve_verified_component_binary,
+};
 use cibyp_baby_core::agent::AgentRuntime;
 use cibyp_baby_core::proxy::ProxyConfig;
 use cibyp_protocol::capabilities::{features_json, normalize_engine};
 use cibyp_protocol::discovery::{SwitchSessionToken, SwitchWebInfo, write_switch_session_with_hot};
 use cibyp_protocol::disk::{atomic_write_json, read_json_or};
 use cibyp_protocol::integrity::{
-    is_sealed_build, sanitize_command_env, verify_runtime_binary, verify_source_tree,
+    apply_verified_node_deps_env, is_sealed_build, resolve_verified_node_deps,
+    sanitize_command_env, verify_runtime_binary, verify_source_tree,
 };
 use serde_json::{Value, json};
+use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -109,14 +113,14 @@ pub async fn perform_rust_to_node_switch(
     }
 
     // 0. Hard security gate: verify source tree integrity AND verified Node runtime BEFORE switching!
-    if !ctx.is_mini {
-        if let Err(e) = verify_source_tree(&ctx.repo_root, None) {
-            return json!({
-                "ok": false,
-                "code": "INTEGRITY_VIOLATION",
-                "error": format!("Refusing to launch Node backend: {e}")
-            });
-        }
+    if !ctx.is_mini
+        && let Err(e) = verify_source_tree(&ctx.repo_root, None)
+    {
+        return json!({
+            "ok": false,
+            "code": "INTEGRITY_VIOLATION",
+            "error": format!("Refusing to launch Node backend: {e}")
+        });
     }
     let node_bin = match find_verified_node_executable(&ctx.user_data, &ctx.repo_root) {
         Ok(b) => b,
@@ -126,6 +130,27 @@ pub async fn perform_rust_to_node_switch(
                 "code": if e.starts_with("NODE_RUNTIME_NOT_INSTALLED") { "RUNTIME_NOT_INSTALLED" } else { "INTEGRITY_VIOLATION" },
                 "error": e
             });
+        }
+    };
+    let node_deps_dir = if ctx.is_mini {
+        resolve_verified_node_deps(&ctx.user_data, &ctx.repo_root).ok().flatten()
+    } else {
+        match resolve_verified_node_deps(&ctx.user_data, &ctx.repo_root) {
+            Ok(Some(dir)) => Some(dir),
+            Ok(None) => {
+                return json!({
+                    "ok": false,
+                    "code": "RUNTIME_NOT_INSTALLED",
+                    "error": "NODE_DEPS_NOT_INSTALLED: Node.js production dependencies are not hydrated yet. Reinstall or hydrate the Node runtime component from Settings -> Runtime Components first."
+                });
+            }
+            Err(e) => {
+                return json!({
+                    "ok": false,
+                    "code": "INTEGRITY_VIOLATION",
+                    "error": e
+                });
+            }
         }
     };
 
@@ -214,6 +239,9 @@ pub async fn perform_rust_to_node_switch(
     // Spawn detached Node replacement waiting on our PID with sanitized env (anti-hijack).
     let mut cmd = Command::new(&node_bin);
     sanitize_command_env(&mut cmd, is_sealed_build());
+    if let Some(ref nm_dir) = node_deps_dir {
+        apply_verified_node_deps_env(&mut cmd, &ctx.repo_root, nm_dir);
+    }
     if ctx.is_mini {
         let cli_entry = ctx.repo_root.join("bin").join("cibyp-mini.cjs");
         cmd.arg(cli_entry)
@@ -238,10 +266,11 @@ pub async fn perform_rust_to_node_switch(
             cmd.arg("--web");
         }
     }
+    let stderr_stdio = open_switch_stderr_log(&ctx.user_data);
     cmd.env_remove("ELECTRON_RUN_AS_NODE")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(stderr_stdio);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -272,23 +301,40 @@ pub async fn perform_rust_to_node_switch(
     })
 }
 
-/// Ensures the verified Node.js runtime is installed (downloading it with live progress events
-/// if missing in a slim release) and performs a prompt-cache-preserving hot handoff switch to Node.
+fn open_switch_stderr_log(user_data: &Path) -> Stdio {
+    let logs_dir = user_data.join("logs");
+    let _ = std::fs::create_dir_all(&logs_dir);
+    let log_path = logs_dir.join("node-switch-stderr.log");
+    if let Ok(meta) = std::fs::metadata(&log_path)
+        && meta.len() > 512 * 1024
+    {
+        let _ = std::fs::remove_file(&log_path);
+    }
+    match OpenOptions::new().create(true).append(true).open(&log_path) {
+        Ok(file) => Stdio::from(file),
+        Err(_) => Stdio::null(),
+    }
+}
+
+/// Ensures the verified Node.js runtime AND its verified `node-deps` are installed
+/// (downloading/hydrating with live progress events if missing in a slim release)
+/// and performs a prompt-cache-preserving hot handoff switch to Node.
 pub async fn ensure_node_installed_and_switch(
     ctx: &SwitchContext,
     runtime: &Arc<AgentRuntime>,
     web_sessions: Vec<SwitchSessionToken>,
     trigger_shutdown: Arc<dyn Fn(i32) + Send + Sync>,
 ) -> Value {
+    let s = runtime.get_settings().await;
+    let mirror = s
+        .pointer("/resources/mirror")
+        .and_then(Value::as_str)
+        .unwrap_or("cn");
+    let proxy = ProxyConfig::from_settings(&s);
+
     if let Err(err) = find_verified_node_executable(&ctx.user_data, &ctx.repo_root) {
-        if err.starts_with("NODE_RUNTIME_NOT_INSTALLED") {
-            let s = runtime.get_settings().await;
-            let mirror = s
-                .pointer("/resources/mirror")
-                .and_then(Value::as_str)
-                .unwrap_or("cn");
-            let proxy = ProxyConfig::from_settings(&s);
-            if let Err(dl_err) = install_runtime_component(
+        if err.starts_with("NODE_RUNTIME_NOT_INSTALLED")
+            && let Err(dl_err) = install_runtime_component(
                 &ctx.user_data,
                 &ctx.repo_root,
                 "node",
@@ -297,14 +343,27 @@ pub async fn ensure_node_installed_and_switch(
                 Some(runtime),
             )
             .await
-            {
-                return json!({
-                    "ok": false,
-                    "code": "RUNTIME_DOWNLOAD_FAILED",
-                    "error": dl_err
-                });
-            }
+        {
+            return json!({
+                "ok": false,
+                "code": "RUNTIME_DOWNLOAD_FAILED",
+                "error": dl_err
+            });
         }
+    } else if !ctx.is_mini
+        && matches!(
+            resolve_verified_node_deps(&ctx.user_data, &ctx.repo_root),
+            Ok(None)
+        )
+        && let Err(dep_err) =
+            ensure_node_deps_hydrated(&ctx.user_data, &ctx.repo_root, mirror, &proxy, Some(runtime))
+                .await
+    {
+        return json!({
+            "ok": false,
+            "code": "RUNTIME_DOWNLOAD_FAILED",
+            "error": dep_err
+        });
     }
     perform_rust_to_node_switch(ctx, runtime, "node", true, web_sessions, trigger_shutdown).await
 }

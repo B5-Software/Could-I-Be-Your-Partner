@@ -27,7 +27,9 @@ const server = http.createServer((req, res) => {
     JSON.stringify({
       id: 'collab',
       model: 'fixture',
-      choices: [{ message: { role: 'assistant', content: 'Collab reply ok' }, finish_reason: 'stop' }],
+      choices: [
+        { message: { role: 'assistant', content: 'Collab reply ok' }, finish_reason: 'stop' },
+      ],
       usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
     }),
   );
@@ -164,7 +166,12 @@ async function until(fn, label, timeoutMs = 45000) {
         decision: { enabled: false },
         animations: false,
         modalAnimations: false,
-        theme: { frontend: 'v2', mode: 'light', backgroundColor: '#f8f9fc', accentColor: '#4d66dc' },
+        theme: {
+          frontend: 'v2',
+          mode: 'light',
+          backgroundColor: '#f8f9fc',
+          accentColor: '#4d66dc',
+        },
         llm: {
           provider: 'openai-compat',
           apiUrl: 'http://127.0.0.1:' + server.address().port + '/v1',
@@ -178,14 +185,20 @@ async function until(fn, label, timeoutMs = 45000) {
     await app.whenReady();
     await until(() => main.getBackend(), 'backend');
     await until(
-      () => BrowserWindow.getAllWindows().some((w) => w.webContents.getURL().includes('/pages/index.html')),
+      () =>
+        BrowserWindow.getAllWindows().some((w) =>
+          w.webContents.getURL().includes('/pages/index.html'),
+        ),
       'electron window',
     );
     const win = BrowserWindow.getAllWindows().find((w) =>
       w.webContents.getURL().includes('/pages/index.html'),
     );
     await until(
-      () => win.webContents.executeJavaScript('!!window.CibypFrontendShell && !!window.__sessionManager?.getActive("chat")'),
+      () =>
+        win.webContents.executeJavaScript(
+          '!!window.CibypFrontendShell && !!window.__sessionManager?.getActive("chat")',
+        ),
       'electron renderer ready',
     );
     const hasBtn = await win.webContents.executeJavaScript(`
@@ -210,7 +223,11 @@ async function until(fn, label, timeoutMs = 45000) {
     );
     const newRustPids = findRustPids().filter((pid) => !beforePids.has(pid));
     launchedPids = newRustPids;
-    assert.equal(newRustPids.length, 1, 'Expected exactly 1 launched cibyp-gui.exe process, got ' + newRustPids.join(','));
+    assert.equal(
+      newRustPids.length,
+      1,
+      'Expected exactly 1 launched cibyp-gui.exe process, got ' + newRustPids.join(','),
+    );
     const primaryPid = newRustPids[0];
     await until(
       () => hasVisibleV3Window(primaryPid),
@@ -218,7 +235,11 @@ async function until(fn, label, timeoutMs = 45000) {
       10000,
     );
     const webviewChildren = countDescendantWebView2(primaryPid);
-    assert.equal(webviewChildren, 0, 'Pure-Rust V3 main window must spawn 0 msedgewebview2.exe children, got ' + webviewChildren);
+    assert.equal(
+      webviewChildren,
+      0,
+      'Pure-Rust V3 main window must spawn 0 msedgewebview2.exe children, got ' + webviewChildren,
+    );
     console.log('[V3 collab] Rust window visible, zero WebView2, connected to Electron owner', {
       electronPid: process.pid,
       rustPid: primaryPid,
@@ -232,8 +253,16 @@ async function until(fn, label, timeoutMs = 45000) {
     await new Promise((r) => setTimeout(r, 800));
     const afterRelaunchPids = findRustPids().filter((pid) => !beforePids.has(pid));
     launchedPids = [...new Set([...launchedPids, ...afterRelaunchPids])];
-    assert.deepEqual(afterRelaunchPids, [primaryPid], 'Second launch must focus existing V3 window without spawning duplicates');
-    assert.equal(hasVisibleV3Window(primaryPid), true, 'Existing V3 window must remain visible after second launch');
+    assert.deepEqual(
+      afterRelaunchPids,
+      [primaryPid],
+      'Second launch must focus existing V3 window without spawning duplicates',
+    );
+    assert.equal(
+      hasVisibleV3Window(primaryPid),
+      true,
+      'Existing V3 window must remain visible after second launch',
+    );
 
     for (const pid of launchedPids) {
       try {

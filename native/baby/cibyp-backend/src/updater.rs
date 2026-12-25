@@ -174,8 +174,14 @@ fn select_platform_asset(assets: &[Value]) -> Option<Value> {
         lower.contains(arch)
             || (cfg!(target_os = "linux") && arch == "x64" && lower.contains("amd64"))
     };
-    // 1. Prefer slim zip for slim sealed releases; full installer otherwise.
+    // 1. On Windows prefer lightweight NSIS slim setup `.exe`, then slim `.zip`, then any `.exe`.
     if cfg!(windows) {
+        if let Some(a) = assets.iter().find(|a| {
+            let n = a["name"].as_str().unwrap_or("").to_ascii_lowercase();
+            n.starts_with("cibyp-setup-") && n.contains("win") && matches_arch(&n) && n.ends_with(".exe")
+        }) {
+            return Some(a.clone());
+        }
         if prefer_slim
             && let Some(a) = assets.iter().find(|a| {
                 let n = a["name"].as_str().unwrap_or("").to_ascii_lowercase();
@@ -196,11 +202,25 @@ fn select_platform_asset(assets: &[Value]) -> Option<Value> {
         }).cloned();
     }
     if cfg!(target_os = "macos") {
+        if prefer_slim
+            && let Some(a) = assets.iter().find(|a| {
+                let n = a["name"].as_str().unwrap_or("").to_ascii_lowercase();
+                n.contains("slim")
+                    && (n.contains("mac") || n.contains("darwin"))
+                    && matches_arch(&n)
+                    && (n.ends_with(".tar.gz") || n.ends_with(".zip"))
+            })
+        {
+            return Some(a.clone());
+        }
         return assets
             .iter()
             .find(|a| {
                 let n = a["name"].as_str().unwrap_or("").to_ascii_lowercase();
-                (n.ends_with(".pkg") || n.ends_with(".dmg") || n.ends_with(".zip"))
+                (n.ends_with(".pkg")
+                    || n.ends_with(".dmg")
+                    || n.ends_with(".tar.gz")
+                    || n.ends_with(".zip"))
                     && matches_arch(&n)
                     && (n.contains("mac") || n.contains("darwin") || !n.contains("win"))
             })

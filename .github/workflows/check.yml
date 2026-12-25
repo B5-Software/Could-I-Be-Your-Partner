@@ -35,10 +35,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Prepare the verified native wallet signer for integration checks
         run: npm run prepare:wallet-signer
-      - name: Build and verify Rust dual-backend & source integrity verifier
+      - name: Build and verify Rust dual-backend, launcher & source integrity verifier
         run: |
           cargo +1.99.1 test --manifest-path native/baby/Cargo.toml
-          cargo +1.99.1 build --release --manifest-path native/baby/Cargo.toml --bin cibyp-backend-rs --bin cibyp-tui-rs
+          cargo +1.99.1 clippy --manifest-path native/baby/Cargo.toml --all-targets -- -D warnings
+          cargo +1.99.1 build --release --manifest-path native/baby/Cargo.toml --bin cibyp-backend-rs --bin cibyp-tui-rs --bin cibyp-launcher
+          npm run test:npm
           node --test tests/unit/source-integrity.test.cjs tests/unit/backend-engine.test.cjs
           node tests/integration/dual-backend.cjs
       - name: Run Windows native GUI V3 Rust unit tests

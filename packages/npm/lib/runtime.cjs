@@ -38,17 +38,65 @@ function cacheDirectory(env = process.env, platform = process.platform) {
   return path.resolve(base, 'cibyp/npm');
 }
 
+const SLIM_PLATFORM_LABEL = {
+  win32: 'win',
+  darwin: 'mac',
+  linux: 'linux',
+};
+
 function runtimeDirectoryName(manifest, platform, arch, asset) {
-  const name = `${manifest.version}-${platform}-${arch}-${asset.sha256.slice(0, 12)}`;
-  // Keep previously running copies untouched while migrating unsigned caches.
-  return platform === 'darwin' ? name + '-signed-' + require('./macos.cjs').policy : name;
+  const prefix = asset?.kind === 'slim' ? 'slim-' : '';
+  const name = `${prefix}${manifest.version}-${platform}-${arch}-${asset.sha256.slice(0, 12)}`;
+  // Keep previously running copies untouched while migrating unsigned legacy caches.
+  return platform === 'darwin' && asset?.kind !== 'slim'
+    ? name + '-signed-' + require('./macos.cjs').policy
+    : name;
 }
 
 function selectTarget(manifest, platform, arch) {
   const key = `${platform}-${arch}`;
   const asset = manifest?.targets?.[key];
-  if (manifest?.schema !== 1 || !/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(manifest.version))
+  if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(manifest?.version || ''))
     throw new Error('Invalid CIBYP release manifest');
+
+  if (manifest.kind === 'slim-rust-first' && [1, 2].includes(manifest.v)) {
+    if (!asset) throw new Error(`CIBYP does not provide a slim runtime for ${key}`);
+    const label = SLIM_PLATFORM_LABEL[platform] || platform;
+    const expectedExt = platform === 'win32' ? '.zip' : '.tar.gz';
+    const expectedFolder = `cibyp-slim-${manifest.version}-${label}-${arch}`;
+    const expectedFile = expectedFolder + expectedExt;
+    if (
+      !/^[a-f0-9]{64}$/.test(asset.sha256 || '') ||
+      !Number.isSafeInteger(asset.size) ||
+      asset.size <= 0 ||
+      asset.file !== expectedFile
+    )
+      throw new Error('Invalid CIBYP slim checksum or archive');
+    const ext = platform === 'win32' ? '.exe' : '';
+    const bins = asset.binaries || {};
+    const launcherFile = bins.cibyp?.file || 'cibyp' + ext;
+    const backendFile = bins['cibyp-backend-rs']?.file || 'cibyp-backend-rs' + ext;
+    const tuiFile = bins['cibyp-tui-rs']?.file || 'cibyp-tui-rs' + ext;
+    const guiFile = bins['cibyp-gui']?.file || (platform === 'win32' ? 'cibyp-gui.exe' : '');
+    const normalized = {
+      ...asset,
+      kind: 'slim',
+      format: expectedExt === '.zip' ? 'zip' : 'tar.gz',
+      folder: expectedFolder,
+      appDir: `${expectedFolder}/app`,
+      launcher: `${expectedFolder}/${launcherFile}`,
+      backend: `${expectedFolder}/${backendFile}`,
+      tui: `${expectedFolder}/${tuiFile}`,
+      gui: guiFile ? `${expectedFolder}/${guiFile}` : '',
+      executable: `${expectedFolder}/${launcherFile}`,
+    };
+    for (const field of ['appDir', 'launcher', 'backend', 'tui', 'executable'])
+      inside('/runtime', normalized[field]);
+    if (normalized.gui) inside('/runtime', normalized.gui);
+    return normalized;
+  }
+
+  if (manifest?.schema !== 1) throw new Error('Invalid CIBYP release manifest');
   if (!asset) throw new Error(`CIBYP does not provide an npm runtime for ${key}`);
   if (
     !/^[a-f0-9]{64}$/.test(asset.sha256 || '') ||
@@ -74,6 +122,11 @@ async function usable(directory, asset) {
       await fsp.readFile(path.join(directory, '.cibyp-runtime.json'), 'utf8'),
     );
     if (marker.sha256 !== asset.sha256) return false;
+    if (asset.kind === 'slim') {
+      for (const name of ['backend', 'tui'])
+        if (!(await fsp.stat(inside(directory, asset[name]))).isFile()) return false;
+      return true;
+    }
     for (const name of ['node', 'entry', 'executable'])
       if (!(await fsp.stat(inside(directory, asset[name]))).isFile()) return false;
     return true;
@@ -83,7 +136,7 @@ async function usable(directory, asset) {
 }
 
 const RUNTIME_DIR_RE =
-  /^\d+\.\d+\.\d+(?:-[\w.-]+)?-(?:win32|darwin|linux)-(?:x64|arm64)-[a-f0-9]{12}/;
+  /^(?:slim-)?\d+\.\d+\.\d+(?:-[\w.-]+)?-(?:win32|darwin|linux)-(?:x64|arm64)-[a-f0-9]{12}/;
 
 async function pruneCache(
   base,
@@ -112,6 +165,7 @@ async function pruneCache(
       name.includes('.archive-') ||
       name.includes('.staging-') ||
       name.endsWith('.tar.gz') ||
+      name.endsWith('.zip') ||
       name.endsWith('.part')
     ) {
       shouldRemove = true;
@@ -208,12 +262,35 @@ async function lockDirectory(directory, { signal, log, timeout = 20 * 60 * 1000 
       }
     } catch (error) {
       if (error.code === 'ENOENT') {
-        // A process can die between mkdir and writing its owner marker.
+        // A process can die between mkdir and writing its owner marker; safely reclaim stale ownerless locks.
         const stat = await fsp.stat(directory).catch(() => null);
-        if (stat && Date.now() - stat.mtimeMs > 10000)
-          throw new Error(
-            'An interrupted runtime installation left an ownerless lock: ' + directory,
+        if (stat && Date.now() - stat.mtimeMs > 10000) {
+          const gate = directory + '.recovery';
+          const acquired = await fsp.mkdir(gate).then(
+            () => true,
+            (failure) => {
+              if (failure.code !== 'EEXIST') throw failure;
+              return false;
+            },
           );
+          if (acquired) {
+            try {
+              const ownerStillMissing = await fsp
+                .stat(path.join(directory, 'owner.json'))
+                .then(() => false)
+                .catch((e) => e.code === 'ENOENT');
+              const freshStat = await fsp.stat(directory).catch(() => null);
+              if (ownerStillMissing && freshStat && Date.now() - freshStat.mtimeMs > 10000) {
+                log('[cibyp] Reclaiming stale interrupted installation lock...');
+                await fsp.rm(directory, { recursive: true, force: true });
+              }
+            } finally {
+              await fsp.rmdir(gate).catch(() => {});
+            }
+          }
+          await pause(250, signal);
+          continue;
+        }
       } else throw error;
     }
     if (!reported) {
@@ -247,7 +324,8 @@ async function ensureRuntime(
   await fsp.mkdir(base, { recursive: true });
   const unlock = await lockDirectory(inside(base, name + '.lock'), { signal, log });
   const staging = inside(base, name + '.staging-' + crypto.randomUUID());
-  const archive = inside(base, name + '.archive-' + crypto.randomUUID() + '.tar.gz');
+  const archiveExt = asset.format === 'zip' ? '.zip' : '.tar.gz';
+  const archive = inside(base, name + '.archive-' + crypto.randomUUID() + archiveExt);
   try {
     if (await usable(destination, asset)) return { directory: destination, asset };
     log(`[cibyp] Preparing CIBYP ${manifest.version} for ${platform}-${arch}...`);
@@ -279,29 +357,59 @@ async function ensureRuntime(
     log('[cibyp] Verified SHA-256; extracting runtime...');
     await fsp.mkdir(staging);
     try {
-      await extract('tar', ['-xzf', archive, '-C', staging], {
-        timeout: 10 * 60 * 1000,
-        signal,
-        windowsHide: true,
-      });
+      if (asset.format === 'zip') {
+        if (platform === 'win32') {
+          await extract('tar', ['-xf', archive, '-C', staging], {
+            timeout: 10 * 60 * 1000,
+            signal,
+            windowsHide: true,
+          });
+        } else {
+          await extract('unzip', ['-q', '-o', archive, '-d', staging], {
+            timeout: 10 * 60 * 1000,
+            signal,
+            windowsHide: true,
+          });
+        }
+      } else {
+        await extract('tar', ['-xzf', archive, '-C', staging], {
+          timeout: 10 * 60 * 1000,
+          signal,
+          windowsHide: true,
+        });
+      }
     } catch (error) {
       if (error.code === 'ENOENT')
         throw new Error(
-          'Archive extraction requires tar (included with Windows 10+, macOS and Linux)',
+          asset.format === 'zip'
+            ? 'Archive extraction requires tar (Windows 10+) or unzip'
+            : 'Archive extraction requires tar (included with Windows 10+, macOS and Linux)',
         );
       throw error;
     }
-    for (const key of ['node', 'entry', 'executable'])
-      if (!(await fsp.stat(inside(staging, asset[key]))).isFile())
-        throw new Error(`Incomplete runtime archive: ${key}`);
-    if (platform !== 'win32') {
-      await fsp.chmod(inside(staging, asset.node), 0o755);
-      await fsp.chmod(inside(staging, asset.executable), 0o755);
+    if (asset.kind === 'slim') {
+      for (const key of ['backend', 'tui'])
+        if (!(await fsp.stat(inside(staging, asset[key]))).isFile())
+          throw new Error(`Incomplete slim runtime archive: ${key}`);
+      if (platform !== 'win32') {
+        for (const key of ['launcher', 'backend', 'tui']) {
+          const target = inside(staging, asset[key]);
+          await fsp.chmod(target, 0o755).catch(() => {});
+        }
+      }
+    } else {
+      for (const key of ['node', 'entry', 'executable'])
+        if (!(await fsp.stat(inside(staging, asset[key]))).isFile())
+          throw new Error(`Incomplete runtime archive: ${key}`);
+      if (platform !== 'win32') {
+        await fsp.chmod(inside(staging, asset.node), 0o755);
+        await fsp.chmod(inside(staging, asset.executable), 0o755);
+      }
+      if (platform === 'darwin') await prepareMac(staging, asset, { signal, log });
     }
-    if (platform === 'darwin') await prepareMac(staging, asset, { signal, log });
     await fsp.writeFile(
       path.join(staging, '.cibyp-runtime.json'),
-      JSON.stringify({ sha256: asset.sha256 }),
+      JSON.stringify({ sha256: asset.sha256, kind: asset.kind || 'legacy' }),
     );
     // Only remove this exact, validated cache target, never user settings or workspaces.
     await fsp.rm(destination, { recursive: true, force: true });
@@ -317,6 +425,35 @@ async function ensureRuntime(
 }
 
 async function startRuntime(mode, args, runtime, { spawnProcess = spawn, env = process.env } = {}) {
+  if (runtime.asset.kind === 'slim') {
+    const cleanEnv = { ...env, ELECTRON_RUN_AS_NODE: undefined };
+    let file;
+    let spawnArgs;
+    if (mode === 'tui' || mode === 'code') {
+      file = inside(runtime.directory, runtime.asset.tui);
+      spawnArgs = mode === 'code' ? ['--mode=code', ...args] : [...args];
+    } else if (mode === 'webui') {
+      file = inside(runtime.directory, runtime.asset.backend);
+      const appDir = inside(runtime.directory, runtime.asset.appDir);
+      spawnArgs = ['--desktop-owner', '--web', '--root', appDir, ...args];
+    } else {
+      const launcher = inside(runtime.directory, runtime.asset.launcher);
+      const gui = runtime.asset.gui ? inside(runtime.directory, runtime.asset.gui) : '';
+      const tui = inside(runtime.directory, runtime.asset.tui);
+      file = fs.existsSync(launcher) ? launcher : gui && fs.existsSync(gui) ? gui : tui;
+      spawnArgs = [...args];
+    }
+    return new Promise((resolve, reject) => {
+      const child = spawnProcess(file, spawnArgs, { stdio: 'inherit', env: cleanEnv });
+      child.once('error', reject);
+      child.once('exit', (code, signal) => {
+        if (signal) {
+          process.exitCode = signal === 'SIGINT' ? 130 : 1;
+          resolve(process.exitCode);
+        } else resolve(code ?? 1);
+      });
+    });
+  }
   return new Promise((resolve, reject) => {
     const child = spawnProcess(
       inside(runtime.directory, runtime.asset.node),
@@ -372,9 +509,10 @@ async function main(mode, args = process.argv.slice(2)) {
       'Could I Be Your Partner launcher ' +
         pkg.version +
         '\n\n' +
-        '  cibyp                GUI, or TUI without a desktop\n' +
-        '  cibyp-tui            TUI\n' +
+        '  cibyp                GUI (or Recovery via --recovery / --safe-mode)\n' +
+        '  cibyp-tui            Rust-first TUI\n' +
         '  cibyp-code           Code TUI using the current terminal directory\n' +
+        '  cibyp-webui          Headless WebUI server\n' +
         '  cibyp alias add <name> | remove <name> | list\n' +
         '  cibyp update         Download the latest verified GitHub runtime\n' +
         '  cibyp --no-update    Use the cached runtime without checking updates\n' +

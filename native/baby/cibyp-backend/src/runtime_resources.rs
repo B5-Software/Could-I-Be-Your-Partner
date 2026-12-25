@@ -5,8 +5,8 @@ use cibyp_baby_core::agent::AgentRuntime;
 use cibyp_baby_core::llm::build_http_client_with_proxy;
 use cibyp_baby_core::proxy::ProxyConfig;
 use cibyp_protocol::integrity::{
-    assert_no_reparse_or_symlink, ct_hex_eq, is_sealed_build, sha256_file, verify_runtime_binary,
-    verify_source_tree,
+    assert_no_reparse_or_symlink, ct_hex_eq, is_sealed_build, resolve_verified_node_deps,
+    sanitize_command_env, sha256_file, verify_runtime_binary, verify_source_tree,
 };
 use cibyp_protocol::logging;
 use futures::StreamExt;
@@ -215,6 +215,8 @@ fn attach_live_progress(mut entry: Value, kind: &str) -> Value {
 
 pub fn component_status_json(user_data: &Path, repo_root: &Path) -> Value {
     let node_bin = resolve_verified_component_binary(user_data, repo_root, "node");
+    let node_deps = resolve_verified_node_deps(user_data, repo_root);
+    let node_deps_ready = node_deps.as_ref().is_ok_and(|o| o.is_some());
     let electron_bin = resolve_verified_component_binary(user_data, repo_root, "electron");
     let node_lock = load_lockfile(repo_root, "node").ok();
     let electron_lock = load_lockfile(repo_root, "electron").ok();
@@ -227,9 +229,11 @@ pub fn component_status_json(user_data: &Path, repo_root: &Path) -> Value {
             attach_live_progress(json!({
                 "id": "node",
                 "version": node_lock.as_ref().and_then(|v| v.get("version")).and_then(Value::as_str).unwrap_or(""),
-                "installed": node_bin.as_ref().is_ok_and(|o| o.is_some()),
+                "installed": node_bin.as_ref().is_ok_and(|o| o.is_some()) && node_deps_ready,
+                "binaryInstalled": node_bin.as_ref().is_ok_and(|o| o.is_some()),
+                "depsInstalled": node_deps_ready,
                 "path": node_bin.as_ref().ok().and_then(|o| o.as_ref()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
-                "error": node_bin.as_ref().err().cloned().unwrap_or_default(),
+                "error": node_bin.as_ref().err().or(node_deps.as_ref().err()).cloned().unwrap_or_default(),
             }), "node"),
             attach_live_progress(json!({
                 "id": "electron",
@@ -409,39 +413,52 @@ pub async fn install_runtime_component(
     let final_stage = staging.join("final");
     fs::create_dir_all(&final_stage).map_err(|e| e.to_string())?;
 
-    let rel_exe = if kind == "node" {
+    let (rel_exe, rel_npm_cli) = if kind == "node" {
         let prefix = file_name
             .strip_suffix(".zip")
             .or_else(|| file_name.strip_suffix(".tar.gz"))
             .unwrap_or(file_name);
-        let bin_name = if cfg!(windows) { "node.exe" } else { "node" };
-        let src_bin = if cfg!(windows) {
-            extract_dir.join(prefix).join(bin_name)
+        let extracted_root = extract_dir.join(prefix);
+        let rel_bin = if cfg!(windows) {
+            "node.exe"
         } else {
-            extract_dir.join(prefix).join("bin").join(bin_name)
+            "bin/node"
         };
+        let src_bin = extracted_root.join(rel_bin);
         if !src_bin.is_file() {
             let _ = fs::remove_dir_all(&staging);
-            return Err(format!("Extracted archive missing {bin_name}"));
+            return Err(format!("Extracted archive missing {rel_bin}"));
         }
-        fs::copy(&src_bin, final_stage.join(bin_name)).map_err(|e| e.to_string())?;
-        let lic = extract_dir.join(prefix).join("LICENSE");
-        if lic.is_file() {
-            let _ = fs::copy(&lic, final_stage.join("LICENSE"));
-        }
-        bin_name.to_owned()
+        // Keep the complete official Node.js distribution (node + bundled npm) so slim
+        // installs can cryptographically hydrate `node-deps` via `npm ci --omit=dev --ignore-scripts`.
+        let _ = fs::remove_dir_all(&final_stage);
+        fs::rename(&extracted_root, &final_stage).map_err(|e| e.to_string())?;
+        let npm_cli = if cfg!(windows) {
+            "node_modules/npm/bin/npm-cli.js"
+        } else {
+            "lib/node_modules/npm/bin/npm-cli.js"
+        };
+        let npm_rel = if final_stage.join(npm_cli).is_file() {
+            Some(npm_cli.to_owned())
+        } else {
+            None
+        };
+        (rel_bin.to_owned(), npm_rel)
     } else {
         let _ = fs::remove_dir_all(&final_stage);
         fs::rename(&extract_dir, &final_stage).map_err(|e| e.to_string())?;
-        target
-            .get("executable")
-            .and_then(Value::as_str)
-            .unwrap_or(if cfg!(windows) {
-                "electron.exe"
-            } else {
-                "electron"
-            })
-            .to_owned()
+        (
+            target
+                .get("executable")
+                .and_then(Value::as_str)
+                .unwrap_or(if cfg!(windows) {
+                    "electron.exe"
+                } else {
+                    "electron"
+                })
+                .to_owned(),
+            None,
+        )
     };
 
     let exe_in_stage = final_stage.join(&rel_exe);
@@ -451,6 +468,7 @@ pub async fn install_runtime_component(
         "version": version,
         "target": key,
         "executable": rel_exe,
+        "npmCli": rel_npm_cli,
         "archiveSha256": expected_sha,
         "binarySha256": bin_sha,
         "installedAt": cibyp_protocol::discovery::now_ms()
@@ -469,6 +487,35 @@ pub async fn install_runtime_component(
         e.to_string()
     })?;
     let _ = fs::remove_dir_all(&staging);
+
+    // For slim installs (no bundled app/node_modules), immediately hydrate verified production
+    // dependencies locked by app/package-lock.json so switching to Node never hits MODULE_NOT_FOUND.
+    if kind == "node"
+        && !repo_root.join("node_modules").is_dir()
+        && let Err(err) = ensure_node_deps_hydrated(
+            user_data,
+            repo_root,
+            mirror,
+            proxy,
+            runtime,
+        )
+        .await
+    {
+        update_progress(
+            kind,
+            ComponentProgress {
+                phase: "error".into(),
+                downloaded: 0,
+                total: 0,
+                speed_bps: 0,
+                progress: 0.0,
+                detail: err.clone(),
+            },
+            runtime,
+        )
+        .await;
+        return Err(err);
+    }
 
     update_progress(
         kind,
@@ -491,6 +538,199 @@ pub async fn install_runtime_component(
         "path": dest_dir.join(&rel_exe).to_string_lossy(),
         "binarySha256": bin_sha
     }))
+}
+
+fn find_managed_npm_cli(node_bin: &Path, user_data: &Path) -> Option<PathBuf> {
+    let base = component_base(user_data, "node");
+    let mut cands = Vec::new();
+    if let Some(dir) = node_bin.parent() {
+        cands.push(dir.join("node_modules").join("npm").join("bin").join("npm-cli.js"));
+        if let Some(parent) = dir.parent() {
+            cands.push(
+                parent
+                    .join("lib")
+                    .join("node_modules")
+                    .join("npm")
+                    .join("bin")
+                    .join("npm-cli.js"),
+            );
+            cands.push(
+                parent
+                    .join("node_modules")
+                    .join("npm")
+                    .join("bin")
+                    .join("npm-cli.js"),
+            );
+        }
+    }
+    cands
+        .into_iter()
+        .find(|cand| cand.is_file() && assert_no_reparse_or_symlink(cand, &base).is_ok())
+}
+
+/// Cryptographically hydrates production `node_modules` for slim installs into
+/// `<userData>/components/node-deps/<packageLockSha16>/node_modules` via the
+/// verified managed Node + bundled `npm ci --omit=dev --ignore-scripts`.
+pub async fn ensure_node_deps_hydrated(
+    user_data: &Path,
+    repo_root: &Path,
+    mirror: &str,
+    proxy: &ProxyConfig,
+    runtime: Option<&Arc<AgentRuntime>>,
+) -> Result<PathBuf, String> {
+    if let Ok(Some(existing)) = resolve_verified_node_deps(user_data, repo_root) {
+        return Ok(existing);
+    }
+    verify_source_tree(repo_root, None)?;
+    let pkg_json = assert_no_reparse_or_symlink(&repo_root.join("package.json"), repo_root)?;
+    let lock_json = assert_no_reparse_or_symlink(&repo_root.join("package-lock.json"), repo_root)?;
+    let lock_sha = sha256_file(&lock_json)?;
+    let slot = &lock_sha[..16.min(lock_sha.len())];
+
+    let node_bin = resolve_verified_component_binary(user_data, repo_root, "node")?
+        .ok_or_else(|| "NODE_RUNTIME_NOT_INSTALLED: Node runtime binary must be installed before hydrating dependencies".to_owned())?;
+    let npm_cli = find_managed_npm_cli(&node_bin, user_data)
+        .ok_or_else(|| "NODE_NPM_MISSING: Managed Node runtime is missing bundled npm; reinstall the Node component".to_owned())?;
+    let node_lock = load_lockfile(repo_root, "node")?;
+    let node_version = node_lock
+        .get("version")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+
+    let base = component_base(user_data, "node-deps");
+    fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+    let dest_dir = base.join(slot);
+    let staging = base.join(format!(
+        ".staging-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    let npm_cache = base.join(".npm-cache");
+    fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&npm_cache).map_err(|e| e.to_string())?;
+    fs::copy(&pkg_json, staging.join("package.json")).map_err(|e| e.to_string())?;
+    fs::copy(&lock_json, staging.join("package-lock.json")).map_err(|e| e.to_string())?;
+
+    let registries: Vec<&str> = if mirror == "official" {
+        vec!["https://registry.npmjs.org"]
+    } else {
+        vec!["https://registry.npmmirror.com", "https://registry.npmjs.org"]
+    };
+
+    update_progress(
+        "node",
+        ComponentProgress {
+            phase: "hydrating".into(),
+            downloaded: 0,
+            total: 0,
+            speed_bps: 0,
+            progress: 0.95,
+            detail: "Installing verified Node production dependencies (npm ci --omit=dev --ignore-scripts)...".into(),
+        },
+        runtime,
+    )
+    .await;
+
+    let mut hydrated = false;
+    let mut last_err = String::new();
+    let (http_proxy, https_proxy, _, _) = proxy.effective_summary();
+
+    for reg in registries {
+        let staging_c = staging.clone();
+        let node_c = node_bin.clone();
+        let npm_c = npm_cli.clone();
+        let cache_c = npm_cache.clone();
+        let reg_s = reg.to_owned();
+        let http_p = http_proxy.clone();
+        let https_p = https_proxy.clone();
+        let res = tokio::task::spawn_blocking(move || -> Result<(), String> {
+            let mut cmd = std::process::Command::new(&node_c);
+            sanitize_command_env(&mut cmd, is_sealed_build());
+            cmd.current_dir(&staging_c)
+                .arg(&npm_c)
+                .args([
+                    "ci",
+                    "--omit=dev",
+                    "--ignore-scripts",
+                    "--no-audit",
+                    "--no-fund",
+                    "--prefer-offline",
+                    "--loglevel=error",
+                ])
+                .arg(format!("--registry={reg_s}"))
+                .env("npm_config_cache", &cache_c)
+                .env("ONNXRUNTIME_NODE_INSTALL", "skip")
+                .env("PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD", "1")
+                .env("SHARP_IGNORE_GLOBAL_LIBVIPS", "1")
+                .stdin(std::process::Stdio::null());
+            if let Some(ref p) = http_p {
+                cmd.env("HTTP_PROXY", p);
+            }
+            if let Some(ref p) = https_p {
+                cmd.env("HTTPS_PROXY", p);
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            let out = cmd
+                .output()
+                .map_err(|e| format!("Failed invoking npm ci ({reg_s}): {e}"))?;
+            if !out.status.success() {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                let tail: String = stderr.chars().take(400).collect();
+                return Err(format!("npm ci failed ({reg_s}, status {}): {tail}", out.status));
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        match res {
+            Ok(()) => {
+                hydrated = true;
+                break;
+            }
+            Err(e) => {
+                logging::warn("resources", format!("node-deps hydration attempt failed: {e}"));
+                last_err = e;
+            }
+        }
+    }
+
+    if !hydrated || !staging.join("node_modules").is_dir() {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(format!(
+            "Failed hydrating verified Node dependencies: {last_err}"
+        ));
+    }
+
+    let marker = json!({
+        "kind": "node-deps",
+        "packageLockSha256": lock_sha,
+        "nodeVersion": node_version,
+        "installedAt": cibyp_protocol::discovery::now_ms()
+    });
+    fs::write(
+        staging.join("deps.json"),
+        serde_json::to_vec_pretty(&marker).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+
+    if dest_dir.exists() {
+        let _ = fs::remove_dir_all(&dest_dir);
+    }
+    fs::rename(&staging, &dest_dir).map_err(|e| {
+        let _ = fs::remove_dir_all(&staging);
+        e.to_string()
+    })?;
+
+    logging::info(
+        "resources",
+        format!("hydrated verified node-deps at {}", dest_dir.display()),
+    );
+    Ok(dest_dir.join("node_modules"))
 }
 
 async fn install_ui_fonts(
@@ -676,6 +916,13 @@ pub fn uninstall_runtime_component(user_data: &Path, kind: &str) -> Result<Value
         assert_no_reparse_or_symlink(&base, user_data)?;
         fs::remove_dir_all(&base).map_err(|e| e.to_string())?;
     }
+    if kind == "node" {
+        let deps_base = component_base(user_data, "node-deps");
+        if deps_base.exists() {
+            assert_no_reparse_or_symlink(&deps_base, user_data)?;
+            let _ = fs::remove_dir_all(&deps_base);
+        }
+    }
     Ok(json!({ "ok": true, "id": kind }))
 }
 
@@ -729,11 +976,10 @@ async fn download_to_file_with_progress(
             } else {
                 0.25
             };
-            let pct_num = if total > 0 {
-                ((got * 100) / total).min(100)
-            } else {
-                0
-            };
+            let pct_num = got
+                .saturating_mul(100)
+                .checked_div(total)
+                .map_or(0, |p| p.min(100));
             let detail = if total > 0 {
                 format!(
                     "{pct_num}% · {:.1} / {:.1} MB · {:.1} MB/s",

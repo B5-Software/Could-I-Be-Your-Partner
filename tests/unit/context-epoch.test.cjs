@@ -296,7 +296,7 @@ test('undo after restart preserves the old provider prefix and only readmits the
   cm.addUserMessage('first');
   cm.admitContextUpdates();
   cm.getMessages();
-  cm.addMessage({role:'assistant', content:'first answer'});
+  cm.addMessage({ role: 'assistant', content: 'first answer' });
   const prefix = JSON.stringify(cm.getMessages());
   cm.addUserMessage('second');
   const withdrawn = cm.messages.at(-1).metadata.messageId;
@@ -304,14 +304,17 @@ test('undo after restart preserves the old provider prefix and only readmits the
   cm.admitContextUpdates();
   cm.getMessages();
   const reopened = new ContextManager();
-  reopened.loadFromHistory(cm.getHistoryMessages(), JSON.parse(JSON.stringify(cm.exportWorkingState())));
+  reopened.loadFromHistory(
+    cm.getHistoryMessages(),
+    JSON.parse(JSON.stringify(cm.exportWorkingState())),
+  );
   reopened.removeHistoryMessages([withdrawn]);
-  assert.equal(JSON.stringify(reopened.getMessages()),prefix);
+  assert.equal(JSON.stringify(reopened.getMessages()), prefix);
   reopened.addUserMessage('replacement');
-  assert.equal(reopened.admitContextUpdates(),true);
+  assert.equal(reopened.admitContextUpdates(), true);
   const request = reopened.getMessages();
-  assert.equal(JSON.stringify(request.slice(0,-1)),prefix);
-  assert.match(request.at(-1).content,/tree two/);
-  assert.doesNotMatch(request.at(-1).content,/unchanged|static system|second/);
+  assert.equal(JSON.stringify(request.slice(0, -1)), prefix);
+  assert.match(request.at(-1).content, /tree two/);
+  assert.doesNotMatch(request.at(-1).content, /unchanged|static system|second/);
   assert.equal(reopened.admitContextUpdates(), false);
 });

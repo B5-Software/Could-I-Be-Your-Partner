@@ -180,7 +180,7 @@ test('subscription streams require completion and surface errors arriving after 
   assert.equal(result.error, undefined);
 });
 
-test('persistent model index keeps gateway boundaries, missing prices and capability precedence', t => {
+test('persistent model index keeps gateway boundaries, missing prices and capability precedence', (t) => {
   const fs = require('node:fs');
   const path = require('node:path');
   const { indexCatalog, lookupMetadata } = require('../../src/main/services/model-catalog');
@@ -188,13 +188,17 @@ test('persistent model index keeps gateway boundaries, missing prices and capabi
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'cibyp-catalog-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'models-dev.json');
-  const models = Object.fromEntries(Array.from({ length: 1100 }, (_, n) => [
-    'test-model-' + n,
-    { limit: { context: 1024 + n }, cost: n % 2 ? { input: n, output: 0 } : null },
-  ]));
+  const models = Object.fromEntries(
+    Array.from({ length: 1100 }, (_, n) => [
+      'test-model-' + n,
+      { limit: { context: 1024 + n }, cost: n % 2 ? { input: n, output: 0 } : null },
+    ]),
+  );
   const data = {
     ...catalog,
-    'opencode-go': { models: { model: { limit: { context: 888 }, cost: { input: 8, output: 9 } } } },
+    'opencode-go': {
+      models: { model: { limit: { context: 888 }, cost: { input: 8, output: 9 } } },
+    },
     gateway: { api: 'https://example.com', models },
     other: {
       api: 'https://example.com/sub',
@@ -211,12 +215,20 @@ test('persistent model index keeps gateway boundaries, missing prices and capabi
     assert.equal(pricing.resolve('model', 'opencode-go').price.inputPerM, 8);
     for (const id of Object.keys(models)) {
       assert.deepEqual(lookupMetadata(index.catalog, id), lookupMetadata(original, id));
-      const resolved = pricing.resolve(id, 'openai-compat', {}, undefined, 'https://example.com/v1');
+      const resolved = pricing.resolve(
+        id,
+        'openai-compat',
+        {},
+        undefined,
+        'https://example.com/v1',
+      );
       assert.equal(resolved.price.inputPerM, models[id].cost?.input);
       assert.equal(resolved.fetchedAt, 876);
     }
-    assert.deepEqual(lookupMetadata(index.catalog, 'model', 'opencode-go'),
-      lookupMetadata(original, 'model', 'opencode-go'));
+    assert.deepEqual(
+      lookupMetadata(index.catalog, 'model', 'opencode-go'),
+      lookupMetadata(original, 'model', 'opencode-go'),
+    );
     assert.equal(lookupMetadata(index.catalog, 'test-model-3', 'opencode-go'), null);
   }
   const bytes = fs.readFileSync(file + '.idx');
@@ -227,5 +239,8 @@ test('persistent model index keeps gateway boundaries, missing prices and capabi
   fs.appendFileSync(file, ' ');
   assert.equal(disk.open(fs, file), null);
   const fallback = disk.build({}, file, data, 999, true);
-  assert.deepEqual(lookupMetadata(fallback.catalog, 'test-model-10'), lookupMetadata(original, 'test-model-10'));
+  assert.deepEqual(
+    lookupMetadata(fallback.catalog, 'test-model-10'),
+    lookupMetadata(original, 'test-model-10'),
+  );
 });

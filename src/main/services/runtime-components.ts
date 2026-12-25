@@ -1093,20 +1093,20 @@ class RuntimeComponentsManager extends EventEmitter {
       }
       const finalStage = path.join(staging, 'final');
       let relExe;
+      let relNpmCli: string | null = null;
       if (kind === 'node') {
-        await fsp.mkdir(finalStage, { recursive: true });
         const prefix = target.file.replace(/\.(zip|tar\.gz)$/, '');
-        const binName = this.platform === 'win32' ? 'node.exe' : 'node';
-        const srcBin =
+        const extractedRoot = path.join(extractDir, prefix);
+        relExe = this.platform === 'win32' ? 'node.exe' : 'bin/node';
+        const srcBin = path.join(extractedRoot, relExe);
+        if (!fs.existsSync(srcBin)) throw new Error(`Missing ${relExe} in Node archive`);
+        await fsp.rename(extractedRoot, finalStage);
+        if (this.platform !== 'win32') await fsp.chmod(path.join(finalStage, relExe), 0o755);
+        const npmCand =
           this.platform === 'win32'
-            ? path.join(extractDir, prefix, binName)
-            : path.join(extractDir, prefix, 'bin', binName);
-        if (!fs.existsSync(srcBin)) throw new Error(`Missing ${binName} in Node archive`);
-        await fsp.copyFile(srcBin, path.join(finalStage, binName));
-        if (this.platform !== 'win32') await fsp.chmod(path.join(finalStage, binName), 0o755);
-        const lic = path.join(extractDir, prefix, 'LICENSE');
-        if (fs.existsSync(lic)) await fsp.copyFile(lic, path.join(finalStage, 'LICENSE'));
-        relExe = binName;
+            ? 'node_modules/npm/bin/npm-cli.js'
+            : 'lib/node_modules/npm/bin/npm-cli.js';
+        if (fs.existsSync(path.join(finalStage, npmCand))) relNpmCli = npmCand;
       } else {
         await fsp.rename(extractDir, finalStage);
         relExe = target.executable || (this.platform === 'win32' ? 'electron.exe' : 'electron');
@@ -1121,6 +1121,7 @@ class RuntimeComponentsManager extends EventEmitter {
             version,
             target: targetKey,
             executable: relExe,
+            npmCli: relNpmCli,
             archiveSha256: target.sha256,
             binarySha256: binSha,
             installedAt: Date.now(),

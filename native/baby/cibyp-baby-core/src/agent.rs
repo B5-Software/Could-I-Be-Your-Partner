@@ -1631,7 +1631,7 @@ impl AgentRuntime {
                 let rr = self.repo_root.lock().await.clone();
                 let all_skills = load_skills(&self.paths)
                     .into_iter()
-                    .chain(load_bundled_skills(&rr).into_iter());
+                    .chain(load_bundled_skills(&rr));
                 if let Some(sk) = all_skills.into_iter().find(|s| {
                     s.get("enabled").and_then(Value::as_bool) != Some(false)
                         && s.get("name")

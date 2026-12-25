@@ -201,8 +201,7 @@ export class CodeAgentPanel {
           const revision = this.changeRevision;
           try {
             const result = await this.api.codeOSSChanges(action, item.id);
-            if (result.conflict)
-              this.notify(t('core.codeagentpanel.eb84f790'));
+            if (result.conflict) this.notify(t('core.codeagentpanel.eb84f790'));
             if (revision === this.changeRevision) this.changes(result.changes);
           } catch (error) {
             this.notify((error as Error).message);

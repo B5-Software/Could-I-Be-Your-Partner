@@ -35,9 +35,45 @@ async function json(
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
+async function loadVerifiedManifestAsset(
+  asset,
+  { fetchJSON = fetch, downloadManifest = downloadVerified, signal, mirrors } = {},
+) {
+  const url = new URL(asset.browser_download_url);
+  if (
+    url.protocol !== 'https:' ||
+    url.username ||
+    url.password ||
+    url.hostname !== 'github.com' ||
+    !url.pathname.startsWith('/' + repo + '/releases/download/')
+  )
+    throw new Error('Unexpected release manifest origin');
+  // A mirror may carry metadata only when the official GitHub API pins its hash.
+  // Older assets without a digest must be read directly over official HTTPS.
+  if (/^sha256:[a-f0-9]{64}$/.test(asset.digest || '')) {
+    if (!Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > 1024 * 1024)
+      throw new Error('Invalid release manifest size');
+    const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'cibyp-manifest-'));
+    try {
+      const file = path.join(temporary, 'manifest.json');
+      await downloadManifest(
+        { url: url.href, size: asset.size, sha256: asset.digest.slice(7) },
+        file,
+        { signal, mirrors, concurrency: 1 },
+      );
+      return JSON.parse(await fs.readFile(file, 'utf8'));
+    } finally {
+      await fs.rm(temporary, { recursive: true, force: true });
+    }
+  }
+  return json(url.href, { fetchJSON, signal });
+}
+
 async function discoverRelease({
   channel = 'preview',
   version,
+  platform = process.platform,
+  arch = process.arch,
   signal,
   fetchJSON = fetch,
   downloadManifest = downloadVerified,
@@ -54,38 +90,52 @@ async function discoverRelease({
   const release = releases
     .filter((x) => !x.draft && (channel !== 'stable' || !x.prerelease))
     .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at))
-    .find((x) => x.assets?.some((a) => a.name === 'cibyp-runtime.json'));
+    .find((x) =>
+      x.assets?.some(
+        (a) => a.name === 'cibyp-slim-manifest.json' || a.name === 'cibyp-runtime.json',
+      ),
+    );
   if (!release)
     throw new Error('No complete runtime is available on the selected GitHub release channel');
-  const asset = release.assets.find((a) => a.name === 'cibyp-runtime.json');
-  const url = new URL(asset.browser_download_url);
-  if (
-    url.protocol !== 'https:' ||
-    url.username ||
-    url.password ||
-    url.hostname !== 'github.com' ||
-    !url.pathname.startsWith('/' + repo + '/releases/download/')
-  )
-    throw new Error('Unexpected release manifest origin');
-  // A mirror may carry metadata only when the official GitHub API pins its hash.
-  // Older assets without a digest must be read directly over official HTTPS.
-  let manifest;
-  if (/^sha256:[a-f0-9]{64}$/.test(asset.digest || '')) {
-    if (!Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > 1024 * 1024)
-      throw new Error('Invalid release manifest size');
-    const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'cibyp-manifest-'));
-    try {
-      const file = path.join(temporary, 'manifest.json');
-      await downloadManifest(
-        { url: url.href, size: asset.size, sha256: asset.digest.slice(7) },
-        file,
-        { signal, mirrors, concurrency: 1 },
-      );
-      manifest = JSON.parse(await fs.readFile(file, 'utf8'));
-    } finally {
-      await fs.rm(temporary, { recursive: true, force: true });
+
+  const slimAsset = release.assets.find((a) => a.name === 'cibyp-slim-manifest.json');
+  const legacyAsset = release.assets.find((a) => a.name === 'cibyp-runtime.json');
+  const asset = slimAsset || legacyAsset;
+  const manifest = await loadVerifiedManifestAsset(asset, {
+    fetchJSON,
+    downloadManifest,
+    signal,
+    mirrors,
+  });
+
+  if (manifest.kind === 'slim-rust-first' || asset === slimAsset) {
+    if (
+      manifest.kind !== 'slim-rust-first' ||
+      ![1, 2].includes(manifest.v) ||
+      release.tag_name !== 'v' + manifest.version
+    )
+      throw new Error('Release tag and slim manifest disagree');
+    const targetEntries = Object.entries(manifest.targets || {});
+    if (!targetEntries.length) throw new Error('Incomplete slim release manifest');
+    const requestedKey = `${platform}-${arch}`;
+    for (const [key, rawItem] of targetEntries) {
+      const [tPlat, tArch] = key.split('-');
+      const item = require('./runtime.cjs').selectTarget(manifest, tPlat, tArch);
+      const binary = release.assets.find((a) => a.name === item.file);
+      if (
+        !binary ||
+        binary.size !== item.size ||
+        (binary.digest && binary.digest !== 'sha256:' + item.sha256)
+      )
+        throw new Error('Slim runtime checksum does not match the official release asset');
+      rawItem.url = binary.browser_download_url;
     }
-  } else manifest = await json(url.href, { fetchJSON, signal });
+    if (!manifest.targets[requestedKey]) {
+      throw new Error(`CIBYP slim release ${manifest.version} does not include ${requestedKey}`);
+    }
+    return manifest;
+  }
+
   if (manifest.schema !== 1 || release.tag_name !== 'v' + manifest.version)
     throw new Error('Release tag and runtime manifest disagree');
   const targets = [
@@ -99,8 +149,8 @@ async function discoverRelease({
   if (Object.keys(manifest.targets || {}).length !== targets.length)
     throw new Error('Incomplete release manifest');
   for (const key of targets) {
-    const [platform, arch] = key.split('-');
-    const item = require('./runtime.cjs').selectTarget(manifest, platform, arch);
+    const [tPlat, tArch] = key.split('-');
+    const item = require('./runtime.cjs').selectTarget(manifest, tPlat, tArch);
     const binary = release.assets.find((a) => a.name === item.file);
     if (
       !binary ||

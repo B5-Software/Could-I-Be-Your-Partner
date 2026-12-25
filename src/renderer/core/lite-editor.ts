@@ -657,9 +657,7 @@ export class LiteCodeEditor {
           const sum = this.q('[data-role="search-summary"]');
           if (sum) sum.textContent = '';
           const res = this.q('[data-role="search-results"]');
-          if (res)
-            res.innerHTML =
-              t('core.liteeditor.5a65fc62');
+          if (res) res.innerHTML = t('core.liteeditor.5a65fc62');
         } else if (act === 'download-codeoss') {
           void this.handleUpgradeClick();
         }
@@ -856,10 +854,14 @@ export class LiteCodeEditor {
     this.location = location || 'host';
 
     const locEl = this.q('[data-role="status-location"]');
-    if (locEl) locEl.textContent = this.location === 'vm' ? t('core.liteeditor.758d932b') : t('ui.frontend.host');
+    if (locEl)
+      locEl.textContent =
+        this.location === 'vm' ? t('core.liteeditor.758d932b') : t('ui.frontend.host');
     const wsTitle = this.q('[data-role="ws-title"]');
     if (wsTitle)
-      wsTitle.textContent = this.workspacePath ? splitName(this.workspacePath) : t('ui.code.noWorkspaceSelected');
+      wsTitle.textContent = this.workspacePath
+        ? splitName(this.workspacePath)
+        : t('ui.code.noWorkspaceSelected');
     const welcomeWs = this.q('[data-role="welcome-ws"]');
     if (welcomeWs) {
       welcomeWs.textContent = this.workspacePath
@@ -1054,7 +1056,9 @@ export class LiteCodeEditor {
     }
     const rel = relativeToWorkspace(dir, this.workspacePath) || '.';
     this.showInlinePrompt(
-      kind === 'file' ? t('core.liteeditor.ecb0822e', { p0: String(rel) }) : t('core.liteeditor.890aa92a', { p0: String(rel) }),
+      kind === 'file'
+        ? t('core.liteeditor.ecb0822e', { p0: String(rel) })
+        : t('core.liteeditor.890aa92a', { p0: String(rel) }),
       '',
       async (name) => {
         const target = joinPath(dir, name, this.location);
@@ -1074,29 +1078,33 @@ export class LiteCodeEditor {
   }
 
   private promptRename(oldPath: string, oldName: string): void {
-    this.showInlinePrompt(t('core.liteeditor.62a8838e', { p0: String(oldName) }), oldName, async (newName) => {
-      if (newName === oldName) return;
-      const dest = joinPath(parentPath(oldPath), newName, this.location);
-      const res = await this.api.moveFile(oldPath, dest);
-      if (!res?.ok) {
-        this.notify(res?.error || t('core.liteeditor.1664ff60'), 'error');
-        return;
-      }
-      const tab = this.tabs.find((t) => t.path === oldPath);
-      if (tab) {
-        tab.path = dest;
-        tab.name = splitName(dest);
-        tab.language = inferLanguage(tab.name);
-        if (tab.model && this.monaco) {
-          this.monaco.editor.setModelLanguage(tab.model, tab.language);
+    this.showInlinePrompt(
+      t('core.liteeditor.62a8838e', { p0: String(oldName) }),
+      oldName,
+      async (newName) => {
+        if (newName === oldName) return;
+        const dest = joinPath(parentPath(oldPath), newName, this.location);
+        const res = await this.api.moveFile(oldPath, dest);
+        if (!res?.ok) {
+          this.notify(res?.error || t('core.liteeditor.1664ff60'), 'error');
+          return;
         }
-        if (this.activeTabPath === oldPath) this.activeTabPath = dest;
-      }
-      await this.refreshTree();
-      this.renderTabs();
-      this.renderBreadcrumbs();
-      this.emitEditorState();
-    });
+        const tab = this.tabs.find((t) => t.path === oldPath);
+        if (tab) {
+          tab.path = dest;
+          tab.name = splitName(dest);
+          tab.language = inferLanguage(tab.name);
+          if (tab.model && this.monaco) {
+            this.monaco.editor.setModelLanguage(tab.model, tab.language);
+          }
+          if (this.activeTabPath === oldPath) this.activeTabPath = dest;
+        }
+        await this.refreshTree();
+        this.renderTabs();
+        this.renderBreadcrumbs();
+        this.emitEditorState();
+      },
+    );
   }
 
   private async confirmDelete(targetPath: string, isDir: boolean): Promise<void> {
@@ -1360,7 +1368,11 @@ export class LiteCodeEditor {
     if (idx < 0) return;
     const tab = this.tabs[idx];
     if (!tab) return;
-    if (tab.dirty && !force && !window.confirm(t('core.liteeditor.ced1491b', { p0: String(tab.name) }))) {
+    if (
+      tab.dirty &&
+      !force &&
+      !window.confirm(t('core.liteeditor.ced1491b', { p0: String(tab.name) }))
+    ) {
       return;
     }
     try {
@@ -1487,10 +1499,7 @@ export class LiteCodeEditor {
   async reloadActiveFile(): Promise<void> {
     const tab = this.tabs.find((t) => t.path === this.activeTabPath);
     if (!tab || tab.binary || !tab.model) return;
-    if (
-      tab.dirty &&
-      !window.confirm(t('core.liteeditor.5695a41b', { p0: String(tab.name) }))
-    ) {
+    if (tab.dirty && !window.confirm(t('core.liteeditor.5695a41b', { p0: String(tab.name) }))) {
       return;
     }
     const res = await this.api.readFile(tab.path);
@@ -1643,7 +1652,8 @@ export class LiteCodeEditor {
       return;
     }
     const groups = res.matches || [];
-    summary.textContent = res.message || t('core.liteeditor.bf4ef4ea', { p0: String(res.totalMatches || 0) });
+    summary.textContent =
+      res.message || t('core.liteeditor.bf4ef4ea', { p0: String(res.totalMatches || 0) });
     if (!groups.length) {
       host.innerHTML = t('core.liteeditor.eabfc099');
       return;
@@ -1741,8 +1751,7 @@ export class LiteCodeEditor {
         welcomeBtn.innerHTML = t('core.liteeditor.c943e957');
       }
       if (welcomeDesc) {
-        welcomeDesc.textContent =
-          t('core.liteeditor.4200edd0');
+        welcomeDesc.textContent = t('core.liteeditor.4200edd0');
       }
     } else {
       if (statusBtn) {

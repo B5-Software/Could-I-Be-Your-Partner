@@ -99,7 +99,9 @@ export class CodeOSSController {
       if (state.state === 'lite') {
         this.ready = false;
         this.viewport.dataset.state = 'lite';
-        this.status.textContent = t('core.codeoss.aabdc5ec', { p0: state.location === 'vm' ? 'VM' : t('core.codeoss.localHost') });
+        this.status.textContent = t('core.codeoss.aabdc5ec', {
+          p0: state.location === 'vm' ? 'VM' : t('core.codeoss.localHost'),
+        });
         void this.liteEditor.activate(
           state.path || this.lastWorkspacePath,
           state.location || 'host',
@@ -156,7 +158,9 @@ export class CodeOSSController {
       if (result.ok && result.mode === 'lite') {
         this.ready = false;
         this.viewport.dataset.state = 'lite';
-        this.status.textContent = t('core.codeoss.aabdc5ec', { p0: result.location === 'vm' ? 'VM' : t('core.codeoss.localHost') });
+        this.status.textContent = t('core.codeoss.aabdc5ec', {
+          p0: result.location === 'vm' ? 'VM' : t('core.codeoss.localHost'),
+        });
         await this.liteEditor.activate(result.path || '', result.location || 'host');
         return result;
       }
@@ -314,19 +318,11 @@ export class CodeOSSController {
         return Promise.resolve({ ok: true, handled: 'lite-terminal' });
       }
       if (command === 'workbench.view.scm') {
-        (window as any).showToast?.(
-          t('core.codeoss.395c0a30'),
-          'info',
-          3600,
-        );
+        (window as any).showToast?.(t('core.codeoss.395c0a30'), 'info', 3600);
         return Promise.resolve({ ok: true, handled: 'lite-scm-hint' });
       }
       if (command === 'workbench.view.extensions') {
-        (window as any).showToast?.(
-          t('core.codeoss.b236365f'),
-          'info',
-          3600,
-        );
+        (window as any).showToast?.(t('core.codeoss.b236365f'), 'info', 3600);
         return Promise.resolve({ ok: true, handled: 'lite-ext-hint' });
       }
     }

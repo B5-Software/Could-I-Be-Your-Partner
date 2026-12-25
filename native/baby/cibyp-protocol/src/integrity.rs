@@ -27,6 +27,10 @@ const PROTECTED_DIRS: &[&str] = &[
     "packages/npm/lib",
     "packages/npm/bin",
     "scripts/lib",
+    "build/backend",
+    "build/packages",
+    "build/integrations",
+    "build/scripts/lib",
 ];
 
 const SKIPPED_SUBDIRS: &[&str] = &["app-parts", "node_modules", ".git", "target", "build"];
@@ -255,7 +259,7 @@ fn collect_protected_dir_files(
                     .and_then(|s| s.to_str())
                     .map(|s| s.to_ascii_lowercase())
                     .unwrap_or_default();
-                if matches!(ext.as_str(), "map" | "ts" | "md") {
+                if matches!(ext.as_str(), "map" | "ts" | "cts" | "md") {
                     continue;
                 }
                 let posix = child_rel.to_string_lossy().replace('\\', "/");
@@ -390,10 +394,66 @@ pub fn sanitize_command_env(cmd: &mut std::process::Command, sealed: bool) {
     for &k in DANGEROUS_ENV_VARS {
         cmd.env_remove(k);
     }
+    cmd.env_remove("CIBYP_VERIFIED_NODE_MODULES");
     if sealed {
         for &k in SEALED_OVERRIDE_ENV_VARS {
             cmd.env_remove(k);
         }
+    }
+}
+
+/// Resolves the active verified `node_modules` directory for Node/Electron execution.
+/// - In dev / full builds where `<repo_root>/node_modules` exists, returns it directly.
+/// - In slim builds (no bundled `node_modules`), verifies `<user_data>/components/node-deps/<lockSha16>/`
+///   against `package-lock.json` SHA-256 with zero symlinks / NTFS reparse points.
+pub fn resolve_verified_node_deps(
+    user_data: &Path,
+    repo_root: &Path,
+) -> Result<Option<PathBuf>, String> {
+    let local_nm = repo_root.join("node_modules");
+    if local_nm.is_dir() && !is_reparse_or_symlink(&local_nm).unwrap_or(true) {
+        return Ok(Some(local_nm));
+    }
+    let lock_path = repo_root.join("package-lock.json");
+    if !lock_path.is_file() {
+        return Ok(None);
+    }
+    let lock_sha = sha256_file(&lock_path)?;
+    let slot = &lock_sha[..16.min(lock_sha.len())];
+    let base = user_data.join("components").join("node-deps");
+    let install_dir = base.join(slot);
+    let marker_path = install_dir.join("deps.json");
+    let nm_dir = install_dir.join("node_modules");
+    if !marker_path.is_file() || !nm_dir.is_dir() {
+        return Ok(None);
+    }
+    assert_no_reparse_or_symlink(&marker_path, &base)?;
+    assert_no_reparse_or_symlink(&nm_dir, &base)?;
+    let raw = fs::read_to_string(&marker_path)
+        .map_err(|e| format!("Failed reading node-deps marker: {e}"))?;
+    let marker: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("Invalid node-deps marker: {e}"))?;
+    let recorded = marker
+        .get("packageLockSha256")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    if !ct_hex_eq(recorded, &lock_sha) {
+        return Err("NODE_DEPS_TAMPERED: packageLockSha256 mismatch".into());
+    }
+    Ok(Some(nm_dir))
+}
+
+/// Applies a verified external `node_modules` directory to a sanitized Node/Electron command.
+/// Must be called ONLY AFTER `sanitize_command_env` and ONLY with a path returned by
+/// `resolve_verified_node_deps`.
+pub fn apply_verified_node_deps_env(
+    cmd: &mut std::process::Command,
+    repo_root: &Path,
+    node_modules: &Path,
+) {
+    if node_modules != repo_root.join("node_modules") {
+        cmd.env("NODE_PATH", node_modules);
+        cmd.env("CIBYP_VERIFIED_NODE_MODULES", node_modules);
     }
 }
 

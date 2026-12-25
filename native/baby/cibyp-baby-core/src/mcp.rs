@@ -39,6 +39,7 @@ struct StdioConn {
     seq: Mutex<u64>,
 }
 
+#[allow(clippy::large_enum_variant)]
 enum TransportConn {
     Stdio(StdioConn),
     Http { url: String, client: reqwest::Client, seq: Mutex<u64> },
@@ -101,10 +102,9 @@ impl McpManager {
                     }
                     if let Ok(msg) = serde_json::from_str::<Value>(trimmed)
                         && let Some(id) = msg.get("id").and_then(Value::as_u64)
+                        && let Some(tx) = pending_reader.lock().await.remove(&id)
                     {
-                        if let Some(tx) = pending_reader.lock().await.remove(&id) {
-                            let _ = tx.send(msg);
-                        }
+                        let _ = tx.send(msg);
                     }
                 }
             });

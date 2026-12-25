@@ -1764,39 +1764,61 @@ test('hot-append arriving during finishAgentRun save runs instead of stranding',
   }
 });
 
-test('stop releases a noncooperative request and late output cannot overwrite the next turn', {timeout: 4000}, async (t) => {
-  const started = Promise.withResolvers();
-  const abandoned = Promise.withResolvers();
-  const second = llmScript([{content:'new response'}]);
-  let first = true;
-  const handlers = baseHandlers({llmChat: (...args) => {
-    if (!first) return second(...args);
-    first = false;
-    started.resolve();
-    return abandoned.promise;
-  }});
-  handlers.set('settings:get', () => ({ ...SETTINGS, llm: { ...SETTINGS.llm, streamResponses: false } }));
-  const runtime = createAgentRuntime({ipcMain:createFakeIpcMain(handlers), eventBus:createEventBus()});
-  t.after(() => runtime.dispose());
-  const { key, agent } = runtime.createSession({ minimalMode: true });
-  const running = runtime.sendMessage(key, 'first turn');
-  await started.promise;
-  assert.equal(runtime.stop(key).ok, true);
-  assert.equal(runtime.getSession(key).busy, false);
-  assert.equal(runtime.getSession(key).status, 'interrupted');
-  const follow = runtime.sendMessage(key, 'second turn');
-  assert.equal((await running).ok, true);
-  assert.equal((await follow).ok, true);
-  abandoned.resolve({ ok: true, data:{choices:[{message:{role:'assistant',content:'stale response'},finish_reason:'stop'}]} });
-  await new Promise(resolve=>setImmediate(resolve));
-  const history = JSON.stringify(runtime.getView(key).messages);
-  assert.match(history, /new response/);
-  assert.doesNotMatch(history, /stale response/);
-  assert.equal(agent._runWaiters.size, 0);
-});
+test(
+  'stop releases a noncooperative request and late output cannot overwrite the next turn',
+  { timeout: 4000 },
+  async (t) => {
+    const started = Promise.withResolvers();
+    const abandoned = Promise.withResolvers();
+    const second = llmScript([{ content: 'new response' }]);
+    let first = true;
+    const handlers = baseHandlers({
+      llmChat: (...args) => {
+        if (!first) return second(...args);
+        first = false;
+        started.resolve();
+        return abandoned.promise;
+      },
+    });
+    handlers.set('settings:get', () => ({
+      ...SETTINGS,
+      llm: { ...SETTINGS.llm, streamResponses: false },
+    }));
+    const runtime = createAgentRuntime({
+      ipcMain: createFakeIpcMain(handlers),
+      eventBus: createEventBus(),
+    });
+    t.after(() => runtime.dispose());
+    const { key, agent } = runtime.createSession({ minimalMode: true });
+    const running = runtime.sendMessage(key, 'first turn');
+    await started.promise;
+    assert.equal(runtime.stop(key).ok, true);
+    assert.equal(runtime.getSession(key).busy, false);
+    assert.equal(runtime.getSession(key).status, 'interrupted');
+    const follow = runtime.sendMessage(key, 'second turn');
+    assert.equal((await running).ok, true);
+    assert.equal((await follow).ok, true);
+    abandoned.resolve({
+      ok: true,
+      data: {
+        choices: [
+          { message: { role: 'assistant', content: 'stale response' }, finish_reason: 'stop' },
+        ],
+      },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    const history = JSON.stringify(runtime.getView(key).messages);
+    assert.match(history, /new response/);
+    assert.doesNotMatch(history, /stale response/);
+    assert.equal(agent._runWaiters.size, 0);
+  },
+);
 
-test('automatic compaction keeps the old prompt intact by default, including provider overflows', async t => {
-  const runtime = createAgentRuntime({ ipcMain: createFakeIpcMain(baseHandlers()), eventBus: createEventBus() });
+test('automatic compaction keeps the old prompt intact by default, including provider overflows', async (t) => {
+  const runtime = createAgentRuntime({
+    ipcMain: createFakeIpcMain(baseHandlers()),
+    eventBus: createEventBus(),
+  });
   t.after(() => runtime.dispose());
   const { agent } = runtime.createSession({});
   agent.settings = { ...structuredClone(SETTINGS), decision: { enabled: true } };
@@ -1804,15 +1826,32 @@ test('automatic compaction keeps the old prompt intact by default, including pro
   const ctx = agent.contextManager;
   ctx.getStats = () => ({ basis: 'api', usageWithReserve: 95 });
   agent.getRuntimeToolSchemas = () => [];
-  agent._decisionPruneContext = async () => { calls.push('decision'); return 0; };
-  ctx.pruneOldToolResults = () => { calls.push('prune'); return 1; };
-  ctx.hardTruncate = () => { calls.push('truncate'); return 4; };
-  agent._summarizeContext = async (_, opts) => { calls.push(opts.force ? 'forced' : 'summary'); return { ok: false }; };
+  agent._decisionPruneContext = async () => {
+    calls.push('decision');
+    return 0;
+  };
+  ctx.pruneOldToolResults = () => {
+    calls.push('prune');
+    return 1;
+  };
+  ctx.hardTruncate = () => {
+    calls.push('truncate');
+    return 4;
+  };
+  agent._summarizeContext = async (_, opts) => {
+    calls.push(opts.force ? 'forced' : 'summary');
+    return { ok: false };
+  };
   assert.equal((await agent._manageContext(ctx)).changed, false);
   ctx.getStats = () => ({ basis: 'api', usageWithReserve: 20 });
   assert.equal(await agent._recoverContextOverflow(), false);
   assert.deepEqual(calls.splice(0), ['summary', 'forced']);
-  agent.settings.contextCompaction = { semanticSummary:false, decisionPruning:true, pruneToolResults:true, truncateOnOverflow:true };
+  agent.settings.contextCompaction = {
+    semanticSummary: false,
+    decisionPruning: true,
+    pruneToolResults: true,
+    truncateOnOverflow: true,
+  };
   assert.equal(await agent._recoverContextOverflow(), true);
   assert.equal(await agent._recoverContextOverflow(true), true);
   assert.deepEqual(calls.splice(0), ['decision', 'prune', 'truncate']);
@@ -1821,149 +1860,244 @@ test('automatic compaction keeps the old prompt intact by default, including pro
   assert.deepEqual(calls, []);
 });
 
-test('assisted approval uses an isolated model request, stores only the session choice and checks the resolved operation', {timeout:6000}, async t => {
-  const review = [];
-  const tool = { id:'edit-1', type:'function', function:{ name:'write', arguments:JSON.stringify({ path:'a.txt', content:'new' }) } };
-  const llm = llmScript([{content:'private old answer'}, {content:'', tool_calls:[tool]}, {content:'done'}]);
-  const handlers = baseHandlers({ llmChat:(event, messages, options) => {
-    if (options.purpose !== 'approval-review') return llm(event, messages, options);
-    review.push({ messages, options });
-    return { ok:true, data:{choices:[{message:{content:'{"decision":"approve"}'}, finish_reason:'stop'}]} };
-  }});
-  let saved;
-  handlers.set('history:save', (_e, record) => { saved = structuredClone(record); return {ok:true}; });
-  const runtime = createAgentRuntime({ ipcMain:createFakeIpcMain(handlers), eventBus:createEventBus(), interactionPolicy:INTERACTION_POLICY.PROMPT });
-  t.after(() => runtime.dispose());
-  const session = runtime.createSession({key:'assist-user'});
-  const other = runtime.createSession({key:'other-user'});
-  let manual = 0;
-  runtime.onEvent(e => {
-    if (e.type === 'interaction' && e.kind === 'approval') {
-      manual++;
-      queueMicrotask(() => runtime.respond(session.key, false));
-    }
-  });
-  await runtime.sendMessage(session.key, 'irrelevant previous turn');
-  const policy = await runtime.setSessionApproval(session.key, 'assist');
-  assert.equal(policy.view.approvalPolicy, 'assist');
-  assert.equal(saved.approvalOverride, 'assist');
-  assert.equal(runtime.getView(other.key).approvalPolicy, 'ask');
-  const actions = [];
-  session.agent.executeTool = async (name, args) => { actions.push({name, args}); return {ok:true}; };
-  await runtime.sendMessage(session.key, 'write new to a.txt');
-  assert.equal(review.length, 1);
-  const {messages, options} = review[0];
-  assert.deepEqual(messages.map(m => m.role), ['system','user']);
-  assert.equal(options.tools, undefined);
-  assert.equal(options.cibypPluginPromptApplied, true);
-  assert.match(options.requestId, /^approval-/);
-  assert.doesNotMatch(JSON.stringify(messages), /irrelevant previous|private old answer|stub-key/);
-  const input = JSON.parse(messages[1].content);
-  assert.equal(input.goal, 'write new to a.txt');
-  assert.equal(input.operation.name, 'editFile');
-  assert.equal(input.operation.arguments.path, 'a.txt');
-  assert.equal(manual, 0);
-  assert.equal(actions.length, 1);
-  assert.doesNotMatch(JSON.stringify(saved.messages), /decision.*approve|Review exactly/);
-  await session.agent.loadFromHistory(saved);
-  assert.equal(session.agent.getApprovalPolicy(), 'assist');
-  await assert.rejects(runtime.setSessionApproval(session.key, 'always'), /Invalid/);
-  assert.equal((await runtime.setSessionApproval(session.key,null)).view.approvalPolicy, 'ask');
-  assert.equal(saved.approvalOverride, null);
-});
+test(
+  'assisted approval uses an isolated model request, stores only the session choice and checks the resolved operation',
+  { timeout: 6000 },
+  async (t) => {
+    const review = [];
+    const tool = {
+      id: 'edit-1',
+      type: 'function',
+      function: { name: 'write', arguments: JSON.stringify({ path: 'a.txt', content: 'new' }) },
+    };
+    const llm = llmScript([
+      { content: 'private old answer' },
+      { content: '', tool_calls: [tool] },
+      { content: 'done' },
+    ]);
+    const handlers = baseHandlers({
+      llmChat: (event, messages, options) => {
+        if (options.purpose !== 'approval-review') return llm(event, messages, options);
+        review.push({ messages, options });
+        return {
+          ok: true,
+          data: {
+            choices: [{ message: { content: '{"decision":"approve"}' }, finish_reason: 'stop' }],
+          },
+        };
+      },
+    });
+    let saved;
+    handlers.set('history:save', (_e, record) => {
+      saved = structuredClone(record);
+      return { ok: true };
+    });
+    const runtime = createAgentRuntime({
+      ipcMain: createFakeIpcMain(handlers),
+      eventBus: createEventBus(),
+      interactionPolicy: INTERACTION_POLICY.PROMPT,
+    });
+    t.after(() => runtime.dispose());
+    const session = runtime.createSession({ key: 'assist-user' });
+    const other = runtime.createSession({ key: 'other-user' });
+    let manual = 0;
+    runtime.onEvent((e) => {
+      if (e.type === 'interaction' && e.kind === 'approval') {
+        manual++;
+        queueMicrotask(() => runtime.respond(session.key, false));
+      }
+    });
+    await runtime.sendMessage(session.key, 'irrelevant previous turn');
+    const policy = await runtime.setSessionApproval(session.key, 'assist');
+    assert.equal(policy.view.approvalPolicy, 'assist');
+    assert.equal(saved.approvalOverride, 'assist');
+    assert.equal(runtime.getView(other.key).approvalPolicy, 'ask');
+    const actions = [];
+    session.agent.executeTool = async (name, args) => {
+      actions.push({ name, args });
+      return { ok: true };
+    };
+    await runtime.sendMessage(session.key, 'write new to a.txt');
+    assert.equal(review.length, 1);
+    const { messages, options } = review[0];
+    assert.deepEqual(
+      messages.map((m) => m.role),
+      ['system', 'user'],
+    );
+    assert.equal(options.tools, undefined);
+    assert.equal(options.cibypPluginPromptApplied, true);
+    assert.match(options.requestId, /^approval-/);
+    assert.doesNotMatch(
+      JSON.stringify(messages),
+      /irrelevant previous|private old answer|stub-key/,
+    );
+    const input = JSON.parse(messages[1].content);
+    assert.equal(input.goal, 'write new to a.txt');
+    assert.equal(input.operation.name, 'editFile');
+    assert.equal(input.operation.arguments.path, 'a.txt');
+    assert.equal(manual, 0);
+    assert.equal(actions.length, 1);
+    assert.doesNotMatch(JSON.stringify(saved.messages), /decision.*approve|Review exactly/);
+    await session.agent.loadFromHistory(saved);
+    assert.equal(session.agent.getApprovalPolicy(), 'assist');
+    await assert.rejects(runtime.setSessionApproval(session.key, 'always'), /Invalid/);
+    assert.equal((await runtime.setSessionApproval(session.key, null)).view.approvalPolicy, 'ask');
+    assert.equal(saved.approvalOverride, null);
+  },
+);
 
-test('System One reviews each action, requires high confidence and never inherits transcript data or credentials', async t => {
-  const runtime = createAgentRuntime({ ipcMain:createFakeIpcMain(baseHandlers()),eventBus:createEventBus() });
+test('System One reviews each action, requires high confidence and never inherits transcript data or credentials', async (t) => {
+  const runtime = createAgentRuntime({
+    ipcMain: createFakeIpcMain(baseHandlers()),
+    eventBus: createEventBus(),
+  });
   t.after(() => runtime.dispose());
-  const {agent} = runtime.createSession({});
-  agent.settings = {...SETTINGS, approval:{defaultPolicy:'assist', reviewer:'system-one'}, decision:{enabled:true}};
+  const { agent } = runtime.createSession({});
+  agent.settings = {
+    ...SETTINGS,
+    approval: { defaultPolicy: 'assist', reviewer: 'system-one' },
+    decision: { enabled: true },
+  };
   agent._approvalGoal = 'read this page';
   const requests = [];
   let probability = 0.97;
-  agent.host.api.decisionNoul = async req => { requests.push(req); return {value:true,probability}; };
-  const safe = {url:'https://example.org/article'};
-  assert.equal(await agent._assistApproval('webFetch',safe), true);
+  agent.host.api.decisionNoul = async (req) => {
+    requests.push(req);
+    return { value: true, probability };
+  };
+  const safe = { url: 'https://example.org/article' };
+  assert.equal(await agent._assistApproval('webFetch', safe), true);
   probability = 0.67;
-  assert.equal(await agent._assistApproval('webFetch',safe), false);
+  assert.equal(await agent._assistApproval('webFetch', safe), false);
   assert.equal(requests.length, 2);
   assert.equal(requests[0].usage, 'approvalReview');
   assert.equal(JSON.parse(requests[0].state).goal, 'read this page');
-  assert.equal(await agent._assistApproval('deleteFile',{path:'a.txt'}),false);
-  assert.equal(await agent._assistApproval('webFetch',{url:'https://example.org/?token=private'}),false);
-  assert.equal(await agent._assistApproval('webFetch',safe,true),false);
-  assert.equal(await agent._assistApproval('runTerminalCommand',{command:'Remove-Item a.txt'}),false);
+  assert.equal(await agent._assistApproval('deleteFile', { path: 'a.txt' }), false);
+  assert.equal(
+    await agent._assistApproval('webFetch', { url: 'https://example.org/?token=private' }),
+    false,
+  );
+  assert.equal(await agent._assistApproval('webFetch', safe, true), false);
+  assert.equal(
+    await agent._assistApproval('runTerminalCommand', { command: 'Remove-Item a.txt' }),
+    false,
+  );
   assert.equal(requests.length, 2);
-  agent.host.api.decisionNoul = async () => { throw Error('offline'); };
-  assert.equal(await agent._assistApproval('webFetch',safe),false);
+  agent.host.api.decisionNoul = async () => {
+    throw Error('offline');
+  };
+  assert.equal(await agent._assistApproval('webFetch', safe), false);
   agent.settings.decision.enabled = false;
-  assert.equal(await agent._assistApproval('webFetch',safe),false);
+  assert.equal(await agent._assistApproval('webFetch', safe), false);
 });
 
-test('hot /compact coalesces per session and runs before the next model step, even with auto-compaction disabled', { timeout: 7000 }, async t => {
-  const start = Promise.withResolvers(), resume = Promise.withResolvers();
-  const order = [];
-  const handlers = baseHandlers({ llmChat: async (_event, messages, options) => {
-    if (options.temperature === 0 && options.max_tokens === 512) return llmScript([{content:'fixture'}])(_event, messages, options);
-    order.push('chat');
-    if (order.length === 1) {
-      start.resolve();
-      await resume.promise;
-    } else {
-      assert.match(JSON.stringify(messages), /checkpoint-one/);
-      assert.match(JSON.stringify(messages), /【用户追加消息】verify it/);
+test(
+  'hot /compact coalesces per session and runs before the next model step, even with auto-compaction disabled',
+  { timeout: 7000 },
+  async (t) => {
+    const start = Promise.withResolvers(),
+      resume = Promise.withResolvers();
+    const order = [];
+    const handlers = baseHandlers({
+      llmChat: async (_event, messages, options) => {
+        if (options.temperature === 0 && options.max_tokens === 512)
+          return llmScript([{ content: 'fixture' }])(_event, messages, options);
+        order.push('chat');
+        if (order.length === 1) {
+          start.resolve();
+          await resume.promise;
+        } else {
+          assert.match(JSON.stringify(messages), /checkpoint-one/);
+          assert.match(JSON.stringify(messages), /【用户追加消息】verify it/);
+        }
+        return {
+          ok: true,
+          data: {
+            choices: [{ message: { role: 'assistant', content: 'done' }, finish_reason: 'stop' }],
+          },
+        };
+      },
+    });
+    handlers.set('llm:summarize', async (_event, messages, options) => {
+      order.push('summary');
+      assert.match(messages.at(-1).content, /keep tests/);
+      assert.equal(Object.hasOwn(options, 'max_tokens'), false);
+      return { ok: true, content: 'checkpoint-one' };
+    });
+    handlers.set('settings:get', () => ({
+      ...SETTINGS,
+      contextCompaction: { enabled: false, summarizeMaxTokens: 2048 },
+      llm: { ...SETTINGS.llm, streamResponses: false },
+    }));
+    const runtime = createAgentRuntime({
+      ipcMain: createFakeIpcMain(handlers),
+      eventBus: createEventBus(),
+    });
+    t.after(() => runtime.dispose());
+    const { key, agent } = runtime.createSession({ minimalMode: true });
+    const pending = runtime.sendMessage(key, 'long task '.repeat(300));
+    await start.promise;
+    try {
+      for (const focus of ['old', 'keep tests']) {
+        const result = await runtime.agentAction(key, 'compactNow', [focus]);
+        assert.equal(result.result.queued, true);
+        assert.equal(result.view.stats.compaction.phase, 'queued');
+        assert.equal(agent.contextManager.exportWorkingState().compaction, null);
+      }
+      assert.equal((await runtime.inject(key, 'verify it')).ok, true);
+      assert.deepEqual(order, ['chat']);
+    } finally {
+      resume.resolve();
     }
-    return { ok: true, data: { choices: [{ message: { role: 'assistant', content: 'done' }, finish_reason: 'stop' }] } };
-  }});
-  handlers.set('llm:summarize', async (_event, messages, options) => {
-    order.push('summary');
-    assert.match(messages.at(-1).content, /keep tests/);
-    assert.equal(Object.hasOwn(options, 'max_tokens'), false);
-    return {ok:true, content:'checkpoint-one'};
+    assert.equal((await pending).ok, true);
+    assert.deepEqual(order, ['chat', 'summary', 'chat']);
+    assert.equal(agent.pendingCompaction, null);
+    assert.equal(agent.contextManager.compactionState.phase, 'done');
+    assert.equal(
+      runtime.getView(key).messages.find((m) => m.content?.includes?.('verify it')).metadata
+        .displayContent,
+      'verify it',
+    );
+  },
+);
+
+test(
+  'stopping a session drops queued compaction and re-arms the next run',
+  { timeout: 5000 },
+  async (t) => {
+    const start = Promise.withResolvers();
+    const handlers = baseHandlers({
+      llmChat: () => {
+        start.resolve();
+        return new Promise(() => {});
+      },
+    });
+    const runtime = createAgentRuntime({
+      ipcMain: createFakeIpcMain(handlers),
+      eventBus: createEventBus(),
+    });
+    t.after(() => runtime.dispose());
+    const { key, agent } = runtime.createSession({ minimalMode: true });
+    const pending = runtime.sendMessage(key, 'running');
+    await start.promise;
+    assert.equal((await runtime.agentAction(key, 'compactNow', [])).result.queued, true);
+    runtime.stop(key);
+    await pending;
+    assert.equal(agent.pendingCompaction, null);
+    assert.equal(agent.contextManager.compactionState, null);
+  },
+);
+
+test('automatic compaction retries at a rising watermark after transient failures', async (t) => {
+  const runtime = createAgentRuntime({
+    ipcMain: createFakeIpcMain(baseHandlers()),
+    eventBus: createEventBus(),
   });
-  handlers.set('settings:get', () => ({ ...SETTINGS, contextCompaction: { enabled: false, summarizeMaxTokens: 2048 }, llm: { ...SETTINGS.llm, streamResponses: false } }));
-  const runtime = createAgentRuntime({ipcMain:createFakeIpcMain(handlers), eventBus:createEventBus()});
-  t.after(() => runtime.dispose());
-  const { key, agent } = runtime.createSession({ minimalMode: true });
-  const pending = runtime.sendMessage(key, 'long task '.repeat(300));
-  await start.promise;
-  try {
-    for (const focus of ['old', 'keep tests']) {
-      const result = await runtime.agentAction(key, 'compactNow', [focus]);
-      assert.equal(result.result.queued, true);
-      assert.equal(result.view.stats.compaction.phase, 'queued');
-      assert.equal(agent.contextManager.exportWorkingState().compaction, null);
-    }
-    assert.equal((await runtime.inject(key, 'verify it')).ok, true);
-    assert.deepEqual(order, ['chat']);
-  } finally { resume.resolve(); }
-  assert.equal((await pending).ok, true);
-  assert.deepEqual(order, ['chat', 'summary', 'chat']);
-  assert.equal(agent.pendingCompaction, null);
-  assert.equal(agent.contextManager.compactionState.phase, 'done');
-  assert.equal(runtime.getView(key).messages.find(m => m.content?.includes?.('verify it')).metadata.displayContent, 'verify it');
-});
-
-test('stopping a session drops queued compaction and re-arms the next run', { timeout: 5000 }, async t => {
-  const start = Promise.withResolvers();
-  const handlers = baseHandlers({ llmChat: () => { start.resolve(); return new Promise(() => {}); } });
-  const runtime = createAgentRuntime({ipcMain:createFakeIpcMain(handlers), eventBus:createEventBus()});
-  t.after(() => runtime.dispose());
-  const { key, agent } = runtime.createSession({ minimalMode:true });
-  const pending = runtime.sendMessage(key, 'running');
-  await start.promise;
-  assert.equal((await runtime.agentAction(key,'compactNow',[])).result.queued, true);
-  runtime.stop(key);
-  await pending;
-  assert.equal(agent.pendingCompaction, null);
-  assert.equal(agent.contextManager.compactionState, null);
-});
-
-test('automatic compaction retries at a rising watermark after transient failures', async t => {
-  const runtime = createAgentRuntime({ ipcMain: createFakeIpcMain(baseHandlers()), eventBus: createEventBus() });
   t.after(() => runtime.dispose());
   const { agent } = runtime.createSession({});
   agent.settings = { ...structuredClone(SETTINGS), agent: { autoCompactMaxFailures: 1 } };
-  let usage = 80, attempts = 0;
+  let usage = 80,
+    attempts = 0;
   const ctx = agent.contextManager;
   ctx.getStats = () => ({ basis: 'api', usageWithReserve: usage });
   agent.getRuntimeToolSchemas = () => [];
@@ -1978,15 +2112,22 @@ test('automatic compaction retries at a rising watermark after transient failure
   assert.equal(agent.autoCompactFailures, 0);
 });
 
-test('tool scheduling preference changes prompts in all modes without touching the executor', t => {
-  const runtime = createAgentRuntime({ipcMain:createFakeIpcMain(baseHandlers()), eventBus:createEventBus()});
+test('tool scheduling preference changes prompts in all modes without touching the executor', (t) => {
+  const runtime = createAgentRuntime({
+    ipcMain: createFakeIpcMain(baseHandlers()),
+    eventBus: createEventBus(),
+  });
   t.after(() => runtime.dispose());
   const { agent } = runtime.createSession({});
   agent.settings = { ...structuredClone(SETTINGS), agent: {} };
   for (const mode of ['chat', 'code', 'babe', 'minimal']) {
     agent.mode = mode;
     agent.minimalMode = mode === 'minimal';
-    for (const [policy, expected] of [['balanced', /Choose the number/], ['parallel', /Prefer parallel/], ['sequential', /Prefer sequential/]]) {
+    for (const [policy, expected] of [
+      ['balanced', /Choose the number/],
+      ['parallel', /Prefer parallel/],
+      ['sequential', /Prefer sequential/],
+    ]) {
       agent.settings.agent.toolCallStrategy = policy;
       const prompt = agent.getSystemPrompt();
       assert.match(prompt, expected);
@@ -1996,22 +2137,40 @@ test('tool scheduling preference changes prompts in all modes without touching t
   }
 });
 
-test('a deletion preview immediately after Stop waits for the last history write', {timeout: 5000}, async t => {
-  const started = Promise.withResolvers();
-  const handlers = baseHandlers({llmChat: () => { started.resolve(); return new Promise(() => {}); }});
-  handlers.set('settings:get', () => ({ ...SETTINGS, llm: { ...SETTINGS.llm, streamResponses: false } }));
-  const runtime = createAgentRuntime({ipcMain:createFakeIpcMain(handlers), eventBus:createEventBus()});
-  t.after(() => runtime.dispose());
-  const {key} = runtime.createSession({minimalMode:true});
-  const run = runtime.sendMessage(key,'stop this task');
-  await started.promise;
-  const ids = runtime.getView(key).messages.filter(m=>m.role==='user' && m.metadata.kind!=='context-update').map(m=>m.metadata.messageId);
-  assert.equal(ids.length, 1);
-  runtime.stop(key);
-  const plan = await runtime.getMessageEditPlan(key,ids);
-  assert.equal(plan.selectedCount,1);
-  const result = await runtime.editMessages(key,ids);
-  assert.ok(result.ok);
-  await run;
-  assert.ok(!runtime.getView(key).messages.some(m=>m.metadata?.messageId===ids[0]));
-});
+test(
+  'a deletion preview immediately after Stop waits for the last history write',
+  { timeout: 5000 },
+  async (t) => {
+    const started = Promise.withResolvers();
+    const handlers = baseHandlers({
+      llmChat: () => {
+        started.resolve();
+        return new Promise(() => {});
+      },
+    });
+    handlers.set('settings:get', () => ({
+      ...SETTINGS,
+      llm: { ...SETTINGS.llm, streamResponses: false },
+    }));
+    const runtime = createAgentRuntime({
+      ipcMain: createFakeIpcMain(handlers),
+      eventBus: createEventBus(),
+    });
+    t.after(() => runtime.dispose());
+    const { key } = runtime.createSession({ minimalMode: true });
+    const run = runtime.sendMessage(key, 'stop this task');
+    await started.promise;
+    const ids = runtime
+      .getView(key)
+      .messages.filter((m) => m.role === 'user' && m.metadata.kind !== 'context-update')
+      .map((m) => m.metadata.messageId);
+    assert.equal(ids.length, 1);
+    runtime.stop(key);
+    const plan = await runtime.getMessageEditPlan(key, ids);
+    assert.equal(plan.selectedCount, 1);
+    const result = await runtime.editMessages(key, ids);
+    assert.ok(result.ok);
+    await run;
+    assert.ok(!runtime.getView(key).messages.some((m) => m.metadata?.messageId === ids[0]));
+  },
+);

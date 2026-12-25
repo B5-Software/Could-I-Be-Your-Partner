@@ -512,9 +512,7 @@ app.on('web-contents-created', (_event, contents) => {
       const { translate } = require('../../src/shared/i18n.cjs');
       const messageFor = async (frontend) => {
         const language = await frontend.webContents.executeJavaScript('window.i18nGetLanguage()');
-        return JSON.stringify(
-          translate(language, 'panel.updateRestart.' + blocked.restartIssue),
-        );
+        return JSON.stringify(translate(language, 'panel.updateRestart.' + blocked.restartIssue));
       };
       const webMessage = await messageFor(web);
       const guiMessage = await messageFor(gui);

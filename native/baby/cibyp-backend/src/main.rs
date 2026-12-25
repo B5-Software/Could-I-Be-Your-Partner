@@ -278,10 +278,10 @@ impl ServerState {
 }
 
 fn extract_credential(req: &Request<Incoming>) -> String {
-    if let Some(auth) = req.headers().get("authorization").and_then(|v| v.to_str().ok()) {
-        if let Some(tok) = auth.strip_prefix("Bearer ") {
-            return tok.trim().to_owned();
-        }
+    if let Some(auth) = req.headers().get("authorization").and_then(|v| v.to_str().ok())
+        && let Some(tok) = auth.strip_prefix("Bearer ")
+    {
+        return tok.trim().to_owned();
     }
     if let Some(cookie) = req.headers().get("cookie").and_then(|v| v.to_str().ok()) {
         for part in cookie.split(';') {
@@ -2312,27 +2312,28 @@ async fn main() {
 
     // Optional separate WebUI HTTP server on preserved port (e.g., 3456)
     let mut web_task = None;
-    if start_web && !cli.mini {
-        if let Ok(web_listener) = TcpListener::bind((web_host.as_str(), web_port)).await {
-            let web_state = Arc::new(ServerState {
-                runtime: Arc::clone(&runtime),
-                remote: Arc::clone(&remote),
-                aria2: Arc::clone(&aria2_mgr),
-                terminals: Arc::clone(&terminals),
-                updater: Arc::clone(&updater_mgr),
-                token: token.clone(),
-                web_sessions: Mutex::new(state.web_sessions.lock().await.clone()),
-                web_password: state.web_password.clone(),
-                switch_ctx: Mutex::new(state.switch_ctx.lock().await.clone()),
-                shutdown_tx: shutdown_tx.clone(),
-                serve_ui: true,
-                repo_root: cli.repo_root.clone(),
-            });
-            let rx_web = shutdown_rx.clone();
-            web_task = Some(tokio::spawn(async move {
-                run_listener(web_listener, web_state, rx_web).await;
-            }));
-        }
+    if start_web
+        && !cli.mini
+        && let Ok(web_listener) = TcpListener::bind((web_host.as_str(), web_port)).await
+    {
+        let web_state = Arc::new(ServerState {
+            runtime: Arc::clone(&runtime),
+            remote: Arc::clone(&remote),
+            aria2: Arc::clone(&aria2_mgr),
+            terminals: Arc::clone(&terminals),
+            updater: Arc::clone(&updater_mgr),
+            token: token.clone(),
+            web_sessions: Mutex::new(state.web_sessions.lock().await.clone()),
+            web_password: state.web_password.clone(),
+            switch_ctx: Mutex::new(state.switch_ctx.lock().await.clone()),
+            shutdown_tx: shutdown_tx.clone(),
+            serve_ui: true,
+            repo_root: cli.repo_root.clone(),
+        });
+        let rx_web = shutdown_rx.clone();
+        web_task = Some(tokio::spawn(async move {
+            run_listener(web_listener, web_state, rx_web).await;
+        }));
     }
 
     let _discovery_guard = if cli.mini {

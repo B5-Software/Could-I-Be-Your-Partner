@@ -181,8 +181,10 @@ class PublisherTest(unittest.TestCase):
             ext = '.zip' if system == 'win32' else '.tar.gz'
             name = f'cibyp-slim-{VERSION}-{platform}{ext}'
             binary = ('slim rust-first payload ' + platform).encode()
+            setup_name = f'cibyp-setup-{VERSION}-win-{arch}.exe' if system == 'win32' else None
+            setup_bytes = ('nsis slim setup ' + platform).encode() if setup_name else None
             metadata = {
-                'v': 1,
+                'v': 2,
                 'kind': 'slim-rust-first',
                 'version': VERSION,
                 'platform': system,
@@ -195,22 +197,46 @@ class PublisherTest(unittest.TestCase):
                 'includesNodeSource': True,
                 'integrityRootSha256': root_seal,
                 'integrityFileCount': 42,
-                'binaries': {'cibyp-backend-rs': {'file': 'cibyp-backend-rs', 'size': 10, 'sha256': 'b' * 64}},
+                'launcher': 'cibyp.exe' if system == 'win32' else 'cibyp',
+                'binaries': {
+                    'cibyp': {'file': 'cibyp.exe' if system == 'win32' else 'cibyp', 'size': 10, 'sha256': 'c' * 64},
+                    'cibyp-backend-rs': {'file': 'cibyp-backend-rs', 'size': 10, 'sha256': 'b' * 64},
+                },
+                **(
+                    {
+                        'installer': {
+                            'file': setup_name,
+                            'size': len(setup_bytes),
+                            'sha256': hashlib.sha256(setup_bytes).hexdigest(),
+                            'format': 'nsis',
+                        }
+                    }
+                    if setup_name
+                    else {}
+                ),
             }
-            self.add_artifact(100 + i, 'slim-' + platform, {
+            files = {
                 name: binary,
                 f'cibyp-slim-{VERSION}-{platform}.json': json.dumps(metadata).encode(),
-            })
+            }
+            if setup_name:
+                files[setup_name] = setup_bytes
+            self.add_artifact(100 + i, 'slim-' + platform, files)
         self.publish()
         self.assertEqual(self.uploads[-2:], ['CHANGELOG.md', 'cibyp-slim-manifest.json'])
         for platform in PLATFORMS:
             ext = '.zip' if platform.startswith('win-') else '.tar.gz'
             self.assertIn(f'cibyp-slim-{VERSION}-{platform}{ext}', self.uploads)
+            if platform.startswith('win-'):
+                arch = platform.split('-')[1]
+                self.assertIn(f'cibyp-setup-{VERSION}-win-{arch}.exe', self.uploads)
         manifest = json.loads((self.cwd / 'runtime-assets/cibyp-slim-manifest.json').read_text(encoding='utf-8'))
+        self.assertEqual(manifest['v'], 2)
         self.assertFalse(manifest['includesNode'])
         self.assertFalse(manifest['includesElectron'])
         self.assertTrue(manifest['includesNodeSource'])
         self.assertEqual(len(manifest['targets']), 6)
+        self.assertIn('installer', manifest['targets']['win32-x64'])
         self.assertIn('node', manifest['runtimeResources'])
         self.assertIn('electron', manifest['runtimeResources'])
 

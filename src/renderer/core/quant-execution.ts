@@ -54,7 +54,11 @@ export function openLiveExecution(options: Options): HTMLDialogElement {
       ? ['Funds & side', 'Schedule & slices', 'Protection & review']
       : wizLocale === 'de'
         ? ['Mittel & Seite', 'Zeitplan & Tranchen', 'Schutz & Prüfung']
-        : [i18nT('core.quantexecution.ac91d402'), i18nT('core.quantexecution.ea9b5d15'), i18nT('core.quantexecution.61db15ae')];
+        : [
+            i18nT('core.quantexecution.ac91d402'),
+            i18nT('core.quantexecution.ea9b5d15'),
+            i18nT('core.quantexecution.61db15ae'),
+          ];
   const dialog = document.createElement('dialog');
   dialog.className = 'quant-dialog le-dialog';
   dialog.innerHTML =

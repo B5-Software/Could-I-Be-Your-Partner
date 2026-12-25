@@ -157,10 +157,9 @@ impl RemoteV2State {
                         .get("callId")
                         .or_else(|| frame.get("id"))
                         .and_then(Value::as_str)
+                        && let Some(tx) = pending.lock().await.remove(call_id)
                     {
-                        if let Some(tx) = pending.lock().await.remove(call_id) {
-                            let _ = tx.send(frame);
-                        }
+                        let _ = tx.send(frame);
                     }
                 }
                 WsMessage::Ping(p) => {

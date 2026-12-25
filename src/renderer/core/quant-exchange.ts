@@ -316,8 +316,9 @@ export function openExchange(options: {
     if (!fix) grantAmend.checked = grantStops.checked = grantTpsl.checked = false;
     if (grantTpsl.checked) grantPostOnly.checked = false;
     grantPostOnly.disabled = grantTpsl.checked;
-    q('[data-ex-grant-count]').textContent =
-      tv(fix && grantAmend.checked ? 'maxOperations' : 'maxOrders');
+    q('[data-ex-grant-count]').textContent = tv(
+      fix && grantAmend.checked ? 'maxOperations' : 'maxOrders',
+    );
   };
   grantTransport.addEventListener('change', showGrantTransport);
   grantAmend.addEventListener('change', showGrantTransport);
@@ -338,8 +339,9 @@ export function openExchange(options: {
     setOrderField('[data-ex-stop-field]', stop || tpsl);
     setOrderField('[data-ex-direction-field]', stop);
     setOrderField('[data-ex-tpsl-field]', tpsl);
-    q('[data-ex-limit-label]').textContent =
-      tv(tpsl ? 'takeProfitPrice' : stop ? 'executionLimit' : 'price');
+    q('[data-ex-limit-label]').textContent = tv(
+      tpsl ? 'takeProfitPrice' : stop ? 'executionLimit' : 'price',
+    );
     q('[data-ex-stop-hint]').hidden = !stop;
     q('[data-ex-tpsl-hint]').hidden = !tpsl;
     const postOnly = q<HTMLInputElement>('[data-ex-order] [name=postOnly]');

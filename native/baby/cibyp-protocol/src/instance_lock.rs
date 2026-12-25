@@ -52,10 +52,10 @@ pub fn instance_identity(user_data: &Path) -> String {
     let mut normalized = resolved;
     if let Some(base) = normalized.file_name().and_then(|s| s.to_str()) {
         let lower = base.to_ascii_lowercase();
-        if lower == PKG_NAME || lower == PRODUCT_NAME {
-            if let Some(parent) = normalized.parent() {
-                normalized = parent.join(PKG_NAME);
-            }
+        if (lower == PKG_NAME || lower == PRODUCT_NAME)
+            && let Some(parent) = normalized.parent()
+        {
+            normalized = parent.join(PKG_NAME);
         }
     }
     let mut s = normalized.to_string_lossy().into_owned();

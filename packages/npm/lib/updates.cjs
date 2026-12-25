@@ -95,7 +95,13 @@ async function resolveRuntime({
           : env.CIBYP_MIRRORS?.split(',')
               .map((value) => value.trim())
               .filter(Boolean);
-      const manifest = await discover({ channel: selected, signal, mirrors });
+      const manifest = await discover({
+        channel: selected,
+        platform,
+        arch,
+        signal,
+        mirrors,
+      });
       selectTarget(manifest, platform, arch);
       const concurrency = env.CIBYP_DOWNLOAD_CONCURRENCY
         ? Number(env.CIBYP_DOWNLOAD_CONCURRENCY)

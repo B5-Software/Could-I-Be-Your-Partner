@@ -18,6 +18,7 @@ const {
   selectTarget,
   inside,
   startRuntime,
+  lockDirectory,
 } = require('../../packages/npm/lib/runtime.cjs');
 const { registerDesktop, desktopQuote } = require('../../packages/npm/lib/desktop.cjs');
 const version = require('../../package.json').version;
@@ -296,4 +297,92 @@ test('packaged commands receive literal arguments, exit codes and the existing w
   assert.equal(code, 7);
   assert.deepEqual(call.args.slice(1), ['code', '--workspace=a $ folder']);
   assert.equal(call.options.cwd, undefined);
+});
+
+test('slim manifest runtimes launch native Rust binaries and reclaim stale ownerless locks', async (t) => {
+  const { EventEmitter } = require('node:events');
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cibyp-npm-slim-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+
+  // 1. Reclaim a stale (>10s old) ownerless lock directory automatically instead of deadlocking
+  const staleLock = path.join(root, 'stale.lock');
+  await fs.mkdir(staleLock);
+  const oldTime = new Date(Date.now() - 20_000);
+  await fs.utimes(staleLock, oldTime, oldTime);
+  const unlock = await lockDirectory(staleLock, { log: () => {} });
+  await unlock();
+  await assert.rejects(fs.stat(staleLock), { code: 'ENOENT' });
+
+  // 2. Slim target selection, desktop registration, and mode-aware native binary dispatch
+  const manifest = {
+    v: 2,
+    kind: 'slim-rust-first',
+    version: '2.0.0-alpha.1',
+    targets: {
+      'win32-x64': {
+        file: 'cibyp-slim-2.0.0-alpha.1-win-x64.zip',
+        sha256: 'a'.repeat(64),
+        size: 128,
+        binaries: {
+          cibyp: { file: 'cibyp.exe' },
+          'cibyp-backend-rs': { file: 'cibyp-backend-rs.exe' },
+          'cibyp-tui-rs': { file: 'cibyp-tui-rs.exe' },
+          'cibyp-gui': { file: 'cibyp-gui.exe' },
+        },
+      },
+    },
+  };
+  const asset = selectTarget(manifest, 'win32', 'x64');
+  assert.equal(asset.kind, 'slim');
+  assert.equal(asset.format, 'zip');
+  assert.equal(asset.launcher, 'cibyp-slim-2.0.0-alpha.1-win-x64/cibyp.exe');
+
+  const rtDir = path.join(root, 'rt');
+  await fs.mkdir(path.join(rtDir, asset.folder), { recursive: true });
+  await fs.writeFile(inside(rtDir, asset.launcher), 'launcher');
+  await fs.writeFile(inside(rtDir, asset.tui), 'tui');
+  await fs.writeFile(inside(rtDir, asset.backend), 'backend');
+
+  const calls = [];
+  const spawnProcess = (file, args) => {
+    calls.push({ file, args });
+    const child = new EventEmitter();
+    queueMicrotask(() => child.emit('exit', 0, null));
+    return child;
+  };
+  await startRuntime('gui', ['--safe-mode'], { directory: rtDir, asset }, { spawnProcess });
+  await startRuntime('code', ['--workspace=x'], { directory: rtDir, asset }, { spawnProcess });
+  await startRuntime(
+    'webui',
+    ['--web-port', '4000'],
+    { directory: rtDir, asset },
+    { spawnProcess },
+  );
+  assert.equal(calls[0].file, inside(rtDir, asset.launcher));
+  assert.deepEqual(calls[0].args, ['--safe-mode']);
+  assert.equal(calls[1].file, inside(rtDir, asset.tui));
+  assert.deepEqual(calls[1].args, ['--mode=code', '--workspace=x']);
+  assert.equal(calls[2].file, inside(rtDir, asset.backend));
+  assert.equal(calls[2].args[0], '--desktop-owner');
+  assert.equal(calls[2].args[1], '--web');
+
+  let winPayload;
+  await registerDesktop(
+    { directory: rtDir, asset },
+    {
+      platform: 'win32',
+      env: { CIBYP_CACHE_DIR: root, APPDATA: path.join(root, 'roaming') },
+      home: root,
+      run: async (_file, args) => {
+        winPayload = JSON.parse(
+          Buffer.from(args.at(-1).match(/FromBase64String\('([^']+)'\)/)[1], 'base64').toString(),
+        );
+      },
+    },
+  );
+  assert.equal(winPayload.executable, inside(rtDir, asset.launcher));
+  assert.equal(
+    path.basename(winPayload.recoveryShortcut),
+    'Could I Be Your Partner (Recovery).lnk',
+  );
 });

@@ -44,7 +44,13 @@ fn models_dev_cache_file(paths: &DataPaths) -> PathBuf {
     paths.data_dir.join("models-dev.json")
 }
 
-fn compile_models_dev(data: &Value) -> (HashMap<String, Vec<String>>, HashMap<String, HashMap<String, Option<ModelPrice>>>, usize) {
+type CompiledModelsDev = (
+    HashMap<String, Vec<String>>,
+    HashMap<String, HashMap<String, Option<ModelPrice>>>,
+    usize,
+);
+
+fn compile_models_dev(data: &Value) -> CompiledModelsDev {
     let mut hosts: HashMap<String, Vec<String>> = HashMap::new();
     let mut prices: HashMap<String, HashMap<String, Option<ModelPrice>>> = HashMap::new();
     let mut model_count = 0usize;
@@ -307,11 +313,11 @@ pub fn resolve_model_pricing(
         if !explicit_hit {
             let bare = model.rsplit('/').next().unwrap_or(model);
             for fallback_prov in ["deepseek", "openai", "anthropic", "google", "openrouter", "xai", "moonshotai", "zhipuai", "alibaba"] {
-                if let Some(table) = guard.prices.get(fallback_prov) {
-                    if let Some(Some(entry)) = table.get(model).or_else(|| table.get(bare)) {
-                        catalog_cost = Some(entry.clone());
-                        break;
-                    }
+                if let Some(table) = guard.prices.get(fallback_prov)
+                    && let Some(Some(entry)) = table.get(model).or_else(|| table.get(bare))
+                {
+                    catalog_cost = Some(entry.clone());
+                    break;
                 }
             }
         }

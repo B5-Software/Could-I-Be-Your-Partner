@@ -747,7 +747,7 @@ where
         if upstream_sse_err.is_none() && !raw_buf.is_empty() {
             let tail = String::from_utf8_lossy(&raw_buf).into_owned();
             let tail_clean = tail.trim_start_matches('\u{feff}').trim_end_matches('\r');
-            match process_sse_line(
+            if let SseAction::Error(err) = process_sse_line(
                 tail_clean,
                 is_anthropic,
                 &mut sse_event_name,
@@ -762,12 +762,11 @@ where
                 &mut anthropic_block_to_idx,
                 &mut on_delta,
             ) {
-                SseAction::Error(err) => upstream_sse_err = Some(err),
-                _ => {}
+                upstream_sse_err = Some(err);
             }
         }
-        if upstream_sse_err.is_none() && !sse_data_lines.is_empty() {
-            match flush_sse_event(
+        if upstream_sse_err.is_none() && !sse_data_lines.is_empty()
+            && let SseAction::Error(err) = flush_sse_event(
                 is_anthropic,
                 &mut sse_event_name,
                 &mut sse_data_lines,
@@ -779,10 +778,9 @@ where
                 &mut tool_acc,
                 &mut anthropic_block_to_idx,
                 &mut on_delta,
-            ) {
-                SseAction::Error(err) => upstream_sse_err = Some(err),
-                _ => {}
-            }
+            )
+        {
+            upstream_sse_err = Some(err);
         }
 
         if let Some(err) = upstream_sse_err {
@@ -1019,14 +1017,13 @@ fn flush_sse_event<F: FnMut(StreamDelta)>(
         }
     };
     *sse_events_parsed += 1;
-    if ev_name == "error"
+    if (ev_name == "error"
         || ev.get("type").and_then(Value::as_str) == Some("error")
         || ev.get("type").and_then(Value::as_str) == Some("response.failed")
-        || ev.get("error").is_some_and(|e| !e.is_null())
+        || ev.get("error").is_some_and(|e| !e.is_null()))
+        && let Some(msg) = extract_upstream_error(&ev)
     {
-        if let Some(msg) = extract_upstream_error(&ev) {
-            return SseAction::Error(msg);
-        }
+        return SseAction::Error(msg);
     }
     if is_anthropic {
         let done = ev.get("type").and_then(Value::as_str) == Some("message_stop");
@@ -1343,23 +1340,23 @@ fn consume_openai_event<F: FnMut(StreamDelta)>(
             if let Some(name) = ev.pointer("/item/name").and_then(Value::as_str) {
                 entry.1 = name.to_owned();
             }
-        } else if kind == "response.completed" {
-            if let Some(u) = ev.pointer("/response/usage") {
-                if let Some(pt) = u.get("input_tokens").and_then(Value::as_u64) {
-                    usage.prompt_tokens = pt;
-                }
-                if let Some(ct) = u.get("output_tokens").and_then(Value::as_u64) {
-                    usage.completion_tokens = ct;
-                }
-                if let Some(tt) = u.get("total_tokens").and_then(Value::as_u64) {
-                    usage.total_tokens = tt;
-                }
-                if let Some(cached) = u
-                    .pointer("/input_tokens_details/cached_tokens")
-                    .and_then(Value::as_u64)
-                {
-                    usage.cached_tokens = cached;
-                }
+        } else if kind == "response.completed"
+            && let Some(u) = ev.pointer("/response/usage")
+        {
+            if let Some(pt) = u.get("input_tokens").and_then(Value::as_u64) {
+                usage.prompt_tokens = pt;
+            }
+            if let Some(ct) = u.get("output_tokens").and_then(Value::as_u64) {
+                usage.completion_tokens = ct;
+            }
+            if let Some(tt) = u.get("total_tokens").and_then(Value::as_u64) {
+                usage.total_tokens = tt;
+            }
+            if let Some(cached) = u
+                .pointer("/input_tokens_details/cached_tokens")
+                .and_then(Value::as_u64)
+            {
+                usage.cached_tokens = cached;
             }
         }
         return;

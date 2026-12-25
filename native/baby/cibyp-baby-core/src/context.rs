@@ -99,25 +99,25 @@ impl TokenLimits {
         let mut context_tokens = clamp_int(raw_ctx_val.as_ref(), 131_072, 1024, 2_000_000);
 
         // Apply optional providerLimits caps if configured on pool entry
-        if let Some(pl) = entry.and_then(|e| e.get("providerLimits")).or_else(|| llm.get("providerLimits")) {
-            if let Some(cap) = pl.get("context").and_then(Value::as_u64).filter(|&c| c > 0) {
-                context_tokens = context_tokens.min(cap);
-            }
+        if let Some(pl) = entry.and_then(|e| e.get("providerLimits")).or_else(|| llm.get("providerLimits"))
+            && let Some(cap) = pl.get("context").and_then(Value::as_u64).filter(|&c| c > 0)
+        {
+            context_tokens = context_tokens.min(cap);
         }
 
         let requested_output = clamp_int(llm.get("maxResponseTokens"), 8192, 256, 100_000);
         let minimum_input = 4096u64.min(context_tokens / 2);
         let mut output_tokens = requested_output.min(context_tokens.saturating_sub(minimum_input).max(256));
-        if let Some(pl) = entry.and_then(|e| e.get("providerLimits")).or_else(|| llm.get("providerLimits")) {
-            if let Some(cap) = pl.get("output").and_then(Value::as_u64).filter(|&c| c > 0) {
-                output_tokens = output_tokens.min(cap);
-            }
+        if let Some(pl) = entry.and_then(|e| e.get("providerLimits")).or_else(|| llm.get("providerLimits"))
+            && let Some(cap) = pl.get("output").and_then(Value::as_u64).filter(|&c| c > 0)
+        {
+            output_tokens = output_tokens.min(cap);
         }
         let mut input_tokens = context_tokens.saturating_sub(output_tokens);
-        if let Some(pl) = entry.and_then(|e| e.get("providerLimits")).or_else(|| llm.get("providerLimits")) {
-            if let Some(cap) = pl.get("input").and_then(Value::as_u64).filter(|&c| c > 0) {
-                input_tokens = input_tokens.min(cap);
-            }
+        if let Some(pl) = entry.and_then(|e| e.get("providerLimits")).or_else(|| llm.get("providerLimits"))
+            && let Some(cap) = pl.get("input").and_then(Value::as_u64).filter(|&c| c > 0)
+        {
+            input_tokens = input_tokens.min(cap);
         }
         let requested_tools = clamp_int(settings.pointer("/toolExposure/budgetTokens"), 4000, 1000, 16_000);
         let tool_tokens = requested_tools.min(((input_tokens as f64 * 0.2) as u64).max(512));

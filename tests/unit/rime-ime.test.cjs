@@ -356,26 +356,54 @@ test('Full bundled rime-ice dictionary integration (when present)', () => {
 
 test('indexed pinyin pages preserve full spellings, abbreviations, prefix order, fuzzy and double pinyin', () => {
   const root = path.resolve(__dirname, '../../assets/ime');
-  const index = path.join(root,'ime-dict-zh.idx');
-  const gz = path.join(root,'ime-dict-zh.json.gz');
+  const index = path.join(root, 'ime-dict-zh.idx');
+  const gz = path.join(root, 'ime-dict-zh.json.gz');
   if (!fs.existsSync(index) || !fs.existsSync(gz)) return;
   const whole = JSON.parse(require('node:zlib').gunzipSync(fs.readFileSync(gz)));
-  const paged = require('../../src/gui-v3/ime-index.cjs').openDictionary(index, fs.statSync(gz).size);
+  const paged = require('../../src/gui-v3/ime-index.cjs').openDictionary(
+    index,
+    fs.statSync(gz).size,
+  );
   try {
-    const a = new ImeEngine(), b = new ImeEngine();
-    a.initZh(whole); b.initZh(paged);
-    for (const schema of ['quanpin','xiaohe','zrm','ms']) {
-      a.configure({schema}); b.configure({schema});
-      for (const raw of ['zh','zg','jttq','nihao','n','woxiangchiwufan','xi\'an','rengongzhinengbianchengkaifa','jintiantianqizhenhaowoxiangqugongyuan','vi','nihk','shijie']) {
-        assert.deepEqual(b.getCandidates(raw,{limit:15}),a.getCandidates(raw,{limit:15}),schema+' '+raw);
+    const a = new ImeEngine(),
+      b = new ImeEngine();
+    a.initZh(whole);
+    b.initZh(paged);
+    for (const schema of ['quanpin', 'xiaohe', 'zrm', 'ms']) {
+      a.configure({ schema });
+      b.configure({ schema });
+      for (const raw of [
+        'zh',
+        'zg',
+        'jttq',
+        'nihao',
+        'n',
+        'woxiangchiwufan',
+        "xi'an",
+        'rengongzhinengbianchengkaifa',
+        'jintiantianqizhenhaowoxiangqugongyuan',
+        'vi',
+        'nihk',
+        'shijie',
+      ]) {
+        assert.deepEqual(
+          b.getCandidates(raw, { limit: 15 }),
+          a.getCandidates(raw, { limit: 15 }),
+          schema + ' ' + raw,
+        );
       }
     }
-    for (let i=255;i<whole.codes.length;i+=8192) {
-      const key=whole.codes[i];
-      assert.deepEqual(paged.words[key],whole.words[key]);
-      const prefix = key.slice(0,3);
-      const start = whole.codes.findIndex(k=>k>=prefix);
-      assert.deepEqual(paged.prefixCodes(prefix,40),whole.codes.slice(start,start+40).filter(k=>k.startsWith(prefix)));
+    for (let i = 255; i < whole.codes.length; i += 8192) {
+      const key = whole.codes[i];
+      assert.deepEqual(paged.words[key], whole.words[key]);
+      const prefix = key.slice(0, 3);
+      const start = whole.codes.findIndex((k) => k >= prefix);
+      assert.deepEqual(
+        paged.prefixCodes(prefix, 40),
+        whole.codes.slice(start, start + 40).filter((k) => k.startsWith(prefix)),
+      );
     }
-  } finally { paged.close(); }
+  } finally {
+    paged.close();
+  }
 });

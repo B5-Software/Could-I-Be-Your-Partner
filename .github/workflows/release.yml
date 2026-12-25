@@ -72,7 +72,10 @@ jobs:
           cargo +1.99.1 clippy --manifest-path native/wallet-signer/Cargo.toml --all-targets --locked -- -D warnings
           cargo +1.99.1 test --manifest-path native/baby/Cargo.toml
           cargo +1.99.1 clippy --manifest-path native/baby/Cargo.toml --all-targets -- -D warnings
-          cargo +1.99.1 build --release --manifest-path native/baby/Cargo.toml --bin cibyp-backend-rs --bin cibyp-tui-rs
+          cargo +1.99.1 build --release --manifest-path native/baby/Cargo.toml --bin cibyp-backend-rs --bin cibyp-tui-rs --bin cibyp-launcher
+          ./native/baby/target/release/cibyp-launcher --probe
+          ./native/baby/target/release/cibyp-launcher --recovery --check
+          npm run test:npm
           node --test tests/unit/source-integrity.test.cjs tests/unit/backend-engine.test.cjs
           node tests/integration/dual-backend.cjs
           node --test tests/integration/quant-native-engine.test.cjs tests/integration/quant-strategies.test.cjs tests/integration/quant-event-replay.test.cjs tests/integration/quant-native-safety.test.cjs tests/integration/quant-execution-outbox.test.cjs
@@ -224,6 +227,14 @@ jobs:
         if: runner.os == 'macOS'
         run: node scripts/build-macos-tray.js ${{ matrix.arch }}
 
+      - name: Ensure NSIS is available for lightweight Windows slim installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe') -and -not (Test-Path 'C:\Program Files\NSIS\makensis.exe')) {
+            choco install nsis --no-progress -y
+          }
+
       - name: Build sealed Rust-first slim package (${{ matrix.name }})
         run: npm run ${{ matrix.slim_script }}
 
@@ -235,6 +246,7 @@ jobs:
             dist/cibyp-slim-*.zip
             dist/cibyp-slim-*.tar.gz
             dist/cibyp-slim-*.json
+            dist/cibyp-setup-*.exe
           if-no-files-found: error
 
       - name: Build full offline Electron installer (${{ matrix.name }})

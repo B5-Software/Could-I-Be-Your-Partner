@@ -1382,11 +1382,7 @@ export class WalletPanel {
 
     let bodyHtml = '';
     if (action === 'create') {
-      const securityBullets = [
-        this.t('secBullet1'),
-        this.t('secBullet2'),
-        this.t('secBullet3'),
-      ];
+      const securityBullets = [this.t('secBullet1'), this.t('secBullet2'), this.t('secBullet3')];
       bodyHtml = `<form class="qw-form">
         <div data-wizard-stepper></div>
         <section class="qw-step" data-wizard-step="0">

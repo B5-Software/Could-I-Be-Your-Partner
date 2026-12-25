@@ -112,6 +112,7 @@ fn sanitize_node_env(cmd: &mut Command, sealed: bool) {
         "LD_LIBRARY_PATH",
         "DYLD_INSERT_LIBRARIES",
         "PYTHONPATH",
+        "CIBYP_VERIFIED_NODE_MODULES",
     ] {
         cmd.env_remove(key);
     }
@@ -122,79 +123,105 @@ fn sanitize_node_env(cmd: &mut Command, sealed: bool) {
     }
 }
 
+fn build_rust_bridge_cmd(
+    rs_bin: &Path,
+    root: &Path,
+    session: &str,
+    sealed: bool,
+    stderr: Stdio,
+) -> Command {
+    let mut c = Command::new(rs_bin);
+    sanitize_node_env(&mut c, sealed);
+    let ud = assets::resolve_user_data_dir();
+    c.current_dir(root)
+        .arg("--v3-bridge")
+        .arg("--root")
+        .arg(root)
+        .arg("--user-data")
+        .arg(&ud)
+        .creation_flags(0x08000000)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(stderr);
+    if !session.is_empty() {
+        c.env("CIBYP_V3_SESSION", session);
+    }
+    c
+}
+
+fn open_bridge_stderr(log_dir: Option<&Path>) -> std::io::Result<Stdio> {
+    match log_dir {
+        Some(profile) => Ok(Stdio::from(
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(profile.join("v3-backend.log"))?,
+        )),
+        None => Ok(Stdio::null()),
+    }
+}
+
 impl Pipe {
     pub fn connect(window: HWND, session: &str, index_only: bool, log_dir: Option<&Path>) -> std::io::Result<Self> {
         let destination = window as usize;
         let root = assets::root()?;
-        let stderr = match log_dir {
-            Some(profile) => Stdio::from(
-                OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(profile.join("v3-backend.log"))?,
-            ),
-            None => Stdio::null(),
-        };
+        let stderr = open_bridge_stderr(log_dir)?;
         let sealed = option_env!("CIBYP_INTEGRITY_ROOT_SHA256").is_some();
         let node = assets::find_node(&root);
-        let node_available = !node.is_empty() && (is_regular_non_reparse_file(Path::new(&node)) || !sealed);
+        let node_deps = assets::find_verified_node_deps(&root);
+        let node_available = !node.is_empty()
+            && (is_regular_non_reparse_file(Path::new(&node)) || !sealed)
+            && node_deps.is_some();
         let rs_bin = find_rust_backend_binary(&root, sealed);
         // The index-only reader belongs to Node. A Rust profile needs the live
         // bridge even in the hidden startup test, so it exercises the real handshake.
-        let use_rust = preferred_backend_engine() == "rust" || (!index_only && !node_available);
-        let mut cmd = if use_rust
-            && let Some(rs_bin) = rs_bin
-        {
-            let mut c = Command::new(rs_bin);
-            sanitize_node_env(&mut c, sealed);
-            let ud = assets::resolve_user_data_dir();
-            c.current_dir(&root)
-                .arg("--v3-bridge")
+        let mut use_rust = preferred_backend_engine() == "rust" || (!index_only && !node_available);
+        if !use_rust && sealed && let Some(ref rs_check) = rs_bin {
+            let mut check_cmd = Command::new(rs_check);
+            sanitize_node_env(&mut check_cmd, true);
+            check_cmd
+                .arg("--verify-integrity")
                 .arg("--root")
                 .arg(&root)
+                .arg("--verify-node")
+                .arg(&node)
                 .arg("--user-data")
-                .arg(&ud)
+                .arg(assets::resolve_user_data_dir())
                 .creation_flags(0x08000000)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(stderr);
-            if !session.is_empty() {
-                c.env("CIBYP_V3_SESSION", session);
-            }
-            c
-        } else {
-            // In sealed slim installs, require Rust verifier to verify BOTH source integrity
-            // AND the Node binary before spawning Node.
-            if sealed {
-                let rs_check = rs_bin.ok_or_else(|| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        "Sealed install missing cibyp-backend-rs.exe verifier; refusing to launch Node",
-                    )
-                })?;
-                let mut check_cmd = Command::new(rs_check);
-                sanitize_node_env(&mut check_cmd, true);
-                check_cmd
-                    .arg("--verify-integrity")
-                    .arg("--root")
-                    .arg(&root)
-                    .arg("--verify-node")
-                    .arg(&node)
-                    .arg("--user-data")
-                    .arg(assets::resolve_user_data_dir())
-                    .creation_flags(0x08000000)
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
-                let status = check_cmd.status()?;
-                if !status.success() {
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            let ok = check_cmd.status().is_ok_and(|s| s.success());
+            if !ok {
+                // Auto-fallback to sealed Rust bridge instead of hard-crashing V3 UI on Node tamper/missing runtime.
+                if !index_only {
+                    use_rust = true;
+                } else {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::PermissionDenied,
                         "Installed Node source or runtime failed integrity verification; refusing to launch Node",
                     ));
                 }
             }
-            let mut c = Command::new(node);
+        }
+        let mut cmd = if use_rust
+            && let Some(ref rs_bin) = rs_bin
+        {
+            build_rust_bridge_cmd(rs_bin, &root, session, sealed, stderr)
+        } else {
+            if sealed && rs_bin.is_none() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "Sealed install missing cibyp-backend-rs.exe verifier; refusing to launch Node",
+                ));
+            }
+            let mut c = Command::new(&node);
             sanitize_node_env(&mut c, sealed);
+            if let Some(ref nm_dir) = node_deps
+                && nm_dir != &root.join("node_modules")
+            {
+                c.env("NODE_PATH", nm_dir);
+                c.env("CIBYP_VERIFIED_NODE_MODULES", nm_dir);
+            }
             c.current_dir(&root)
                 .arg("--optimize-for-size")
                 .arg("--no-sparkplug")
@@ -221,19 +248,53 @@ impl Pipe {
         {
             cmd.env("CIBYP_PACKAGED_RESOURCES", res_dir);
         }
-        let mut child = cmd.spawn()?;
+        let mut child = match cmd.spawn() {
+            Ok(ch) => ch,
+            Err(err) if !use_rust && !index_only && rs_bin.is_some() => {
+                // Automatic Node -> Rust fallback if Node spawn fails.
+                let fallback_stderr = open_bridge_stderr(log_dir).unwrap_or_else(|_| Stdio::null());
+                let mut fb = build_rust_bridge_cmd(
+                    rs_bin.as_ref().unwrap(),
+                    &root,
+                    session,
+                    sealed,
+                    fallback_stderr,
+                );
+                fb.spawn().map_err(|_| err)?
+            }
+            Err(err) => return Err(err),
+        };
         let (output, rx) = sync_channel::<Value>(64);
         let (tx, input) = sync_channel(128);
         let (done_tx, writer_done) = sync_channel::<()>(1);
         let out = child.stdout.take().unwrap();
-        let mut writer = child.stdin.take().unwrap();
+        let writer = child.stdin.take().unwrap();
+        let fallback_info = if !use_rust && !index_only {
+            rs_bin.map(|p| (p, root.clone(), session.to_owned(), sealed, log_dir.map(Path::to_path_buf)))
+        } else {
+            None
+        };
+        let (fb_tx, fb_rx) = sync_channel::<std::process::ChildStdin>(1);
         thread::spawn(move || {
+            let mut active_writer = Some(writer);
             for data in rx {
-                if writeln!(writer, "{data}").is_err() {
-                    break;
+                if let Ok(new_writer) = fb_rx.try_recv() {
+                    active_writer = Some(new_writer);
+                }
+                if let Some(ref mut w) = active_writer
+                    && writeln!(w, "{data}").is_err()
+                {
+                    if let Ok(new_writer) = fb_rx.recv_timeout(std::time::Duration::from_millis(400)) {
+                        active_writer = Some(new_writer);
+                        if let Some(ref mut nw) = active_writer {
+                            let _ = writeln!(nw, "{data}");
+                        }
+                    } else {
+                        break;
+                    }
                 }
             }
-            drop(writer);
+            drop(active_writer);
             let _ = done_tx.send(());
         });
         thread::spawn(move || {
@@ -241,12 +302,41 @@ impl Pipe {
                 tx.send(frame).is_ok()
                     && unsafe { PostMessageW(destination as HWND, EVENT, 0, 0) != 0 }
             };
+            let mut got_any_frame = false;
             for line in BufReader::new(out).lines().map_while(Result::ok) {
                 if let Ok(frame) = serde_json::from_str::<Frame>(&line)
                     && !frame.kind.is_empty()
-                    && !post(frame)
                 {
-                    break;
+                    got_any_frame = true;
+                    if !post(frame) {
+                        return;
+                    }
+                }
+            }
+            // If Node bridge exited prematurely before emitting any frame (e.g. broken Node/deps),
+            // seamlessly fail over to the pure-Rust V3 bridge in the same live window!
+            if !got_any_frame
+                && let Some((fb_bin, fb_root, fb_session, fb_sealed, fb_log_dir)) = fallback_info
+            {
+                let fb_stderr =
+                    open_bridge_stderr(fb_log_dir.as_deref()).unwrap_or_else(|_| Stdio::null());
+                let mut fb_cmd =
+                    build_rust_bridge_cmd(&fb_bin, &fb_root, &fb_session, fb_sealed, fb_stderr);
+                if let Ok(mut fb_child) = fb_cmd.spawn()
+                    && let (Some(fb_out), Some(fb_in)) =
+                        (fb_child.stdout.take(), fb_child.stdin.take())
+                {
+                    let _ = fb_tx.send(fb_in);
+                    for line in BufReader::new(fb_out).lines().map_while(Result::ok) {
+                        if let Ok(frame) = serde_json::from_str::<Frame>(&line)
+                            && !frame.kind.is_empty()
+                            && !post(frame)
+                        {
+                            let _ = fb_child.kill();
+                            return;
+                        }
+                    }
+                    let _ = fb_child.wait();
                 }
             }
             let _ = post(Frame {

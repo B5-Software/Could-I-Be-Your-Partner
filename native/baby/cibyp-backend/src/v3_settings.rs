@@ -707,8 +707,8 @@ pub fn updates_rich_section(
     } else if phase == "checking" {
         (if zh { "正在检查更新..." } else { "Checking for updates..." }).into()
     } else if phase == "downloading" {
-        if total > 0 {
-            let pct = (downloaded.saturating_mul(100) / total).min(100);
+        if let Some(pct) = downloaded.saturating_mul(100).checked_div(total) {
+            let pct = pct.min(100);
             format!(
                 "{} {pct}% ({} / {})",
                 if zh { "正在下载更新" } else { "Downloading update" },

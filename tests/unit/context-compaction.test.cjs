@@ -171,10 +171,14 @@ test('a single long tool loop after a checkpoint still compacts at a safe bounda
   for (const used of [965525, 981723]) {
     const calls = [];
     const cm = new ContextManager(1000000);
-    cm.host = { api: { summarizeLLM: (messages, options) => {
-      calls.push({ messages, options });
-      return { ok: true, content: 'Keep the project state, tests and remaining tasks.' };
-    } } };
+    cm.host = {
+      api: {
+        summarizeLLM: (messages, options) => {
+          calls.push({ messages, options });
+          return { ok: true, content: 'Keep the project state, tests and remaining tasks.' };
+        },
+      },
+    };
     cm.setSystemPrompt('stable system prefix');
     cm.setOutputReserve(32768);
     cm.addUserMessage('previous task');
@@ -194,11 +198,11 @@ test('a single long tool loop after a checkpoint still compacts at a safe bounda
     assert.equal(current.skipped, undefined);
     assert.equal(calls.length, 1);
     assert.equal(Object.hasOwn(calls[0].options, 'max_tokens'), false);
-    assert.ok(calls[0].messages.some(m => m.role === 'tool'));
+    assert.ok(calls[0].messages.some((m) => m.role === 'tool'));
     assert.equal(cm.messages[0].metadata.kind, 'compaction-checkpoint');
     assert.equal(cm.messages[0].metadata.compactedIds.includes(active.metadata.messageId), false);
     assert.equal(cm.messages[1], active);
-    assert.equal(cm.messages.filter(m => m === active).length, 1);
+    assert.equal(cm.messages.filter((m) => m === active).length, 1);
     assert.equal(cm.messages[2].role, 'assistant');
     assert.equal(cm._analyzeToolPairing().pending.size, 0);
     assert.deepEqual(cm.getHistoryMessages(), history);
@@ -232,7 +236,14 @@ test('memory on successive ordinary turns leaves previous wire messages in place
   cm.setGoalRecall(false, 'fluctuating score', 'rev-1');
   assert.deepEqual(cm.getMessages().slice(0, original.length), original);
   assert.match(cm.getMessages().at(-1).content, /another private fact/);
-  assert.doesNotMatch(JSON.stringify([cm.getHistoryMessages(), cm.exportWorkingState(), cm.getReplayMessages(3, 'summary')]), /private fact/);
+  assert.doesNotMatch(
+    JSON.stringify([
+      cm.getHistoryMessages(),
+      cm.exportWorkingState(),
+      cm.getReplayMessages(3, 'summary'),
+    ]),
+    /private fact/,
+  );
   cm.setGoalRecall(false, '', 'rev-2');
   assert.doesNotMatch(JSON.stringify(cm.getMessages()), /private fact/);
 });
@@ -246,27 +257,56 @@ test('consecutive serialized DeepSeek-compatible requests keep the admitted user
   cm.addUserMessage('investigate this');
   cm.admitContextUpdates();
   cm.setGoalRecall(false, 'remember the project', 1);
-  const tools = [{ type:'function', function:{ name:'read', description:'Read a file', parameters:{type:'object',properties:{}} } }];
+  const tools = [
+    {
+      type: 'function',
+      function: {
+        name: 'read',
+        description: 'Read a file',
+        parameters: { type: 'object', properties: {} },
+      },
+    },
+  ];
   const wire = () => {
-    const messages = guardToolOutputs(cm.getMessages(), true).map(({ metadata, ...m }) => m);
-    const req = buildLLMRequest({provider:'openai-compat',apiUrl:'https://example.invalid',model:'deepseek-v4.1-flash'}, { messages, tools });
+    const messages = guardToolOutputs(cm.getMessages(), true).map(
+      ({ metadata: _metadata, ...m }) => m,
+    );
+    const req = buildLLMRequest(
+      {
+        provider: 'openai-compat',
+        apiUrl: 'https://example.invalid',
+        model: 'deepseek-v4.1-flash',
+      },
+      { messages, tools },
+    );
     return JSON.parse(JSON.stringify(req.body));
   };
   let prior = wire();
   for (let n = 0; n < 8; n++) {
-    cm.addAssistantMessage('', [{id:'call' + n,type:'function',function:{ name:'read',arguments:'{}' }}]);
+    cm.addAssistantMessage('', [
+      { id: 'call' + n, type: 'function', function: { name: 'read', arguments: '{}' } },
+    ]);
     cm.addToolResult('call' + n, 'read', 'tool output ' + n);
     cm.setContextSource('todos', 'step ' + n);
     cm.admitContextUpdates();
     if (n === 4) cm.addUserMessage('follow up');
     cm.setGoalRecall(false, 'memory ' + n, 1);
     const next = wire();
-    assert.equal(JSON.stringify(next.messages.slice(0, prior.messages.length)), JSON.stringify(prior.messages));
+    assert.equal(
+      JSON.stringify(next.messages.slice(0, prior.messages.length)),
+      JSON.stringify(prior.messages),
+    );
     assert.deepEqual(next.tools, prior.tools);
-    assert.equal(next.messages.findIndex(m => m.content?.includes('investigate this')), 1);
-    assert.equal(next.messages.filter(m => m.role === 'tool').length, n + 1);
-    assert.equal(next.messages.filter(m => m.role === 'user').length, n < 4 ? 1 : 2);
-    assert.match(next.messages.filter(m => m.role === 'tool').at(-1).content, new RegExp('step ' + n));
+    assert.equal(
+      next.messages.findIndex((m) => m.content?.includes('investigate this')),
+      1,
+    );
+    assert.equal(next.messages.filter((m) => m.role === 'tool').length, n + 1);
+    assert.equal(next.messages.filter((m) => m.role === 'user').length, n < 4 ? 1 : 2);
+    assert.match(
+      next.messages.filter((m) => m.role === 'tool').at(-1).content,
+      new RegExp('step ' + n),
+    );
     prior = next;
   }
 });

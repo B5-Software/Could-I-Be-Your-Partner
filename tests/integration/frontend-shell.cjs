@@ -197,7 +197,8 @@ ipcMain.once('app:renderer-ready', (event) =>
       await contents.executeJavaScript(
         `(async()=>{${checkHelpers} await until(()=>!window.__sharedAgent.running && document.getElementById('chat-messages').textContent.includes('The same task continued'));})()`,
       );
-      const verifyRequestRail = () => contents.executeJavaScript(`(async () => { ${checkHelpers}
+      const verifyRequestRail = () =>
+        contents.executeJavaScript(`(async () => { ${checkHelpers}
         const list = document.getElementById('chat-messages');
         const rail = list.previousElementSibling;
         const stops = rail.querySelector('.request-jump-stops');
@@ -324,12 +325,25 @@ ipcMain.once('app:renderer-ready', (event) =>
           await screenshot('v2-' + name);
         }
         const chatSelectors = [
-          '#chat-messages', '#chat-messages .message.user', '#chat-messages .user .message-content',
-          '#chat-messages .user .message-time', '#chat-messages .message.assistant',
-          '#chat-messages .assistant .message-content', '#chat-messages .assistant p',
-          '#chat-messages .assistant .message-time', '#chat-messages table', '#chat-messages th', '#chat-messages td',
-          '#page-chat .input-wrapper', '#chat-input', '#page-chat .input-actions', '#page-chat .v2-composer-model',
-          '#page-chat .v2-composer-location', '#btn-send', '#page-chat .request-jump', '#page-chat .request-jump-stop',
+          '#chat-messages',
+          '#chat-messages .message.user',
+          '#chat-messages .user .message-content',
+          '#chat-messages .user .message-time',
+          '#chat-messages .message.assistant',
+          '#chat-messages .assistant .message-content',
+          '#chat-messages .assistant p',
+          '#chat-messages .assistant .message-time',
+          '#chat-messages table',
+          '#chat-messages th',
+          '#chat-messages td',
+          '#page-chat .input-wrapper',
+          '#chat-input',
+          '#page-chat .input-actions',
+          '#page-chat .v2-composer-model',
+          '#page-chat .v2-composer-location',
+          '#btn-send',
+          '#page-chat .request-jump',
+          '#page-chat .request-jump-stop',
         ];
         await captureLayout('chat-compact', chatSelectors);
         if (comprehensive) {
@@ -338,7 +352,14 @@ ipcMain.once('app:renderer-ready', (event) =>
             await until(() => document.querySelector('#oskey:not(.hidden) .oskey-key'));
             await paint();
           })()`);
-          await captureLayout('keyboard', ['#oskey', '.oskey-titlebar', '#oskey-candidates', '.oskey-key', '.oskey-nav-row', '#oskey-space']);
+          await captureLayout('keyboard', [
+            '#oskey',
+            '.oskey-titlebar',
+            '#oskey-candidates',
+            '.oskey-key',
+            '.oskey-nav-row',
+            '#oskey-space',
+          ]);
           await contents.executeJavaScript("document.getElementById('osk-toggle-btn').click()");
         }
         for (const density of ['comfortable', 'spacious', 'compact']) {
@@ -349,16 +370,47 @@ ipcMain.once('app:renderer-ready', (event) =>
           if (density !== 'compact') await captureLayout('chat-' + density, chatSelectors);
         }
         for (const [name, selector, details] of [
-          ['jump', '#page-chat .request-jump-stop', ['#page-chat .request-jump-preview', '#page-chat .request-jump-preview strong', '#page-chat .request-jump-preview p', '#page-chat .request-jump-meta']],
-          ['context', '#chat-context-indicator', ['.context-tooltip', '.context-tooltip-title', '.context-tooltip-mini-ring', '.context-tooltip-row']],
-          ['session', '#chat-session-tabs .session-tab', ['#session-tab-popover', '.stp-title', '.stp-label', '.stp-value', '.stp-right-title', '.stp-ctx-row', '.stp-ctx-bar', '.stp-ctx-total']],
+          [
+            'jump',
+            '#page-chat .request-jump-stop',
+            [
+              '#page-chat .request-jump-preview',
+              '#page-chat .request-jump-preview strong',
+              '#page-chat .request-jump-preview p',
+              '#page-chat .request-jump-meta',
+            ],
+          ],
+          [
+            'context',
+            '#chat-context-indicator',
+            [
+              '.context-tooltip',
+              '.context-tooltip-title',
+              '.context-tooltip-mini-ring',
+              '.context-tooltip-row',
+            ],
+          ],
+          [
+            'session',
+            '#chat-session-tabs .session-tab',
+            [
+              '#session-tab-popover',
+              '.stp-title',
+              '.stp-label',
+              '.stp-value',
+              '.stp-right-title',
+              '.stp-ctx-row',
+              '.stp-ctx-bar',
+              '.stp-ctx-total',
+            ],
+          ],
         ]) {
           const point = await contents.executeJavaScript(`(() => {
             const b=document.querySelector('${selector}').getBoundingClientRect();
             return {x:Math.round(b.x + b.width/2), y:Math.round(b.y+b.height/2)};
           })()`);
           contents.sendInputEvent({ type: 'mouseMove', ...point });
-          await new Promise(resolve => setTimeout(resolve, 700));
+          await new Promise((resolve) => setTimeout(resolve, 700));
           await captureLayout(name, [selector, ...details]);
           if (!geometry[name][details[0]]?.[2]) throw Error('Missing V2 hover reference: ' + name);
         }
@@ -368,8 +420,21 @@ ipcMain.once('app:renderer-ready', (event) =>
         })()`);
         let previous;
         const tabs = comprehensive
-          ? await contents.executeJavaScript("[...document.querySelectorAll('.settings-tab[data-tab]')].map(el=>el.dataset.tab).filter(id=>id!=='debug').concat('debug')")
-          : ['overview', 'fonts', 'language', 'context', 'security', 'network', 'budget', 'voice', 'theme', 'debug'];
+          ? await contents.executeJavaScript(
+              "[...document.querySelectorAll('.settings-tab[data-tab]')].map(el=>el.dataset.tab).filter(id=>id!=='debug').concat('debug')",
+            )
+          : [
+              'overview',
+              'fonts',
+              'language',
+              'context',
+              'security',
+              'network',
+              'budget',
+              'voice',
+              'theme',
+              'debug',
+            ];
         for (const tab of tabs) {
           assert.match(tab, /^[a-z0-9-]+$/);
           await contents.executeJavaScript(`(async()=>{${checkHelpers}
@@ -378,14 +443,25 @@ ipcMain.once('app:renderer-ready', (event) =>
             await paint();
           })()`);
           // capturePage can still return the previous compositor frame on Windows.
-          await new Promise(resolve => setTimeout(resolve, 120));
-          await until(async () => {
-            const pixels = (await win.capturePage()).toBitmap();
-            if (previous?.equals(pixels)) return false;
-            previous = pixels;
-            return true;
-          }, 'Stale V2 settings surface: ' + tab, 5000);
-          await captureLayout('settings-' + tab, ['.settings-panel.active', '.settings-panel.active .settings-group', '.settings-panel.active h3', '.settings-panel.active label', '.settings-panel.active select', '.settings-panel.active .setting-hint']);
+          await new Promise((resolve) => setTimeout(resolve, 120));
+          await until(
+            async () => {
+              const pixels = (await win.capturePage()).toBitmap();
+              if (previous?.equals(pixels)) return false;
+              previous = pixels;
+              return true;
+            },
+            'Stale V2 settings surface: ' + tab,
+            5000,
+          );
+          await captureLayout('settings-' + tab, [
+            '.settings-panel.active',
+            '.settings-panel.active .settings-group',
+            '.settings-panel.active h3',
+            '.settings-panel.active label',
+            '.settings-panel.active select',
+            '.settings-panel.active .setting-hint',
+          ]);
           if (comprehensive && tab === 'ai') {
             await contents.executeJavaScript(`(async()=>{${checkHelpers}
               await until(() => document.querySelector('#setting-ai-avatar-frame-grid .avatar-studio-open'));
@@ -393,10 +469,18 @@ ipcMain.once('app:renderer-ready', (event) =>
               await until(() => document.querySelector('.avatar-studio[open] .studio-curated img')?.complete);
               await paint();
             })()`);
-            await captureLayout('avatar-studio', ['.avatar-studio', '.studio-compose', '.studio-curated', '.studio-library']);
-            await contents.executeJavaScript("document.querySelector('.avatar-studio [data-close]').click()");
+            await captureLayout('avatar-studio', [
+              '.avatar-studio',
+              '.studio-compose',
+              '.studio-curated',
+              '.studio-library',
+            ]);
+            await contents.executeJavaScript(
+              "document.querySelector('.avatar-studio [data-close]').click()",
+            );
           }
-          if (comprehensive) geometry['settings-' + tab].controls = await contents.executeJavaScript(`(() => {
+          if (comprehensive)
+            geometry['settings-' + tab].controls = await contents.executeJavaScript(`(() => {
             const root = document.querySelector('.settings-panel.active');
             return [...root.querySelectorAll('h3, h4, input, select, textarea, button, label, .setting-hint')].flatMap(el => {
               const {x, y, width, height} = el.getBoundingClientRect();
@@ -412,20 +496,44 @@ ipcMain.once('app:renderer-ready', (event) =>
           await until(()=>document.querySelector('#debug-task-manager[open] tbody tr'));
           await paint();
         })()`);
-        await captureLayout('task-manager', ['#debug-task-manager', '#debug-task-manager header', '#debug-task-manager tbody tr', '#debug-task-manager footer']);
+        await captureLayout('task-manager', [
+          '#debug-task-manager',
+          '#debug-task-manager header',
+          '#debug-task-manager tbody tr',
+          '#debug-task-manager footer',
+        ]);
         if (comprehensive) {
           await contents.executeJavaScript("document.getElementById('debug-task-manager').close()");
-          for (const page of ['tools', 'skills', 'knowledge', 'memory', 'automation', 'history', 'superagent', 'quant', 'about', 'babe', 'code']) {
+          for (const page of [
+            'tools',
+            'skills',
+            'knowledge',
+            'memory',
+            'automation',
+            'history',
+            'superagent',
+            'quant',
+            'about',
+            'babe',
+            'code',
+          ]) {
             await contents.executeJavaScript(`(async()=>{${checkHelpers}
               window.navigatePage('${page}');
               await until(()=>document.getElementById('page-${page}')?.classList.contains('active'));
               await paint();
             })()`);
-            await new Promise(resolve => setTimeout(resolve, 320));
-            await captureLayout(page, ['#page-' + page, '#page-' + page + ' h2', '#page-' + page + ' .page-header']);
+            await new Promise((resolve) => setTimeout(resolve, 320));
+            await captureLayout(page, [
+              '#page-' + page,
+              '#page-' + page + ' h2',
+              '#page-' + page + ' .page-header',
+            ]);
           }
         }
-        fs.writeFileSync(path.resolve(__dirname, '../../.cache/screenshots/v2-measurements.json'), JSON.stringify(geometry, null, 2));
+        fs.writeFileSync(
+          path.resolve(__dirname, '../../.cache/screenshots/v2-measurements.json'),
+          JSON.stringify(geometry, null, 2),
+        );
         return finish();
       }
       await contents.executeJavaScript(`(async()=>{${checkHelpers}

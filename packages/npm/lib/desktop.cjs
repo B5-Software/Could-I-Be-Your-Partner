@@ -63,9 +63,10 @@ async function registerDesktop(
   runtime,
   { platform = process.platform, env = process.env, home = os.homedir(), run = execute } = {},
 ) {
+  const isSlim = runtime.asset.kind === 'slim';
   const executable = inside(runtime.directory, runtime.asset.executable);
   const launcher = await desktopLauncher(env, platform);
-  const node = inside(runtime.directory, runtime.asset.node);
+  const node = isSlim ? process.execPath : inside(runtime.directory, runtime.asset.node);
   if (platform === 'win32') {
     const programs = path.resolve(
       env.CIBYP_DESKTOP_DIR || env.APPDATA || path.join(home, 'AppData/Roaming'),
@@ -73,6 +74,35 @@ async function registerDesktop(
     );
     await fs.mkdir(programs, { recursive: true });
     const shortcut = path.join(programs, productName + '.lnk');
+    if (isSlim) {
+      // Point Start Menu shortcut directly to the native Rust launcher (zero PowerShell flicker,
+      // instant Boot Guard + Shift-key Recovery, refreshed atomically on every update).
+      const iconSource = inside(runtime.directory, runtime.asset.gui || runtime.asset.executable);
+      const values = Buffer.from(
+        JSON.stringify({
+          shortcut,
+          recoveryShortcut: path.join(programs, productName + ' (Recovery).lnk'),
+          legacyShortcut: path.join(programs, 'CIBYP.lnk'),
+          cache: cacheDirectory(env, platform),
+          executable,
+          iconSource,
+          directory: path.dirname(executable),
+        }),
+      ).toString('base64');
+      await run(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          "$ErrorActionPreference='Stop'; $v=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" +
+            values +
+            "'))|ConvertFrom-Json; $shell=New-Object -ComObject WScript.Shell; $link=$shell.CreateShortcut($v.shortcut); $link.TargetPath=$v.executable; $link.Arguments=''; $link.WorkingDirectory=$v.directory; $link.IconLocation=$v.iconSource+',0'; $link.Description='Could I Be Your Partner'; $link.Save(); $rec=$shell.CreateShortcut($v.recoveryShortcut); $rec.TargetPath=$v.executable; $rec.Arguments='--recovery'; $rec.WorkingDirectory=$v.directory; $rec.IconLocation=$v.iconSource+',0'; $rec.Description='Could I Be Your Partner Recovery'; $rec.Save(); if(Test-Path -LiteralPath $v.legacyShortcut){Remove-Item -LiteralPath $v.legacyShortcut -ErrorAction SilentlyContinue}",
+        ],
+        { windowsHide: true, timeout: 15000 },
+      );
+      return shortcut;
+    }
     // Encode values as data; never interpolate paths into PowerShell code.
     const values = Buffer.from(
       JSON.stringify({
@@ -108,7 +138,7 @@ async function registerDesktop(
     await fs.mkdir(applications, { recursive: true });
     const shortcut = path.join(applications, productName + '.app');
     const legacy = path.join(applications, 'CIBYP.app');
-    if (!runtime.asset.executable.includes('.app/'))
+    if (!isSlim && !runtime.asset.executable.includes('.app/'))
       throw new Error('Missing macOS application bundle');
     const existing = await fs.lstat(shortcut).catch((error) => {
       if (error.code !== 'ENOENT') throw error;
@@ -130,20 +160,31 @@ async function registerDesktop(
       await fs.mkdir(path.join(temporary, 'Contents/MacOS'), { recursive: true });
       await fs.mkdir(path.join(temporary, 'Contents/Resources'), { recursive: true });
       await fs.writeFile(path.join(temporary, '.cibyp-managed'), 'npm');
-      await fs.writeFile(
-        path.join(temporary, 'Contents/MacOS/CIBYP'),
-        '#!/bin/sh\nexec ' + shellQuote(node) + ' ' + shellQuote(launcher) + ' --desktop\n',
-        { mode: 0o755 },
-      );
-      const resourceDirectory = inside(runtime.directory, runtime.asset.resources);
-      const icon = (await fs.readdir(resourceDirectory).catch(() => [])).find((name) =>
-        name.endsWith('.icns'),
-      );
-      if (icon)
-        await fs.copyFile(
-          path.join(resourceDirectory, icon),
-          path.join(temporary, 'Contents/Resources/icon.icns'),
+      const launchScript = isSlim
+        ? '#!/bin/sh\nexec ' + shellQuote(executable) + ' "$@"\n'
+        : '#!/bin/sh\nexec ' + shellQuote(node) + ' ' + shellQuote(launcher) + ' --desktop\n';
+      await fs.writeFile(path.join(temporary, 'Contents/MacOS/CIBYP'), launchScript, {
+        mode: 0o755,
+      });
+      if (isSlim) {
+        const slimIcon = path.join(
+          inside(runtime.directory, runtime.asset.appDir),
+          'assets/icons/icon.icns',
         );
+        await fs
+          .copyFile(slimIcon, path.join(temporary, 'Contents/Resources/icon.icns'))
+          .catch(() => {});
+      } else {
+        const resourceDirectory = inside(runtime.directory, runtime.asset.resources);
+        const icon = (await fs.readdir(resourceDirectory).catch(() => [])).find((name) =>
+          name.endsWith('.icns'),
+        );
+        if (icon)
+          await fs.copyFile(
+            path.join(resourceDirectory, icon),
+            path.join(temporary, 'Contents/Resources/icon.icns'),
+          );
+      }
       await fs.writeFile(
         path.join(temporary, 'Contents/Info.plist'),
         '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>org.b5-software.cibyp.launcher</string><key>CFBundleName</key><string>Could I Be Your Partner</string><key>CFBundleDisplayName</key><string>Could I Be Your Partner</string><key>CFBundleExecutable</key><string>CIBYP</string><key>CFBundleIconFile</key><string>icon.icns</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>',
@@ -201,9 +242,16 @@ async function registerDesktop(
       !previous.includes('Name=Could I Be Your Partner')
     )
       throw new Error('An existing cibyp.desktop is not managed by CIBYP');
-    const pkg = inside(runtime.directory, runtime.asset.resources + '/app.asar.unpacked');
-    const icon = path.join(pkg, 'assets/icons/icons/256x256.png');
-    const entry = `[Desktop Entry]\nType=Application\nName=${productName}\nComment=Could I Be Your Partner\nExec=${desktopQuote(node)} ${desktopQuote(launcher)} --desktop %U\nIcon=${icon}\nTerminal=false\nCategories=Utility;Development;\nStartupWMClass=could-i-be-your-partner\nX-CIBYP-Managed=npm\n`;
+    const icon = isSlim
+      ? path.join(inside(runtime.directory, runtime.asset.appDir), 'assets/icons/icons/256x256.png')
+      : path.join(
+          inside(runtime.directory, runtime.asset.resources + '/app.asar.unpacked'),
+          'assets/icons/icons/256x256.png',
+        );
+    const execLine = isSlim
+      ? `${desktopQuote(executable)} %U`
+      : `${desktopQuote(node)} ${desktopQuote(launcher)} --desktop %U`;
+    const entry = `[Desktop Entry]\nType=Application\nName=${productName}\nComment=Could I Be Your Partner\nExec=${execLine}\nIcon=${icon}\nTerminal=false\nCategories=Utility;Development;\nStartupWMClass=could-i-be-your-partner\nX-CIBYP-Managed=npm\n`;
     const temporary = shortcut + '.tmp-' + process.pid;
     try {
       await fs.writeFile(temporary, entry, { mode: 0o755 });

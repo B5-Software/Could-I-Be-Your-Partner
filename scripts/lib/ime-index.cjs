@@ -19,10 +19,10 @@ function buildIndex(dict, file, sourceSize) {
     let offset = header.length;
     for (const table of ['words', 'abbr']) {
       const keys = Object.keys(dict[table]).sort();
-      const pages = index[table] = [];
+      const pages = (index[table] = []);
       for (let start = 0; start < keys.length; start += PAGE_ROWS) {
-        const rows = keys.slice(start, start + PAGE_ROWS).map(key => [key, dict[table][key]]);
-        const bytes = zlib.deflateRawSync(JSON.stringify(rows), {level:6});
+        const rows = keys.slice(start, start + PAGE_ROWS).map((key) => [key, dict[table][key]]);
+        const bytes = zlib.deflateRawSync(JSON.stringify(rows), { level: 6 });
         pages.push([keys[start], offset, bytes.length]);
         fs.writeFileSync(fd, bytes);
         offset += bytes.length;
@@ -48,10 +48,20 @@ function prepareImeIndex(root = path.resolve(__dirname, '../..')) {
   if (!fs.existsSync(source)) return;
   const file = path.join(dir, 'ime-dict-zh.idx');
   const stat = fs.statSync(source);
-  if (fs.existsSync(file) && fs.statSync(file).mtimeMs >= Math.max(stat.mtimeMs, fs.statSync(__filename).mtimeMs)) return;
+  if (
+    fs.existsSync(file) &&
+    fs.statSync(file).mtimeMs >= Math.max(stat.mtimeMs, fs.statSync(__filename).mtimeMs)
+  )
+    return;
   const dict = JSON.parse(zlib.gunzipSync(fs.readFileSync(source)).toString('utf8'));
   buildIndex(dict, file, stat.size);
-  console.log('[IME] indexed', dict.codes.length, 'pinyin keys and', Object.keys(dict.abbr).length, 'abbreviations');
+  console.log(
+    '[IME] indexed',
+    dict.codes.length,
+    'pinyin keys and',
+    Object.keys(dict.abbr).length,
+    'abbreviations',
+  );
 }
 
 module.exports = { buildIndex, prepareImeIndex };

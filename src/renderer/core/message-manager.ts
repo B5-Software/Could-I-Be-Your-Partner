@@ -39,10 +39,7 @@ export async function openMessageManager(
   heading.append(title, close);
   const intro = document.createElement('p');
   intro.className = 'message-manager-intro';
-  intro.textContent = text(
-    'intro',
-    t('v3.ui.11bcfd2b'),
-  );
+  intro.textContent = text('intro', t('v3.ui.11bcfd2b'));
   const toolbar = document.createElement('div');
   toolbar.className = 'message-manager-toolbar';
   const search = document.createElement('input');
@@ -138,26 +135,20 @@ export async function openMessageManager(
       const plan = await actions.preview([...selected], scope.value);
       if (revision !== generation || !dialog.isConnected) return;
       const numbers = document.createElement('p');
-      numbers.textContent = text(
-        'counts',
-        t('core.messagemanager.c7bc7872'),
-      )
+      numbers.textContent = text('counts', t('core.messagemanager.c7bc7872'))
         .replace('{selected}', String(plan.selectedCount))
         .replace('{affected}', String(plan.affectedCount))
         .replace('{raw}', String(plan.rawContextCount));
       const cache = document.createElement('p');
-      cache.textContent = text(
-        'prefix',
-        t('core.messagemanager.6b3f1d49'),
-      ).replace('{count}', String(plan.preservedPrefixCount));
+      cache.textContent = text('prefix', t('core.messagemanager.6b3f1d49')).replace(
+        '{count}',
+        String(plan.preservedPrefixCount),
+      );
       preview.replaceChildren(numbers, cache);
       if (plan.retainedInSummary) {
         const summary = document.createElement('p');
         summary.className = 'message-manager-warning';
-        summary.textContent = text(
-          'summary',
-          t('core.messagemanager.ae9b45f6'),
-        );
+        summary.textContent = text('summary', t('core.messagemanager.ae9b45f6'));
         preview.append(summary);
       }
       apply.disabled = false;
@@ -184,7 +175,11 @@ export async function openMessageManager(
       mark.textContent = selected.has(item.id) ? '✓' : '';
       role.textContent = text(
         item.role,
-        item.role === 'user' ? t('v3.ui.34f201bc') : item.role === 'assistant' ? 'AI' : t('ui.sidebar.tools'),
+        item.role === 'user'
+          ? t('v3.ui.34f201bc')
+          : item.role === 'assistant'
+            ? 'AI'
+            : t('ui.sidebar.tools'),
       );
       if (item.excluded) role.textContent += ' · ' + text('excluded', t('ui.messageEdit.excluded'));
       content.textContent =
@@ -309,10 +304,7 @@ export async function confirmMessageRemoval(
   excerpt.className = 'message-delete-excerpt';
   const description = document.createElement('p');
   description.className = 'message-manager-intro';
-  description.textContent = text(
-    'deleteScope',
-    t('core.messagemanager.f24a3457'),
-  );
+  description.textContent = text('deleteScope', t('core.messagemanager.f24a3457'));
   const preview = document.createElement('div');
   preview.className = 'message-manager-preview';
   preview.setAttribute('role', 'status');
@@ -373,17 +365,14 @@ export async function confirmMessageRemoval(
       }
       const plan = await actions.preview(ids, 'both');
       if (!dialog.isConnected) return;
-      preview.textContent = text(
-        'deleteCount',
-        t('core.messagemanager.033fc202'),
-      ).replace('{count}', String(plan.affectedCount));
+      preview.textContent = text('deleteCount', t('core.messagemanager.033fc202')).replace(
+        '{count}',
+        String(plan.affectedCount),
+      );
       if (plan.retainedInSummary) {
         const warning = document.createElement('p');
         warning.className = 'message-manager-warning';
-        warning.textContent = text(
-          'summary',
-          t('core.messagemanager.ae9b45f6'),
-        );
+        warning.textContent = text('summary', t('core.messagemanager.ae9b45f6'));
         preview.append(warning);
       }
       apply.disabled = false;

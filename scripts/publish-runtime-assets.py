@@ -110,7 +110,9 @@ for platform in platforms:
                 copied = []
                 for entry in bundle.infolist():
                     name = pathlib.PurePosixPath(entry.filename).name
-                    if not name.startswith('cibyp-slim-') or not name.endswith(('.zip', '.tar.gz', '.json')):
+                    is_slim = name.startswith('cibyp-slim-') and name.endswith(('.zip', '.tar.gz', '.json'))
+                    is_setup = name.startswith('cibyp-setup-') and name.endswith('.exe')
+                    if not (is_slim or is_setup):
                         continue
                     if '\\' in name or entry.is_dir():
                         raise RuntimeError('Invalid slim archive entry')
@@ -118,9 +120,10 @@ for platform in platforms:
                     with bundle.open(entry) as stream, file.open('xb') as output:
                         shutil.copyfileobj(stream, output, 1024 * 1024)
                     copied.append(file)
-                if len(copied) != 2:
+                metadata_files = [file for file in copied if file.suffix == '.json']
+                if len(metadata_files) != 1 or len(copied) < 2:
                     raise RuntimeError('Incomplete slim artifact: ' + platform)
-                metadata_file = next(file for file in copied if file.suffix == '.json')
+                metadata_file = metadata_files[0]
                 metadata = json.loads(metadata_file.read_text(encoding='utf-8'))
                 binary = destination / metadata['file']
                 if (
@@ -136,13 +139,33 @@ for platform in platforms:
                 ):
                     raise RuntimeError('Slim package verification failed: ' + platform)
                 upload(binary)
+                installer_entry = None
+                installer_meta = metadata.get('installer')
+                if isinstance(installer_meta, dict) and installer_meta.get('file'):
+                    setup_bin = destination / installer_meta['file']
+                    if (
+                        setup_bin not in copied
+                        or digest(setup_bin) != 'sha256:' + str(installer_meta.get('sha256') or '')
+                        or setup_bin.stat().st_size != installer_meta.get('size')
+                    ):
+                        raise RuntimeError('Slim installer verification failed: ' + platform)
+                    if not runtime_only:
+                        upload(setup_bin)
+                    installer_entry = {
+                        'file': installer_meta['file'],
+                        'size': installer_meta['size'],
+                        'sha256': installer_meta['sha256'],
+                        'format': installer_meta.get('format', 'nsis'),
+                    }
                 slim_entries[f"{metadata['platform']}-{metadata['arch']}"] = {
                     'file': metadata['file'],
                     'size': metadata['size'],
                     'sha256': metadata['sha256'],
                     'integrityRootSha256': metadata['integrityRootSha256'],
                     'integrityFileCount': metadata.get('integrityFileCount', 0),
+                    'launcher': metadata.get('launcher', ''),
                     'binaries': metadata.get('binaries', {}),
+                    **({'installer': installer_entry} if installer_entry else {}),
                 }
 
     selected = npm_selected
@@ -218,7 +241,7 @@ if slim_entries:
     slim_manifest_path.write_text(
         json.dumps(
             {
-                'v': 1,
+                'v': 2,
                 'kind': 'slim-rust-first',
                 'version': version,
                 'revision': run['head_sha'],

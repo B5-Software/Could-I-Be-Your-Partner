@@ -184,7 +184,7 @@ dependencies = [
 
 [[package]]
 name = "cibyp-baby-core"
-version = "0.1.0"
+version = "2.0.0-alpha.1"
 dependencies = [
  "chrono",
  "cibyp-protocol",
@@ -206,7 +206,7 @@ dependencies = [
 
 [[package]]
 name = "cibyp-backend"
-version = "0.1.0"
+version = "2.0.0-alpha.1"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -238,8 +238,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cibyp-launcher"
+version = "2.0.0-alpha.1"
+dependencies = [
+ "cibyp-protocol",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "cibyp-protocol"
-version = "0.1.0"
+version = "2.0.0-alpha.1"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -263,7 +273,7 @@ dependencies = [
 
 [[package]]
 name = "cibyp-tui"
-version = "0.1.0"
+version = "2.0.0-alpha.1"
 dependencies = [
  "cibyp-protocol",
  "serde_json",

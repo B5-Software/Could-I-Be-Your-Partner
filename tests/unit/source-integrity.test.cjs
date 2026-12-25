@@ -302,3 +302,75 @@ test('Slim packager boundary check rejects any Node or Electron binary inside st
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Slim repo-paths resolver loads verified external node-deps and rejects tampered package-lock hash', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cibyp-slim-deps-hook-'));
+  try {
+    const appDir = path.join(dir, 'app');
+    const depsSlot = path.join(dir, 'components', 'node-deps', 'slot01');
+    const nmDir = path.join(depsSlot, 'node_modules', 'slim-fixture-pkg');
+    fs.mkdirSync(path.join(appDir, 'src', 'shared'), { recursive: true });
+    fs.mkdirSync(nmDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(appDir, 'package.json'),
+      JSON.stringify({ name: 'slim-fixture', version: '2.0.0-alpha.1' }) + '\n',
+    );
+    const lockPath = path.join(appDir, 'package-lock.json');
+    fs.writeFileSync(lockPath, JSON.stringify({ lockfileVersion: 3, packages: {} }) + '\n');
+    const lockSha = sha256File(lockPath);
+    fs.copyFileSync(
+      path.join(ROOT, 'build/backend/shared/repo-paths.js'),
+      path.join(appDir, 'src/shared/repo-paths.js'),
+    );
+    fs.writeFileSync(
+      path.join(nmDir, 'package.json'),
+      JSON.stringify({ name: 'slim-fixture-pkg', version: '1.0.0', main: 'index.js' }) + '\n',
+    );
+    fs.writeFileSync(
+      path.join(nmDir, 'index.js'),
+      'module.exports = { loaded: "from-slim-deps" };\n',
+    );
+    fs.writeFileSync(
+      path.join(depsSlot, 'deps.json'),
+      JSON.stringify({ packageLockSha256: lockSha }) + '\n',
+    );
+
+    const okProbe = spawnSync(
+      process.execPath,
+      [
+        '-e',
+        '(async () => { const rp = require("./src/shared/repo-paths.js"); const p = require("slim-fixture-pkg"); const esm = await import("slim-fixture-pkg"); console.log(JSON.stringify({ loaded: p.loaded, esmLoaded: esm.default?.loaded || esm.loaded, nm: rp.nodeModulesPath("slim-fixture-pkg") })); })()',
+      ],
+      {
+        cwd: appDir,
+        encoding: 'utf8',
+        windowsHide: true,
+        env: { ...process.env, CIBYP_VERIFIED_NODE_MODULES: path.join(depsSlot, 'node_modules') },
+      },
+    );
+    assert.equal(okProbe.status, 0, `Slim deps probe failed: ${okProbe.stderr}`);
+    const parsed = JSON.parse(okProbe.stdout.trim());
+    assert.equal(parsed.loaded, 'from-slim-deps');
+    assert.equal(parsed.esmLoaded, 'from-slim-deps');
+    assert.equal(parsed.nm, nmDir);
+
+    // Tamper deps.json packageLockSha256 -> resolver must refuse external node-deps!
+    fs.writeFileSync(
+      path.join(depsSlot, 'deps.json'),
+      JSON.stringify({ packageLockSha256: '0'.repeat(64) }) + '\n',
+    );
+    const badProbe = spawnSync(
+      process.execPath,
+      ['-e', 'require("./src/shared/repo-paths.js"); require("slim-fixture-pkg");'],
+      {
+        cwd: appDir,
+        encoding: 'utf8',
+        windowsHide: true,
+        env: { ...process.env, CIBYP_VERIFIED_NODE_MODULES: path.join(depsSlot, 'node_modules') },
+      },
+    );
+    assert.notEqual(badProbe.status, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

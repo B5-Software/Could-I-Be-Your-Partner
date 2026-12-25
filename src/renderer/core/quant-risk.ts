@@ -152,7 +152,11 @@ export function openTradingRisk(
     for (const key of ['knownTotal', 'wallets', 'exchange', 'remaining'] as const) {
       const value = status.usd[key];
       dialog.querySelector(`[data-risk-usd="${key}"]`)!.textContent =
-        value === null ? (status.usdLimit === null ? t('unlimited') : t('usdUnknown')) : `$${value}`;
+        value === null
+          ? status.usdLimit === null
+            ? t('unlimited')
+            : t('usdUnknown')
+          : `$${value}`;
     }
     updateQuotaBar(
       'count',
@@ -182,12 +186,19 @@ export function openTradingRisk(
     group.className = 'quant-risk-operation';
     const heading = document.createElement('header');
     const name = document.createElement('strong');
-    name.textContent = [row.name || (row.venue === 'wallet' ? t('wallets') : t('exchange')), row.network]
+    name.textContent = [
+      row.name || (row.venue === 'wallet' ? t('wallets') : t('exchange')),
+      row.network,
+    ]
       .filter(Boolean)
       .join(' · ');
     const amount = document.createElement('span');
     amount.textContent =
-      row.usd === null ? (row.valuation === 'excluded' ? t('excluded') : t('usdUnknown')) : `$${row.usd}`;
+      row.usd === null
+        ? row.valuation === 'excluded'
+          ? t('excluded')
+          : t('usdUnknown')
+        : `$${row.usd}`;
     heading.append(name, amount);
     group.append(heading);
     for (const entry of row.entries) {

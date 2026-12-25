@@ -128,7 +128,9 @@ export class TodoSidebar {
       this.render();
       return result.ok;
     } catch (error) {
-      this.options.reportError(error instanceof Error ? error.message : t('core.todosidebar.b0253ecc'));
+      this.options.reportError(
+        error instanceof Error ? error.message : t('core.todosidebar.b0253ecc'),
+      );
       return false;
     }
   }
@@ -144,8 +146,10 @@ export class TodoSidebar {
     const done = items.filter((item) => item.done).length;
     this.root.querySelector('#todo-session-label')!.textContent =
       owner?.conversationTitle || t('core.todosidebar.ea680f83');
-    this.root.querySelector('#todo-progress-text')!.textContent =
-      t('core.todosidebar.a57d9b6e', { p0: String(done), p1: String(items.length) });
+    this.root.querySelector('#todo-progress-text')!.textContent = t('core.todosidebar.a57d9b6e', {
+      p0: String(done),
+      p1: String(items.length),
+    });
     const progress = this.root.querySelector<HTMLProgressElement>('#todo-progress')!;
     progress.max = Math.max(1, items.length);
     progress.value = done;
@@ -183,7 +187,11 @@ export class TodoSidebar {
         element.appendChild(glyph);
         return element;
       };
-      const toggle = button('toggle', item.done ? t('core.todosidebar.7120d465') : t('core.todosidebar.d942570c'), 'fa-check');
+      const toggle = button(
+        'toggle',
+        item.done ? t('core.todosidebar.7120d465') : t('core.todosidebar.d942570c'),
+        'fa-check',
+      );
       toggle.classList.add('todo-checkbox');
       toggle.setAttribute('role', 'checkbox');
       toggle.setAttribute('aria-checked', String(item.done));

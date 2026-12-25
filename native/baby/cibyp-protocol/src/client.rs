@@ -204,10 +204,10 @@ impl BackendClient {
             loop {
                 match read_ws_frame(&mut reader).await {
                     Ok(Some(WsMessage::Text(txt))) => {
-                        if let Ok(val) = serde_json::from_str::<Value>(&txt) {
-                            if tx.send(val).is_err() {
-                                break;
-                            }
+                        if let Ok(val) = serde_json::from_str::<Value>(&txt)
+                            && tx.send(val).is_err()
+                        {
+                            break;
                         }
                     }
                     Ok(Some(WsMessage::Ping(p))) => {
