@@ -26,38 +26,34 @@ module.exports = async function checkTools(webContents) {
     while (!document.querySelector('[data-computer-recheck]') && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
     check(!!document.querySelector('[data-computer-recheck]'), 'permission setup card did not render');
     check(!!document.querySelector('#tool-schema-budget'), 'schema budget preference missing');
-    check(!!document.querySelector('#toggle-auto-optimize-tools') && !!document.querySelector('#toggle-tool-discovery'), 'System One optimization and discovery must have independent preferences');
-    const optimizer = document.querySelector('#toggle-auto-optimize-tools');
+    check(!document.querySelector('#toggle-auto-optimize-tools'), 'legacy auto-optimize toggle should remain removed in favor of tool discovery');
+    check(!!document.querySelector('#toggle-tool-discovery'), 'tool discovery preference missing');
     const discovery = document.querySelector('#toggle-tool-discovery');
     const waitSetting = async (label, predicate) => {
       const deadline = Date.now() + 3000;
       let last;
       while (Date.now() < deadline) {
-        const current = await window.api.getSettings(); last = { autoOptimize: current.autoOptimizeToolSelection, mode: current.toolExposure?.mode }; if (predicate(current)) return;
+        const current = await window.api.getSettings(); last = { mode: current.toolExposure?.mode, budget: current.toolExposure?.budgetTokens }; if (predicate(current)) return;
         await new Promise(resolve => setTimeout(resolve, 20));
       }
       throw new Error('Tool preference did not persist: ' + label + ' ' + JSON.stringify(last));
     };
-    optimizer.checked = true; optimizer.dispatchEvent(new Event('change', { bubbles: true }));
-    await waitSetting('enable System One', current => current.autoOptimizeToolSelection === true && current.toolExposure.mode === 'adaptive');
     discovery.checked = false; discovery.dispatchEvent(new Event('change', { bubbles: true }));
-    await waitSetting('disable discovery', current => current.toolExposure.mode === 'all' && current.autoOptimizeToolSelection === true);
+    await waitSetting('disable discovery', current => current.toolExposure.mode === 'all');
     discovery.checked = true; discovery.dispatchEvent(new Event('change', { bubbles: true }));
-    await waitSetting('enable discovery', current => current.toolExposure.mode === 'adaptive' && current.autoOptimizeToolSelection === true);
+    await waitSetting('enable discovery', current => current.toolExposure.mode === 'adaptive');
     const budget = document.querySelector('#tool-schema-budget');
     budget.value = '1200'; budget.dispatchEvent(new Event('change', { bubbles: true }));
-    await waitSetting('change budget', current => current.toolExposure.budgetTokens === 1200 && current.autoOptimizeToolSelection === true && current.toolExposure.mode === 'adaptive');
+    await waitSetting('change budget', current => current.toolExposure.budgetTokens === 1200 && current.toolExposure.mode === 'adaptive');
     document.querySelector('[data-tool-category="文件"]').click();
     const fileToggle = document.querySelector('[data-tool-name="readFile"]');
     check(!!fileToggle, 'file tool toggle missing');
     fileToggle.checked = false; fileToggle.dispatchEvent(new Event('change', { bubbles: true }));
-    await waitSetting('disable a tool', current => current.tools.readFile === false && current.autoOptimizeToolSelection === true && current.toolExposure.mode === 'adaptive' && current.toolExposure.budgetTokens === 1200);
+    await waitSetting('disable a tool', current => current.tools.readFile === false && current.toolExposure.mode === 'adaptive' && current.toolExposure.budgetTokens === 1200);
     const restoredToggle = document.querySelector('[data-tool-name="readFile"]');
     restoredToggle.checked = true; restoredToggle.dispatchEvent(new Event('change', { bubbles: true }));
-    await waitSetting('restore a tool', current => current.tools.readFile === true && current.autoOptimizeToolSelection === true && current.toolExposure.mode === 'adaptive');
+    await waitSetting('restore a tool', current => current.tools.readFile === true && current.toolExposure.mode === 'adaptive');
     document.querySelector('#tools-modal-close').click();
-    optimizer.checked = false; optimizer.dispatchEvent(new Event('change', { bubbles: true }));
-    await waitSetting('disable System One', current => current.autoOptimizeToolSelection === false && current.toolExposure.mode === 'adaptive');
     check(document.querySelector('#tools-stats').textContent.includes('本轮已加载'), 'tools stats did not show actual loaded schemas');
     document.querySelector('[data-computer-recheck]').click();
     await new Promise(resolve => setTimeout(resolve, 50));

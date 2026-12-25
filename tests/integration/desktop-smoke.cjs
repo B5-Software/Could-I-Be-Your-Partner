@@ -24,7 +24,17 @@ fs.writeFileSync(
 );
 
 // A smoke check must not call external providers or download resources.
-global.fetch = async () => {
+const originalFetch = global.fetch.bind(global);
+global.fetch = async (input, init) => {
+  const urlStr = typeof input === 'string' ? input : input?.url || String(input || '');
+  try {
+    const parsed = new URL(urlStr);
+    if (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') {
+      return originalFetch(input, init);
+    }
+  } catch {
+    /* non-URL input rejected below */
+  }
   throw new Error('Network disabled in desktop smoke check');
 };
 const errors = [];

@@ -121,10 +121,10 @@ module.exports = async function checkSettings(webContents) {
 
     const search = field('settings-search-input');
     search.value = '摘要'; search.dispatchEvent(new Event('input', { bubbles: true }));
-    const summary = [...field('settings-search-results').querySelectorAll('button')].find(button => button.textContent.includes('单次压缩摘要上限'));
+    const summary = [...field('settings-search-results').querySelectorAll('button')].find(button => button.textContent.includes('摘要重试次数'));
     check(summary, 'advanced summary setting not searchable');
     summary.click();
-    check(field('setting-context-max-tokens').closest('details').open, 'search did not expand advanced settings');
+    check(field('setting-context-retries').closest('details').open, 'search did not expand advanced settings');
     check(document.querySelector('.settings-search-match'), 'search target not highlighted');
     field('setting-llm-key').value = 'secret-probe-do-not-index';
     search.value = 'secret-probe-do-not-index'; search.dispatchEvent(new Event('input', { bubbles: true }));
