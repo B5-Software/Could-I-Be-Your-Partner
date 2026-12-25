@@ -37,7 +37,23 @@ function isShim(filePath) {
   return result;
 }
 
+const MIRROR_ROOT = path.join(ROOT, 'build');
+const MIRROR_MAPPINGS = [
+  [path.join(MIRROR_ROOT, 'packages') + path.sep, path.join(ROOT, 'packages') + path.sep],
+  [path.join(MIRROR_ROOT, 'integrations') + path.sep, path.join(ROOT, 'integrations') + path.sep],
+  [path.join(MIRROR_ROOT, 'scripts', 'lib') + path.sep, path.join(ROOT, 'scripts', 'lib') + path.sep],
+  [path.join(MIRROR_ROOT, 'build', 'cli') + path.sep, path.join(ROOT, 'build', 'cli') + path.sep],
+];
 function mapBuildToSource(filePath) {
+  if (filePath === path.join(MIRROR_ROOT, 'package.json')) return path.join(ROOT, 'package.json');
+  for (const [from, to] of MIRROR_MAPPINGS) {
+    if (filePath.startsWith(from)) {
+      const target = path.join(to, filePath.slice(from.length));
+      try {
+        if (fs.statSync(target).isFile()) return target;
+      } catch {}
+    }
+  }
   if (!filePath.startsWith(BUILD_ROOT + path.sep)) return null;
   const rel = path.relative(BUILD_ROOT, filePath);
   const srcPath =

@@ -8,7 +8,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 test('Tor retains its bootstrap failure after cleanup and clears it on stop', async () => {
-  const filename = path.resolve(__dirname, '../../src/main/services/tor-remote.js');
+  const filename = path.resolve(__dirname, '../../src/main/services/tor-remote.ts');
   const nativeRequire = createRequire(filename);
   const child = new EventEmitter();
   child.stdout = new EventEmitter();
@@ -17,7 +17,12 @@ test('Tor retains its bootstrap failure after cleanup and clears it on stop', as
   const module = { exports: {} };
   // Isolate the actual lifecycle module from native processes and network I/O.
   // Short clocks exercise its stalled-bootstrap cleanup, rather than sleeping.
-  vm.runInNewContext(readFileSync(filename, 'utf8'), {
+  const transformed = require('esbuild').transformSync(readFileSync(filename, 'utf8'), {
+    loader: 'ts',
+    format: 'cjs',
+    target: 'node24',
+  }).code;
+  vm.runInNewContext(transformed, {
     module,
     process,
     require(name) {

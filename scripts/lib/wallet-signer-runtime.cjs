@@ -40,8 +40,8 @@ function sourceHash(project = root) {
   ]);
   for (const file of [
     'scripts/lib/wallet-signer-runtime.cjs',
-    'src/main/services/wallet/native-binary.js',
-    'src/main/services/native-resource.js',
+    'src/main/services/wallet/native-binary.ts',
+    'src/main/services/native-resource.ts',
     'native/wallet-signer/licenses/CC0-1.0.txt',
     'native/wallet-signer/licenses/Apache-2.0.txt',
     'native/wallet-signer/licenses/ruint-MIT.txt',

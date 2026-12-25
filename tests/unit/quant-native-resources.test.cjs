@@ -167,8 +167,8 @@ test('native build fingerprints include source, dependency lock, toolchain and p
       'native/quant-engine/rust-toolchain.toml',
       'native/quant-engine/src/main.rs',
       'scripts/lib/quant-engine-runtime.cjs',
-      'src/main/services/quant/native-binary.js',
-      'src/main/services/native-resource.js',
+      'src/main/services/quant/native-binary.ts',
+      'src/main/services/native-resource.ts',
       'integrations/quant/runtime-lock.json',
       'LICENSE',
     ];

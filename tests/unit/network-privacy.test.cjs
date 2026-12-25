@@ -246,7 +246,7 @@ test('privacy Tor reuses the runtime but starts no WebUI, onion service or contr
   const fs = require('node:fs'),
     path = require('node:path'),
     vm = require('node:vm');
-  const filename = path.resolve(__dirname, '../../src/main/services/tor-remote.js');
+  const filename = path.resolve(__dirname, '../../src/main/services/tor-remote.ts');
   const nativeRequire = require('node:module').createRequire(filename);
   const child = new EventEmitter();
   child.stdout = new EventEmitter();
@@ -255,7 +255,12 @@ test('privacy Tor reuses the runtime but starts no WebUI, onion service or contr
   let config = '',
     readHostname = false;
   const module = { exports: {} };
-  vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
+  const transformed = require('esbuild').transformSync(fs.readFileSync(filename, 'utf8'), {
+    loader: 'ts',
+    format: 'cjs',
+    target: 'node24',
+  }).code;
+  vm.runInNewContext(transformed, {
     module,
     process,
     setTimeout,

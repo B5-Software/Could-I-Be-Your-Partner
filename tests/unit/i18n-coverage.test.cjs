@@ -127,6 +127,10 @@ function collectAstHanLiterals(source, opts = {}) {
       /\b(private|protected|public|readonly)\b(?=\s+(?:readonly\s+)?[A-Za-z_$][\w$]*\s*[:=,)])/g,
       (m) => ' '.repeat(m.length),
     );
+    // Allow CommonJS TypeScript export/import assignments in strip-only mode.
+    code = code
+      .replace(/\bimport\s+([A-Za-z_$][\w$]*)\s*=\s*require\(/g, 'const $1 = require(')
+      .replace(/\bexport\s*=\s*/g, 'module.exports = ');
     code = stripTypeScriptTypes(code, { mode: 'strip' });
   }
   let tree;
@@ -338,11 +342,11 @@ test('literal localization keys resolve in all locales across renderer, V3, TUI,
     )) {
       check(key, file);
     }
-    if (file === 'src/main/browser-service.js') {
+    if (file === 'src/main/browser-service.ts') {
       for (const [, key] of src.matchAll(/\b_bt\(\s*['"]([\w-]+)['"]/g))
         check('main.browser.' + key, file);
     }
-    if (file === 'src/main/web-control-service.js') {
+    if (file === 'src/main/web-control-service.ts') {
       for (const [, key] of src.matchAll(/\bthis\._t\(\s*['"]([\w-]+)['"]/g))
         check('main.webui.' + key, file);
     }
@@ -437,8 +441,8 @@ test('zero hardcoded UI Han string literals across V3 Rust, V3 bridge, TUI, rend
   for (const file of [
     'src/main/core/native-tray.ts',
     'src/main/vm/vm-file-dialog.js',
-    'src/main/browser-service.js',
-    'src/main/web-control-service.js',
+    'src/main/browser-service.ts',
+    'src/main/web-control-service.ts',
     'integrations/codeoss/extension/extension.js',
   ]) {
     const found = collectAstHanLiterals(fs.readFileSync(file, 'utf8'), {
@@ -458,7 +462,7 @@ test('zero hardcoded UI Han string literals across V3 Rust, V3 bridge, TUI, rend
 test('Micro firmware stages and service errors have translations in all supported languages', () => {
   const { getPrefixSlice } = require('../../src/shared/i18n.cjs');
   const labels = getPrefixSlice('panel.firmware');
-  const service = fs.readFileSync('src/main/services/firmware/index.js', 'utf8');
+  const service = fs.readFileSync('src/main/services/firmware/index.ts', 'utf8');
   const codes = new Set(service.match(/\bFIRMWARE_[A-Z_]+\b/g));
   const stages = new Set([...service.matchAll(/\bstage: '([a-z]+)'/g)].map(([, stage]) => stage));
   for (const [language, dictionary] of Object.entries(labels)) {

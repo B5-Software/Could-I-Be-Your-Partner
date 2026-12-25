@@ -158,7 +158,10 @@ function ipcFixture() {
     systemPreferences: {},
     screen: { getPrimaryDisplay: () => display, getAllDisplays: () => [display] },
   };
-  const source = fs.readFileSync('src/main/computer-use-service.js', 'utf8');
+  const source = require('esbuild').transformSync(
+    fs.readFileSync('src/main/computer-use-service.ts', 'utf8'),
+    { loader: 'ts', format: 'cjs', target: 'node24' },
+  ).code;
   const scope = {
     module: { exports: {} },
     process: { platform: 'darwin', versions: process.versions },

@@ -40,8 +40,8 @@ function sourceHash(project = root) {
   ]);
   for (const file of [
     'scripts/lib/quant-engine-runtime.cjs',
-    'src/main/services/quant/native-binary.js',
-    'src/main/services/native-resource.js',
+    'src/main/services/quant/native-binary.ts',
+    'src/main/services/native-resource.ts',
     'LICENSE',
   ])
     files.push([file, fs.readFileSync(path.join(project, file), 'utf8').replace(/\r\n/g, '\n')]);

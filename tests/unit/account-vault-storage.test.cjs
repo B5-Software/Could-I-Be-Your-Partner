@@ -12,10 +12,15 @@ test('desktop OS storage injection protects POSIX vaults and migrates legacy pla
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const module = { exports: {} };
   const source = await fs.readFile(
-    path.resolve(__dirname, '../../src/main/services/account-vault.js'),
+    path.resolve(__dirname, '../../src/main/services/account-vault.ts'),
     'utf8',
   );
-  vm.runInNewContext(source, {
+  const transformed = require('esbuild').transformSync(source, {
+    loader: 'ts',
+    format: 'cjs',
+    target: 'node24',
+  }).code;
+  vm.runInNewContext(transformed, {
     module,
     require: (name) => {
       assert.notEqual(name, 'electron', 'Shared account storage imported the desktop runtime');

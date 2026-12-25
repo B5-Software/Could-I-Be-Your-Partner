@@ -19,7 +19,7 @@ test('CodeOSS hover overlay expands bounds for full drop shadow without exceedin
   assert.match(src, /Math\.min\(viewRight,\s*Math\.ceil\(rect\.right\s*\+\s*shadowPad\.right\)\)/);
 
   const overlaySrc = fs.readFileSync(
-    path.resolve(__dirname, '../../src/main/services/codeoss-overlay.js'),
+    path.resolve(__dirname, '../../src/main/services/codeoss-overlay.ts'),
     'utf8',
   );
   assert.match(overlaySrc, /update\(snapshot,\s*clipBounds\s*=\s*null\)/);

@@ -6,7 +6,7 @@ const fs = require('node:fs'),
 const { execFileSync } = require('node:child_process');
 const esbuild = require('esbuild');
 const { tsSourceFirstPlugin } = require('./lib/ts-source-resolve.cjs');
-const workerBuilds = ['quant/research-worker.js'].map((name) =>
+const workerBuilds = ['quant/research-worker.ts'].map((name) =>
   esbuild.buildSync({
     entryPoints: [path.resolve(__dirname, '../src/main/services', name)],
     bundle: true,
