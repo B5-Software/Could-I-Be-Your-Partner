@@ -82,6 +82,10 @@ impl McpManager {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .kill_on_drop(true);
+            #[cfg(windows)]
+            {
+                cmd.creation_flags(0x08000000);
+            }
             let mut child = cmd.spawn().map_err(|e| format!("MCP spawn failed: {e}"))?;
             let stdin = child.stdin.take().ok_or("Missing MCP stdin")?;
             let stdout = child.stdout.take().ok_or("Missing MCP stdout")?;

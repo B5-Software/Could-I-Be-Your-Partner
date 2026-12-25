@@ -3,11 +3,12 @@
 //! Speaks the exact stdin/stdout JSONL frame contract of `src/gui-v3/bridge.cjs`
 //! directly against the shared `cibyp-backend-rs --desktop-owner` HTTP+WS server,
 //! eliminating `node.exe` completely when running on the Rust backend!
-use crate::{avatars, v3_settings};
+use crate::{avatars, runtime_resources, v3_settings};
 use cibyp_baby_core::tools::confine_path;
 use cibyp_protocol::capabilities::features_json;
 use cibyp_protocol::client::BackendClient;
 use cibyp_protocol::discovery::read_backend;
+use cibyp_protocol::integrity::{is_sealed_build, verify_source_tree};
 use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -212,6 +213,74 @@ fn open_directory(path: &Path) -> Result<(), String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn launch_electron_frontend(user_data: &Path, repo_root: &Path, frontend: &str) -> Result<(), String> {
+    if is_sealed_build() {
+        verify_source_tree(repo_root, None)?;
+    }
+    let managed = runtime_resources::resolve_verified_component_binary(user_data, repo_root, "electron")?;
+    let mut packaged_exe = false;
+    let electron_bin = if let Some(bin) = managed {
+        bin
+    } else if !is_sealed_build() {
+        let dev_name = if cfg!(windows) {
+            "electron.exe"
+        } else if cfg!(target_os = "macos") {
+            "Electron.app/Contents/MacOS/Electron"
+        } else {
+            "electron"
+        };
+        let dev_cand = repo_root
+            .join("node_modules")
+            .join("electron")
+            .join("dist")
+            .join(dev_name);
+        if dev_cand.is_file() {
+            dev_cand
+        } else {
+            let pkg_cand = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent()?.parent()?.parent().map(|d| d.join("Could I Be Your Partner.exe")));
+            if let Some(p) = pkg_cand.filter(|p| p.is_file()) {
+                packaged_exe = true;
+                p
+            } else {
+                return Err(
+                    "Electron frontend runtime is not installed yet. Install Electron from Settings -> Resources, or stay on GUI V3."
+                        .into(),
+                );
+            }
+        }
+    } else {
+        return Err(
+            "Electron frontend runtime is not installed yet. Install Electron from Settings -> Resources, or stay on GUI V3."
+                .into(),
+        );
+    };
+
+    let mut cmd = Command::new(&electron_bin);
+    if !packaged_exe {
+        cmd.arg(repo_root);
+    }
+    cmd.arg("--frontend-only")
+        .arg(format!("--frontend={frontend}"))
+        .env("CIBYP_USER_DATA", user_data)
+        .env("CIBYP_FRONTEND", frontend)
+        .env_remove("ELECTRON_RUN_AS_NODE")
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x00000008); // DETACHED_PROCESS so Electron GUI runs independently
+    }
+    cmd.spawn()
+        .map_err(|e| format!("Failed to launch {frontend} Electron frontend: {e}"))?;
     Ok(())
 }
 
@@ -920,12 +989,18 @@ impl Bridge {
                     let mut c = if cfg!(windows) {
                         let mut x = Command::new("cmd.exe");
                         x.args(["/C", cmd_str]);
+                        #[cfg(windows)]
+                        {
+                            use std::os::windows::process::CommandExt;
+                            x.creation_flags(0x08000000);
+                        }
                         x
                     } else {
                         let mut x = Command::new("sh");
                         x.args(["-lc", cmd_str]);
                         x
                     };
+                    c.stdin(Stdio::null());
                     if !cwd.is_empty() && Path::new(cwd).is_dir() {
                         c.current_dir(cwd);
                     }
@@ -1155,6 +1230,14 @@ impl Bridge {
                 self.client.rpc("saveSettings", vec![patch]).await?;
                 if msg["editor"] == true {
                     emit(json!({"type":"record_saved","id":path}));
+                }
+                if path == "theme.frontend"
+                    && let Some(fe) = msg["value"].as_str()
+                    && matches!(fe, "v1" | "v2")
+                {
+                    emit(json!({"type":"note","key":self.key,"text":format!("Launching {} frontend...", fe.to_ascii_uppercase())}));
+                    launch_electron_frontend(&self.user_data, &self.repo_root, fe)?;
+                    emit(json!({"type":"frontend_switched","frontend":fe}));
                 }
                 if path.starts_with("logging.") {
                     let _ = self.emit_logs().await;
@@ -1694,8 +1777,6 @@ impl Bridge {
                 if res["ok"] == false {
                     return Err(text(&res, "error").to_owned());
                 }
-                emit(json!({"type":"terminal_created","id":id_str(&res["id"])}));
-                self.emit_terminals().await?;
             }
             "terminal_history" => {
                 let res = self

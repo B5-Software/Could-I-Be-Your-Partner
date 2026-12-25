@@ -244,10 +244,14 @@ fn count_msedgewebview() -> usize {
          }} \
          @($all | Where-Object {{ $_.Name -ieq 'msedgewebview2.exe' -and $seen.ContainsKey([uint32]$_.ProcessId) }}).Count"
     );
-    let Ok(out) = Command::new("powershell.exe")
-        .args(["-NoProfile", "-Command", &script])
-        .output()
-    else {
+    let mut cmd = Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-Command", &script]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let Ok(out) = cmd.output() else {
         return 0;
     };
     String::from_utf8_lossy(&out.stdout)
@@ -1733,6 +1737,10 @@ impl App {
                 self.exit_app(true, None, false);
                 return;
             }
+            if f.kind == "frontend_switched" {
+                self.exit_app(true, None, false);
+                return;
+            }
             let is_pending_recovery = f.kind == "pending_recovery";
             let is_tray_or_settings = matches!(f.kind.as_str(), "tray_prefs" | "settings_data" | "models");
             let record_saved = f.kind == "record_saved" && self.s.modal == Modal::RecordEditor && self.s.record.id == f.id;
@@ -2210,7 +2218,10 @@ impl App {
         let choices = field.options.iter().map(|o| (o.label.as_str(), field.value == o.value));
         if let Some(index) = self.choose_option(*rect, choices)
             && let Some(option) = field.options.get(index)
-            && field.value != option.value {
+            && (field.value != option.value
+                || (path == "theme.frontend"
+                    && matches!(option.value.as_str(), "v1" | "v2")))
+        {
             self.invoke(Action::SettingOption(path, option.value.clone()));
         }
     }

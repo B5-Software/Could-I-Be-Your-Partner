@@ -33,11 +33,35 @@ const srcBackend = path.join(targetDir, backendName);
 const srcTui = path.join(targetDir, tuiName);
 if (!fs.existsSync(srcBackend)) throw new Error('Missing built binary: ' + srcBackend);
 
+function safeReplaceFile(src, dst) {
+  const dir = path.dirname(dst);
+  const base = path.basename(dst);
+  for (const name of fs.readdirSync(dir)) {
+    if (name.startsWith(base + '.old-')) {
+      try {
+        fs.unlinkSync(path.join(dir, name));
+      } catch {
+        /* still locked by older running process */
+      }
+    }
+  }
+  try {
+    fs.copyFileSync(src, dst);
+  } catch (err) {
+    if (err && (err.code === 'EBUSY' || err.code === 'EPERM') && fs.existsSync(dst)) {
+      fs.renameSync(dst, path.join(dir, `${base}.old-${Date.now()}`));
+      fs.copyFileSync(src, dst);
+    } else {
+      throw err;
+    }
+  }
+}
+
 fs.mkdirSync(out, { recursive: true });
 const dstBackend = path.join(out, backendName);
 const dstTui = path.join(out, tuiName);
-fs.copyFileSync(srcBackend, dstBackend);
-if (fs.existsSync(srcTui)) fs.copyFileSync(srcTui, dstTui);
+safeReplaceFile(srcBackend, dstBackend);
+if (fs.existsSync(srcTui)) safeReplaceFile(srcTui, dstTui);
 
 const probeOut = execFileSync(dstBackend, ['--probe'], {
   encoding: 'utf8',

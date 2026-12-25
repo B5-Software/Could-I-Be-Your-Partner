@@ -1348,7 +1348,23 @@ async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -
                 Err(e) => json!({ "result": { "ok": false, "error": e } }),
             }
         }
-        "terminal:resize" => json!({ "result": { "ok": true } }),
+        "terminal:resize" => {
+            let id = args
+                .first()
+                .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()).or_else(|| v.get("id")?.as_u64()))
+                .unwrap_or(0);
+            let cols = args
+                .get(1)
+                .and_then(Value::as_u64)
+                .or_else(|| args.first().and_then(|v| v.get("cols")?.as_u64()))
+                .unwrap_or(100) as u16;
+            let rows = args
+                .get(2)
+                .and_then(Value::as_u64)
+                .or_else(|| args.first().and_then(|v| v.get("rows")?.as_u64()))
+                .unwrap_or(28) as u16;
+            json!({ "result": state.terminals.resize(id, cols, rows).await })
+        }
         "terminal:run" => {
             let id = args
                 .first()

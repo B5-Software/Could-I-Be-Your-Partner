@@ -321,31 +321,30 @@ async fn download_to_file(client: &reqwest::Client, url: &str, dest: &Path) -> R
 
 fn extract_archive_safe(archive: &Path, out_dir: &Path) -> Result<(), String> {
     let name = archive.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    let status = if name.ends_with(".tar.gz") {
-        std::process::Command::new("tar")
-            .args(["-xzf"])
-            .arg(archive)
-            .arg("-C")
-            .arg(out_dir)
-            .status()
-            .map_err(|e| format!("tar failed: {e}"))?
+    let mut cmd = if name.ends_with(".tar.gz") {
+        let mut c = std::process::Command::new("tar");
+        c.args(["-xzf"]).arg(archive).arg("-C").arg(out_dir);
+        c
     } else if cfg!(windows) {
-        std::process::Command::new("tar.exe")
-            .args(["-xf"])
-            .arg(archive)
-            .arg("-C")
-            .arg(out_dir)
-            .status()
-            .map_err(|e| format!("tar.exe zip extract failed: {e}"))?
+        let mut c = std::process::Command::new("tar.exe");
+        c.args(["-xf"]).arg(archive).arg("-C").arg(out_dir);
+        c
     } else {
-        std::process::Command::new("unzip")
-            .args(["-q", "-o"])
-            .arg(archive)
-            .arg("-d")
-            .arg(out_dir)
-            .status()
-            .map_err(|e| format!("unzip failed: {e}"))?
+        let mut c = std::process::Command::new("unzip");
+        c.args(["-q", "-o"]).arg(archive).arg("-d").arg(out_dir);
+        c
     };
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let status = cmd
+        .status()
+        .map_err(|e| format!("Archive extraction failed: {e}"))?;
     if !status.success() {
         return Err(format!("Archive extraction failed with status {status}"));
     }

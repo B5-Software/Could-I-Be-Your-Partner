@@ -2344,6 +2344,9 @@ async function main() {
           userData: dir,
           resources: process.env.CIBYP_PACKAGED_RESOURCES || undefined,
         })
+        .then(() => {
+          write({ type: 'frontend_switched', frontend });
+        })
         .catch((err) => write({ type: 'error', text: err.message || __i18nT("v3.bridge.9afe8a62") }));
     },
     upload: (name, bytes) => require('./desktop.cjs').saveUpload(remote || owner, name, bytes),

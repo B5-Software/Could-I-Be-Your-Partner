@@ -668,13 +668,23 @@ pub async fn execute_native_tool(name: &str, args: &Value, ctx: &ToolContext<'_>
             let mut proc_cmd = if cfg!(windows) {
                 let mut c = tokio::process::Command::new("cmd.exe");
                 c.args(["/C", cmd]);
+                #[cfg(windows)]
+                {
+                    c.creation_flags(0x08000000); // CREATE_NO_WINDOW: run completely in background
+                }
                 c
             } else {
                 let mut c = tokio::process::Command::new("sh");
                 c.args(["-lc", cmd]);
                 c
             };
-            proc_cmd.current_dir(&cwd).kill_on_drop(true);
+            proc_cmd
+                .current_dir(&cwd)
+                .stdin(std::process::Stdio::null())
+                .kill_on_drop(true);
+            for (k, v) in ctx.proxy.env_overrides() {
+                proc_cmd.env(k, v);
+            }
             match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), proc_cmd.output()).await {
                 Ok(Ok(out)) => {
                     let stdout = redact_secrets(&String::from_utf8_lossy(&out.stdout));
