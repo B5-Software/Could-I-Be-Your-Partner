@@ -251,7 +251,8 @@ mod tty_ui {
                     "default items {{\"1. Safe Mode Launch (Rust Backend)\"}}\n",
                     "if choice is false then return \"CANCEL\"\n",
                     "return item 1 of choice"
-                )
+                ),
+                escaped = escaped
             );
             let out = Command::new("/usr/bin/osascript")
                 .args(["-e", &script])

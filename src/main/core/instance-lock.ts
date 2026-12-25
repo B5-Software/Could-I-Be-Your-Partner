@@ -36,7 +36,10 @@ interface NetSocketLike {
 function instanceIdentity(userData: string): string {
   let directory = path.resolve(userData);
   try {
-    directory = fs.realpathSync(directory);
+    directory =
+      typeof fs.realpathSync.native === 'function'
+        ? fs.realpathSync.native(directory)
+        : fs.realpathSync(directory);
   } catch {
     /* First launch has no profile yet. */
   }

@@ -58,11 +58,11 @@ pub fn instance_identity(user_data: &Path) -> String {
             normalized = parent.join(PKG_NAME);
         }
     }
-    let mut s = normalized.to_string_lossy().into_owned();
+    let raw = normalized.to_string_lossy();
     #[cfg(windows)]
-    {
-        s = s.to_ascii_lowercase();
-    }
+    let s = raw.to_ascii_lowercase();
+    #[cfg(not(windows))]
+    let s = raw.into_owned();
     let mut hasher = Sha256::new();
     hasher.update(s.as_bytes());
     hex::encode(hasher.finalize())

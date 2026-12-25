@@ -658,7 +658,8 @@ impl TerminalManager {
             #[cfg(windows)]
             let alive = s.pty.is_alive() && !s.exited.load(Ordering::SeqCst);
             #[cfg(not(windows))]
-            let alive = s.child.try_wait().ok().flatten().is_none();
+            let alive =
+                s.child.try_wait().ok().flatten().is_none() && !s.exited.load(Ordering::SeqCst);
             if !alive {
                 dead.push(*id);
                 continue;
@@ -754,6 +755,7 @@ impl TerminalManager {
             }
             #[cfg(not(windows))]
             {
+                s.exited.store(true, Ordering::SeqCst);
                 let _ = s.child.kill().await;
             }
             runtime

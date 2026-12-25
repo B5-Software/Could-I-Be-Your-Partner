@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
 
+const { srcPath } = require('../../shared/repo-paths') as {
+  srcPath: (...segments: string[]) => string;
+};
+
 const KEY_CODES = {
   A: 0,
   S: 1,
@@ -94,7 +98,7 @@ interface MacBridge {
 }
 
 function loadMacBridge(): MacBridge {
-  return require('../native/macos-computer/cibyp_computer.node') as MacBridge;
+  return require(srcPath('main', 'native', 'macos-computer', 'cibyp_computer.node')) as MacBridge;
 }
 
 function createMacComputer(bridge: MacBridge = loadMacBridge()) {
