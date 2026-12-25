@@ -12,8 +12,6 @@ const GATED_SETTINGS_TABS: Array<{ tab: string; feature: string; fallbackLabel: 
   { tab: 'decision', feature: 'superAgent', fallbackLabel: 'System One' },
   { tab: 'artifacts', feature: 'office', fallbackLabel: 'Artifacts' },
   { tab: 'image', feature: 'office', fallbackLabel: 'Image Generation' },
-  { tab: 'usage', feature: 'quant', fallbackLabel: 'Usage' },
-  { tab: 'budget', feature: 'quant', fallbackLabel: 'Budget' },
   { tab: 'wallet', feature: 'wallet', fallbackLabel: 'Wallet' },
   { tab: 'voice', feature: 'voice', fallbackLabel: 'Voice' },
   { tab: 'notifications', feature: 'vm', fallbackLabel: 'Notifications' },
@@ -114,7 +112,11 @@ export function installBackendGating(): void {
       const res = await api.backendRequest('backend:switchEngine', { engine, force });
       if (res && res.ok === false) {
         if (res.code === 'RESOURCE_BUSY' && !force) {
-          const ok = window.confirm(String(res.error || translate('backend.engine.busyPrompt')));
+          const count = String(res.busyCount || 1);
+          const ok = window.confirm(
+            translate('backend.engine.busyHotSwitch', { count }) ||
+              translate('backend.engine.busyPrompt'),
+          );
           if (ok) {
             switchingInFlight = false;
             return switchEngine(engine, true);

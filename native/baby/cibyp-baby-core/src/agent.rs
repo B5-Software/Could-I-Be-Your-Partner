@@ -4,7 +4,9 @@
 //! tool catalog (`toolSearch`), 30-second auto-deny Node-tool switch prompt across all
 //! frontends, slash commands (`/minimal`, `/compact`, `/undo`, `/clear`, `/<skill>`), and
 //! prompt-cache-preserving hot-handoff across Rust <-> Node backend switches.
-use crate::budget::{build_usage_record_patch, check_budget_exceeded, compute_usage_cost};
+use crate::budget::{
+    build_usage_record_patch_with_paths, check_budget_exceeded, compute_usage_cost_resolved,
+};
 use crate::context::{ContextManager, TokenLimits, estimate_message_tokens, estimate_tokens, is_user_turn};
 use crate::llm::{
     LlmConfig, StreamDelta, TokenUsage, model_entries, project_active_model,
@@ -97,6 +99,52 @@ pub struct SessionState {
     pub cancel_tx: Option<watch::Sender<bool>>,
     pub created_at: u64,
     pub updated_at: u64,
+}
+
+fn parse_token_usage(val: Option<&Value>) -> TokenUsage {
+    let Some(u) = val.filter(|v| v.is_object()) else {
+        return TokenUsage::default();
+    };
+    TokenUsage {
+        prompt_tokens: u
+            .get("prompt")
+            .or_else(|| u.get("promptTokens"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        completion_tokens: u
+            .get("completion")
+            .or_else(|| u.get("completionTokens"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        total_tokens: u
+            .get("total")
+            .or_else(|| u.get("totalTokens"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        cached_tokens: u
+            .get("cached")
+            .or_else(|| u.get("cachedTokens"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        cache_creation_tokens: u
+            .get("cacheCreation")
+            .or_else(|| u.get("cacheCreationTokens"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+    }
+}
+
+fn parse_usage_by_model(val: Option<&Value>) -> HashMap<String, TokenUsage> {
+    let mut out = HashMap::new();
+    if let Some(map) = val.and_then(Value::as_object) {
+        for (k, v) in map {
+            let u = parse_token_usage(Some(v));
+            if u.total_tokens > 0 || u.prompt_tokens > 0 || u.completion_tokens > 0 {
+                out.insert(k.clone(), u);
+            }
+        }
+    }
+    out
 }
 
 impl SessionState {
@@ -481,7 +529,20 @@ impl AgentRuntime {
     }
 
     pub async fn get_view(&self, key: &str) -> Option<Value> {
-        let (mode, minimal, discovered, workspace, settings_snap, pool_entry_id, needs_sys) = {
+        self.get_view_with_options(key, true).await
+    }
+
+    pub async fn get_view_with_options(&self, key: &str, include_working: bool) -> Option<Value> {
+        let (
+            mode,
+            minimal,
+            discovered,
+            workspace,
+            settings_snap,
+            pool_entry_id,
+            needs_sys,
+            needs_tool_tokens,
+        ) = {
             let settings = self.settings.lock().await;
             let sessions = self.sessions.lock().await;
             let s = sessions.get(key)?;
@@ -493,10 +554,15 @@ impl AgentRuntime {
                 settings.clone(),
                 s.pool_entry_id.clone(),
                 s.ctx.system_prompt.is_none(),
+                !s.ctx.is_real_basis_valid() && s.ctx.tool_schema_tokens == 0,
             )
         };
-        let tools = self.request_tools(&mode, minimal, &discovered).await;
-        let tool_tokens = (Value::Array(tools).to_string().len() / 4) as u64;
+        let tool_tokens = if needs_tool_tokens {
+            let tools = self.request_tools(&mode, minimal, &discovered).await;
+            Some((Value::Array(tools).to_string().len() / 4) as u64)
+        } else {
+            None
+        };
         let limits = TokenLimits::resolve(&settings_snap, pool_entry_id.as_deref(), None);
         let sys_opt = if needs_sys {
             Some(self.build_system_prompt(&mode, minimal, &workspace, &settings_snap))
@@ -510,13 +576,21 @@ impl AgentRuntime {
         if let Some(sys) = sys_opt {
             s.ctx.ensure_system_prompt(sys, false);
         }
-        s.ctx.set_tool_schema_tokens(tool_tokens);
+        if let Some(tt) = tool_tokens {
+            s.ctx.set_tool_schema_tokens(tt);
+        }
         let cfg = LlmConfig::from_settings_with_effort(
             &settings_snap,
             s.pool_entry_id.as_deref(),
             s.reasoning_effort.as_deref(),
         );
-        Some(s.view_json(&cfg, &settings_snap))
+        let mut view = s.view_json(&cfg, &settings_snap);
+        if !include_working
+            && let Some(obj) = view.as_object_mut()
+        {
+            obj.remove("workingMessages");
+        }
+        Some(view)
     }
 
     pub async fn session_models(&self, key: &str) -> Result<Value, String> {
@@ -1047,6 +1121,34 @@ impl AgentRuntime {
         let mut ctx = ContextManager::new(limits.context_tokens, limits.output_tokens);
         ctx.load_from_history(msgs, doc.get("workingContext"));
         let now = now_ms();
+        let session_usage = parse_token_usage(doc.get("usage"));
+        let session_usage_by_model = parse_usage_by_model(doc.get("usageByModel"));
+        let cfg_m = LlmConfig::from_settings(&settings, pool_entry_id.as_deref());
+        let mut session_cost_usd = 0.0f64;
+        for (m, u) in &session_usage_by_model {
+            session_cost_usd += compute_usage_cost_resolved(
+                Some(&self.paths),
+                u,
+                m,
+                &cfg_m.provider,
+                Some(&cfg_m.api_url),
+                None,
+                &settings,
+            )
+            .cost_usd;
+        }
+        if session_cost_usd == 0.0 && session_usage.total_tokens > 0 {
+            session_cost_usd = compute_usage_cost_resolved(
+                Some(&self.paths),
+                &session_usage,
+                &cfg_m.model,
+                &cfg_m.provider,
+                Some(&cfg_m.api_url),
+                None,
+                &settings,
+            )
+            .cost_usd;
+        }
         let state = SessionState {
             key: key.clone(),
             mode: mode.to_owned(),
@@ -1054,7 +1156,11 @@ impl AgentRuntime {
             history_id: id.to_owned(),
             workspace,
             temporary: false,
-            minimal_mode: false,
+            minimal_mode: doc
+                .get("minimal")
+                .or_else(|| doc.get("minimalMode"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             busy: false,
             status: "idle".into(),
             pool_entry_id,
@@ -1062,15 +1168,20 @@ impl AgentRuntime {
                 .pointer("/llmOverride/reasoningEffort")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
-            approval_policy: None,
+            approval_policy: doc
+                .get("approvalOverride")
+                .or_else(|| doc.get("approvalPolicy"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty() && *s != "default")
+                .map(str::to_owned),
             ctx,
             discovered_node_tools: Vec::new(),
-            session_usage: TokenUsage::default(),
-            session_usage_by_model: HashMap::new(),
-            session_cost_usd: 0.0,
-            working_ms: 0,
+            session_usage,
+            session_usage_by_model,
+            session_cost_usd,
+            working_ms: doc.get("workingMs").and_then(Value::as_u64).unwrap_or(0),
             run_started_at: None,
-            last_run_ms: 0,
+            last_run_ms: doc.get("lastRunMs").and_then(Value::as_u64).unwrap_or(0),
             pending_hot: VecDeque::new(),
             pending_interaction: None,
             resume_tool_call: None,
@@ -1185,41 +1296,8 @@ impl AgentRuntime {
             .unwrap_or(false);
         let working_ms = doc.get("workingMs").and_then(Value::as_u64).unwrap_or(0);
         let last_run_ms = doc.get("lastRunMs").and_then(Value::as_u64).unwrap_or(0);
-        let usage = doc
-            .get("usage")
-            .and_then(|u| {
-                if !u.is_object() {
-                    return None;
-                }
-                Some(TokenUsage {
-                    prompt_tokens: u
-                        .get("prompt")
-                        .or_else(|| u.get("promptTokens"))
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0),
-                    completion_tokens: u
-                        .get("completion")
-                        .or_else(|| u.get("completionTokens"))
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0),
-                    total_tokens: u
-                        .get("total")
-                        .or_else(|| u.get("totalTokens"))
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0),
-                    cached_tokens: u
-                        .get("cached")
-                        .or_else(|| u.get("cachedTokens"))
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0),
-                    cache_creation_tokens: u
-                        .get("cacheCreation")
-                        .or_else(|| u.get("cacheCreationTokens"))
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0),
-                })
-            })
-            .unwrap_or_default();
+        let usage = parse_token_usage(doc.get("usage"));
+        let usage_by_model = parse_usage_by_model(doc.get("usageByModel"));
         let has_ws_hint = doc
             .get("workspacePath")
             .or_else(|| doc.get("codeWorkspacePath"))
@@ -1230,6 +1308,32 @@ impl AgentRuntime {
         {
             let mut settings = self.settings.lock().await;
             let limits = TokenLimits::resolve(&settings, pool_entry_id.as_deref(), None);
+            let cfg_m = LlmConfig::from_settings(&settings, pool_entry_id.as_deref());
+            let mut session_cost_usd = 0.0f64;
+            for (m, u) in &usage_by_model {
+                session_cost_usd += compute_usage_cost_resolved(
+                    Some(&self.paths),
+                    u,
+                    m,
+                    &cfg_m.provider,
+                    Some(&cfg_m.api_url),
+                    None,
+                    &settings,
+                )
+                .cost_usd;
+            }
+            if session_cost_usd == 0.0 && usage.total_tokens > 0 {
+                session_cost_usd = compute_usage_cost_resolved(
+                    Some(&self.paths),
+                    &usage,
+                    &cfg_m.model,
+                    &cfg_m.provider,
+                    Some(&cfg_m.api_url),
+                    None,
+                    &settings,
+                )
+                .cost_usd;
+            }
             let resolved_ws = if has_ws_hint {
                 Workspace::resolve(&self.paths, &mut settings, &mode, &doc, true).ok()
             } else {
@@ -1264,7 +1368,8 @@ impl AgentRuntime {
             s.working_ms = working_ms;
             s.last_run_ms = last_run_ms;
             s.session_usage = usage;
-            s.session_usage_by_model.clear();
+            s.session_usage_by_model = usage_by_model;
+            s.session_cost_usd = session_cost_usd;
             s.pending_hot.clear();
             s.status = match doc.get("status").and_then(Value::as_str).unwrap_or("idle") {
                 "stopped" | "interrupted" | "error" | "crashed" | "done" => {
@@ -1346,6 +1451,7 @@ impl AgentRuntime {
                 "minimalMode": s.minimal_mode,
                 "poolEntryId": s.pool_entry_id,
                 "reasoningEffort": s.reasoning_effort,
+                "approvalOverride": s.approval_policy,
                 "approvalPolicy": s.approval_policy,
                 "messages": s.ctx.history_messages,
                 "workingContext": s.ctx.export_working_state(),
@@ -1428,7 +1534,8 @@ impl AgentRuntime {
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned),
                 approval_policy: snap
-                    .get("approvalPolicy")
+                    .get("approvalOverride")
+                    .or_else(|| snap.get("approvalPolicy"))
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned),
@@ -1841,9 +1948,24 @@ impl AgentRuntime {
             };
 
             // Anchor API real prompt_tokens baseline (`exact: true`), calibrate estimator, & record budget usage!
-            let cost = compute_usage_cost(&resp.usage, &cfg.model, &cfg.provider, &settings);
-            let usage_patch =
-                build_usage_record_patch(&settings, &resp.usage, &cfg.model, &cfg.provider);
+            let cost = compute_usage_cost_resolved(
+                Some(&self.paths),
+                &resp.usage,
+                &cfg.model,
+                &cfg.provider,
+                Some(&cfg.api_url),
+                None,
+                &settings,
+            );
+            let usage_patch = build_usage_record_patch_with_paths(
+                Some(&self.paths),
+                &settings,
+                &resp.usage,
+                &cfg.model,
+                &cfg.provider,
+                Some(&cfg.api_url),
+                None,
+            );
             if let Some(patch) = usage_patch {
                 let _ = self.save_settings_silent(&patch).await;
             }
@@ -2410,20 +2532,46 @@ impl AgentRuntime {
             if s.temporary || s.ctx.history_messages.is_empty() {
                 return;
             }
+            let mut by_model = serde_json::Map::new();
+            for (m, u) in &s.session_usage_by_model {
+                by_model.insert(
+                    m.clone(),
+                    json!({
+                        "prompt": u.prompt_tokens,
+                        "completion": u.completion_tokens,
+                        "total": u.total_tokens,
+                        "cached": u.cached_tokens,
+                        "cacheCreation": u.cache_creation_tokens,
+                    }),
+                );
+            }
             (
                 s.mode.clone(),
                 s.history_id.clone(),
                 json!({
                     "id": s.history_id,
                     "mode": s.mode,
+                    "schemaVersion": 2,
                     "title": s.title,
                     "workspace": s.workspace.path,
                     "workspacePath": s.workspace.path,
                     "codeWorkspacePath": (s.mode == "code").then_some(&s.workspace.path),
                     "workspaceExplicit": s.workspace.explicit,
                     "workspaceName": s.workspace.name,
+                    "minimal": s.minimal_mode,
+                    "approvalOverride": s.approval_policy,
                     "messages": s.ctx.history_messages,
                     "workingContext": s.ctx.export_working_state(),
+                    "usage": {
+                        "prompt": s.session_usage.prompt_tokens,
+                        "completion": s.session_usage.completion_tokens,
+                        "total": s.session_usage.total_tokens,
+                        "cached": s.session_usage.cached_tokens,
+                        "cacheCreation": s.session_usage.cache_creation_tokens,
+                    },
+                    "usageByModel": Value::Object(by_model),
+                    "workingMs": s.working_ms,
+                    "lastRunMs": s.last_run_ms,
                     "llmOverride": s.pool_entry_id.as_ref().map(|id| json!({
                         "poolEntryId": id,
                         "reasoningEffort": s.reasoning_effort
@@ -2437,6 +2585,8 @@ impl AgentRuntime {
         let (mode, id, changes) = snapshot;
         let mut document = load_history(&self.paths, &mode, &id).unwrap_or_else(|| json!({}));
         if let (Some(fields), Value::Object(changes)) = (document.as_object_mut(), changes) {
+            // Drop legacy Node contextRef so Node reads our fresher inline workingContext instead of a stale .ctx sidecar!
+            fields.remove("contextRef");
             fields.extend(changes);
             if let Err(error) = save_history(&self.paths, &mode, &id, &document) {
                 self.publish(

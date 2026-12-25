@@ -158,6 +158,9 @@ impl Pipe {
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(stderr);
+            if !session.is_empty() {
+                c.env("CIBYP_V3_SESSION", session);
+            }
             c
         } else {
             // In sealed slim installs, require Rust verifier to verify BOTH source integrity

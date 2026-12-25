@@ -255,6 +255,21 @@ fn load_file_attachment(file_path: &str) -> Result<Value, String> {
     }))
 }
 
+fn format_compact_tokens(n: u64) -> String {
+    let mut v = n as f64;
+    let mut unit = 0usize;
+    while v >= 1000.0 && unit < 5 {
+        v /= 1000.0;
+        unit += 1;
+    }
+    let suffix = ["", "K", "M", "G", "T", "P"][unit];
+    if unit == 0 {
+        format!("{n}")
+    } else {
+        format!("{v:.prec$}{suffix}", prec = unit.min(2))
+    }
+}
+
 fn stats_frame(view: &Value) -> Value {
     let st = &view["stats"];
     let ctx = &st["context"];
@@ -263,13 +278,25 @@ fn stats_frame(view: &Value) -> Value {
     let mut rows: Vec<(String, String)> = Vec::new();
     let total_tok = usage["totalTokens"].as_u64().unwrap_or(0);
     let cached_tok = usage["cachedTokens"].as_u64().unwrap_or(0);
+    let cache_write_tok = usage["cacheCreationTokens"].as_u64().unwrap_or(0);
     let prompt_tok = usage["promptTokens"].as_u64().unwrap_or(0);
     let comp_tok = usage["completionTokens"].as_u64().unwrap_or(0);
-    if total_tok > 0 {
-        rows.push(("v3.ui.119c88c4".into(), format!("{total_tok}")));
-        rows.push(("v3.ui.d03e0f8d".into(), format!("{prompt_tok} / {comp_tok}")));
-        if cached_tok > 0 {
-            rows.push(("v3.ui.4e35ee62".into(), format!("{cached_tok}")));
+    let cache_str = if prompt_tok > 0 && cached_tok > 0 {
+        let rate = ((cached_tok as f64 / prompt_tok as f64) * 100.0).min(100.0);
+        format!("{} ({rate:.1}%)", format_compact_tokens(cached_tok))
+    } else if total_tok > 0 {
+        "v3.bridge.fbc808f3".into()
+    } else {
+        "v3.bridge.0a2af203".into()
+    };
+    if total_tok > 0 || prompt_tok > 0 || comp_tok > 0 {
+        rows.push(("v3.bridge.b31cb339".into(), String::new()));
+        rows.push(("v3.bridge.e8850440".into(), format_compact_tokens(prompt_tok)));
+        rows.push(("v3.bridge.ded698ae".into(), format_compact_tokens(comp_tok)));
+        rows.push(("v3.bridge.3af1ac5b".into(), format_compact_tokens(total_tok)));
+        rows.push(("v3.ui.b3c96328".into(), cache_str.clone()));
+        if cache_write_tok > 0 {
+            rows.push(("v3.bridge.3dba5527".into(), format_compact_tokens(cache_write_tok)));
         }
     }
     let mut models: Vec<(String, String)> = Vec::new();
@@ -277,14 +304,58 @@ fn stats_frame(view: &Value) -> Value {
         for (m, u) in map {
             let t = u["totalTokens"].as_u64().unwrap_or(0);
             if t > 0 {
-                models.push((m.clone(), format!("{t}")));
+                models.push((m.clone(), format_compact_tokens(t)));
             }
         }
     }
+    let cost_usd = st["costUSD"].as_f64().unwrap_or(0.0);
+    let cost_str = if cost_usd.is_finite() && cost_usd > 0.0 {
+        if cost_usd >= 0.01 {
+            format!("${cost_usd:.4}")
+        } else {
+            format!("${cost_usd:.6}")
+        }
+    } else {
+        String::new()
+    };
+    let status_key = match text(view, "status") {
+        "running" => "ui.tui.running",
+        "queued" => "panel.superAgent.queued",
+        "waiting_approval" => "v3.bridge.db942675",
+        "waiting_tool_auth" => "panel.walletStatus.approval-required",
+        "waiting_question" => "v3.bridge.ac699526",
+        "interrupted" => "panel.quantEvent.qeInterrupted",
+        "error" => "ui.tools.failed",
+        "done" => "panel.quantEvent.qeComplete",
+        "stopped" => "panel.superAgent.stopped",
+        "crashed" => "v3.bridge.eab388d1",
+        _ => {
+            if view["busy"] == true {
+                "ui.tui.running"
+            } else {
+                "v3.bridge.837e7a10"
+            }
+        }
+    };
+    let ws_name = view
+        .get("workspaceName")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            Path::new(text(view, "workspace"))
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "v3.ui.53e2db70".into());
     json!({
         "id": view["key"],
-        "status": view["status"],
-        "workspace": view["workspace"],
+        "status": status_key,
+        "workspace": ws_name,
+        "cost": cost_str,
+        "cache": cache_str,
         "used": ctx["used"].as_u64().unwrap_or(0),
         "max": ctx["max"].as_u64().unwrap_or(0),
         "reserve": ctx["reserve"].as_u64().unwrap_or(0),
@@ -294,7 +365,7 @@ fn stats_frame(view: &Value) -> Value {
         "chat": detail["chat"].as_u64().unwrap_or(0),
         "tool": detail["tool"].as_u64().unwrap_or(0),
         "summaries": detail["summaries"].as_u64().unwrap_or(0),
-        "session_cost": st["costUSD"].as_f64().unwrap_or(0.0),
+        "session_cost": cost_usd,
         "working_ms": st["workingMs"].as_u64().unwrap_or(0),
         "run_ms": st["lastRunMs"].as_u64().unwrap_or(0),
         "ticking": view["busy"] == true,
@@ -400,13 +471,15 @@ fn view_frame(view: &Value, live_tools: &[LiveTool]) -> Value {
                 format!("{tool_name}   {preview}")
             };
             let detail = format_tool_detail(tool_name, args_ref, tool_status, &content);
+            let inline_detail = if detail.len() <= 512 { detail.as_str() } else { "" };
             msgs.push(json!({
                 "id": if !tcid.is_empty() { tcid } else { text(m, "id") },
                 "role": "tool",
                 "toolName": tool_name,
                 "toolStatus": tool_status,
                 "text": display_text,
-                "detail": detail,
+                "detail": inline_detail,
+                "hasDetail": !detail.is_empty(),
                 "editable": false
             }));
         } else if role == "assistant"
@@ -681,6 +754,8 @@ struct Bridge {
     last_update_check: Option<Value>,
     live_tools: Vec<LiveTool>,
     usage_tab: String,
+    switching_to: Option<String>,
+    last_tool_view_at: Option<std::time::Instant>,
 }
 
 impl Bridge {
@@ -799,7 +874,10 @@ impl Bridge {
     }
 
     async fn view(&self, key: &str) -> Result<Value, String> {
-        let view = self.client.rpc("getView", vec![json!(key)]).await?;
+        let view = self
+            .client
+            .rpc("getView", vec![json!(key), json!({"includeWorking": false})])
+            .await?;
         if key.is_empty() || view["key"] != key {
             return Err("Session not found".into());
         }
@@ -1270,9 +1348,13 @@ impl Bridge {
         let p = &frame["payload"];
         match text(frame, "channel") {
             "settings:changed" => self.refresh().await?,
-            "backend:switching" => emit(
-                json!({"type":"note","text":format!("Switching to {} backend...",text(p,"to"))}),
-            ),
+            "backend:switching" => {
+                let target = text(p, "to").to_owned();
+                if !target.is_empty() {
+                    self.switching_to = Some(target.clone());
+                }
+                emit(json!({"type":"note","text":format!("Switching to {} backend...", target.to_uppercase())}));
+            }
             "todo:state" => {
                 emit(json!({"type": "todo_data", "items": normalize_todos(&p["items"])}));
             }
@@ -1378,16 +1460,32 @@ impl Bridge {
                                     result: result_str,
                                 });
                             }
-                            let view = self.view(&self.key).await?;
-                            self.show_view(&view);
+                            let now_inst = std::time::Instant::now();
+                            let should_refresh = self
+                                .last_tool_view_at
+                                .is_none_or(|prev| now_inst.duration_since(prev).as_millis() >= 50)
+                                || matches!(raw_status, "completed" | "denied" | "error");
+                            if should_refresh {
+                                self.last_tool_view_at = Some(now_inst);
+                                let view = self.view(&self.key).await?;
+                                self.show_view(&view);
+                            }
                         }
                         "message" | "status" | "stream-end" | "interaction" | "view-changed"
                         | "tool-result" | "title" => {
                             if kind == "stream-end" {
                                 self.live_tools.clear();
                             }
-                            let view = self.view(&self.key).await?;
-                            self.show_view(&view);
+                            let now_inst = std::time::Instant::now();
+                            let should_refresh = self
+                                .last_tool_view_at
+                                .is_none_or(|prev| now_inst.duration_since(prev).as_millis() >= 45)
+                                || !matches!(kind, "tool-result" | "view-changed");
+                            if should_refresh {
+                                self.last_tool_view_at = Some(now_inst);
+                                let view = self.view(&self.key).await?;
+                                self.show_view(&view);
+                            }
                             if kind == "view-changed" {
                                 self.models().await?;
                             }
@@ -1773,7 +1871,19 @@ impl Bridge {
                     .switch_engine(target, msg["force"] == true)
                     .await?;
                 if res["ok"] == false {
+                    if res["code"] == "RESOURCE_BUSY" {
+                        let count = res["busyCount"].as_u64().unwrap_or(1);
+                        emit(json!({
+                            "type": "backend_switch_busy",
+                            "target": target,
+                            "busyCount": count
+                        }));
+                        return Ok(());
+                    }
                     return Err(text(&res, "error").to_owned());
+                }
+                if res["switched"] == true {
+                    self.switching_to = Some(target.to_owned());
                 }
             }
             "settings_load" => self.refresh().await?,
@@ -1796,6 +1906,8 @@ impl Bridge {
                         self.usage_tab = tab.to_owned();
                     }
                     emit(v3_settings::usage_rich_section(&self.settings, &self.usage_tab));
+                } else if cat == "budget" {
+                    emit(v3_settings::budget_rich_section(&self.settings, &self.user_data));
                 } else {
                     emit(v3_settings::section_frame(cat, &self.settings));
                     emit(v3_settings::rich_section_frame(
@@ -1861,7 +1973,7 @@ impl Bridge {
                     {
                         self.settings = fresh;
                     }
-                    emit(v3_settings::budget_rich_section(&self.settings));
+                    emit(v3_settings::budget_rich_section(&self.settings, &self.user_data));
                 }
             }
             "settings_section_action" => {
@@ -2013,7 +2125,141 @@ impl Bridge {
                         emit(v3_settings::usage_rich_section(&self.settings, &self.usage_tab));
                     }
                     ("budget", "refresh") => {
-                        emit(v3_settings::budget_rich_section(&self.settings));
+                        emit(v3_settings::budget_rich_section(&self.settings, &self.user_data));
+                    }
+                    ("budget", "budget-refresh-pricing") => {
+                        let res = self.ipc("llm:pricing", vec![json!(""), json!(""), json!(true)]).await?;
+                        if res["ok"] == false {
+                            return Err(text(&res, "error").to_owned());
+                        }
+                        emit(v3_settings::budget_rich_section(&self.settings, &self.user_data));
+                    }
+                    ("budget", "budget-price-add") => {
+                        emit(v3_settings::open_budget_price_form(zh, "", None));
+                    }
+                    ("budget", "budget-price-edit") => {
+                        let existing = self
+                            .settings
+                            .pointer("/budget/models")
+                            .and_then(Value::as_object)
+                            .and_then(|m| m.get(target))
+                            .cloned();
+                        let resolved = if existing.is_none() {
+                            self.ipc("llm:pricing", vec![json!(target), json!(""), json!(false)])
+                                .await
+                                .ok()
+                                .and_then(|r| r.get("price").cloned())
+                        } else {
+                            None
+                        };
+                        emit(v3_settings::open_budget_price_form(
+                            zh,
+                            target,
+                            existing.as_ref().or(resolved.as_ref()),
+                        ));
+                    }
+                    ("budget", "budget-price-delete") => {
+                        let current = self.client.rpc("getSettings", vec![]).await?;
+                        let mut models = current
+                            .pointer("/budget/models")
+                            .and_then(Value::as_object)
+                            .cloned()
+                            .unwrap_or_default();
+                        models.remove(target);
+                        self.client
+                            .rpc("saveSettings", vec![json!({"budget": {"models": Value::Object(models)}})])
+                            .await?;
+                        if let Ok(fresh) = self.client.rpc("getSettings", vec![]).await {
+                            self.settings = fresh;
+                        }
+                        emit(v3_settings::budget_rich_section(&self.settings, &self.user_data));
+                    }
+                    ("budget", "budget-import-current") => {
+                        let current = self.client.rpc("getSettings", vec![]).await?;
+                        let cfg = cibyp_baby_core::llm::LlmConfig::from_settings(&current, None);
+                        if !cfg.model.is_empty() {
+                            let resolved = self
+                                .ipc("llm:pricing", vec![json!(&cfg.model), json!(&cfg.provider), json!(false)])
+                                .await
+                                .unwrap_or_else(|_| json!({}));
+                            let p = &resolved["price"];
+                            let mut models = current
+                                .pointer("/budget/models")
+                                .and_then(Value::as_object)
+                                .cloned()
+                                .unwrap_or_default();
+                            models.insert(
+                                cfg.model.clone(),
+                                json!({
+                                    "inputPerM": p["inputPerM"].as_f64().unwrap_or(0.0),
+                                    "outputPerM": p["outputPerM"].as_f64().unwrap_or(0.0),
+                                    "cacheReadPerM": p["cacheReadPerM"].as_f64().unwrap_or(p["inputPerM"].as_f64().unwrap_or(0.0)),
+                                    "cacheWritePerM": p["cacheWritePerM"].as_f64().unwrap_or(0.0),
+                                    "hasCacheWrite": p["hasCacheWrite"] == true,
+                                }),
+                            );
+                            self.client
+                                .rpc("saveSettings", vec![json!({"budget": {"models": Value::Object(models)}})])
+                                .await?;
+                            if let Ok(fresh) = self.client.rpc("getSettings", vec![]).await {
+                                self.settings = fresh;
+                            }
+                        }
+                        emit(v3_settings::budget_rich_section(&self.settings, &self.user_data));
+                    }
+                    ("budget", "budget-import-usage") => {
+                        let current = self.client.rpc("getSettings", vec![]).await?;
+                        let mut models = current
+                            .pointer("/budget/models")
+                            .and_then(Value::as_object)
+                            .cloned()
+                            .unwrap_or_default();
+                        let mut seen = std::collections::BTreeSet::new();
+                        if let Some(hist) = current.pointer("/llm/usageHistory").and_then(Value::as_object) {
+                            for day in hist.values() {
+                                if let Some(ms) = day.get("models").and_then(Value::as_object) {
+                                    for mk in ms.keys() {
+                                        if !mk.is_empty() && mk != "unknown" {
+                                            seen.insert(mk.clone());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        for mk in seen {
+                            if models.contains_key(&mk) {
+                                continue;
+                            }
+                            let resolved = self
+                                .ipc("llm:pricing", vec![json!(&mk), json!(""), json!(false)])
+                                .await
+                                .unwrap_or_else(|_| json!({}));
+                            let p = &resolved["price"];
+                            models.insert(
+                                mk,
+                                json!({
+                                    "inputPerM": p["inputPerM"].as_f64().unwrap_or(0.0),
+                                    "outputPerM": p["outputPerM"].as_f64().unwrap_or(0.0),
+                                    "cacheReadPerM": p["cacheReadPerM"].as_f64().unwrap_or(p["inputPerM"].as_f64().unwrap_or(0.0)),
+                                    "cacheWritePerM": p["cacheWritePerM"].as_f64().unwrap_or(0.0),
+                                    "hasCacheWrite": p["hasCacheWrite"] == true,
+                                }),
+                            );
+                        }
+                        self.client
+                            .rpc("saveSettings", vec![json!({"budget": {"models": Value::Object(models)}})])
+                            .await?;
+                        if let Ok(fresh) = self.client.rpc("getSettings", vec![]).await {
+                            self.settings = fresh;
+                        }
+                        emit(v3_settings::budget_rich_section(&self.settings, &self.user_data));
+                    }
+                    ("budget", "budget-reset-usage") => {
+                        let _ = self.ipc("budget:resetUsage", vec![]).await?;
+                        if let Ok(fresh) = self.client.rpc("getSettings", vec![]).await {
+                            self.settings = fresh;
+                        }
+                        emit(v3_settings::budget_rich_section(&self.settings, &self.user_data));
                     }
                     ("resources" | "voice-models", "rt-uninstall") => {
                         let res = self
@@ -2057,6 +2303,53 @@ impl Bridge {
                 let target = text(msg, "target");
                 let vals = &msg["values"];
                 match (cat, act) {
+                    ("budget", "budget-price-add" | "budget-price-edit") => {
+                        let model = text(vals, "model").trim();
+                        if model.is_empty() {
+                            emit(json!({"type":"form_result","error":"Model ID is required"}));
+                            return Ok(());
+                        }
+                        let parse_f = |k: &str| -> f64 {
+                            text(vals, k)
+                                .trim()
+                                .parse::<f64>()
+                                .ok()
+                                .filter(|v| v.is_finite() && *v >= 0.0)
+                                .unwrap_or(0.0)
+                        };
+                        let inp = parse_f("inputPerM");
+                        let outp = parse_f("outputPerM");
+                        let cr = parse_f("cacheReadPerM");
+                        let cw = parse_f("cacheWritePerM");
+                        let has_cw = text(vals, "hasCacheWrite") == "true" || vals["hasCacheWrite"] == true;
+                        let current = self.client.rpc("getSettings", vec![]).await?;
+                        let mut models = current
+                            .pointer("/budget/models")
+                            .and_then(Value::as_object)
+                            .cloned()
+                            .unwrap_or_default();
+                        if act == "budget-price-edit" && !target.is_empty() && target != model {
+                            models.remove(target);
+                        }
+                        models.insert(
+                            model.to_owned(),
+                            json!({
+                                "inputPerM": inp,
+                                "outputPerM": outp,
+                                "cacheReadPerM": cr,
+                                "cacheWritePerM": cw,
+                                "hasCacheWrite": has_cw,
+                            }),
+                        );
+                        self.client
+                            .rpc("saveSettings", vec![json!({"budget": {"models": Value::Object(models)}})])
+                            .await?;
+                        if let Ok(fresh) = self.client.rpc("getSettings", vec![]).await {
+                            self.settings = fresh;
+                        }
+                        emit(json!({"type":"form_result","close":true,"status":"Saved"}));
+                        emit(v3_settings::budget_rich_section(&self.settings, &self.user_data));
+                    }
                     ("llm", "pool-add") => {
                         let model = text(vals, "model").trim();
                         if model.is_empty() {
@@ -2529,7 +2822,7 @@ impl Bridge {
                     "budgetSummary": budget_summary,
                     "noTarotBuild": false,
                     "tarotVisible": false,
-                    "autoOptimizeTools": self.settings.pointer("/tools/autoOptimize").and_then(Value::as_bool).unwrap_or(true),
+                    "autoOptimizeTools": false,
                     "compactionStatus": ""
                 }));
             }
@@ -2590,6 +2883,76 @@ impl Bridge {
                 }
                 emit(json!({"type":"mentions_data","items":items}));
             }
+            "tool_detail" => {
+                let req_id = text(msg, "id");
+                let mut detail_text = String::new();
+                if let Some(lt) = self.live_tools.iter().find(|t| !req_id.is_empty() && t.id == req_id) {
+                    detail_text = format_tool_detail(&lt.name, &lt.args, &lt.status, &lt.result);
+                } else if let Ok(view) = self.view(&self.key).await {
+                    let mut calls: std::collections::HashMap<String, (String, Value)> =
+                        std::collections::HashMap::new();
+                    for m in view["messages"].as_array().into_iter().flatten() {
+                        if let Some(tcs) = m.get("tool_calls").and_then(Value::as_array) {
+                            for tc in tcs {
+                                if let Some(id) = tc.get("id").and_then(Value::as_str) {
+                                    let name = tc
+                                        .pointer("/function/name")
+                                        .or_else(|| tc.get("name"))
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("tool")
+                                        .to_owned();
+                                    let args_val = tc
+                                        .pointer("/function/arguments")
+                                        .or_else(|| tc.get("args"))
+                                        .map(|v| {
+                                            v.as_str()
+                                                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                                                .unwrap_or_else(|| v.clone())
+                                        })
+                                        .unwrap_or_else(|| json!({}));
+                                    calls.insert(id.to_owned(), (name, args_val));
+                                }
+                            }
+                        }
+                        if text(m, "role") == "tool" {
+                            let tcid = text(m, "tool_call_id");
+                            let mid = if !tcid.is_empty() { tcid } else { text(m, "id") };
+                            if mid == req_id {
+                                let content = extract_msg_text(m);
+                                let call_meta = calls.get(tcid);
+                                let tool_name = m
+                                    .get("name")
+                                    .and_then(Value::as_str)
+                                    .filter(|s| !s.is_empty())
+                                    .or_else(|| call_meta.map(|(n, _)| n.as_str()))
+                                    .unwrap_or("tool");
+                                let mut tool_status = "done";
+                                if let Ok(parsed) = serde_json::from_str::<Value>(&content) {
+                                    if parsed["ok"] == false
+                                        || (parsed.get("error").is_some_and(|e| !e.is_null())
+                                            && parsed["ok"] != true)
+                                    {
+                                        tool_status = if parsed["declined"] == true {
+                                            "denied"
+                                        } else {
+                                            "error"
+                                        };
+                                    }
+                                }
+                                let args_ref = call_meta.map(|(_, a)| a).unwrap_or(&Value::Null);
+                                detail_text = format_tool_detail(tool_name, args_ref, tool_status, &content);
+                                break;
+                            }
+                        }
+                    }
+                }
+                emit(json!({
+                    "type": "tool_detail_data",
+                    "key": self.key,
+                    "id": req_id,
+                    "text": detail_text
+                }));
+            }
             "about_load" => {
                 emit(json!({
                     "type": "about_data",
@@ -2635,6 +2998,8 @@ async fn run(user_data: PathBuf, repo_root: PathBuf) -> Result<(), String> {
         last_update_check: None,
         live_tools: Vec::new(),
         usage_tab: "daily".into(),
+        switching_to: None,
+        last_tool_view_at: None,
     };
     let mut stdin_lines = BufReader::new(tokio::io::stdin()).lines();
     let mut pid = owner_pid;
@@ -2668,12 +3033,25 @@ async fn run(user_data: PathBuf, repo_root: PathBuf) -> Result<(), String> {
         } else {
             bridge.activate(&json!({"op":"switch_mode"})).await?;
         }
+        let is_conn_dropped = |err: &str| {
+            err.contains("10061")
+                || err.contains("ECONNREFUSED")
+                || err.contains("Connection refused")
+                || err.contains("connection closed")
+                || err.contains("broken pipe")
+        };
         loop {
             tokio::select! {
                 ev = events.recv() => {
                     let Some(frame) = ev else {break};
                     if let Err(error) = bridge.event(&frame).await {
+                        if bridge.switching_to.is_some() || is_conn_dropped(&error) {
+                            break;
+                        }
                         emit(json!({"type":"error","text":error}));
+                    }
+                    if bridge.switching_to.is_some() {
+                        break;
                     }
                 }
                 line = stdin_lines.next_line() => {
@@ -2687,6 +3065,9 @@ async fn run(user_data: PathBuf, repo_root: PathBuf) -> Result<(), String> {
                         return Ok(());
                     }
                     if let Err(error) = bridge.command(&msg).await {
+                        if bridge.switching_to.is_some() || is_conn_dropped(&error) {
+                            break;
+                        }
                         if op == "send" {
                             emit(json!({"type":"rejected","key":msg.get("key").unwrap_or(&json!(bridge.key)),
                                 "text":text(&msg,"text"),"file":text(&msg,"file"),"files":msg["files"]}));
@@ -2697,15 +3078,24 @@ async fn run(user_data: PathBuf, repo_root: PathBuf) -> Result<(), String> {
                         let kind = if matches!(op,"history_open"|"switch_mode") {"mode_error"} else {"error"};
                         emit(json!({"type":kind,"key":bridge.key,"text":error}));
                     }
+                    if bridge.switching_to.is_some() {
+                        break;
+                    }
                 }
             }
         }
-        // Re-establish the subscription and session together after an owner restart.
-        emit(json!({"type":"connection","online":false}));
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+        // Re-establish the subscription and session together after an owner restart or engine switch.
+        let expected_engine = bridge.switching_to.take();
+        if expected_engine.is_none() {
+            emit(json!({"type":"connection","online":false}));
+        }
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(25);
         loop {
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
             if let Some((client, disc)) = BackendClient::from_discovery(&bridge.user_data)
+                && expected_engine
+                    .as_deref()
+                    .is_none_or(|exp| disc.engine == exp)
                 && client.snapshot(true).await.is_ok()
             {
                 if disc.engine == "node" {

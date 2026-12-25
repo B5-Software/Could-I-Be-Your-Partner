@@ -3261,7 +3261,8 @@ function createAgentRuntime({
         minimalMode: Boolean(a.minimalMode),
         poolEntryId: a.llmOverride?.poolEntryId || null,
         reasoningEffort: a.llmOverride?.reasoningEffort || null,
-        approvalPolicy: a.approvalPolicy || null,
+        approvalOverride: a.approvalOverride || null,
+        approvalPolicy: a.approvalOverride || null,
         messages: history,
         workingContext: a.contextManager.exportWorkingState(),
         sessionUsage: a.sessionUsage || {},
@@ -3306,7 +3307,8 @@ function createAgentRuntime({
             ...(snap.reasoningEffort ? { reasoningEffort: snap.reasoningEffort } : {}),
           };
         }
-        if (snap.approvalPolicy) a.approvalPolicy = String(snap.approvalPolicy);
+        const handedApproval = snap.approvalOverride || snap.approvalPolicy;
+        if (handedApproval) a.approvalOverride = String(handedApproval);
         if (snap.workingMs) a.workingMs = Number(snap.workingMs) || 0;
         // Hydrate exact workingContext v2 & frozen systemPrompt to preserve LLM KV prefix cache!
         const msgs = Array.isArray(snap.messages) ? snap.messages : [];

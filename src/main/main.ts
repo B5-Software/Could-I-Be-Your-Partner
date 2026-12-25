@@ -7334,6 +7334,20 @@
     const address = await backendServer.start({ deferRoutes: !process.versions.electron });
     const discovery = require('./core/backend-discovery');
     const activeUserData = app.getPath('userData');
+    const engineKit = require('./core/backend-engine');
+    engineKit.clearSwitchPending(activeUserData);
+    const switchSession = engineKit.consumeSwitchSession(activeUserData);
+    // Hydrate hot-handoff sessions BEFORE publishing backend discovery so incoming V3/Electron
+    // clients never observe a race where getSession(key) returns null right after switch!
+    if (switchSession?.hotSessions?.length) {
+      try {
+        const n = await agentRuntime.importHotSessions?.(switchSession.hotSessions);
+        if (n > 0)
+          console.log(`[backend] Restored ${n} hot-handoff session(s) preserving prompt cache`);
+      } catch (err: any) {
+        console.warn('[backend] Hot-handoff restore failed:', err.message);
+      }
+    }
     const unpublishPrimary = discovery.publishBackend(activeUserData, address, token);
     const unpublishDefault =
       resolvedUserData.source === 'custom' &&
@@ -7372,9 +7386,6 @@
         createAppTray();
       },
     });
-    const engineKit = require('./core/backend-engine');
-    engineKit.clearSwitchPending(activeUserData);
-    const switchSession = engineKit.consumeSwitchSession(activeUserData);
     const webCfg = { ...settings.webControl };
     if (process.env.CIBYP_WEB_PASSWORD) webCfg.password = process.env.CIBYP_WEB_PASSWORD;
     if (process.env.CIBYP_WEB_PORT) webCfg.port = Number(process.env.CIBYP_WEB_PORT);
@@ -7397,15 +7408,6 @@
     }
     console.log('[backend] Shared runtime ready:', address.url);
     backendReady = true;
-    if (switchSession?.hotSessions?.length) {
-      agentRuntime
-        .importHotSessions?.(switchSession.hotSessions)
-        .then((n: any) => {
-          if (n > 0)
-            console.log(`[backend] Restored ${n} hot-handoff session(s) preserving prompt cache`);
-        })
-        .catch((err: any) => console.warn('[backend] Hot-handoff restore failed:', err.message));
-    }
     if (desktopActivationPending) {
       desktopActivationPending = false;
       openDesktopView();

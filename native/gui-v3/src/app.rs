@@ -1723,6 +1723,9 @@ impl App {
             let is_game_invite = f.kind == "game_invite";
             let is_onboarding_status = f.kind == "onboarding_status";
             if f.kind == "backend_switch_reconnect" {
+                self.s.note.clear();
+                self.s.note_is_error = false;
+                self.s.setting_switch_busy = None;
                 if let Some(old_pipe) = self.pipe.take() {
                     old_pipe.flush_and_close();
                 }
@@ -1744,8 +1747,13 @@ impl App {
             let is_pending_recovery = f.kind == "pending_recovery";
             let is_tray_or_settings = matches!(f.kind.as_str(), "tray_prefs" | "settings_data" | "models");
             let record_saved = f.kind == "record_saved" && self.s.modal == Modal::RecordEditor && self.s.record.id == f.id;
-            if f.kind == "knowledge_detail" && self.s.modal == Modal::RecordEditor && self.s.record.id == f.id {
-                self.s.record.title = f.title.clone();
+            if (f.kind == "knowledge_detail" || f.kind == "tool_detail_data")
+                && self.s.modal == Modal::RecordEditor
+                && self.s.record.id == f.id
+            {
+                if f.kind == "knowledge_detail" {
+                    self.s.record.title = f.title.clone();
+                }
                 self.s.record.content = f.text.clone();
                 change(self.record_edit, &self.s.record.content);
             }
@@ -2544,8 +2552,18 @@ impl App {
                 }
                 ToolDetail(i) => {
                     if let Some(msg) = self.s.msgs.get(i) {
-                        self.s.record = crate::state::RecordEditor { title: tr("v3.ui.9574fa1e").into(), kind: "message", content: if msg.detail.is_empty() { msg.text.clone() } else { msg.detail.clone() }, readonly: true, ..Default::default() };
-                        self.open_modal(Modal::RecordEditor);
+                        if !msg.detail.is_empty() {
+                            self.s.record = crate::state::RecordEditor { title: tr("v3.ui.9574fa1e").into(), kind: "message", content: msg.detail.clone(), readonly: true, ..Default::default() };
+                            self.open_modal(Modal::RecordEditor);
+                        } else if msg.has_detail && !msg.id.is_empty() {
+                            let req_id = msg.id.clone();
+                            self.s.record = crate::state::RecordEditor { title: tr("v3.ui.9574fa1e").into(), id: req_id.clone(), kind: "tool_detail", content: tr("ui.frontend.loading").into(), readonly: true, ..Default::default() };
+                            self.open_modal(Modal::RecordEditor);
+                            self.send_raw(json!({"op": "tool_detail", "key": self.s.key, "id": req_id, "index": i}));
+                        } else {
+                            self.s.record = crate::state::RecordEditor { title: tr("v3.ui.9574fa1e").into(), kind: "message", content: msg.text.clone(), readonly: true, ..Default::default() };
+                            self.open_modal(Modal::RecordEditor);
+                        }
                     }
                 }
                 ThoughtToggle(index) => {
@@ -3918,7 +3936,22 @@ impl App {
                     self.send_raw(json!({"op":"clear_chat"}));
                 }
                 SwitchBackendEngine(engine) => {
+                    self.s.setting_switch_busy = None;
                     self.send_raw(json!({"op":"backend_switch","engine":engine,"force":false}));
+                }
+                ForceHotSwitch(engine) => {
+                    self.s.setting_switch_busy = None;
+                    self.s.note_is_error = false;
+                    self.s.note = crate::i18n::tf(
+                        "backend.engine.switching",
+                        &[("engine", &engine.to_uppercase())],
+                    );
+                    self.send_raw(json!({"op":"backend_switch","engine":engine,"force":true}));
+                }
+                DismissSettingNote => {
+                    self.s.note.clear();
+                    self.s.note_is_error = false;
+                    self.s.setting_switch_busy = None;
                 }
                 ToggleInspector => {
                     self.s.inspector_open = !self.s.inspector_open;

@@ -193,7 +193,11 @@ function rows(view: any, liveToolList: any[] = []) {
             ...(role === 'tool' ? { toolName, toolStatus } : {}),
             ...(images.length ? { images } : {}),
             ...(attachments.length ? { attachments } : {}),
-            ...(detail && detail !== text ? { detail: detail.slice(0, 262144) } : {}),
+            ...(detail && detail !== text
+              ? detail.length <= 512
+                ? { detail, hasDetail: true }
+                : { hasDetail: true }
+              : {}),
             ...(reasoning ? { reasoning } : {}),
             ...(time ? { time } : {}),
           }
@@ -256,7 +260,11 @@ function rows(view: any, liveToolList: any[] = []) {
       toolName: String(t.name),
       toolStatus: status,
       text,
-      ...(detail && detail !== text ? { detail } : {}),
+      ...(detail && detail !== text
+        ? detail.length <= 512
+          ? { detail, hasDetail: true }
+          : { hasDetail: true }
+        : {}),
     });
   }
   const stream = view.activeStream;
@@ -2283,7 +2291,18 @@ function makeBridge(
             settings,
             imageProviders,
           );
-          if (result?.ok === false) throw Error(result.error || __i18nT('v3.bridge.8878363b'));
+          if (result?.ok === false) {
+            if (msg.path === 'runtime.backendEngine' && result.code === 'RESOURCE_BUSY') {
+              write({
+                type: 'backend_switch_busy',
+                target: String(value || ''),
+                busyCount: Number(result.busyCount || 1),
+              });
+              await command({ op: 'settings_load' });
+              return;
+            }
+            throw Error(result.error || __i18nT('v3.bridge.8878363b'));
+          }
           if (msg.path === 'language') setLanguage(value);
           if (msg.path.startsWith('fonts.') || msg.path === 'language') {
             // Apply immediately, without waiting for the rest of the settings panel.
@@ -2638,6 +2657,56 @@ function makeBridge(
         await select('', false, false);
         return;
       }
+      if (msg.op === 'tool_detail') {
+        const reqId = String(msg.id || '');
+        let detailText = '';
+        const lt = [...(liveTools.get(key)?.values() || [])].find(
+          (t) => String(t?.id || '') === reqId,
+        );
+        if (lt) {
+          detailText = formatToolDetail(lt.name, lt.args, lt.status, lt.result);
+        } else if (key) {
+          const v = await call('getView', key, {
+            includeDisplay: false,
+            includeWorking: false,
+          }).catch(() => null);
+          const calls = new Map<string, { name: any; args: any }>();
+          for (const m of v?.messages || []) {
+            for (const t of m.tool_calls || []) {
+              if (t.id)
+                calls.set(String(t.id), {
+                  name: t.function?.name || t.name,
+                  args: t.function?.arguments ?? t.args,
+                });
+            }
+            if (
+              m.role === 'tool' &&
+              String(m.tool_call_id || m.metadata?.messageId || '') === reqId
+            ) {
+              const callMeta = calls.get(String(m.tool_call_id || ''));
+              const toolName = String(m.name || callMeta?.name || __i18nT('v3.nav.tools'));
+              const rawText = Array.isArray(m.content)
+                ? m.content
+                    .filter((p: any) => p.type === 'text')
+                    .map((p: any) => p.text)
+                    .join('\n')
+                : String(m.content ?? '');
+              let toolStatus = 'done';
+              try {
+                const parsed = JSON.parse(rawText);
+                if (parsed?.ok === false || (parsed?.error && !parsed?.ok)) toolStatus = 'error';
+              } catch {}
+              detailText =
+                callMeta?.args !== undefined
+                  ? formatToolDetail(toolName, callMeta.args, toolStatus, rawText)
+                  : rawText.slice(0, 262144);
+              break;
+            }
+          }
+        }
+        write({ type: 'tool_detail_data', key, id: reqId, text: detailText });
+        return;
+      }
       if (msg.op === 'backend_switch') {
         const target = String(msg.engine || 'node');
         write({
@@ -2650,6 +2719,14 @@ function makeBridge(
           force: Boolean(msg.force),
         });
         if (res?.ok === false) {
+          if (res.code === 'RESOURCE_BUSY') {
+            write({
+              type: 'backend_switch_busy',
+              target,
+              busyCount: Number(res.busyCount || 1),
+            });
+            return;
+          }
           write({
             type: 'error',
             key: '',

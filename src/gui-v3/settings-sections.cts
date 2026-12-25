@@ -643,15 +643,136 @@ async function sectionData(
     }
 
     case 'budget': {
-      const [st, decision] = await Promise.all([
+      const [st, decision, settings, pricingInfo] = await Promise.all([
         ipc('budget:getStatus'),
         ipc('decision:status').catch(() => null),
+        call('getSettings').catch(() => ({})),
+        ipc('llm:pricing', '', '', false).catch(() => null),
       ]);
       const daily = st?.daily || {};
+      const weekly = st?.weekly || {};
+      const monthly = st?.monthly || {};
       const usage = (used: unknown, limit: number) =>
         used == null ? '—' : String(used) + (limit > 0 ? ' / ' + limit : '');
       const pct = (u: unknown, l: number) => (l > 0 ? Math.min(1, Number(u || 0) / Number(l)) : 0);
+      const spendSub = (u: unknown, l: number) =>
+        l > 0
+          ? `$${Number(u || 0).toFixed(2)} / $${Number(l).toFixed(2)}`
+          : `$${Number(u || 0).toFixed(4)}`;
+      const fetchedAt = pricingInfo?.fetchedAt;
+      const pricingStatus = fetchedAt
+        ? __i18nT('v3.budget.autoStatus', {
+            count: String(pricingInfo?.source === 'models.dev' ? 'models.dev' : 'models.dev'),
+          })
+        : __i18nT('v3.budget.autoStatusEmpty');
+      const manualMap: Record<string, any> =
+        settings?.budget?.models && typeof settings.budget.models === 'object'
+          ? settings.budget.models
+          : {};
+      const activeModel = String(settings?.llm?.model || '');
+      const rows: SectionRow[] = [];
+      if (
+        activeModel &&
+        !manualMap[activeModel] &&
+        pricingInfo?.source === 'models.dev' &&
+        pricingInfo?.price
+      ) {
+        const p = pricingInfo.price;
+        const inp = Number(p.inputPerM || 0);
+        const outp = Number(p.outputPerM || 0);
+        const cr = Number(p.cacheReadPerM ?? inp);
+        rows.push({
+          id: activeModel,
+          label: activeModel,
+          detail: `In $${inp.toFixed(3)}/M · Out $${outp.toFixed(3)}/M · Cache $${cr.toFixed(3)}/M`,
+          badge: 'models.dev',
+          tone: 'green',
+          actions: [btn(__i18nT('v3.budget.editPrice'), 'budget-price-edit', activeModel)],
+        });
+      }
+      for (const modelName of Object.keys(manualMap).sort()) {
+        const p = manualMap[modelName] || {};
+        const inp = Number(p.inputPerM || 0);
+        const outp = Number(p.outputPerM || 0);
+        const cr = Number(p.cacheReadPerM ?? inp);
+        const cwPart = p.hasCacheWrite
+          ? ` · CW $${Number(p.cacheWritePerM || inp * 1.25).toFixed(3)}/M`
+          : '';
+        rows.push({
+          id: modelName,
+          label: modelName,
+          detail: `In $${inp.toFixed(3)}/M · Out $${outp.toFixed(3)}/M · Cache $${cr.toFixed(3)}/M${cwPart}`,
+          badge: __i18nT('v3.budget.customBadge'),
+          tone: 'accent',
+          actions: [
+            btn(__i18nT('v3.bridge.a7f814c0'), 'budget-price-edit', modelName),
+            btn(__i18nT('ui.mcp.remove'), 'budget-price-delete', modelName, { danger: true }),
+          ],
+        });
+      }
       return sec(__i18nT('v3.bridge.7df6964b'), {
+        status: pricingStatus,
+        toolbar: [
+          btn(__i18nT('v3.budget.refreshPricing'), 'budget-refresh-pricing', '', { primary: true }),
+          btn(__i18nT('v3.budget.addPrice'), 'budget-price-add', ''),
+          btn(__i18nT('v3.budget.importCurrent'), 'budget-import-current', ''),
+          btn(__i18nT('v3.budget.importUsage'), 'budget-import-usage', ''),
+          btn(__i18nT('v3.budget.resetUsage'), 'budget-reset-usage', '', { danger: true }),
+        ],
+        kpis: [
+          {
+            label: __i18nT('v3.budget.dailySpend'),
+            value: `$${Number(daily.costUSD || 0).toFixed(4)}`,
+            sub: spendSub(daily.costUSD, Number(daily.limitUSD || 0)),
+            progress:
+              Number(daily.limitUSD || 0) > 0
+                ? pct(daily.costUSD, Number(daily.limitUSD || 0))
+                : undefined,
+            tone:
+              Number(daily.limitUSD || 0) > 0 &&
+              Number(daily.costUSD || 0) >= Number(daily.limitUSD || 0)
+                ? 'danger'
+                : 'accent',
+          },
+          {
+            label: __i18nT('v3.budget.weeklySpend'),
+            value: `$${Number(weekly.costUSD || 0).toFixed(4)}`,
+            sub: spendSub(weekly.costUSD, Number(weekly.limitUSD || 0)),
+            progress:
+              Number(weekly.limitUSD || 0) > 0
+                ? pct(weekly.costUSD, Number(weekly.limitUSD || 0))
+                : undefined,
+            tone:
+              Number(weekly.limitUSD || 0) > 0 &&
+              Number(weekly.costUSD || 0) >= Number(weekly.limitUSD || 0)
+                ? 'danger'
+                : 'warn',
+          },
+          {
+            label: __i18nT('v3.budget.monthlySpend'),
+            value: `$${Number(monthly.costUSD || 0).toFixed(4)}`,
+            sub: spendSub(monthly.costUSD, Number(monthly.limitUSD || 0)),
+            progress:
+              Number(monthly.limitUSD || 0) > 0
+                ? pct(monthly.costUSD, Number(monthly.limitUSD || 0))
+                : undefined,
+            tone:
+              Number(monthly.limitUSD || 0) > 0 &&
+              Number(monthly.costUSD || 0) >= Number(monthly.limitUSD || 0)
+                ? 'danger'
+                : 'green',
+          },
+          {
+            label: 'Token',
+            value: String(Number(daily.tokensUsed || 0)),
+            sub: usage(daily.tokensUsed, Number(daily.tokenLimit || 0)),
+            progress:
+              Number(daily.tokenLimit || 0) > 0
+                ? pct(daily.tokensUsed, Number(daily.tokenLimit || 0))
+                : undefined,
+            tone: 'green',
+          },
+        ],
         chart: {
           kind: 'rings',
           rings: [
@@ -681,6 +802,7 @@ async function sectionData(
             },
           ],
         },
+        rows,
       });
     }
 
@@ -1363,6 +1485,58 @@ function sectionForm(
       ],
     };
   }
+  if (category === 'budget' && (action === 'budget-price-add' || action === 'budget-price-edit')) {
+    const edit = action === 'budget-price-edit';
+    return {
+      category,
+      action,
+      target,
+      title: __i18nT(edit ? 'v3.budget.editPrice' : 'v3.budget.addPrice'),
+      submit_label: __i18nT('ui.modal.save'),
+      fields: [
+        {
+          name: 'model',
+          label: __i18nT('v3.ui.2b7c96b2'),
+          kind: 'text',
+          required: true,
+          value: safeStr(target || current.model || ''),
+          placeholder: 'deepseek-chat',
+        },
+        {
+          name: 'inputPerM',
+          label: __i18nT('v3.budget.inputPerM'),
+          kind: 'text',
+          required: true,
+          value: String(current.inputPerM ?? 0),
+        },
+        {
+          name: 'outputPerM',
+          label: __i18nT('v3.budget.outputPerM'),
+          kind: 'text',
+          required: true,
+          value: String(current.outputPerM ?? 0),
+        },
+        {
+          name: 'cacheReadPerM',
+          label: __i18nT('v3.budget.cacheReadPerM'),
+          kind: 'text',
+          value: String(current.cacheReadPerM ?? 0),
+        },
+        {
+          name: 'cacheWritePerM',
+          label: __i18nT('v3.budget.cacheWritePerM'),
+          kind: 'text',
+          value: String(current.cacheWritePerM ?? 0),
+        },
+        {
+          name: 'hasCacheWrite',
+          label: __i18nT('v3.budget.hasCacheWrite'),
+          kind: 'bool',
+          value: String(current.hasCacheWrite === true),
+        },
+      ],
+    };
+  }
   if (category === 'llm' && (action === 'llm-add' || action === 'llm-edit')) {
     return {
       category,
@@ -1610,6 +1784,25 @@ async function handleSectionFormSubmit(
     if (/github\.com|^[^/]+\/[^/]+$/.test(spec)) return ipc('plugins:installGithub', spec);
     return ipc('plugins:installNpm', spec);
   }
+  if (category === 'budget' && (action === 'budget-price-add' || action === 'budget-price-edit')) {
+    const model = String(values.model || '').trim();
+    if (!model) throw Error(__i18nT('v3.ui.2b7c96b2'));
+    const parseF = (v: unknown) => {
+      const n = Number(String(v ?? '').trim());
+      return Number.isFinite(n) && n >= 0 ? n : 0;
+    };
+    const settings = await call('getSettings').catch(() => ({}));
+    const models = { ...(settings?.budget?.models || {}) };
+    if (action === 'budget-price-edit' && target && target !== model) delete models[target];
+    models[model] = {
+      inputPerM: parseF(values.inputPerM),
+      outputPerM: parseF(values.outputPerM),
+      cacheReadPerM: parseF(values.cacheReadPerM),
+      cacheWritePerM: parseF(values.cacheWritePerM),
+      hasCacheWrite: values.hasCacheWrite === true || String(values.hasCacheWrite) === 'true',
+    };
+    return ipc('settings:set', { budget: { models } });
+  }
   if (category === 'automation' && action === 'auto-token-add') {
     const settings = await call('getSettings').catch(() => ({}));
     const cur = settings?.automation || {};
@@ -1643,6 +1836,96 @@ async function handleRichSectionAction(
       extra,
     );
   const ipc = (channel: string, ...args: unknown[]) => call('ipc:invoke', channel, ...args);
+  if (category === 'budget') {
+    if (action === 'budget-refresh-pricing') return ipc('llm:pricing', '', '', true);
+    if (action === 'budget-price-add')
+      return { __openForm: sectionForm('budget', 'budget-price-add', '') };
+    if (action === 'budget-price-edit') {
+      const settings = await call('getSettings').catch(() => ({}));
+      const existing = settings?.budget?.models?.[target];
+      const resolved = existing
+        ? existing
+        : (await ipc('llm:pricing', target, '', false).catch(() => null))?.price || {};
+      return { __openForm: sectionForm('budget', 'budget-price-edit', target, resolved) };
+    }
+    if (action === 'budget-price-delete') {
+      const settings = await call('getSettings').catch(() => ({}));
+      const models = { ...(settings?.budget?.models || {}) };
+      delete models[target];
+      return ipc('settings:set', { budget: { models } });
+    }
+    if (action === 'budget-import-current') {
+      const settings = await call('getSettings').catch(() => ({}));
+      const model = String(settings?.llm?.model || '').trim();
+      if (!model) return { ok: true };
+      const res = await ipc('llm:pricing', model, settings?.llm?.provider || '', false).catch(
+        () => null,
+      );
+      const p = res?.price || {};
+      const models = {
+        ...(settings?.budget?.models || {}),
+        [model]: {
+          inputPerM: Number(p.inputPerM || 0),
+          outputPerM: Number(p.outputPerM || 0),
+          cacheReadPerM: Number(p.cacheReadPerM ?? p.inputPerM ?? 0),
+          cacheWritePerM: Number(p.cacheWritePerM || 0),
+          hasCacheWrite: p.hasCacheWrite === true,
+        },
+      };
+      return ipc('settings:set', { budget: { models } });
+    }
+    if (action === 'budget-import-usage') {
+      const settings = await call('getSettings').catch(() => ({}));
+      const models = { ...(settings?.budget?.models || {}) };
+      const hist = settings?.llm?.usageHistory || {};
+      const seen = new Set<string>();
+      for (const day of Object.values(hist) as any[]) {
+        for (const mk of Object.keys(day?.models || {})) {
+          if (mk && mk !== 'unknown') seen.add(mk);
+        }
+      }
+      for (const mk of seen) {
+        if (models[mk]) continue;
+        const res = await ipc('llm:pricing', mk, '', false).catch(() => null);
+        const p = res?.price || {};
+        models[mk] = {
+          inputPerM: Number(p.inputPerM || 0),
+          outputPerM: Number(p.outputPerM || 0),
+          cacheReadPerM: Number(p.cacheReadPerM ?? p.inputPerM ?? 0),
+          cacheWritePerM: Number(p.cacheWritePerM || 0),
+          hasCacheWrite: p.hasCacheWrite === true,
+        };
+      }
+      return ipc('settings:set', { budget: { models } });
+    }
+    if (action === 'budget-reset-usage') {
+      const settings = await call('getSettings').catch(() => ({}));
+      const today = String(settings?.llm?.dailyTokenDate || new Date().toISOString().slice(0, 10));
+      return ipc('settings:set', {
+        llm: {
+          dailyTokenDate: today,
+          dailyTokensUsed: 0,
+          usageHistory: {
+            [today]: {
+              totalTokens: 0,
+              promptTokens: 0,
+              completionTokens: 0,
+              requestCount: 0,
+              models: {},
+              hours: {},
+              cachedTokens: 0,
+              cacheCreationTokens: 0,
+              costUSD: 0,
+              inputCost: 0,
+              cacheReadCost: 0,
+              outputCost: 0,
+              cacheWriteCost: 0,
+            },
+          },
+        },
+      });
+    }
+  }
   if (category === 'wallet') return handleWalletAction(call, action, target);
   if (['fedikitten', 'cibypim'].includes(category)) {
     if (action === 'account-login') return { __openForm: sectionForm(category, action) };

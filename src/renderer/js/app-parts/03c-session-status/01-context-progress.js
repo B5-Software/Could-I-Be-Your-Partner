@@ -1,14 +1,8 @@
   function updateReoptimizeButtonVisibility() {
     if (!btnReoptimizeTools) return;
-    // Code 模式不使用自动优化，隐藏按钮
-    // Babe 模式同理（Babe 有独立的 context-indicator）
-    const currentAgent = currentMode === 'code' ? codeAgent : (currentMode === 'babe' ? babeAgent : agent);
-    const visible = currentMode === 'chat'
-      && !!agent.settings?.autoOptimizeToolSelection
-      && !(agent.sessionAutoOptimizeDisabled);
-    btnReoptimizeTools.classList.toggle('hidden', !visible);
-    // 同步重新优化按钮可见性到 WebUI
-    try { window.api.webControlPushReoptimizeState(visible); } catch (_) {}
+    // Superseded by on-demand tool discovery (searchTools / toolSearch).
+    btnReoptimizeTools.classList.add('hidden');
+    try { window.api.webControlPushReoptimizeState(false); } catch (_) {}
   }
 
   // 更新上下文进度条函数

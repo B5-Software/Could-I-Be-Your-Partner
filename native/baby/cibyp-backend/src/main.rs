@@ -15,7 +15,11 @@ mod v3_settings;
 
 use bytes::Bytes;
 use cibyp_baby_core::agent::AgentRuntime;
-use cibyp_baby_core::budget::{budget_get_status, budget_summary_text, check_budget_exceeded, usage_get_range};
+use cibyp_baby_core::budget::{
+    budget_get_status, budget_summary_text, check_budget_exceeded, is_pricing_stale,
+    pricing_cache_status, refresh_models_dev_pricing, reset_daily_usage_patch,
+    resolve_model_pricing, usage_get_range,
+};
 use cibyp_baby_core::proxy::ProxyConfig;
 use cibyp_baby_core::tools::tool_catalog_items;
 use cibyp_protocol::capabilities::{
@@ -954,7 +958,12 @@ async fn dispatch_rpc(state: &Arc<ServerState>, method: &str, args: Vec<Value>) 
         }
         "getView" => {
             let key = args.first().and_then(Value::as_str).unwrap_or("");
-            json!({ "result": state.runtime.get_view(key).await.unwrap_or(Value::Null) })
+            let include_working = args
+                .get(1)
+                .and_then(|v| v.get("includeWorking"))
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            json!({ "result": state.runtime.get_view_with_options(key, include_working).await.unwrap_or(Value::Null) })
         }
         "sendMessage" | "submitMessage" | "inject" => {
             let key = args.first().and_then(Value::as_str).unwrap_or("");
@@ -1178,6 +1187,48 @@ async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -
         "budget:summary" => {
             let s = state.runtime.get_settings().await;
             json!({ "result": budget_summary_text(&s) })
+        }
+        "budget:resetUsage" | "usage:reset" => {
+            let s = state.runtime.get_settings().await;
+            let patch = reset_daily_usage_patch(&s);
+            match state.runtime.save_settings(&patch).await {
+                Ok(_) => json!({ "result": { "ok": true } }),
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
+        "llm:pricing" => {
+            let s = state.runtime.get_settings().await;
+            let model_arg = args.first().and_then(Value::as_str).unwrap_or("");
+            let provider_arg = args.get(1).and_then(Value::as_str).unwrap_or("");
+            let force = args.get(2).and_then(Value::as_bool).unwrap_or(false);
+            if force {
+                if let Err(e) = refresh_models_dev_pricing(&state.runtime.paths, &s).await {
+                    return json!({ "result": { "ok": false, "error": e, "cache": pricing_cache_status(&state.runtime.paths) } });
+                }
+            } else if is_pricing_stale(&state.runtime.paths) {
+                let paths_bg = state.runtime.paths.clone();
+                let s_bg = s.clone();
+                tokio::spawn(async move {
+                    let _ = refresh_models_dev_pricing(&paths_bg, &s_bg).await;
+                });
+            }
+            let cfg = cibyp_baby_core::llm::LlmConfig::from_settings(&s, None);
+            let m = if model_arg.is_empty() { cfg.model.as_str() } else { model_arg };
+            let p = if provider_arg.is_empty() { cfg.provider.as_str() } else { provider_arg };
+            let manual = s.pointer("/budget/models").and_then(Value::as_object).and_then(|map| map.get(m));
+            let mut resolved = resolve_model_pricing(
+                Some(&state.runtime.paths),
+                m,
+                p,
+                manual,
+                None,
+                Some(&cfg.api_url),
+            );
+            if let Some(obj) = resolved.as_object_mut() {
+                obj.insert("ok".into(), json!(true));
+                obj.insert("cache".into(), pricing_cache_status(&state.runtime.paths));
+            }
+            json!({ "result": resolved })
         }
         "memory:search" | "memory:get" => {
             let q = args
@@ -2145,6 +2196,16 @@ async fn main() {
         }
     };
     runtime.set_repo_root(cli.repo_root.clone()).await;
+    // Warm models.dev automatic pricing catalog in background if missing or stale (>24h).
+    {
+        let p_bg = paths.clone();
+        let s_bg = runtime.get_settings().await;
+        if is_pricing_stale(&p_bg) {
+            tokio::spawn(async move {
+                let _ = refresh_models_dev_pricing(&p_bg, &s_bg).await;
+            });
+        }
+    }
     logging::init(&cli.user_data, &runtime.get_settings().await);
     logging::info(
         "boot",

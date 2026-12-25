@@ -8,12 +8,60 @@ mod parse;
 use super::*;
 use parse::{Block, Content, Kind, Span, Spans, Style};
 use pulldown_cmark::Alignment;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
+
+type DocKey = (usize, u64, u64);
+type LayoutKey = (DocKey, i32, i32, i32);
+
+struct MdCache {
+    docs: HashMap<DocKey, (String, Rc<parse::Document>)>,
+    heights: HashMap<LayoutKey, Vec<i32>>,
+}
+
+thread_local! {
+    static MD_CACHE: RefCell<MdCache> = RefCell::new(MdCache {
+        docs: HashMap::new(),
+        heights: HashMap::new(),
+    });
+}
+
+fn doc_key(text: &str) -> DocKey {
+    let bytes = text.as_bytes();
+    let mut h1: u64 = 0xcbf29ce484222325;
+    let mut h2: u64 = 0x84222325cbf29ce4;
+    for &b in bytes {
+        h1 ^= b as u64;
+        h1 = h1.wrapping_mul(0x100000001b3);
+        h2 = h2.wrapping_mul(0x9e3779b97f4a7c15) ^ (b as u64).wrapping_add(0x517cc1b727220a95);
+    }
+    (bytes.len(), h1, h2)
+}
+
+fn cached_parse(text: &str) -> (DocKey, Rc<parse::Document>) {
+    let key = doc_key(text);
+    MD_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if let Some((src, doc)) = cache.docs.get(&key)
+            && src == text
+        {
+            return (key, Rc::clone(doc));
+        }
+        let doc = Rc::new(parse::parse(text));
+        if cache.docs.len() >= 96 {
+            cache.docs.clear();
+            cache.heights.clear();
+        }
+        cache.docs.insert(key, (text.to_owned(), Rc::clone(&doc)));
+        (key, doc)
+    })
+}
 
 const MD_LINE: u32 = DT_LEFT | DT_VCENTER | DT_SINGLELINE;
 
 pub fn plain_text(text: &str) -> String {
-    parse::parse(text).text
+    cached_parse(text).1.text.clone()
 }
 
 pub fn measure_markdown(p: &mut Canvas, text: &str, w: i32) -> i32 {
@@ -672,6 +720,8 @@ fn draw_marker(p: &mut Canvas, marker: &str, x: i32, y: i32, line: i32, c: Color
 }
 
 /// Comprehensive Markdown + LaTeX + syntax-highlighted layout & draw entrypoint.
+/// Caches parsed ASTs and per-block heights and culls off-screen blocks during paint
+/// so arbitrarily long multi-megabyte transcripts stay smooth at 144 FPS.
 pub fn layout_markdown(
     p: &mut Canvas,
     area: R,
@@ -679,11 +729,33 @@ pub fn layout_markdown(
     palette: Option<Colors>,
     mut code_copies: Option<&mut Vec<(R, String)>>,
 ) -> i32 {
-    let doc = parse::parse(text);
+    let (dkey, doc) = cached_parse(text);
     let (x, w, line) = (area.x, area.w, area.h);
+    let lkey: LayoutKey = (dkey, w, p.dpi, line);
+    let cached_heights: Option<Vec<i32>> = MD_CACHE.with(|cell| cell.borrow().heights.get(&lkey).cloned());
+    let (clip_top, clip_bottom) = p.clip_y_bounds();
+    let can_cull = palette.is_some()
+        && cached_heights
+            .as_ref()
+            .is_some_and(|hs| hs.len() == doc.blocks.len());
+    let mut measured_heights = if cached_heights.is_none() {
+        Some(Vec::with_capacity(doc.blocks.len()))
+    } else {
+        None
+    };
+
     let mut y = area.y + 6;
     let total_blocks = doc.blocks.len();
     for (idx, Block { quote, indent, marker, content }) in doc.blocks.iter().enumerate() {
+        let block_start_y = y;
+        if can_cull
+            && let Some(hs) = &cached_heights
+            && let Some(&bh) = hs.get(idx)
+            && (y + bh < clip_top - 48 || y > clip_bottom + 48)
+        {
+            y += bh;
+            continue;
+        }
         let is_last = idx + 1 == total_blocks;
         let quote_pad = quote * 14;
         let list_pad = if *indent > 0 { (*indent - 1) * 16 } else { 0 };
@@ -691,7 +763,6 @@ pub fn layout_markdown(
         let bx = x + quote_pad + list_pad;
         let tx = bx + marker_pad;
         let tw = (w - (tx - x)).max(40);
-        let block_start_y = y;
 
         match content {
             Content::Code(lang, range) => {
@@ -778,6 +849,18 @@ pub fn layout_markdown(
                 p.fill(r(qx, block_start_y, 3, qh), if level == 0 { c.accent } else { c.line });
             }
         }
+        if let Some(ref mut mh) = measured_heights {
+            mh.push(y - block_start_y);
+        }
+    }
+    if let Some(mh) = measured_heights {
+        MD_CACHE.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            if cache.heights.len() >= 192 {
+                cache.heights.clear();
+            }
+            cache.heights.insert(lkey, mh);
+        });
     }
     y - area.y + 6
 }

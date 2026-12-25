@@ -186,9 +186,6 @@ pub fn render_tools(p: &mut Canvas, s: &mut State, c: Colors, area: R) {
             }
             ui::toggle_switch(p, s, c, sw, cat_key, enabled == total);
         }
-        ui::settings::secondary(p, s, c, r(list.x, y, list.w.min(250), 33), ToolAutoToggle, None,
-            if s.tool_auto_optimize { tr("v3.ui.f344f6c7") } else { tr("v3.ui.20ecf933") });
-        y += 44;
         p.text(r(list.x, y, list.w, 25), tr("v3.ui.4c939d60"), 14, SEMIBOLD, c.ink, LEFT);
         y += 32;
         for (i, (label, category)) in [(tr("v3.ui.a9090eea"), "playwright"), (tr("v3.cat.computerUse"), "computerUse")].into_iter().enumerate() {

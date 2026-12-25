@@ -217,6 +217,16 @@ fn field_value(settings: &Value, cfg: &LlmConfig, path: &str) -> Value {
         "budget.warningThreshold" => json!(settings.pointer("/budget/warningThreshold").and_then(Value::as_f64).unwrap_or(0.8)),
         "budget.overLimitAction" => json!(settings.pointer("/budget/overLimitAction").and_then(Value::as_str).unwrap_or("warn")),
         "budget.timezone" => json!(settings.pointer("/budget/timezone").and_then(Value::as_str).unwrap_or("Asia/Shanghai")),
+        "budget.weekMode" => json!(settings.pointer("/budget/weekMode").and_then(Value::as_str).unwrap_or("natural")),
+        "budget.monthMode" => json!(settings.pointer("/budget/monthMode").and_then(Value::as_str).unwrap_or("natural")),
+        "budget.subscriptionDisplay" => json!(settings.pointer("/budget/subscriptionDisplay").and_then(Value::as_str).unwrap_or("quota")),
+        "budget.peakHours.enabled" => json!(settings.pointer("/budget/peakHours/enabled").and_then(Value::as_bool).unwrap_or(false)),
+        "budget.peakHours.start" => json!(settings.pointer("/budget/peakHours/start").and_then(Value::as_u64).unwrap_or(9)),
+        "budget.peakHours.end" => json!(settings.pointer("/budget/peakHours/end").and_then(Value::as_u64).unwrap_or(18)),
+        "budget.peakHours.inputMul" => json!(settings.pointer("/budget/peakHours/inputMul").and_then(Value::as_f64).unwrap_or(1.0)),
+        "budget.peakHours.outputMul" => json!(settings.pointer("/budget/peakHours/outputMul").and_then(Value::as_f64).unwrap_or(1.0)),
+        "budget.peakHours.cacheReadMul" => json!(settings.pointer("/budget/peakHours/cacheReadMul").and_then(Value::as_f64).unwrap_or(1.0)),
+        "budget.peakHours.cacheWriteMul" => json!(settings.pointer("/budget/peakHours/cacheWriteMul").and_then(Value::as_f64).unwrap_or(1.0)),
         _ => settings
             .pointer(&format!("/{}", path.replace('.', "/")))
             .cloned()
@@ -1186,7 +1196,7 @@ pub fn rich_section_frame(
             return usage_rich_section(settings, "daily");
         }
         "budget" => {
-            return budget_rich_section(settings);
+            return budget_rich_section(settings, user_data);
         }
         "runtime" => {
             title = if zh { "后端引擎状态" } else { "Backend Engine Status" }.into();
@@ -1273,14 +1283,26 @@ pub fn usage_rich_section(settings: &Value, period: &str) -> Value {
     let ct = data["completionTokens"].as_u64().unwrap_or(0);
     let rc = data["requestCount"].as_u64().unwrap_or(0);
     let cost = data["costUSD"].as_f64().unwrap_or(0.0);
+    let in_cost = data["inputCost"].as_f64().unwrap_or(0.0);
+    let out_cost = data["outputCost"].as_f64().unwrap_or(0.0);
+    let cr_cost = data["cacheReadCost"].as_f64().unwrap_or(0.0);
+    let cw_cost = data["cacheWriteCost"].as_f64().unwrap_or(0.0);
     let mut kpis = vec![
         json!({"label": if zh { "总 Token" } else { "Total Tokens" }, "value": tot.to_string(), "tone": "accent"}),
         json!({"label": if zh { "输入 Token" } else { "Prompt Tokens" }, "value": pt.to_string()}),
         json!({"label": if zh { "输出 Token" } else { "Completion Tokens" }, "value": ct.to_string()}),
         json!({"label": if zh { "请求次数" } else { "Requests" }, "value": rc.to_string()}),
     ];
-    if cost > 0.0 {
+    if cost > 0.0 || in_cost > 0.0 || out_cost > 0.0 {
         kpis.push(json!({"label": if zh { "累计费用" } else { "Total Cost" }, "value": format!("${cost:.4}"), "tone": "green"}));
+        kpis.push(json!({"label": if zh { "输入费用" } else { "Input Cost" }, "value": format!("${in_cost:.4}"), "tone": "cost"}));
+        kpis.push(json!({"label": if zh { "输出费用" } else { "Output Cost" }, "value": format!("${out_cost:.4}"), "tone": "cost"}));
+        if cr_cost > 0.0 {
+            kpis.push(json!({"label": if zh { "缓存读消费" } else { "Cache Read Cost" }, "value": format!("${cr_cost:.4}"), "tone": "cost"}));
+        }
+        if cw_cost > 0.0 {
+            kpis.push(json!({"label": if zh { "缓存写消费" } else { "Cache Write Cost" }, "value": format!("${cw_cost:.4}"), "tone": "cost"}));
+        }
     }
     let is_hourly = data["isHourly"] == true;
     let pts = if is_hourly {
@@ -1302,6 +1324,23 @@ pub fn usage_rich_section(settings: &Value, period: &str) -> Value {
         .iter()
         .map(|d| d["total"].as_u64().unwrap_or(0) as f64)
         .collect();
+    let hints: Vec<String> = pts
+        .iter()
+        .map(|d| {
+            let head = if is_hourly {
+                format!("{}:00", d["hour"].as_u64().unwrap_or(0))
+            } else {
+                d["date"].as_str().unwrap_or("").to_owned()
+            };
+            let t = d["total"].as_u64().unwrap_or(0);
+            let c = d["costUSD"].as_f64().unwrap_or(0.0);
+            if c > 0.0 {
+                format!("{head} · {t} tokens · ${c:.4}")
+            } else {
+                format!("{head} · {t} tokens")
+            }
+        })
+        .collect();
     let mut rows: Vec<Value> = data["models"]
         .as_object()
         .into_iter()
@@ -1314,7 +1353,7 @@ pub fn usage_rich_section(settings: &Value, period: &str) -> Value {
                 "id": name,
                 "label": name,
                 "value": mt.to_string(),
-                "detail": format!("{mt} tokens · {mc} {}", if zh { "次请求" } else { "requests" }),
+                "detail": mc.to_string(),
                 "badge": if mcost > 0.0 { format!("${mcost:.4}") } else { String::new() }
             })
         })
@@ -1342,15 +1381,19 @@ pub fn usage_rich_section(settings: &Value, period: &str) -> Value {
                 "kind": "bars",
                 "title": if is_hourly { if zh { "按小时分布" } else { "Hourly Usage" } } else { if zh { "按日分布" } else { "Daily Usage" } },
                 "labels": labels,
-                "values": values
+                "values": values,
+                "hints": hints
             },
             "rows": rows
         }
     })
 }
 
-pub fn budget_rich_section(settings: &Value) -> Value {
+pub fn budget_rich_section(settings: &Value, user_data: &Path) -> Value {
     let zh = settings["language"].as_str().unwrap_or("zh-CN") == "zh-CN";
+    let paths = cibyp_protocol::disk::DataPaths::for_desktop(user_data.to_path_buf());
+    let cache = cibyp_baby_core::budget::pricing_cache_status(&paths);
+    let model_count = cache["modelCount"].as_u64().unwrap_or(0);
     let st = budget_get_status(settings);
     let d_cost = st.pointer("/daily/costUSD").and_then(Value::as_f64).unwrap_or(0.0);
     let d_lim = st.pointer("/daily/limitUSD").and_then(Value::as_f64).unwrap_or(0.0);
@@ -1360,22 +1403,175 @@ pub fn budget_rich_section(settings: &Value) -> Value {
     let m_lim = st.pointer("/monthly/limitUSD").and_then(Value::as_f64).unwrap_or(0.0);
     let t_used = st.pointer("/daily/tokensUsed").and_then(Value::as_u64).unwrap_or(0);
     let t_lim = st.pointer("/daily/tokenLimit").and_then(Value::as_u64).unwrap_or(0);
+    let img_used = st.pointer("/daily/imagesUsed").and_then(Value::as_u64).unwrap_or(0);
+    let img_lim = st.pointer("/daily/imageLimit").and_then(Value::as_u64).unwrap_or(0);
     let pct = |u: f64, l: f64| if l > 0.0 { (u / l).min(1.0) as f32 } else { 0.0 };
+    let usage_str = |u: u64, l: u64| if l > 0 { format!("{u} / {l}") } else { u.to_string() };
+    let spend_sub = |u: f64, l: f64| if l > 0.0 { format!("${u:.2} / ${l:.2}") } else { format!("${u:.4}") };
+
+    let status = if model_count > 0 {
+        if zh {
+            format!("官方定价 (models.dev)：已加载 {model_count} 个模型")
+        } else {
+            format!("Auto pricing (models.dev): {model_count} models loaded")
+        }
+    } else if zh {
+        "官方定价 (models.dev)：尚未同步，点击刷新获取".to_owned()
+    } else {
+        "Auto pricing (models.dev): not synced yet — click Refresh".to_owned()
+    };
+
+    let mut rows: Vec<Value> = Vec::new();
+    let cfg = LlmConfig::from_settings(settings, None);
+    let manual_map = settings.pointer("/budget/models").and_then(Value::as_object);
+    if !cfg.model.is_empty() && !manual_map.is_some_and(|m| m.contains_key(&cfg.model)) {
+        let auto_res = cibyp_baby_core::budget::resolve_model_pricing(
+            Some(&paths),
+            &cfg.model,
+            &cfg.provider,
+            None,
+            None,
+            Some(&cfg.api_url),
+        );
+        if auto_res["source"] == "models.dev" {
+            let p = &auto_res["price"];
+            let inp = p["inputPerM"].as_f64().unwrap_or(0.0);
+            let outp = p["outputPerM"].as_f64().unwrap_or(0.0);
+            let cr = p["cacheReadPerM"].as_f64().unwrap_or(inp);
+            rows.push(json!({
+                "id": cfg.model,
+                "label": cfg.model,
+                "detail": if zh {
+                    format!("输入 ${inp:.3}/M · 输出 ${outp:.3}/M · 缓存读 ${cr:.3}/M")
+                } else {
+                    format!("In ${inp:.3}/M · Out ${outp:.3}/M · Cache ${cr:.3}/M")
+                },
+                "badge": "models.dev",
+                "tone": "green",
+                "actions": [
+                    {"label": if zh { "自定义覆盖" } else { "Override" }, "action": "budget-price-edit", "target": cfg.model}
+                ]
+            }));
+        }
+    }
+    if let Some(map) = manual_map {
+        let mut keys: Vec<&String> = map.keys().collect();
+        keys.sort();
+        for model_name in keys {
+            let p = &map[model_name];
+            let inp = p["inputPerM"].as_f64().unwrap_or(0.0);
+            let outp = p["outputPerM"].as_f64().unwrap_or(0.0);
+            let cr = p["cacheReadPerM"].as_f64().unwrap_or(inp);
+            let cw_part = if p["hasCacheWrite"] == true {
+                let cw = p["cacheWritePerM"].as_f64().unwrap_or(inp * 1.25);
+                if zh { format!(" · 缓存写 ${cw:.3}/M") } else { format!(" · CW ${cw:.3}/M") }
+            } else {
+                String::new()
+            };
+            rows.push(json!({
+                "id": model_name,
+                "label": model_name,
+                "detail": if zh {
+                    format!("输入 ${inp:.3}/M · 输出 ${outp:.3}/M · 缓存读 ${cr:.3}/M{cw_part}")
+                } else {
+                    format!("In ${inp:.3}/M · Out ${outp:.3}/M · Cache ${cr:.3}/M{cw_part}")
+                },
+                "badge": if zh { "自定义" } else { "Custom" },
+                "tone": "accent",
+                "actions": [
+                    {"label": if zh { "编辑" } else { "Edit" }, "action": "budget-price-edit", "target": model_name},
+                    {"label": if zh { "删除" } else { "Delete" }, "action": "budget-price-delete", "target": model_name, "danger": true}
+                ]
+            }));
+        }
+    }
+
+    let kpis = vec![
+        json!({
+            "label": if zh { "今日费用" } else { "Daily Spend" },
+            "value": format!("${d_cost:.4}"),
+            "sub": spend_sub(d_cost, d_lim),
+            "progress": if d_lim > 0.0 { Some(pct(d_cost, d_lim)) } else { None::<f32> },
+            "tone": if d_lim > 0.0 && d_cost >= d_lim { "danger" } else { "accent" }
+        }),
+        json!({
+            "label": if zh { "本周费用" } else { "Weekly Spend" },
+            "value": format!("${w_cost:.4}"),
+            "sub": spend_sub(w_cost, w_lim),
+            "progress": if w_lim > 0.0 { Some(pct(w_cost, w_lim)) } else { None::<f32> },
+            "tone": if w_lim > 0.0 && w_cost >= w_lim { "danger" } else { "warn" }
+        }),
+        json!({
+            "label": if zh { "本月费用" } else { "Monthly Spend" },
+            "value": format!("${m_cost:.4}"),
+            "sub": spend_sub(m_cost, m_lim),
+            "progress": if m_lim > 0.0 { Some(pct(m_cost, m_lim)) } else { None::<f32> },
+            "tone": if m_lim > 0.0 && m_cost >= m_lim { "danger" } else { "green" }
+        }),
+        json!({
+            "label": if zh { "今日 Token" } else { "Daily Tokens" },
+            "value": t_used.to_string(),
+            "sub": usage_str(t_used, t_lim),
+            "progress": if t_lim > 0 { Some(pct(t_used as f64, t_lim as f64)) } else { None::<f32> },
+            "tone": "green"
+        }),
+    ];
+
     json!({
         "type": "rich_section",
         "section": {
             "category": "budget",
-            "title": if zh { "预算控制" } else { "Budget Control" },
-            "subtitle": if zh { "实时监控每日 Token 与日/周/月费用限额，超限时按策略预警或拦截" } else { "Live daily token and daily/weekly/monthly spend limits" },
+            "title": if zh { "预算与模型计费" } else { "Budget & Model Pricing" },
+            "status": status,
+            "toolbar": [
+                {"label": if zh { "刷新官方定价" } else { "Refresh Auto Pricing" }, "action": "budget-refresh-pricing", "target": "", "primary": true},
+                {"label": if zh { "添加模型定价" } else { "Add Model Price" }, "action": "budget-price-add", "target": ""},
+                {"label": if zh { "导入当前模型" } else { "Import Current" }, "action": "budget-import-current", "target": ""},
+                {"label": if zh { "从用量导入" } else { "Import Usage" }, "action": "budget-import-usage", "target": ""},
+                {"label": if zh { "重置今日用量" } else { "Reset Today" }, "action": "budget-reset-usage", "target": "", "danger": true}
+            ],
+            "kpis": kpis,
             "chart": {
                 "kind": "rings",
                 "rings": [
-                    {"title": if zh { "今日费用" } else { "Daily USD" }, "sub": if d_lim > 0.0 { format!("${d_cost:.2} / ${d_lim:.2}") } else { format!("${d_cost:.4}") }, "pct": pct(d_cost, d_lim), "tone": "accent"},
-                    {"title": "Token", "sub": if t_lim > 0 { format!("{t_used} / {t_lim}") } else { t_used.to_string() }, "pct": pct(t_used as f64, t_lim as f64), "tone": "green"},
-                    {"title": if zh { "本周费用" } else { "Weekly USD" }, "sub": if w_lim > 0.0 { format!("${w_cost:.2} / ${w_lim:.2}") } else { format!("${w_cost:.4}") }, "pct": pct(w_cost, w_lim), "tone": "warn"},
-                    {"title": if zh { "本月费用" } else { "Monthly USD" }, "sub": if m_lim > 0.0 { format!("${m_cost:.2} / ${m_lim:.2}") } else { format!("${m_cost:.4}") }, "pct": pct(m_cost, m_lim), "tone": "accent"}
+                    {"title": if zh { "今日费用" } else { "Daily USD" }, "sub": format!("${d_cost:.2}"), "pct": pct(d_cost, d_lim), "tone": "accent"},
+                    {"title": "Token", "sub": usage_str(t_used, t_lim), "pct": pct(t_used as f64, t_lim as f64), "tone": "green"},
+                    {"title": if zh { "生图" } else { "Images" }, "sub": usage_str(img_used, img_lim), "pct": pct(img_used as f64, img_lim as f64), "tone": "warn"},
+                    {"title": "System One", "sub": "—", "pct": 0.0, "tone": "accent"}
                 ]
-            }
+            },
+            "rows": rows
+        }
+    })
+}
+
+pub fn open_budget_price_form(zh: bool, model: &str, existing: Option<&Value>) -> Value {
+    let edit = !model.is_empty();
+    let inp = existing.and_then(|v| v["inputPerM"].as_f64()).unwrap_or(0.0);
+    let outp = existing.and_then(|v| v["outputPerM"].as_f64()).unwrap_or(0.0);
+    let cr = existing.and_then(|v| v["cacheReadPerM"].as_f64()).unwrap_or(0.0);
+    let cw = existing.and_then(|v| v["cacheWritePerM"].as_f64()).unwrap_or(0.0);
+    let has_cw = existing.and_then(|v| v["hasCacheWrite"].as_bool()).unwrap_or(cw > 0.0);
+    json!({
+        "type": "form_open",
+        "form": {
+            "category": "budget",
+            "action": if edit { "budget-price-edit" } else { "budget-price-add" },
+            "target": model,
+            "title": if edit {
+                if zh { "编辑模型定价" } else { "Edit Model Price" }
+            } else {
+                if zh { "添加模型定价" } else { "Add Model Price" }
+            },
+            "submit_label": if zh { "保存" } else { "Save" },
+            "fields": [
+                {"name": "model", "label": if zh { "模型 ID" } else { "Model ID" }, "kind": "text", "required": true, "value": model, "placeholder": "deepseek-chat"},
+                {"name": "inputPerM", "label": if zh { "输入单价 ($/1M tokens)" } else { "Input ($/1M tokens)" }, "kind": "text", "required": true, "value": format!("{inp}")},
+                {"name": "outputPerM", "label": if zh { "输出单价 ($/1M tokens)" } else { "Output ($/1M tokens)" }, "kind": "text", "required": true, "value": format!("{outp}")},
+                {"name": "cacheReadPerM", "label": if zh { "缓存读取 ($/1M tokens)" } else { "Cache Read ($/1M tokens)" }, "kind": "text", "value": format!("{cr}")},
+                {"name": "cacheWritePerM", "label": if zh { "缓存写入 ($/1M tokens)" } else { "Cache Write ($/1M tokens)" }, "kind": "text", "value": format!("{cw}")},
+                {"name": "hasCacheWrite", "label": if zh { "单独计费缓存写入" } else { "Bill cache write separately" }, "kind": "bool", "value": if has_cw { "true" } else { "false" }}
+            ]
         }
     })
 }
@@ -1535,6 +1731,10 @@ pub fn setting_patch(settings: &Value, path: &str, mut value: Value) -> Result<V
                 | "budget.weeklyLimitUSD"
                 | "budget.monthlyLimitUSD"
                 | "budget.warningThreshold"
+                | "budget.peakHours.inputMul"
+                | "budget.peakHours.outputMul"
+                | "budget.peakHours.cacheReadMul"
+                | "budget.peakHours.cacheWriteMul"
                 | "contextCompaction.thresholdRatio"
                 | "contextCompaction.retainRatio"
         );

@@ -578,6 +578,9 @@ impl Canvas {
     fn pixels(&mut self) -> sk::PixmapMut<'_> {
         pixmap_mut(self.bits, self.width, self.height, &mut self.gdi_dirty)
     }
+    pub fn clip_y_bounds(&self) -> (i32, i32) {
+        (logical(self.clip.top, self.dpi), logical(self.clip.bottom, self.dpi))
+    }
     pub fn set_families(&mut self, chinese: &str, latin: &str, directory: &str) {
         self.font_family = chinese.into();
         self.latin_font = latin.into();

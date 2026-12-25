@@ -387,7 +387,7 @@ fn measure(p: &mut Canvas, m: &mut Entry, w: i32, layout: Spacing, open_t: f32) 
             } else {
                 0
             };
-            let right_pad = badge_w + if !m.detail.is_empty() { 26 } else { 10 };
+            let right_pad = badge_w + if !m.detail.is_empty() || m.has_detail { 26 } else { 10 };
             let text_w = (w - 38 - right_pad).max(40);
             p.mono_text(r(0, 0, text_w, 100000), &m.text, 11, NORMAL, 0, DT_CALCRECT | WRAP).max(18) + 14
         }
@@ -542,12 +542,12 @@ pub fn messages(p: &mut Canvas, s: &mut State, c: Colors, viewport: R) {
             p.transcript.finish();
             if is_open { s.chat_ext.msg_rects.push((s.msgs[last].pane.rect, last)); }
         }
-        let (role, text, detail, time, tool_status, excluded, has_sub, images, files, attachments) = {
+        let (role, text, has_detail_card, time, tool_status, excluded, has_sub, images, files, attachments) = {
             let m = &s.msgs[last];
             (
                 m.role.clone(),
                 m.text.clone(),
-                m.detail.clone(),
+                !m.detail.is_empty() || m.has_detail,
                 m.time.clone(),
                 m.tool_status.clone(),
                 m.excluded,
@@ -613,7 +613,7 @@ pub fn messages(p: &mut Canvas, s: &mut State, c: Colors, viewport: R) {
                         _ => (mix_color(c.green, c.surface, 0.45), "circle-check", c.green, c.surface, c.green),
                     }
                 };
-                let hot_card = !detail.is_empty() && ui::link(s, area, ToolDetail(last));
+                let hot_card = has_detail_card && ui::link(s, area, ToolDetail(last));
                 let ht = s.anim.tween_hover(
                     anim_key_i("tool_hov", last as i64, 0),
                     hot_card,
@@ -628,7 +628,7 @@ pub fn messages(p: &mut Canvas, s: &mut State, c: Colors, viewport: R) {
                 p.fill(r(area.x, area.y + 4, 2, area.h - 8), stripe_c);
                 p.icon(icon_name, r(area.x + 10, area.y + 8, 13, 13), icon_c);
                 let mut right_used = 10;
-                if !detail.is_empty() {
+                if has_detail_card {
                     ui::icon_btn(p, s, c, r(area.right() - 24, area.y + 5, 20, 20), ToolDetail(last), "external-link", 12);
                     right_used = 26;
                 }
@@ -1133,10 +1133,13 @@ fn sub_header(p: &mut Canvas, s: &mut State, c: Colors, area: R, is_welcome: boo
             ui::icon_btn(p, s, c, ib, act, ic, 14);
             rx -= 2;
         }
-        if s.chat_ext.auto_optimize_tools {
-            rx -= 28;
-            ui::icon_btn(p, s, c, r(rx, area.y + 8, 28, 28), ReoptimizeTools, "wand", 14);
-            rx -= 2;
+        if !s.chat_ext.budget_summary.is_empty() && area.w > 880 {
+            let bt = &s.chat_ext.budget_summary;
+            let bw = (p.width_of_face(bt, 10, NORMAL, true) + 14).min(170);
+            rx -= bw + 4;
+            let pill = r(rx, area.y + 11, bw, 22);
+            p.panel(pill, 6, c.line_light, c.raised);
+            p.mono_text(pill.pad(4), bt, 10, NORMAL, c.sub, CENTER);
         }
         if s.chat_ext.stats.session_cost > 0.0 && area.w > 780 {
             let ct = format!("${:.4}", s.chat_ext.stats.session_cost);

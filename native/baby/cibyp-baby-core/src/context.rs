@@ -319,18 +319,22 @@ impl ContextManager {
     }
 
     pub fn envelope_hash(&self) -> String {
-        let summary_len = if self.summaries.is_empty() {
-            0
-        } else {
-            serde_json::to_string(&self.summaries).map(|s| s.len()).unwrap_or(0)
-        };
+        // Exact parity with JS ContextManager._envelopeHash():
+        // - JS String.prototype.length counts UTF-16 code units
+        // - JS JSON.stringify([]) === "[]" has length 2 (NOT 0!)
+        let summary_len = serde_json::to_string(&self.summaries)
+            .map(|s| s.encode_utf16().count())
+            .unwrap_or(2);
         let system_len = self
             .system_prompt
             .as_ref()
             .and_then(|s| s.get("content").and_then(Value::as_str))
-            .map(str::len)
+            .map(|s| s.encode_utf16().count())
             .unwrap_or(0);
-        format!("{}|{}|{}|{}", system_len, self.tool_schema_tokens, summary_len, self.checkpoint_count)
+        format!(
+            "{}|{}|{}|{}",
+            system_len, self.tool_schema_tokens, summary_len, self.checkpoint_count
+        )
     }
 
     pub fn calibrate_tokens(&mut self, actual_prompt_tokens: u64, estimated_tokens: u64) {
@@ -1159,5 +1163,39 @@ mod tests {
         assert_eq!(cm2.system_prompt, cm.system_prompt);
         assert!(cm2.is_real_basis_valid());
         assert_eq!(cm2.get_total_tokens(), 3210);
+    }
+
+    #[test]
+    fn envelope_hash_matches_node_utf16_and_empty_summaries() {
+        let mut cm = ContextManager::new(1_000_000, 32_768);
+        let prompt = "你是 Furina，中文系统提示词。";
+        cm.ensure_system_prompt(prompt.into(), true);
+        cm.set_tool_schema_tokens(1025);
+        // JS: prompt.length (UTF-16 code units) | 1025 | JSON.stringify([]).length (2) | 0
+        let expected_hash = format!("{}|1025|2|0", prompt.encode_utf16().count());
+        assert_eq!(cm.envelope_hash(), expected_hash);
+
+        let node_wc = json!({
+            "version": 2,
+            "entries": [
+                {"message": {"role": "user", "content": "hi"}},
+                {"message": {"role": "assistant", "content": "hello"}}
+            ],
+            "summaries": [],
+            "checkpointCount": 0,
+            "systemPrompt": {"role": "system", "content": prompt},
+            "toolSchemaTokens": 1025,
+            "realBasis": {
+                "promptTokens": 10605,
+                "msgCount": 2,
+                "envelopeHash": expected_hash,
+                "model": "deepseek-v4.1-flash",
+                "ts": 1798200000000u64
+            }
+        });
+        let mut cm_loaded = ContextManager::new(1_000_000, 32_768);
+        cm_loaded.load_from_history(vec![], Some(&node_wc));
+        assert!(cm_loaded.is_real_basis_valid());
+        assert_eq!(cm_loaded.get_total_tokens(), 10605);
     }
 }

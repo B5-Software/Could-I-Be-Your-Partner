@@ -436,6 +436,8 @@ pub struct Entry {
     pub role: String,
     pub text: String,
     pub detail: String,
+    #[serde(rename = "hasDetail")]
+    pub has_detail: bool,
     pub reasoning: String,
     pub time: String,
     #[serde(rename = "toolName", alias = "tool_name")]
@@ -914,6 +916,8 @@ pub enum Action {
     MonitorPosition,
     MonitorPeriod,
     SwitchBackendEngine(&'static str),
+    ForceHotSwitch(String),
+    DismissSettingNote,
     InlineFocus(InlineTarget, String),
     RemoteDisconnect,
     RemoteConnectSubmit,
@@ -1238,6 +1242,8 @@ pub struct State {
     pub backend_engine: String,
     pub backend_rust_available: bool,
     pub backend_features: HashMap<String, bool>,
+    pub setting_switch_busy: Option<(String, usize)>,
+    pub note_is_error: bool,
     pub monitor: crate::desktop_metrics::Monitor,
     pub monitor_frozen: Option<Box<crate::desktop_metrics::Monitor>>,
     pub monitor_sort: usize,
@@ -1572,6 +1578,8 @@ impl State {
             backend_engine: "node".into(),
             backend_rust_available: false,
             backend_features: HashMap::new(),
+            setting_switch_busy: None,
+            note_is_error: false,
             monitor: Default::default(),
             monitor_frozen: None,
             monitor_sort: 3,
@@ -1755,6 +1763,7 @@ impl State {
                 self.rich_sections.clear();
             }
             "backend_capabilities" => {
+                self.setting_switch_busy = None;
                 if let Some(eng) = f.extra.get("engine").and_then(|v| v.as_str()) {
                     self.backend_engine = eng.to_owned();
                 }
@@ -1769,6 +1778,13 @@ impl State {
                         }
                     }
                 }
+            }
+            "backend_switch_busy" => {
+                let target = f.extra.get("target").and_then(|v| v.as_str()).unwrap_or("node").to_owned();
+                let count = f.extra.get("busyCount").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
+                self.setting_switch_busy = Some((target, count));
+                self.note = crate::i18n::tf("backend.engine.busyHotSwitch", &[("count", &count.to_string())]);
+                self.note_is_error = true;
             }
             "connection" => {
                 self.online = f.online;
@@ -1802,6 +1818,7 @@ impl State {
                 if self.pending_mode == Some(self.page) { self.page = Page::for_mode(&self.mode); }
                 self.pending_mode = None;
                 self.note = f.text;
+                self.note_is_error = true;
             }
             "view" => {
                 if !f.mode.is_empty() {
@@ -1855,6 +1872,7 @@ impl State {
                                 && new.role == old.role
                                 && new.tool_name == old.tool_name
                                 && new.tool_status == old.tool_status
+                                && new.has_detail == old.has_detail
                                 && new.images == old.images
                                 && new.attachments == old.attachments
                                 && new.files.is_empty() == old.files.is_empty()
@@ -2013,7 +2031,13 @@ impl State {
             "draft" if current => self.draft.text = f.text,
             "note" | "error" => {
                 self.note = f.text;
+                self.note_is_error = f.kind == "error";
                 if f.kind == "error" { self.setting_loading = false; self.record.saving = false; if self.modal == Modal::SettingsAssistant { self.settings_assistant_busy = false; } }
+            }
+            "tool_detail_data" => {
+                if self.modal == Modal::RecordEditor && self.record.kind == "tool_detail" && self.record.id == f.id {
+                    self.record.content = if f.text.is_empty() { crate::i18n::tr("v3.ui.140f8144").into() } else { f.text };
+                }
             }
             "ime_config" => {
                 if let Ok(config) = serde_json::from_value(f.config) { self.keyboard.configure(config); }

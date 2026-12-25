@@ -77,8 +77,6 @@ pub fn category_gated(s: &State, category: &str) -> bool {
         "decision"
             | "artifacts"
             | "image"
-            | "usage"
-            | "budget"
             | "wallet"
             | "voice"
             | "notifications"
@@ -208,7 +206,7 @@ pub fn render(p: &mut Canvas, s: &mut State, c: Colors, area: R) {
     p.icon("settings", r(x, area.y + 25, 18, 18), c.muted);
     let title_width = p.width_of(tr("ui.tui.configTitle"), 19, BOLD) + 2;
     p.text(r(x + 30, area.y + 20, title_width, 30), tr("ui.tui.configTitle"), 19, BOLD, c.ink, LEFT);
-    let status = if s.setting_loading { tr("ui.frontend.loading") } else if !s.note.is_empty() { &s.note } else if s.setting_fields.is_empty() { tr("v3.ui.5496f3e8") } else { tr("ui.settingsSearch.saved") };
+    let status = if s.setting_loading { tr("ui.frontend.loading") } else if s.setting_fields.is_empty() { tr("v3.ui.5496f3e8") } else { tr("ui.settingsSearch.saved") };
     p.text(r(x + 40 + title_width, area.y + 28, area.w - 2 * pad - 40 - title_width, 20), status, 12, NORMAL, c.sub, LEFT);
     let assistant_w = (p.width_of(tr("v3.ui.5000b94b"), 14, NORMAL) + 36).clamp(94, 210);
     let sr = r(x, area.y + 63, (area.w - pad * 2 - 48 - assistant_w).clamp(110, 480), 40);
@@ -227,10 +225,45 @@ pub fn render(p: &mut Canvas, s: &mut State, c: Colors, area: R) {
     p.panel(assistant, 5, border, if hot { c.hover } else if c.dark { c.raised } else { 0xe3e4e6 });
     p.text(assistant, tr("v3.ui.5000b94b"), 14, NORMAL, c.ink, CENTER);
     ui::icon_btn(p, s, c, r(assistant.right() + 6, sr.y + 6, 28, 28), SettingsRefresh, "refresh", 15);
-    p.fill(r(x, area.y + 117, area.w - pad * 2, 1), c.line_light);
+
+    // Visually prominent alert banner for errors, busy hot-switch prompts, or engine notices.
+    let mut top_offset = 0;
+    if !s.note.is_empty() || s.setting_switch_busy.is_some() {
+        let busy_target = s.setting_switch_busy.as_ref().map(|(t, _)| t.clone());
+        let tone = if busy_target.is_some() {
+            c.warn
+        } else if s.note_is_error {
+            c.danger
+        } else {
+            c.accent
+        };
+        let bw = area.w - pad * 2;
+        let force_lbl = tr("backend.engine.forceHotSwitch");
+        let force_w = if busy_target.is_some() { (p.width_of(force_lbl, 12, SEMIBOLD) + 28).clamp(112, 220) } else { 0 };
+        let text_w = (bw - 72 - force_w).max(80);
+        let text_h = wrap_height(p, &s.note, text_w, 12).max(20);
+        let bh = (text_h + 18).max(40);
+        let br = r(x, area.y + 113, bw, bh);
+        let bg_fill = mix_color(tone, c.surface, if c.dark { 0.84 } else { 0.90 });
+        let border_col = mix_color(tone, c.line, 0.35);
+        p.panel(br, 8, border_col, bg_fill);
+        p.round(r(br.x + 1, br.y + 4, 3, br.h - 8), 2, tone);
+        p.icon(if busy_target.is_some() || s.note_is_error { "alert-triangle" } else { "info-circle" }, r(br.x + 14, br.y + (br.h - 16) / 2, 16, 16), tone);
+        p.text(r(br.x + 38, br.y + (br.h - text_h) / 2, text_w, text_h), &s.note, 12, MEDIUM, c.ink, WRAP);
+        if let Some(target_eng) = busy_target {
+            let fb = r(br.right() - 34 - force_w, br.y + (br.h - 28) / 2, force_w, 28);
+            let fhot = ui::link(s, fb, ForceHotSwitch(target_eng));
+            p.round(fb, 6, if fhot { mix_color(tone, 0x000000, 0.14) } else { tone });
+            p.text(fb, force_lbl, 12, SEMIBOLD, 0xffffff, CENTER);
+        }
+        ui::icon_btn(p, s, c, r(br.right() - 28, br.y + (br.h - 24) / 2, 24, 24), DismissSettingNote, "x", 12);
+        top_offset = bh + 12;
+    }
+
+    p.fill(r(x, area.y + 117 + top_offset, area.w - pad * 2, 1), c.line_light);
 
     let rail_w = (area.w / 3).clamp(120, if crate::i18n::translated() { 250 } else { 196 });
-    let rail = r(x, area.y + 138, rail_w - 8, (area.h - 162).max(40));
+    let rail = r(x, area.y + 138 + top_offset, rail_w - 8, (area.h - 162 - top_offset).max(40));
     let gap = if area.w < 700 { 14 } else { 35 };
     let content = r(x + rail_w + gap, rail.y, (area.right() - pad - x - rail_w - gap - 14).max(80), rail.h);
     s.setting_rail_rect = rail;

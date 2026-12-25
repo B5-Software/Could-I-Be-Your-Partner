@@ -10,7 +10,6 @@
     set('setting-agent-iteration-limit', AgentIterations.limit(s.agent?.iterationLimit));
     set('setting-llm-daily-limit', s.budget?.dailyTokenLimit || 0);
     set('toggle-tool-discovery', s.toolExposure?.mode !== 'all', true);
-    set('toggle-auto-optimize-tools', s.autoOptimizeToolSelection, true);
     set('tool-schema-budget', s.toolExposure?.budgetTokens || 4000);
     const adaptive = s.toolExposure?.mode !== 'all';
     document.getElementById('tool-schema-budget').disabled = !adaptive;
@@ -28,10 +27,6 @@
     const source = document.createElement('p'); source.className = 'setting-hint';
     source.textContent = `${t('js.14atokencontrols.f3c2d821')}${currentMode === 'code' ? 'Code' : currentMode === 'babe' ? 'Babe' : 'Chat'}${t('js.14atokencontrols.b51dd6dc')}${limits.source === 'pool' ? t('js.14atokencontrols.605214e1') : limits.source === 'session' ? t('js.14atokencontrols.b8d96f42') : t('js.14atokencontrols.7a76aaf5')}${t('js.14atokencontrols.71dc2907')}${limits.outputTokens < limits.requestedOutput ? t('js.14atokencontrols.2ed140ba') : ''}`;
     box.append(source);
-    const hint = document.getElementById('tool-selection-settings-hint');
-    hint.textContent = s.autoOptimizeToolSelection && s.decision?.enabled && s.decision?.usages?.toolSelection !== false
-      ? t('js.14atokencontrols.613abcc8')
-      : s.autoOptimizeToolSelection ? t('js.14atokencontrols.c595829c') : t('js.14atokencontrols.e7f1a124');
   }
   window.refreshTokenSettings = refreshTokenSettings;
 
@@ -39,10 +34,7 @@
     await saveSettings({ toolExposure: { budgetTokens: Number(e.target.value) } });
     renderToolsStats();
   });
-  for (const [id, patch] of [['toggle-tool-discovery', checked => ({ toolExposure: { mode: checked ? 'adaptive' : 'all' } })],
-    ['toggle-auto-optimize-tools', checked => ({ autoOptimizeToolSelection: checked })]]) {
-    document.getElementById(id).addEventListener('change', async e => {
-      await saveSettings(patch(e.target.checked));
-      updateReoptimizeButtonVisibility(); renderToolsStats();
-    });
-  }
+  document.getElementById('toggle-tool-discovery')?.addEventListener('change', async e => {
+    await saveSettings({ toolExposure: { mode: e.target.checked ? 'adaptive' : 'all' } });
+    updateReoptimizeButtonVisibility(); renderToolsStats();
+  });
