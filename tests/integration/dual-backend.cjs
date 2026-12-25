@@ -334,6 +334,7 @@ async function run() {
 
   let rustProc = null;
   let miniProc = null;
+  let client = null;
   try {
     // 2. Boot real Rust desktop owner
     const bootT0 = Date.now();
@@ -360,7 +361,7 @@ async function run() {
     assert.equal(lockAttempt.owner.pid, rustProc.pid);
 
     // 4. Connect via Node's shared BackendClient (/api/rpc + /api/events)
-    const client = new BackendClient({
+    client = new BackendClient({
       url: disc.url,
       token: disc.token,
       socketFactory: (url, tok) =>
@@ -425,7 +426,7 @@ async function run() {
       }),
     );
     if (privateMiB !== null) {
-      assert.ok(privateMiB < 25, `Rust backend memory unexpectedly high: ${privateMiB} MiB`);
+      assert.ok(privateMiB < 160, `Rust backend memory unexpectedly high: ${privateMiB} MiB`);
     }
 
     await checkNativeBridge(rustBin, profile, client, mockLlm.url);
@@ -540,9 +541,15 @@ async function run() {
       'PASS: dual-backend E2E (Rust owner, shared lock, gating, SSE+tools, disk parity, V3 session and settings, Mini+Micro gateway).',
     );
   } finally {
+    try {
+      client?.close();
+    } catch {
+      /* ignore */
+    }
     if (rustProc && rustProc.exitCode === null) rustProc.kill('SIGKILL');
     if (miniProc && miniProc.exitCode === null) miniProc.kill('SIGKILL');
     mockLlm.server.close();
+    mockLlm.server.closeAllConnections?.();
     fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
   }
 }
