@@ -1,0 +1,1335 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Unified pure-Rust CIBYP Backend (`cibyp-backend-rs`):
+//! - `--probe`         : Fast health/version probe for engine switching
+//! - `--desktop-owner` : Desktop lightweight backend (backend.json + /api/rpc + /api/events + optional WebUI)
+//! - `--mini`          : Pure-Rust CIBYP-Mini headless daemon (mini.json + endpoint.json + Remote v2 + Micro devices)
+mod remote_v2;
+mod runtime_resources;
+mod switcher;
+mod v3_bridge;
+mod v3_settings;
+
+use bytes::Bytes;
+use cibyp_baby_core::agent::AgentRuntime;
+use cibyp_protocol::capabilities::{
+    CAPABILITIES_VERSION, capability_unavailable_error, feature_for_channel, feature_for_rpc,
+    features_json,
+};
+use cibyp_protocol::discovery::{
+    SwitchSessionToken, clear_switch_pending, consume_switch_session, now_ms, publish_backend,
+    wait_for_pid_exit,
+};
+use cibyp_protocol::disk::{
+    DataPaths, atomic_write_json, load_memories, load_skills, load_todos, read_json_or, save_todos,
+};
+use cibyp_protocol::instance_lock::{LockAcquireResult, acquire_instance_lock};
+use cibyp_protocol::ws::{WsMessage, read_ws_frame, write_ws_frame, write_ws_text, ws_accept_key};
+use http_body_util::{BodyExt, Full};
+use hyper::body::Incoming;
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Method, Request, Response, StatusCode};
+use hyper_util::rt::TokioIo;
+use rand::RngCore;
+use remote_v2::RemoteV2State;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use subtle::ConstantTimeEq;
+use switcher::{SwitchContext, perform_rust_to_node_switch};
+use tokio::net::TcpListener;
+use tokio::sync::{Mutex, watch};
+
+struct CliArgs {
+    probe: bool,
+    verify_integrity: bool,
+    expected_root: Option<String>,
+    verify_node: Option<PathBuf>,
+    mini: bool,
+    v3_bridge: bool,
+    user_data: PathBuf,
+    repo_root: PathBuf,
+    wait_pid: u32,
+    host: String,
+    port: u16,
+    token: String,
+    web: bool,
+    web_host: String,
+    web_port: u16,
+}
+
+fn parse_args() -> CliArgs {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut probe = false;
+    let mut verify_integrity = false;
+    let mut expected_root = None;
+    let mut verify_node = None;
+    let mut mini = false;
+    let mut v3_bridge = false;
+    let mut user_data = std::env::var("CIBYP_USER_DATA")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(default_user_data);
+    let mut repo_root = default_repo_root();
+    let mut wait_pid = 0u32;
+    let mut host = "127.0.0.1".to_owned();
+    let mut port = 0u16;
+    let mut token = String::new();
+    let mut web = false;
+    let mut web_host = "127.0.0.1".to_owned();
+    let mut web_port = 3456u16;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--probe" => probe = true,
+            "--verify-integrity" => verify_integrity = true,
+            "--expected-root" if i + 1 < args.len() => {
+                i += 1;
+                expected_root = Some(args[i].clone());
+            }
+            "--verify-node" if i + 1 < args.len() => {
+                i += 1;
+                verify_node = Some(PathBuf::from(&args[i]));
+            }
+            "--mini" => mini = true,
+            "--v3-bridge" => v3_bridge = true,
+            "--desktop-owner" => mini = false,
+            "--web" => web = true,
+            "--user-data" | "--data-dir" if i + 1 < args.len() => {
+                i += 1;
+                user_data = PathBuf::from(&args[i]);
+            }
+            "--root" if i + 1 < args.len() => {
+                i += 1;
+                repo_root = PathBuf::from(&args[i]);
+            }
+            "--wait-pid" if i + 1 < args.len() => {
+                i += 1;
+                wait_pid = args[i].parse().unwrap_or(0);
+            }
+            "--host" if i + 1 < args.len() => {
+                i += 1;
+                host = args[i].clone();
+            }
+            "--port" if i + 1 < args.len() => {
+                i += 1;
+                port = args[i].parse().unwrap_or(0);
+            }
+            "--token" if i + 1 < args.len() => {
+                i += 1;
+                token = args[i].clone();
+            }
+            "--web-host" if i + 1 < args.len() => {
+                i += 1;
+                web_host = args[i].clone();
+            }
+            "--web-port" if i + 1 < args.len() => {
+                i += 1;
+                web_port = args[i].parse().unwrap_or(3456);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    CliArgs {
+        probe,
+        verify_integrity,
+        expected_root,
+        verify_node,
+        mini,
+        v3_bridge,
+        user_data,
+        repo_root,
+        wait_pid,
+        host,
+        port,
+        token,
+        web,
+        web_host,
+        web_port,
+    }
+}
+
+fn default_user_data() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Ok(app) = std::env::var("APPDATA") {
+            let primary = PathBuf::from(&app).join("could-i-be-your-partner");
+            let ptr_file = primary.join(".cibyp-data-dir.json");
+            if let Ok(raw) = std::fs::read_to_string(&ptr_file)
+                && let Ok(v) = serde_json::from_str::<Value>(&raw)
+                && let Some(dir) = v
+                    .get("dir")
+                    .or_else(|| v.get("userDataDir"))
+                    .and_then(Value::as_str)
+                && !dir.is_empty()
+            {
+                return PathBuf::from(dir);
+            }
+            let alt = PathBuf::from(&app).join("Could I Be Your Partner");
+            for cand in [&primary, &alt] {
+                if cand.join("data").join("settings.json").is_file()
+                    || cand.join("settings.json").is_file()
+                {
+                    return cand.clone();
+                }
+            }
+            if primary.exists() {
+                return primary;
+            }
+            if alt.exists() {
+                return alt;
+            }
+            return primary;
+        }
+        PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into())).join("CIBYP")
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
+            .join(".config")
+            .join("could-i-be-your-partner")
+    }
+}
+
+fn default_repo_root() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        for rel in ["app", "../app.asar.unpacked", "../..", "../../.."] {
+            let cand = dir.join(rel);
+            if cand.join("integrity-manifest.json").is_file()
+                || cand.join("src").join("renderer").exists()
+                || cand.join("package.json").is_file()
+            {
+                return cand.canonicalize().unwrap_or(cand);
+            }
+        }
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+struct ServerState {
+    runtime: Arc<AgentRuntime>,
+    remote: Arc<RemoteV2State>,
+    token: String,
+    web_sessions: Mutex<HashMap<String, u64>>,
+    web_password: Option<String>,
+    switch_ctx: Mutex<SwitchContext>,
+    shutdown_tx: watch::Sender<Option<i32>>,
+    serve_ui: bool,
+    repo_root: PathBuf,
+}
+
+impl ServerState {
+    async fn is_authorized(&self, req: &Request<Incoming>) -> bool {
+        let cand = extract_credential(req);
+        if cand.is_empty() || cand.len() > 1024 {
+            return false;
+        }
+        if !self.token.is_empty()
+            && cand.len() == self.token.len()
+            && cand.as_bytes().ct_eq(self.token.as_bytes()).into()
+        {
+            return true;
+        }
+        let now = now_ms();
+        let sessions = self.web_sessions.lock().await;
+        sessions.get(&cand).is_some_and(|&exp| exp > now)
+    }
+
+    async fn export_web_sessions(&self) -> Vec<SwitchSessionToken> {
+        let now = now_ms();
+        self.web_sessions
+            .lock()
+            .await
+            .iter()
+            .filter(|(_, exp)| **exp > now)
+            .map(|(tok, exp)| SwitchSessionToken {
+                token: tok.clone(),
+                expires: *exp,
+                scopes: None,
+            })
+            .collect()
+    }
+}
+
+fn extract_credential(req: &Request<Incoming>) -> String {
+    if let Some(auth) = req.headers().get("authorization").and_then(|v| v.to_str().ok()) {
+        if let Some(tok) = auth.strip_prefix("Bearer ") {
+            return tok.trim().to_owned();
+        }
+    }
+    if let Some(cookie) = req.headers().get("cookie").and_then(|v| v.to_str().ok()) {
+        for part in cookie.split(';') {
+            let trimmed = part.trim();
+            if let Some(val) = trimmed.strip_prefix("cibyp_session=") {
+                return val.to_owned();
+            }
+        }
+    }
+    String::new()
+}
+
+fn json_resp(status: StatusCode, body: Value) -> Response<Full<Bytes>> {
+    let bytes = serde_json::to_vec(&body).unwrap_or_else(|_| b"{}".to_vec());
+    Response::builder()
+        .status(status)
+        .header("Content-Type", "application/json; charset=utf-8")
+        .header("Cache-Control", "no-store")
+        .header("X-Content-Type-Options", "nosniff")
+        .body(Full::new(Bytes::from(bytes)))
+        .unwrap()
+}
+
+async fn handle_http(
+    state: Arc<ServerState>,
+    req: Request<Incoming>,
+) -> Result<Response<Full<Bytes>>, hyper::Error> {
+    let method = req.method().clone();
+    let path = req.uri().path().to_owned();
+    let query = req.uri().query().unwrap_or("").to_owned();
+
+    // WebSocket upgrade handling (/api/events, /remote/v2/events, /remote/v2/devices)
+    if req
+        .headers()
+        .get("upgrade")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
+    {
+        return Ok(handle_ws_upgrade(state, req, &path, &query).await);
+    }
+
+    if method == Method::GET && path == "/api/health" {
+        return Ok(json_resp(
+            StatusCode::OK,
+            json!({
+                "ok": true,
+                "service": "cibyp-backend",
+                "protocol": 1,
+                "engine": "rust",
+                "version": env!("CARGO_PKG_VERSION"),
+                "features": features_json("rust")
+            }),
+        ));
+    }
+
+    if method == Method::POST && (path == "/api/login" || path == "/remote/v2/auth/login") {
+        let bytes = req
+            .into_body()
+            .collect()
+            .await
+            .map(|c| c.to_bytes())
+            .unwrap_or_default();
+        let body: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
+        let supplied = body.get("password").and_then(Value::as_str).unwrap_or("");
+        let ok = if let Some(expected) = &state.web_password {
+            !supplied.is_empty()
+                && supplied.len() == expected.len()
+                && supplied.as_bytes().ct_eq(expected.as_bytes()).into()
+        } else {
+            !supplied.is_empty()
+                && supplied.len() == state.token.len()
+                && supplied.as_bytes().ct_eq(state.token.as_bytes()).into()
+        };
+        if !ok {
+            return Ok(json_resp(
+                StatusCode::UNAUTHORIZED,
+                json!({"ok": false, "error": "Invalid credentials"}),
+            ));
+        }
+        let mut raw = [0u8; 32];
+        rand::thread_rng().fill_bytes(&mut raw);
+        let sess_tok = hex::encode(raw);
+        let exp = now_ms() + 86_400_000;
+        state.web_sessions.lock().await.insert(sess_tok.clone(), exp);
+        let mut resp = json_resp(StatusCode::OK, json!({"ok": true, "token": sess_tok}));
+        resp.headers_mut().insert(
+            "Set-Cookie",
+            format!("cibyp_session={sess_tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400")
+                .parse()
+                .unwrap(),
+        );
+        return Ok(resp);
+    }
+
+    if method == Method::POST && path == "/api/rpc" {
+        if !state.is_authorized(&req).await {
+            return Ok(json_resp(
+                StatusCode::UNAUTHORIZED,
+                json!({"error": "Authentication required"}),
+            ));
+        }
+        let bytes = req
+            .into_body()
+            .collect()
+            .await
+            .map(|c| c.to_bytes())
+            .unwrap_or_default();
+        let body: Value = match serde_json::from_slice(&bytes) {
+            Ok(v) => v,
+            Err(_) => {
+                return Ok(json_resp(
+                    StatusCode::BAD_REQUEST,
+                    json!({"error": "Invalid JSON body"}),
+                ));
+            }
+        };
+        let rpc_method = body.get("method").and_then(Value::as_str).unwrap_or("");
+        let args = body
+            .get("args")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let reply = dispatch_rpc(&state, rpc_method, args).await;
+        return Ok(json_resp(StatusCode::OK, reply));
+    }
+
+    if method == Method::POST && path == "/remote/v2/rpc" {
+        if !state.is_authorized(&req).await {
+            return Ok(json_resp(
+                StatusCode::UNAUTHORIZED,
+                json!({"error": "Authentication required"}),
+            ));
+        }
+        let bytes = req
+            .into_body()
+            .collect()
+            .await
+            .map(|c| c.to_bytes())
+            .unwrap_or_default();
+        let body: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
+        let st_switch = Arc::clone(&state);
+        let sd_tx = state.shutdown_tx.clone();
+        let on_stop = Arc::new(move || {
+            let _ = sd_tx.send(Some(0));
+        });
+        let reply = state
+            .remote
+            .handle_rpc(
+                &state.runtime,
+                &body,
+                move |eng, force| {
+                    let st = Arc::clone(&st_switch);
+                    async move {
+                        let ctx = st.switch_ctx.lock().await.clone();
+                        let sessions = st.export_web_sessions().await;
+                        let tx = st.shutdown_tx.clone();
+                        perform_rust_to_node_switch(
+                            &ctx,
+                            &st.runtime,
+                            &eng,
+                            force,
+                            sessions,
+                            Arc::new(move |code| {
+                                let _ = tx.send(Some(code));
+                            }),
+                        )
+                        .await
+                    }
+                },
+                on_stop,
+            )
+            .await;
+        return Ok(json_resp(StatusCode::OK, reply));
+    }
+
+    // Optional WebUI static file hosting
+    if state.serve_ui && method == Method::GET {
+        return Ok(serve_static_ui(&state, &req, &path).await);
+    }
+
+    Ok(json_resp(
+        StatusCode::NOT_FOUND,
+        json!({"error": "Not found"}),
+    ))
+}
+
+async fn handle_ws_upgrade(
+    state: Arc<ServerState>,
+    req: Request<Incoming>,
+    path: &str,
+    query: &str,
+) -> Response<Full<Bytes>> {
+    let Some(ws_key) = req
+        .headers()
+        .get("sec-websocket-key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+    else {
+        return json_resp(StatusCode::BAD_REQUEST, json!({"error": "Missing Sec-WebSocket-Key"}));
+    };
+
+    if path == "/remote/v2/devices" {
+        let tok = extract_credential(&req);
+        let Some(dev) = state.remote.authenticate_device_token(&tok).await else {
+            return json_resp(StatusCode::UNAUTHORIZED, json!({"error": "Invalid device token"}));
+        };
+        let accept = ws_accept_key(&ws_key);
+        let remote = Arc::clone(&state.remote);
+        let rt = Arc::clone(&state.runtime);
+        tokio::spawn(async move {
+            if let Ok(upgraded) = hyper::upgrade::on(req).await {
+                let io = TokioIo::new(upgraded);
+                remote.handle_device_ws(rt, dev, io).await;
+            }
+        });
+        return Response::builder()
+            .status(StatusCode::SWITCHING_PROTOCOLS)
+            .header("Upgrade", "websocket")
+            .header("Connection", "Upgrade")
+            .header("Sec-WebSocket-Accept", accept)
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+    }
+
+    if path != "/api/events" && path != "/remote/v2/events" {
+        return json_resp(StatusCode::NOT_FOUND, json!({"error": "Unknown WS route"}));
+    }
+
+    let initially_authed = state.is_authorized(&req).await;
+    let after: u64 = query
+        .split('&')
+        .find_map(|p| p.strip_prefix("after="))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let accept = ws_accept_key(&ws_key);
+    let st = Arc::clone(&state);
+
+    tokio::spawn(async move {
+        let Ok(upgraded) = hyper::upgrade::on(req).await else {
+            return;
+        };
+        let io = TokioIo::new(upgraded);
+        let (mut reader, mut writer) = tokio::io::split(io);
+        let mut authed = initially_authed;
+
+        if !authed {
+            // Wait for first `{ type: "auth", token }` frame from BackendClient.
+            if let Ok(Ok(Some(WsMessage::Text(txt)))) =
+                tokio::time::timeout(std::time::Duration::from_secs(5), read_ws_frame(&mut reader))
+                    .await
+                && let Ok(val) = serde_json::from_str::<Value>(&txt)
+                && val.get("type").and_then(Value::as_str) == Some("auth")
+                && let Some(tok) = val.get("token").and_then(Value::as_str)
+            {
+                let matches_owner = !st.token.is_empty()
+                    && tok.len() == st.token.len()
+                    && bool::from(tok.as_bytes().ct_eq(st.token.as_bytes()));
+                let matches_sess = st
+                    .web_sessions
+                    .lock()
+                    .await
+                    .get(tok)
+                    .is_some_and(|&exp| exp > now_ms());
+                authed = matches_owner || matches_sess;
+            }
+        }
+        if !authed {
+            let _ = cibyp_protocol::ws::write_ws_close(&mut writer, 1008, "Unauthorized", false).await;
+            return;
+        }
+
+        let _ = write_ws_text(&mut writer, &json!({"type": "connected"}).to_string(), false).await;
+        for ev in st.runtime.replay_after(after).await {
+            let txt = json!({
+                "sequence": ev.sequence,
+                "channel": ev.channel,
+                "payload": ev.payload
+            })
+            .to_string();
+            if write_ws_text(&mut writer, &txt, false).await.is_err() {
+                return;
+            }
+        }
+
+        let mut rx = st.runtime.subscribe();
+        loop {
+            tokio::select! {
+                ev = rx.recv() => {
+                    match ev {
+                        Ok(pkt) => {
+                            let txt = json!({
+                                "sequence": pkt.sequence,
+                                "channel": pkt.channel,
+                                "payload": pkt.payload
+                            }).to_string();
+                            if write_ws_text(&mut writer, &txt, false).await.is_err() {
+                                break;
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            let _ = write_ws_text(&mut writer, &json!({"type": "reset"}).to_string(), false).await;
+                            break;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                frame = read_ws_frame(&mut reader) => {
+                    match frame {
+                        Ok(Some(WsMessage::Ping(p))) => {
+                            if write_ws_frame(&mut writer, 0xA, &p, false).await.is_err() {
+                                break;
+                            }
+                        }
+                        Ok(Some(WsMessage::Close(_, _))) | Ok(None) | Err(_) => break,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    });
+
+    Response::builder()
+        .status(StatusCode::SWITCHING_PROTOCOLS)
+        .header("Upgrade", "websocket")
+        .header("Connection", "Upgrade")
+        .header("Sec-WebSocket-Accept", accept)
+        .body(Full::new(Bytes::new()))
+        .unwrap()
+}
+
+async fn dispatch_rpc(state: &Arc<ServerState>, method: &str, args: Vec<Value>) -> Value {
+    // Hard capability gate for Node-only top-level RPC methods
+    if let Some(feat) = feature_for_rpc(method) {
+        return json!({ "result": capability_unavailable_error(feat) });
+    }
+
+    match method {
+        "snapshot" => {
+            let meta_only = args
+                .first()
+                .and_then(|v| v.get("metadataOnly"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let sessions = if meta_only {
+                Vec::new()
+            } else {
+                state.runtime.list_sessions().await
+            };
+            let mut views = serde_json::Map::new();
+            for s in &sessions {
+                if let Some(k) = s.get("key").and_then(Value::as_str)
+                    && let Some(v) = state.runtime.get_view(k).await
+                {
+                    views.insert(k.to_owned(), v);
+                }
+            }
+            json!({
+                "result": {
+                    "sessions": sessions,
+                    "views": Value::Object(views),
+                    "boot": { "ready": true },
+                    "platform": std::env::consts::OS,
+                    "pid": std::process::id(),
+                    "trayManaged": false,
+                    "sequence": state.runtime.current_sequence().await,
+                    "backendEngine": "rust",
+                    "availableEngines": { "node": true, "rust": true },
+                    "features": features_json("rust")
+                }
+            })
+        }
+        "backend:capabilities" => json!({
+            "result": {
+                "backendEngine": "rust",
+                "availableEngines": { "node": true, "rust": true },
+                "features": features_json("rust")
+            }
+        }),
+        "backend:switchEngine" => {
+            let target = args
+                .first()
+                .and_then(|v| v.get("engine").or_else(|| v.get("targetEngine")).or(Some(v)))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let force = args
+                .first()
+                .and_then(|v| v.get("force"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let ctx = state.switch_ctx.lock().await.clone();
+            let sessions = state.export_web_sessions().await;
+            let tx = state.shutdown_tx.clone();
+            let res = perform_rust_to_node_switch(
+                &ctx,
+                &state.runtime,
+                target,
+                force,
+                sessions,
+                Arc::new(move |code| {
+                    let _ = tx.send(Some(code));
+                }),
+            )
+            .await;
+            json!({ "result": res })
+        }
+        "backend:shutdown" => {
+            let _ = state.runtime.publish("backend:shutting-down", json!({"reason": "shutdown"})).await;
+            let tx = state.shutdown_tx.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                let _ = tx.send(Some(0));
+            });
+            json!({ "result": { "ok": true } })
+        }
+        "boot:state" => json!({ "result": { "ready": true } }),
+        "getSettings" => json!({ "result": state.runtime.get_settings().await }),
+        "saveSettings" => {
+            let patch = args.first().cloned().unwrap_or_else(|| json!({}));
+            match state.runtime.save_settings(&patch).await {
+                Ok(s) => json!({ "result": s }),
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "getLanguage" => {
+            let s = state.runtime.get_settings().await;
+            json!({ "result": s.get("language").cloned().unwrap_or_else(|| json!("zh-CN")) })
+        }
+        "setLanguage" => {
+            let lang = args.first().and_then(Value::as_str).unwrap_or("zh-CN");
+            match state.runtime.save_settings(&json!({ "language": lang })).await {
+                Ok(_) => json!({ "result": { "ok": true, "language": lang } }),
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "createSession" => {
+            let opts = args.first().cloned().unwrap_or_else(|| json!({}));
+            match state.runtime.create_session(&opts).await {
+                Ok(session) => json!({"result":session}),
+                Err(error) => json!({"error":error}),
+            }
+        }
+        "initialize" => {
+            let opts = match args.first() {
+                Some(Value::String(key)) => json!({"key": key}),
+                Some(opts) => opts.clone(),
+                None => json!({}),
+            };
+            // create_session is idempotent for an existing key, including a live session.
+            let session = match state.runtime.create_session(&opts).await {
+                Ok(session) => session,
+                Err(error) => return json!({"error":error}),
+            };
+            if args.get(1).and_then(|v| v.get("includeView")) == Some(&Value::Bool(false)) {
+                return json!({"result":{"ok":true}});
+            }
+            let key = session["key"].as_str().unwrap_or_default();
+            json!({"result":state.runtime.get_view(key).await})
+        }
+        "prepareWorkspace" | "setWorkspace" => {
+            let key = args.first().and_then(Value::as_str).unwrap_or_default();
+            let path = args.get(1).and_then(Value::as_str).unwrap_or_default();
+            let result = if method == "prepareWorkspace" && path.is_empty() {
+                state.runtime.prepare_workspace(key).await
+            } else {
+                state.runtime.set_workspace(key, path).await
+            };
+            match result {
+                Ok(value) => json!({"result":value}),
+                Err(error) => json!({"result":{"ok":false,"error":error}}),
+            }
+        }
+        "getStats" => {
+            let key = args.first().and_then(Value::as_str).unwrap_or_default();
+            json!({"result":state.runtime.get_view(key).await.map(|mut view| view["stats"].take())})
+        }
+        "getSessionModels" | "selectSessionModel" => {
+            let key = args.first().and_then(Value::as_str).unwrap_or_default();
+            let result = if method == "getSessionModels" {
+                state.runtime.session_models(key).await
+            } else {
+                let id = args.get(1).and_then(Value::as_str).unwrap_or_default();
+                state.runtime.select_session_model(key, id).await
+            };
+            match result {
+                Ok(value) => json!({"result":value}),
+                Err(error) => json!({"error":error}),
+            }
+        }
+        "listSessions" => json!({ "result": state.runtime.list_sessions().await }),
+        "getSession" | "getSessionDetails" => {
+            let key = args.first().and_then(Value::as_str).unwrap_or("");
+            json!({ "result": state.runtime.get_view(key).await.unwrap_or(Value::Null) })
+        }
+        "getView" => {
+            let key = args.first().and_then(Value::as_str).unwrap_or("");
+            json!({ "result": state.runtime.get_view(key).await.unwrap_or(Value::Null) })
+        }
+        "sendMessage" | "submitMessage" | "inject" => {
+            let key = args.first().and_then(Value::as_str).unwrap_or("");
+            let text = args
+                .get(1)
+                .and_then(|v| {
+                    v.as_str()
+                        .map(str::to_owned)
+                        .or_else(|| v.get("text").and_then(Value::as_str).map(str::to_owned))
+                })
+                .unwrap_or_default();
+            match state.runtime.send_message(key, text).await {
+                Ok(v) => json!({ "result": v }),
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "stop" => {
+            let key = args.first().and_then(Value::as_str).unwrap_or("");
+            json!({ "result": { "ok": state.runtime.stop_session(key).await } })
+        }
+        "close" => {
+            let key = args.first().and_then(Value::as_str).unwrap_or("");
+            json!({ "result": { "ok": state.runtime.close_session(key).await } })
+        }
+        "respond" => {
+            let key = args.first().and_then(Value::as_str).unwrap_or("");
+            let approved = args
+                .get(1)
+                .and_then(|v| {
+                    v.as_bool()
+                        .or_else(|| v.get("approved").and_then(Value::as_bool))
+                        .or_else(|| v.get("allow").and_then(Value::as_bool))
+                })
+                .unwrap_or(false);
+            let interaction_id = args.get(2).and_then(Value::as_str);
+            match state.runtime.respond_interaction(key, approved, interaction_id).await {
+                Ok(v) => json!({ "result": v }),
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "listHistory" => {
+            let mode = args.first().and_then(Value::as_str).unwrap_or("chat");
+            json!({ "result": state.runtime.list_history_rows(mode) })
+        }
+        "getHistory" => {
+            let mode = args.first().and_then(Value::as_str).unwrap_or("chat");
+            let id = args.get(1).and_then(Value::as_str).unwrap_or("");
+            json!({ "result": state.runtime.get_history_doc(mode, id).unwrap_or(Value::Null) })
+        }
+        "openHistory" => {
+            let mode = args.first().and_then(Value::as_str).unwrap_or("chat");
+            let id = args.get(1).and_then(Value::as_str).unwrap_or("");
+            match state.runtime.open_history(mode, id).await {
+                Ok(v) => json!({ "result": v }),
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "deleteHistory" => {
+            let mode = args.first().and_then(Value::as_str).unwrap_or("chat");
+            let id = args.get(1).and_then(Value::as_str).unwrap_or("");
+            json!({ "result": { "ok": state.runtime.delete_history_doc(mode, id) } })
+        }
+        "renameHistory" => {
+            let mode = args.first().and_then(Value::as_str).unwrap_or("chat");
+            let id = args.get(1).and_then(Value::as_str).unwrap_or("");
+            let title = args.get(2).and_then(Value::as_str).unwrap_or("");
+            match state.runtime.rename_history_doc(mode, id, title).await {
+                Ok(v) => json!({ "result": v }),
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "getTodos" => json!({ "result": load_todos(&state.runtime.paths) }),
+        "toggleTodo" => {
+            let id = args.first().and_then(Value::as_str).unwrap_or("");
+            let mut items = load_todos(&state.runtime.paths);
+            for item in &mut items {
+                if item.get("id").and_then(Value::as_str) == Some(id) {
+                    let cur = item.get("done").and_then(Value::as_bool).unwrap_or(false);
+                    item["done"] = json!(!cur);
+                    item["completed"] = json!(!cur);
+                }
+            }
+            let _ = save_todos(&state.runtime.paths, &items);
+            json!({ "result": items })
+        }
+        "settings:catalog" => json!({ "result": v3_settings::catalog(&state.repo_root) }),
+        "ipc:invoke" | "ipc:send" => {
+            let channel = args.first().and_then(Value::as_str).unwrap_or("");
+            let ch_args = if args.len() > 1 { &args[1..] } else { &[] };
+            dispatch_ipc(state, channel, ch_args).await
+        }
+        _ => json!({ "result": capability_unavailable_error(method) }),
+    }
+}
+
+async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -> Value {
+    if let Some(feat) = feature_for_channel(channel) {
+        return json!({ "result": capability_unavailable_error(feat) });
+    }
+    match channel {
+        "workspace:getBase" => json!({"result":state.runtime.workspace_base().await}),
+        "code:getLastWorkspace" => json!({"result":state.runtime.get_settings().await["codeMode"]["lastWorkspace"]}),
+        "settings:get" => json!({ "result": state.runtime.get_settings().await }),
+        "settings:set" => {
+            let patch = args.first().cloned().unwrap_or_else(|| json!({}));
+            match state.runtime.save_settings(&patch).await {
+                Ok(v) => json!({ "result": v }),
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "runtime-components:list" | "runtime-components:status" => {
+            let st = runtime_resources::component_status_json(
+                &state.runtime.paths.user_data,
+                &state.repo_root,
+            );
+            json!({ "result": st })
+        }
+        "runtime-components:install" => {
+            let id = args
+                .first()
+                .and_then(|v| v.as_str().or_else(|| v.get("id").and_then(Value::as_str)))
+                .unwrap_or("");
+            let mirror = args
+                .get(1)
+                .and_then(|v| v.as_str().or_else(|| v.get("mirror").and_then(Value::as_str)))
+                .unwrap_or("cn");
+            match runtime_resources::install_runtime_component(
+                &state.runtime.paths.user_data,
+                &state.repo_root,
+                id,
+                mirror,
+                None,
+            )
+            .await
+            {
+                Ok(v) => json!({ "result": v }),
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
+        "runtime-components:uninstall" => {
+            let id = args.first().and_then(Value::as_str).unwrap_or("");
+            match runtime_resources::uninstall_runtime_component(&state.runtime.paths.user_data, id) {
+                Ok(v) => json!({ "result": v }),
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
+        "runtime:getLocation" => json!({ "result": { "location": "host", "engine": "rust" } }),
+        "todo:get" => json!({ "result": load_todos(&state.runtime.paths) }),
+        "memory:search" | "memory:get" => {
+            let q = args
+                .first()
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let items: Vec<Value> = load_memories(&state.runtime.paths)
+                .into_iter()
+                .filter(|m| {
+                    q.is_empty()
+                        || m.get("content")
+                            .and_then(Value::as_str)
+                            .is_some_and(|c| c.to_ascii_lowercase().contains(&q))
+                })
+                .collect();
+            json!({ "result": items })
+        }
+        "skills:list" => json!({ "result": load_skills(&state.runtime.paths) }),
+        "mcp:listTools" => json!({ "result": { "tools": state.runtime.mcp.tool_schemas().await } }),
+        "webControl:status" => {
+            let ctx = state.switch_ctx.lock().await;
+            json!({
+                "result": {
+                    "ok": true,
+                    "running": ctx.web_running,
+                    "host": ctx.web_host,
+                    "port": ctx.web_port,
+                    "url": if ctx.web_running { format!("http://{}:{}", ctx.web_host, ctx.web_port) } else { String::new() },
+                    "backendPid": std::process::id(),
+                    "engine": "rust"
+                }
+            })
+        }
+        "remote:invoke" => {
+            let rm = args.first().and_then(Value::as_str).unwrap_or("");
+            let rp = args.get(1).cloned().unwrap_or_else(|| json!({}));
+            let st_switch = Arc::clone(state);
+            let sd_tx = state.shutdown_tx.clone();
+            let reply = state
+                .remote
+                .handle_rpc(
+                    &state.runtime,
+                    &json!({"jsonrpc": "2.0", "id": "local", "method": rm, "params": rp}),
+                    move |eng, force| {
+                        let st = Arc::clone(&st_switch);
+                        async move {
+                            let ctx = st.switch_ctx.lock().await.clone();
+                            let sessions = st.export_web_sessions().await;
+                            let tx = st.shutdown_tx.clone();
+                            perform_rust_to_node_switch(
+                                &ctx,
+                                &st.runtime,
+                                &eng,
+                                force,
+                                sessions,
+                                Arc::new(move |code| {
+                                    let _ = tx.send(Some(code));
+                                }),
+                            )
+                            .await
+                        }
+                    },
+                    Arc::new(move || {
+                        let _ = sd_tx.send(Some(0));
+                    }),
+                )
+                .await;
+            if let Some(err) = reply.get("error") {
+                json!({
+                    "result": {
+                        "ok": false,
+                        "error": err.get("message").and_then(Value::as_str).unwrap_or("Remote error"),
+                        "reason": err.pointer("/data/reason").and_then(Value::as_str).unwrap_or("OPERATION_FAILED")
+                    }
+                })
+            } else {
+                json!({ "result": { "ok": true, "result": reply.get("result").cloned().unwrap_or(Value::Null) } })
+            }
+        }
+        _ => json!({ "result": capability_unavailable_error(channel) }),
+    }
+}
+
+async fn serve_static_ui(
+    state: &Arc<ServerState>,
+    req: &Request<Incoming>,
+    path: &str,
+) -> Response<Full<Bytes>> {
+    if path == "/" {
+        return Response::builder()
+            .status(StatusCode::FOUND)
+            .header("Location", "/src/renderer/pages/index.html")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+    }
+    if path == "/login" {
+        return serve_file(&state.repo_root.join("src/renderer/pages/webui-login.html"));
+    }
+    let clean = path.trim_start_matches('/');
+    let allowed = clean.starts_with("src/") || clean.starts_with("assets/");
+    if !allowed || clean.contains("..") || clean.contains('\\') {
+        return json_resp(StatusCode::FORBIDDEN, json!({"error": "Forbidden path"}));
+    }
+    if !clean.ends_with("webui-login.html")
+        && !clean.ends_with("motion.css")
+        && !clean.ends_with("icon.png")
+        && !state.is_authorized(req).await
+    {
+        return Response::builder()
+            .status(StatusCode::FOUND)
+            .header("Location", "/login")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+    }
+    serve_file(&state.repo_root.join(clean))
+}
+
+fn serve_file(path: &Path) -> Response<Full<Bytes>> {
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let mime = mime_guess::from_path(path).first_or_octet_stream();
+            Response::builder()
+                .status(StatusCode::OK)
+                .header("Content-Type", mime.as_ref())
+                .header("X-Content-Type-Options", "nosniff")
+                .body(Full::new(Bytes::from(bytes)))
+                .unwrap()
+        }
+        Err(_) => json_resp(StatusCode::NOT_FOUND, json!({"error": "File not found"})),
+    }
+}
+
+async fn run_listener(listener: TcpListener, state: Arc<ServerState>, mut shutdown: watch::Receiver<Option<i32>>) {
+    loop {
+        tokio::select! {
+            _ = shutdown.changed() => {
+                if shutdown.borrow().is_some() {
+                    break;
+                }
+            }
+            accepted = listener.accept() => {
+                let Ok((stream, _)) = accepted else {
+                    break;
+                };
+                let st = Arc::clone(&state);
+                tokio::spawn(async move {
+                    let io = TokioIo::new(stream);
+                    let service = service_fn(move |req| handle_http(Arc::clone(&st), req));
+                    let _ = http1::Builder::new()
+                        .serve_connection(io, service)
+                        .with_upgrades()
+                        .await;
+                });
+            }
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let cli = parse_args();
+
+    if cli.probe {
+        println!(
+            "{}",
+            json!({
+                "ok": true,
+                "engine": "rust",
+                "version": env!("CARGO_PKG_VERSION"),
+                "protocol": 1,
+                "capabilitiesVersion": CAPABILITIES_VERSION,
+                "sealed": cibyp_protocol::integrity::is_sealed_build()
+            })
+        );
+        return;
+    }
+
+    if cli.verify_integrity {
+        match cibyp_protocol::integrity::verify_source_tree(
+            &cli.repo_root,
+            cli.expected_root.as_deref(),
+        ) {
+            Ok(report) => {
+                if let Some(ref node_path) = cli.verify_node {
+                    let verified_managed = runtime_resources::resolve_verified_component_binary(
+                        &cli.user_data,
+                        &cli.repo_root,
+                        "node",
+                    );
+                    let mut ok_node = false;
+                    if let Ok(Some(managed)) = verified_managed {
+                        let a = std::fs::canonicalize(&managed).unwrap_or(managed);
+                        let b = std::fs::canonicalize(node_path).unwrap_or_else(|_| node_path.clone());
+                        if a == b {
+                            ok_node = true;
+                        }
+                    }
+                    if !ok_node {
+                        eprintln!(
+                            "{}",
+                            json!({"ok": false, "error": "RUNTIME_UNVERIFIED: Node binary is not a verified managed runtime"})
+                        );
+                        std::process::exit(3);
+                    }
+                }
+                println!("{}", serde_json::to_string(&report).unwrap_or_default());
+                return;
+            }
+            Err(err) => {
+                eprintln!("{}", json!({"ok": false, "error": err}));
+                std::process::exit(2);
+            }
+        }
+    }
+
+    if cli.v3_bridge {
+        v3_bridge::run_v3_bridge(cli.user_data, cli.repo_root).await;
+        return;
+    }
+
+    if cli.wait_pid > 0 {
+        let _ = wait_for_pid_exit(cli.wait_pid, 15_000).await;
+    }
+
+    let lock_mode = if cli.mini { "mini" } else { "rust-backend" };
+    let mut lock_guard = match acquire_instance_lock(&cli.user_data, lock_mode).await {
+        Ok(LockAcquireResult::Acquired(g)) => g,
+        Ok(LockAcquireResult::AlreadyOwned(owner)) => {
+            eprintln!(
+                "[cibyp-backend-rs] profile already owned by {} (pid {})",
+                owner.mode, owner.pid
+            );
+            return;
+        }
+        Err(e) => {
+            eprintln!("[cibyp-backend-rs] instance lock failed: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let (paths, bind_host, bind_port, token, web_password) = if cli.mini {
+        let mini_cfg = read_json_or(&cli.user_data.join("mini.json"), json!({}));
+        let ws_root = mini_cfg
+            .get("workspaceRoot")
+            .and_then(Value::as_str)
+            .map(PathBuf::from);
+        let host = if !cli.host.is_empty() && cli.host != "127.0.0.1" {
+            cli.host.clone()
+        } else {
+            mini_cfg
+                .get("host")
+                .and_then(Value::as_str)
+                .unwrap_or("127.0.0.1")
+                .to_owned()
+        };
+        let port = if cli.port > 0 {
+            cli.port
+        } else {
+            mini_cfg.get("port").and_then(Value::as_u64).unwrap_or(12000) as u16
+        };
+        let tok = if !cli.token.is_empty() {
+            cli.token.clone()
+        } else {
+            mini_cfg
+                .get("token")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned()
+        };
+        let tok = if tok.len() >= 32 { tok } else { random_hex_token() };
+        (DataPaths::for_mini(cli.user_data.clone(), ws_root), host, port, tok, None)
+    } else {
+        let tok = if cli.token.len() == 64 {
+            cli.token.clone()
+        } else {
+            random_hex_token()
+        };
+        let web_pw = std::env::var("CIBYP_WEB_PASSWORD").ok().filter(|s| !s.is_empty());
+        (DataPaths::for_desktop(cli.user_data.clone()), cli.host.clone(), cli.port, tok, web_pw)
+    };
+
+    let runtime = match AgentRuntime::new(paths.clone()) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("[cibyp-backend-rs] runtime init failed: {e}");
+            std::process::exit(1);
+        }
+    };
+    let remote = RemoteV2State::new(paths.remote_dir.clone());
+    clear_switch_pending(&cli.user_data);
+    let handoff = if cli.mini {
+        None
+    } else {
+        consume_switch_session(&cli.user_data)
+    };
+
+    let mut initial_sessions = HashMap::new();
+    let mut start_web = cli.web;
+    let mut web_host = cli.web_host.clone();
+    let mut web_port = cli.web_port;
+    if let Some(h) = handoff {
+        for s in h.sessions {
+            initial_sessions.insert(s.token, s.expires);
+        }
+        if let Some(w) = h.web
+            && w.running
+        {
+            start_web = true;
+            web_host = w.host;
+            web_port = w.port;
+        }
+    }
+
+    let listener = match TcpListener::bind((bind_host.as_str(), bind_port)).await {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("[cibyp-backend-rs] failed to bind {bind_host}:{bind_port}: {e}");
+            std::process::exit(1);
+        }
+    };
+    let local_addr: SocketAddr = listener.local_addr().unwrap();
+    let url = format!("http://{}:{}", local_addr.ip(), local_addr.port());
+
+    let (shutdown_tx, shutdown_rx) = watch::channel(None::<i32>);
+
+    let state = Arc::new(ServerState {
+        runtime: Arc::clone(&runtime),
+        remote: Arc::clone(&remote),
+        token: token.clone(),
+        web_sessions: Mutex::new(initial_sessions),
+        web_password,
+        switch_ctx: Mutex::new(SwitchContext {
+            is_mini: cli.mini,
+            user_data: cli.user_data.clone(),
+            repo_root: cli.repo_root.clone(),
+            web_running: start_web && !cli.mini,
+            web_host: web_host.clone(),
+            web_port,
+        }),
+        shutdown_tx: shutdown_tx.clone(),
+        serve_ui: false,
+        repo_root: cli.repo_root.clone(),
+    });
+
+    // Optional separate WebUI HTTP server on preserved port (e.g., 3456)
+    let mut web_task = None;
+    if start_web && !cli.mini {
+        if let Ok(web_listener) = TcpListener::bind((web_host.as_str(), web_port)).await {
+            let web_state = Arc::new(ServerState {
+                runtime: Arc::clone(&runtime),
+                remote: Arc::clone(&remote),
+                token: token.clone(),
+                web_sessions: Mutex::new(state.web_sessions.lock().await.clone()),
+                web_password: state.web_password.clone(),
+                switch_ctx: Mutex::new(state.switch_ctx.lock().await.clone()),
+                shutdown_tx: shutdown_tx.clone(),
+                serve_ui: true,
+                repo_root: cli.repo_root.clone(),
+            });
+            let rx_web = shutdown_rx.clone();
+            web_task = Some(tokio::spawn(async move {
+                run_listener(web_listener, web_state, rx_web).await;
+            }));
+        }
+    }
+
+    let _discovery_guard = if cli.mini {
+        let _ = atomic_write_json(
+            &cli.user_data.join("endpoint.json"),
+            &json!({
+                "url": url,
+                "host": local_addr.ip().to_string(),
+                "port": local_addr.port(),
+                "protocol": 2,
+                "engine": "rust",
+                "pid": std::process::id()
+            }),
+        );
+        None
+    } else {
+        match publish_backend(
+            &cli.user_data,
+            &url,
+            &local_addr.ip().to_string(),
+            local_addr.port(),
+            &token,
+            "rust",
+        ) {
+            Ok(g) => Some(g),
+            Err(e) => {
+                eprintln!("[cibyp-backend-rs] failed to publish discovery: {e}");
+                std::process::exit(1);
+            }
+        }
+    };
+
+    eprintln!(
+        "[cibyp-backend-rs] listening at {url} (mode={}, pid={})",
+        if cli.mini { "mini" } else { "desktop-owner" },
+        std::process::id()
+    );
+
+    let sig_tx = shutdown_tx.clone();
+    tokio::spawn(async move {
+        let _ = tokio::signal::ctrl_c().await;
+        let _ = sig_tx.send(Some(0));
+    });
+
+    run_listener(listener, state, shutdown_rx.clone()).await;
+    if let Some(t) = web_task {
+        t.abort();
+    }
+    lock_guard.release();
+    let code = shutdown_rx.borrow().unwrap_or(0);
+    if code != 0 {
+        std::process::exit(code);
+    }
+}
+
+fn random_hex_token() -> String {
+    let mut bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}

@@ -12,13 +12,14 @@ const fileFor = (userData) =>
       crypto.createHash('sha256').update(instanceIdentity(userData)).digest('hex').slice(0, 24) +
       '.json',
   );
-function publishBackend(userData, address, token) {
+function publishBackend(userData, address, token, { engine = 'node' } = {}) {
   const file = fileFor(userData);
   const content = JSON.stringify({
     ...address,
     token,
     pid: process.pid,
     protocol: 1,
+    engine: engine === 'rust' ? 'rust' : 'node',
     native: !!process.versions.electron,
     desktopCapable: !!process.versions.electron,
   });
@@ -40,6 +41,7 @@ function readBackend(userData) {
     if (value.protocol !== 1 || url.hostname !== '127.0.0.1' || !/^[a-f0-9]{64}$/.test(value.token))
       return null;
     process.kill(value.pid, 0);
+    value.engine = value.engine === 'rust' ? 'rust' : 'node';
     return value;
   } catch {
     return null;

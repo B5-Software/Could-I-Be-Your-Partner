@@ -181,7 +181,27 @@
     } catch { /* ignore */ }
   }
 
+  async function refreshBackendEngineSettings() {
+    const sel = document.getElementById('setting-runtime-backend-engine');
+    const badge = document.getElementById('backend-engine-status-badge');
+    if (!sel || !window.api?.backendRequest) return;
+    try {
+      const caps = await window.api.backendRequest('backend:capabilities');
+      const active = caps?.backendEngine || 'node';
+      sel.value = active;
+      const rustAvailable = Boolean(caps?.availableEngines?.rust);
+      const rustOpt = sel.querySelector('option[value="rust"]');
+      if (rustOpt) rustOpt.disabled = !rustAvailable;
+      if (badge) {
+        badge.textContent = rustAvailable
+          ? active.toUpperCase()
+          : t('backend.engine.rustMissing');
+      }
+    } catch { /* ignore */ }
+  }
+
   async function refreshVmSettings() {
+    await refreshBackendEngineSettings();
     if (!window.api.vm || !window.api.runtime) return;
     try {
       const rt = await window.api.runtime.getLocation();
@@ -229,6 +249,25 @@
     if (hint) hint.textContent = text || t('js.45vmsettings.30f6edf1');
     if (row) row.hidden = false;
   }
+
+  document.getElementById('setting-runtime-backend-engine')?.addEventListener('change', async (e) => {
+    const sel = e.target;
+    const target = sel.value;
+    if (!window.api?.backendRequest) return;
+    try {
+      window.showToast?.(t('backend.engine.switching', { engine: target.toUpperCase() }), 'info', 3000);
+      const res = await window.api.backendRequest('backend:switchEngine', { engine: target, force: false });
+      if (res && res.ok === false) {
+        window.showToast?.(res.error || t('backend.engine.busyPrompt'), 'error', 4000);
+        await refreshBackendEngineSettings();
+      } else {
+        window.showToast?.(t('backend.engine.switched', { engine: target.toUpperCase() }), 'success', 3000);
+      }
+    } catch (err) {
+      window.showToast?.(err?.message || String(err), 'error', 4000);
+      await refreshBackendEngineSettings();
+    }
+  });
 
   document.getElementById('setting-runtime-location')?.addEventListener('change', async (e) => {
     const target = e.target.value;

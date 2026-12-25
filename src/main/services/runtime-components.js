@@ -14,7 +14,11 @@
 
 'use strict';
 const { t: _t } = require('../../shared/i18n.cjs');
-function _cancelledError() { const e = new Error(_t('main.service.rt.cancelled')); e.cancelled = true; return e; }
+function _cancelledError() {
+  const e = new Error(_t('main.service.rt.cancelled'));
+  e.cancelled = true;
+  return e;
+}
 
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -130,44 +134,116 @@ const FFMPEG_NPM_MAP = {
 
 const COMPONENT_CATALOG = [
   {
+    id: 'node',
+    get label() {
+      return _t('main.service.rt.comp.node.label');
+    },
+    get desc() {
+      return _t('main.service.rt.comp.node.desc');
+    },
+    get size() {
+      return _t('main.service.rt.comp.node.size');
+    },
+    kind: 'runtime',
+    get mirrorNote() {
+      return _t('main.service.rt.comp.node.mirror');
+    },
+  },
+  {
+    id: 'electron',
+    get label() {
+      return _t('main.service.rt.comp.electron.label');
+    },
+    get desc() {
+      return _t('main.service.rt.comp.electron.desc');
+    },
+    get size() {
+      return _t('main.service.rt.comp.electron.size');
+    },
+    kind: 'runtime',
+    get mirrorNote() {
+      return _t('main.service.rt.comp.electron.mirror');
+    },
+  },
+  {
     id: 'codeoss',
-    get label() { return _t('main.service.rt.comp.codeoss.label'); },
-    get desc() { return _t('main.service.rt.comp.codeoss.desc'); },
-    get size() { return _t('main.service.rt.comp.codeoss.size'); },
+    get label() {
+      return _t('main.service.rt.comp.codeoss.label');
+    },
+    get desc() {
+      return _t('main.service.rt.comp.codeoss.desc');
+    },
+    get size() {
+      return _t('main.service.rt.comp.codeoss.size');
+    },
     kind: 'ide',
-    get mirrorNote() { return _t('main.service.rt.comp.codeoss.mirror'); },
+    get mirrorNote() {
+      return _t('main.service.rt.comp.codeoss.mirror');
+    },
   },
   {
     id: 'ffmpeg',
-    get label() { return _t('main.service.rt.comp.ffmpeg.label'); },
-    get desc() { return _t('main.service.rt.comp.ffmpeg.desc'); },
-    get size() { return _t('main.service.rt.comp.ffmpeg.size'); },
+    get label() {
+      return _t('main.service.rt.comp.ffmpeg.label');
+    },
+    get desc() {
+      return _t('main.service.rt.comp.ffmpeg.desc');
+    },
+    get size() {
+      return _t('main.service.rt.comp.ffmpeg.size');
+    },
     kind: 'media',
-    get mirrorNote() { return _t('main.service.rt.comp.ffmpeg.mirror'); },
+    get mirrorNote() {
+      return _t('main.service.rt.comp.ffmpeg.mirror');
+    },
   },
   {
     id: 'ocr',
-    get label() { return _t('main.service.rt.comp.ocr.label'); },
-    get desc() { return _t('main.service.rt.comp.ocr.desc'); },
-    get size() { return _t('main.service.rt.comp.ocr.size'); },
+    get label() {
+      return _t('main.service.rt.comp.ocr.label');
+    },
+    get desc() {
+      return _t('main.service.rt.comp.ocr.desc');
+    },
+    get size() {
+      return _t('main.service.rt.comp.ocr.size');
+    },
     kind: 'vision',
-    get mirrorNote() { return _t('main.service.rt.comp.ocr.mirror'); },
+    get mirrorNote() {
+      return _t('main.service.rt.comp.ocr.mirror');
+    },
   },
   {
     id: 'tor',
-    get label() { return _t('main.service.rt.comp.tor.label'); },
-    get desc() { return _t('main.service.rt.comp.tor.desc'); },
-    get size() { return _t('main.service.rt.comp.tor.size'); },
+    get label() {
+      return _t('main.service.rt.comp.tor.label');
+    },
+    get desc() {
+      return _t('main.service.rt.comp.tor.desc');
+    },
+    get size() {
+      return _t('main.service.rt.comp.tor.size');
+    },
     kind: 'network',
-    get mirrorNote() { return _t('main.service.rt.comp.tor.mirror'); },
+    get mirrorNote() {
+      return _t('main.service.rt.comp.tor.mirror');
+    },
   },
   {
     id: 'ui-fonts',
-    get label() { return _t('main.service.rt.comp.uifonts.label'); },
-    get desc() { return _t('main.service.rt.comp.uifonts.desc'); },
-    get size() { return _t('main.service.rt.comp.uifonts.size'); },
+    get label() {
+      return _t('main.service.rt.comp.uifonts.label');
+    },
+    get desc() {
+      return _t('main.service.rt.comp.uifonts.desc');
+    },
+    get size() {
+      return _t('main.service.rt.comp.uifonts.size');
+    },
     kind: 'appearance',
-    get mirrorNote() { return _t('main.service.rt.comp.uifonts.mirror'); },
+    get mirrorNote() {
+      return _t('main.service.rt.comp.uifonts.mirror');
+    },
   },
 ];
 
@@ -446,6 +522,27 @@ class RuntimeComponentsManager extends EventEmitter {
       }
       return { installed: false, dir, source: 'none' };
     }
+    if (id === 'node' || id === 'electron') {
+      const resolved = resolveVerifiedManagedRuntime(
+        this.componentsDir,
+        id,
+        this.platform,
+        this.arch,
+      );
+      if (resolved) return { installed: true, dir: path.dirname(resolved), source: 'managed' };
+      const bundled =
+        id === 'node' && process.resourcesPath
+          ? path.join(
+              process.resourcesPath,
+              'node',
+              this.platform === 'win32' ? 'node.exe' : 'node',
+            )
+          : '';
+      if (bundled && fs.existsSync(bundled)) {
+        return { installed: true, dir: path.dirname(bundled), source: 'bundled' };
+      }
+      return { installed: false, dir: this.componentDir(id), source: 'none' };
+    }
     if (id === 'ui-fonts') {
       const dir = this.uiFontsDir();
       const allManaged = CJK_UI_FONTS.every((f) => {
@@ -615,7 +712,10 @@ class RuntimeComponentsManager extends EventEmitter {
         }
         const controller = new AbortController();
         job.controller = controller;
-        const timer = setTimeout(() => controller.abort(new Error(_t('main.service.rt.timeout'))), FETCH_TIMEOUT_MS);
+        const timer = setTimeout(
+          () => controller.abort(new Error(_t('main.service.rt.timeout'))),
+          FETCH_TIMEOUT_MS,
+        );
         try {
           const res = await this.fetchImpl(url, {
             signal: controller.signal,
@@ -742,16 +842,28 @@ class RuntimeComponentsManager extends EventEmitter {
     }
     const job = { cancelled: false, controller: null, gid: null };
     this._jobs.set(id, job);
-    this._progress({ componentId: id, phase: 'starting', percent: 0, detail: _t('main.service.rt.preparing') });
+    this._progress({
+      componentId: id,
+      phase: 'starting',
+      percent: 0,
+      detail: _t('main.service.rt.preparing'),
+    });
     try {
-      if (id === 'codeoss') await this._installCodeOSS(job);
+      if (id === 'node') await this._installNodeRuntime(job);
+      else if (id === 'electron') await this._installElectronRuntime(job);
+      else if (id === 'codeoss') await this._installCodeOSS(job);
       else if (id === 'ffmpeg') await this._installFfmpeg(job);
       else if (id === 'ocr') await this._installOcr(job);
       else if (id === 'tor') await this._installTor(job);
       else if (id === 'ui-fonts') await this._installUiFonts(job);
 
       if (job.cancelled) return { ok: false, error: _t('main.service.rt.cancelled') };
-      this._progress({ componentId: id, phase: 'done', percent: 100, detail: _t('main.service.rt.installDone') });
+      this._progress({
+        componentId: id,
+        phase: 'done',
+        percent: 100,
+        detail: _t('main.service.rt.installDone'),
+      });
       this.emit('done', { componentId: id });
       try {
         this.onInstalled?.(id, { installed: true });
@@ -766,6 +878,123 @@ class RuntimeComponentsManager extends EventEmitter {
       return { ok: false, error: message };
     } finally {
       this._jobs.delete(id);
+    }
+  }
+
+  async _installNodeRuntime(job) {
+    const lock = require('../../../build/cli/node-runtime.json');
+    const key = `${this.platform}-${this.arch}`;
+    const target = lock.targets[key];
+    if (!target || !target.sha256) throw new Error(`Unsupported Node runtime target: ${key}`);
+    const urls =
+      this.mirror === 'official'
+        ? [`https://nodejs.org/dist/v${lock.version}/${target.file}`]
+        : [
+            `https://npmmirror.com/mirrors/node/v${lock.version}/${target.file}`,
+            `https://nodejs.org/dist/v${lock.version}/${target.file}`,
+          ];
+    await this._installVerifiedArchiveRuntime('node', lock.version, key, target, urls, job);
+  }
+
+  async _installElectronRuntime(job) {
+    const lock = require('../../../build/cli/electron-runtime.json');
+    const key = `${this.platform}-${this.arch}`;
+    const target = lock.targets[key];
+    if (!target || !target.sha256) throw new Error(`Unsupported Electron runtime target: ${key}`);
+    const urls =
+      this.mirror === 'official'
+        ? [`https://github.com/electron/electron/releases/download/v${lock.version}/${target.file}`]
+        : [
+            `https://npmmirror.com/mirrors/electron/v${lock.version}/${target.file}`,
+            `https://github.com/electron/electron/releases/download/v${lock.version}/${target.file}`,
+          ];
+    await this._installVerifiedArchiveRuntime('electron', lock.version, key, target, urls, job);
+  }
+
+  async _installVerifiedArchiveRuntime(kind, version, targetKey, target, urls, job) {
+    const integrity = require('../../../scripts/lib/source-integrity.cjs');
+    const base = this.componentDir(kind);
+    await fsp.mkdir(base, { recursive: true, mode: 0o700 });
+    const staging = path.join(base, `.staging-${process.pid}-${Date.now()}`);
+    await fsp.mkdir(staging, { recursive: true, mode: 0o700 });
+    const archivePath = path.join(staging, target.file);
+    try {
+      await this._downloadToFile(
+        urls,
+        archivePath,
+        job,
+        (pct, detail) =>
+          this._progress({ componentId: kind, phase: 'downloading', percent: pct, detail }),
+        { minBytes: 5 * 1024 * 1024 },
+      );
+      this._progress({ componentId: kind, phase: 'verifying', percent: 85, detail: 'SHA-256...' });
+      const actualSha = integrity.sha256File(archivePath);
+      if (!integrity.timingSafeHexEqual(actualSha, target.sha256)) {
+        throw new Error(`${kind} archive SHA-256 verification failed`);
+      }
+      const extractDir = path.join(staging, 'extracted');
+      await fsp.mkdir(extractDir, { recursive: true });
+      if (target.file.endsWith('.tar.gz')) {
+        const res = spawnSync('tar', ['-xzf', archivePath, '-C', extractDir], {
+          windowsHide: true,
+        });
+        if (res.status !== 0) throw new Error(`Failed extracting ${target.file}`);
+      } else {
+        const AdmZip = require('adm-zip');
+        const zip = new AdmZip(archivePath);
+        for (const entry of zip.getEntries()) {
+          const entryDest = path.resolve(extractDir, entry.entryName);
+          const rel = path.relative(extractDir, entryDest);
+          if (rel.startsWith('..') || path.isAbsolute(rel)) {
+            throw new Error(`Unsafe zip entry rejected: ${entry.entryName}`);
+          }
+        }
+        zip.extractAllTo(extractDir, true);
+      }
+      const finalStage = path.join(staging, 'final');
+      let relExe;
+      if (kind === 'node') {
+        await fsp.mkdir(finalStage, { recursive: true });
+        const prefix = target.file.replace(/\.(zip|tar\.gz)$/, '');
+        const binName = this.platform === 'win32' ? 'node.exe' : 'node';
+        const srcBin =
+          this.platform === 'win32'
+            ? path.join(extractDir, prefix, binName)
+            : path.join(extractDir, prefix, 'bin', binName);
+        if (!fs.existsSync(srcBin)) throw new Error(`Missing ${binName} in Node archive`);
+        await fsp.copyFile(srcBin, path.join(finalStage, binName));
+        if (this.platform !== 'win32') await fsp.chmod(path.join(finalStage, binName), 0o755);
+        const lic = path.join(extractDir, prefix, 'LICENSE');
+        if (fs.existsSync(lic)) await fsp.copyFile(lic, path.join(finalStage, 'LICENSE'));
+        relExe = binName;
+      } else {
+        await fsp.rename(extractDir, finalStage);
+        relExe = target.executable || (this.platform === 'win32' ? 'electron.exe' : 'electron');
+      }
+      const exePath = path.join(finalStage, relExe);
+      const binSha = integrity.sha256File(exePath);
+      await fsp.writeFile(
+        path.join(finalStage, 'runtime.json'),
+        JSON.stringify(
+          {
+            kind,
+            version,
+            target: targetKey,
+            executable: relExe,
+            archiveSha256: target.sha256,
+            binarySha256: binSha,
+            installedAt: Date.now(),
+          },
+          null,
+          2,
+        ) + '\n',
+        { mode: 0o600 },
+      );
+      const destDir = path.join(base, version);
+      if (fs.existsSync(destDir)) await fsp.rm(destDir, { recursive: true, force: true });
+      await fsp.rename(finalStage, destDir);
+    } finally {
+      await fsp.rm(staging, { recursive: true, force: true }).catch(() => {});
     }
   }
 
@@ -968,7 +1197,10 @@ class RuntimeComponentsManager extends EventEmitter {
       if (job.cancelled) throw _cancelledError();
       const controller = new AbortController();
       job.controller = controller;
-      const timer = setTimeout(() => controller.abort(new Error(_t('main.service.rt.npmMetaTimeout'))), 25000);
+      const timer = setTimeout(
+        () => controller.abort(new Error(_t('main.service.rt.npmMetaTimeout'))),
+        25000,
+      );
       try {
         const res = await this.fetchImpl(`${reg}/${pkgName}/latest`, {
           signal: controller.signal,
@@ -1196,9 +1428,57 @@ class RuntimeComponentsManager extends EventEmitter {
   }
 }
 
+function resolveVerifiedManagedRuntime(
+  componentsDir,
+  kind,
+  platform = process.platform,
+  arch = process.arch,
+) {
+  try {
+    const lockFile =
+      kind === 'node'
+        ? '../../../build/cli/node-runtime.json'
+        : '../../../build/cli/electron-runtime.json';
+    const lock = require(lockFile);
+    const key = `${platform}-${arch}`;
+    const target = lock.targets?.[key];
+    if (!target || !lock.version) return null;
+    const base = path.join(componentsDir, kind);
+    const installDir = path.join(base, lock.version);
+    const markerPath = path.join(installDir, 'runtime.json');
+    if (!fs.existsSync(markerPath)) return null;
+    const integrity = require('../../../scripts/lib/source-integrity.cjs');
+    integrity.assertNoSymlinksOrReparsePoints(markerPath, base);
+    const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
+    if (marker.version !== lock.version) return null;
+    if (target.sha256 && !integrity.timingSafeHexEqual(marker.archiveSha256, target.sha256)) {
+      return null;
+    }
+    const relExe =
+      marker.executable ||
+      target.executable ||
+      (kind === 'node'
+        ? platform === 'win32'
+          ? 'node.exe'
+          : 'node'
+        : platform === 'win32'
+          ? 'electron.exe'
+          : 'electron');
+    const binPath = path.join(installDir, relExe);
+    const check = integrity.verifyRuntimeExecutable(binPath, {
+      expectedSha256: marker.binarySha256,
+      trustedBaseDir: base,
+    });
+    return check.ok ? check.path : null;
+  } catch {
+    return null;
+  }
+}
+
 module.exports = {
   RuntimeComponentsManager,
   COMPONENT_CATALOG,
+  resolveVerifiedManagedRuntime,
   CJK_UI_FONTS,
   OCR_FILES,
   FFMPEG_NPM_MAP,

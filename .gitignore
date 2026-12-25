@@ -113,8 +113,10 @@ src/main/native/macos-computer/*.node
 native/quant-engine/target/
 native/gui-v3/target/
 native/wallet-signer/target/
+native/baby/target/
 assets/wallet-signer/
 assets/quant-engine/
+assets/rust-backend/
 IoT-Firmware/CIBYP-TRNG/rust/target/
 IoT-Firmware/CIBYP-TRNG/build/
 IoT-Firmware/CIBYP-TRNG/sdkconfig

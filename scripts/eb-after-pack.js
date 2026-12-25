@@ -26,7 +26,19 @@ module.exports = async function afterPack(context) {
     context.electronPlatformName,
     require('builder-util').Arch[context.arch],
   );
-  await require('./lib/packaged-cli.cjs').preparePackagedCLI(context);
+  const resourcesDir = context.packager.getResourcesDir(context.appOutDir);
+  if (fs.existsSync(path.join(resourcesDir, 'node', 'runtime.json'))) {
+    await require('./lib/packaged-cli.cjs').preparePackagedCLI(context);
+  } else {
+    console.log('[after-pack] Bundled Node runtime omitted (on-demand resource mode)');
+  }
+  const unpackedDir = archive + '.unpacked';
+  if (fs.existsSync(unpackedDir)) {
+    const manifest = require('./lib/source-integrity.cjs').generateIntegrityManifest(unpackedDir);
+    console.log(
+      `[after-pack] Sealed unpacked Node source tree (${manifest.fileCount} files, root=${manifest.rootSha256.slice(0, 12)})`,
+    );
+  }
   const entries = new Set(asar.listPackage(archive).map((file) => file.split(path.sep).join('/')));
   const dependencyAudit = require('./lib/runtime-dependencies.cjs');
   dependencyAudit.assertNoIssues(
@@ -104,7 +116,10 @@ module.exports = async function afterPack(context) {
     throw new Error('Packaged macOS Computer Use native module missing');
   }
   if (context.electronPlatformName === 'win32') {
-    const guiV3 = path.join(context.packager.getResourcesDir(context.appOutDir), 'gui-v3/cibyp-gui.exe');
+    const guiV3 = path.join(
+      context.packager.getResourcesDir(context.appOutDir),
+      'gui-v3/cibyp-gui.exe',
+    );
     if (!fs.existsSync(guiV3)) {
       throw new Error(`Packaged GUI V3 executable missing: ${guiV3}`);
     }

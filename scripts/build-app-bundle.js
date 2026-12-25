@@ -103,7 +103,11 @@ async function buildApp() {
     'import { waitForDependency, reportBootstrapFailure, installRendererErrorLogging } from ' +
       JSON.stringify(path.join(root, 'src/renderer/core/bootstrap.ts')) +
       ';',
+    'import { installBackendGating } from ' +
+      JSON.stringify(path.join(root, 'src/renderer/core/backend-gating.ts')) +
+      ';',
     'const appReady = (async function appEntry() {',
+    'installBackendGating();',
   ].join('\n');
   // The compatibility layer retains its lexical scope while features migrate to imports.
   // Never normalize whitespace inside source: that changes template literal contents.

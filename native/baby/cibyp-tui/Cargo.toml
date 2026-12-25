@@ -1,0 +1,14 @@
+[package]
+name = "cibyp-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "cibyp-tui-rs"
+path = "src/main.rs"
+
+[dependencies]
+cibyp-protocol = { path = "../cibyp-protocol" }
+serde_json.workspace = true
+tokio.workspace = true

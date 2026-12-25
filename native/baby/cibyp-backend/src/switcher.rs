@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Seamless Node <-> Rust engine switcher for Desktop Owner and CIBYP-Mini.
+use cibyp_baby_core::agent::AgentRuntime;
+use cibyp_protocol::capabilities::{features_json, normalize_engine};
+use cibyp_protocol::discovery::{SwitchSessionToken, SwitchWebInfo, write_switch_session};
+use cibyp_protocol::disk::{atomic_write_json, read_json_or};
+use cibyp_protocol::integrity::{
+    is_sealed_build, sanitize_command_env, verify_runtime_binary, verify_source_tree,
+};
+use crate::runtime_resources::resolve_verified_component_binary;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+
+#[derive(Clone, Debug)]
+pub struct SwitchContext {
+    pub is_mini: bool,
+    pub user_data: PathBuf,
+    pub repo_root: PathBuf,
+    pub web_running: bool,
+    pub web_host: String,
+    pub web_port: u16,
+}
+
+fn find_verified_node_executable(user_data: &Path, repo_root: &Path) -> Result<PathBuf, String> {
+    let sealed = is_sealed_build();
+    // 1. Prefer verified on-demand Node runtime resource installed in <userData>/components/node/<ver>/
+    if let Ok(Some(verified)) = resolve_verified_component_binary(user_data, repo_root, "node") {
+        return Ok(verified);
+    }
+    // 2. Allow CIBYP_NODE_BIN override ONLY in unsealed dev builds (never in sealed release installs!)
+    if !sealed
+        && let Ok(env_node) = std::env::var("CIBYP_NODE_BIN")
+        && !env_node.is_empty()
+    {
+        return Ok(PathBuf::from(env_node));
+    }
+    // 3. Check bundled adjacent node executable (only if offline bundle was explicitly built)
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        for rel in ["node.exe", "../node/node.exe", "node", "../node/node"] {
+            let p = dir.join(rel);
+            if p.is_file() {
+                let marker = p.parent().map(|d| d.join("runtime.json"));
+                let expected_sha = marker
+                    .and_then(|m| std::fs::read_to_string(m).ok())
+                    .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                    .and_then(|v| v.get("binarySha256").and_then(Value::as_str).map(str::to_owned))
+                    .unwrap_or_default();
+                if sealed && expected_sha.len() != 64 {
+                    continue;
+                }
+                let base = p.parent().unwrap_or(dir);
+                return verify_runtime_binary(&p, &expected_sha, base);
+            }
+        }
+    }
+    if sealed {
+        return Err(
+            "NODE_RUNTIME_NOT_INSTALLED: Node.js runtime resource is not installed yet. Download it from Settings -> Runtime Components first."
+                .into(),
+        );
+    }
+    #[cfg(windows)]
+    {
+        let arch = if cfg!(target_arch = "aarch64") {
+            "arm64"
+        } else {
+            "x64"
+        };
+        let local = repo_root
+            .join("assets")
+            .join("node")
+            .join(format!("win-{arch}"))
+            .join("node.exe");
+        if local.is_file() {
+            return Ok(local);
+        }
+        Ok(PathBuf::from("node.exe"))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = repo_root;
+        Ok(PathBuf::from("node"))
+    }
+}
+
+pub async fn perform_rust_to_node_switch(
+    ctx: &SwitchContext,
+    runtime: &Arc<AgentRuntime>,
+    target_raw: &str,
+    force: bool,
+    web_sessions: Vec<SwitchSessionToken>,
+    trigger_shutdown: Arc<dyn Fn(i32) + Send + Sync>,
+) -> Value {
+    let Some(target) = normalize_engine(target_raw) else {
+        return json!({"ok": false, "code": "INVALID_ENGINE", "error": format!("Unsupported engine: {target_raw}")});
+    };
+    if target == "rust" {
+        return json!({
+            "ok": true,
+            "switched": false,
+            "engine": "rust",
+            "features": features_json("rust")
+        });
+    }
+
+    // 0. Hard security gate: verify source tree integrity AND verified Node runtime BEFORE switching!
+    if !ctx.is_mini {
+        if let Err(e) = verify_source_tree(&ctx.repo_root, None) {
+            return json!({
+                "ok": false,
+                "code": "INTEGRITY_VIOLATION",
+                "error": format!("Refusing to launch Node backend: {e}")
+            });
+        }
+    }
+    let node_bin = match find_verified_node_executable(&ctx.user_data, &ctx.repo_root) {
+        Ok(b) => b,
+        Err(e) => {
+            return json!({
+                "ok": false,
+                "code": if e.starts_with("NODE_RUNTIME_NOT_INSTALLED") { "RUNTIME_NOT_INSTALLED" } else { "INTEGRITY_VIOLATION" },
+                "error": e
+            });
+        }
+    };
+
+    let busy = runtime.has_busy_sessions().await;
+    if busy > 0 && !force {
+        return json!({
+            "ok": false,
+            "code": "RESOURCE_BUSY",
+            "busyCount": busy,
+            "error": format!("Active tasks ({busy}) are still running; pass force=true to interrupt and switch.")
+        });
+    }
+    if force && busy > 0 {
+        runtime.stop_all().await;
+    }
+
+    // Persist preference first.
+    if ctx.is_mini {
+        let mini_cfg_path = ctx.user_data.join("mini.json");
+        let mut cfg = read_json_or(&mini_cfg_path, json!({}));
+        cfg["engine"] = json!("node");
+        if let Err(e) = atomic_write_json(&mini_cfg_path, &cfg) {
+            return json!({"ok": false, "code": "SWITCH_FAILED", "error": e});
+        }
+    } else if let Err(e) = runtime
+        .save_settings(&json!({ "runtime": { "backendEngine": "node" } }))
+        .await
+    {
+        return json!({"ok": false, "code": "SWITCH_FAILED", "error": e});
+    }
+
+    // Export active WebUI cookies for seamless browser reconnect.
+    if !ctx.is_mini && (ctx.web_running || !web_sessions.is_empty()) {
+        let _ = write_switch_session(
+            &ctx.user_data,
+            web_sessions,
+            Some(SwitchWebInfo {
+                running: ctx.web_running,
+                host: ctx.web_host.clone(),
+                port: ctx.web_port,
+            }),
+        );
+    }
+
+    runtime
+        .publish(
+            "backend:switching",
+            json!({
+                "from": "rust",
+                "to": "node",
+                "pid": std::process::id(),
+                "preserveWeb": ctx.web_running,
+                "ts": cibyp_protocol::discovery::now_ms()
+            }),
+        )
+        .await;
+
+    // Under systemd / external supervisor for Mini, exit with code 75 to trigger clean restart.
+    if ctx.is_mini && std::env::var("CIBYP_MINI_SUPERVISED").as_deref() == Ok("1") {
+        let sd = Arc::clone(&trigger_shutdown);
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            sd(75);
+        });
+        return json!({
+            "ok": true,
+            "switched": true,
+            "switching": true,
+            "from": "rust",
+            "to": "node",
+            "engine": "node",
+            "supervisedRestart": true,
+            "features": features_json("node")
+        });
+    }
+
+    // Spawn detached Node replacement waiting on our PID with sanitized env (anti-hijack).
+    let mut cmd = Command::new(&node_bin);
+    sanitize_command_env(&mut cmd, is_sealed_build());
+    if ctx.is_mini {
+        let cli_entry = ctx.repo_root.join("bin").join("cibyp-mini.cjs");
+        cmd.arg(cli_entry)
+            .arg("serve")
+            .arg("--engine")
+            .arg("node")
+            .arg("--data-dir")
+            .arg(&ctx.user_data)
+            .arg("--wait-pid")
+            .arg(std::process::id().to_string());
+    } else {
+        let entry = ctx.repo_root.join("src").join("tui").join("node-entry.js");
+        cmd.arg("--optimize-for-size")
+            .arg("--no-sparkplug")
+            .arg(entry)
+            .arg("--headless")
+            .arg("--backend-owner")
+            .arg("--wait-pid")
+            .arg(std::process::id().to_string())
+            .env("CIBYP_USER_DATA", &ctx.user_data);
+        if ctx.web_running {
+            cmd.arg("--web");
+        }
+    }
+    cmd.env_remove("ELECTRON_RUN_AS_NODE")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000 | 0x00000008); // CREATE_NO_WINDOW | DETACHED_PROCESS
+    }
+    if let Err(e) = cmd.spawn() {
+        return json!({
+            "ok": false,
+            "code": "SWITCH_FAILED",
+            "error": format!("Failed to spawn Node backend ({}): {e}", node_bin.display())
+        });
+    }
+
+    let sd = Arc::clone(&trigger_shutdown);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        sd(0);
+    });
+
+    json!({
+        "ok": true,
+        "switched": true,
+        "switching": true,
+        "from": "rust",
+        "to": "node",
+        "engine": "node",
+        "features": features_json("node")
+    })
+}

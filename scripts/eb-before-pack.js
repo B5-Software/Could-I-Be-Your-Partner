@@ -23,12 +23,15 @@ exports.beforePack = async (context) => {
   if (platform === 'win32') {
     require('./lib/gui-v3-runtime.cjs').prepareGuiV3(platform, arch);
   }
-  // Tor & Code-OSS are on-demand downloadable components (CN-accelerated) by default.
-  // Opt into offline bundling with CIBYP_BUNDLE_TOR=1 / CIBYP_BUNDLE_CODEOSS=1.
+  // Tor, Code-OSS, and Node CLI runtime can be excluded for lighter offline builds.
+  // Full Electron installers keep bundled Node unless CIBYP_BUNDLE_NODE=0 is explicitly set;
+  // default slim packages use `scripts/package-slim.cjs` with zero Node & zero Electron binaries.
   if (process.env.CIBYP_BUNDLE_TOR === '1') {
     await require('./lib/tor-runtime.cjs').prepareTor(platform, arch);
   }
-  await require('./prepare-cli').prepareCLI(platform, arch);
+  if (process.env.CIBYP_BUNDLE_NODE !== '0') {
+    await require('./prepare-cli').prepareCLI(platform, arch);
+  }
   if (process.env.CIBYP_BUNDLE_CODEOSS === '1') {
     await require('./prepare-codeoss').prepareCodeOSS(platform, arch);
   }
@@ -49,7 +52,11 @@ exports.beforePack = async (context) => {
   const exclusions = [
     ...(platform === 'win32'
       ? []
-      : ['!assets/ui-fonts/LXGWWenKai-Regular.ttf', '!assets/ui-fonts/NotoSerifSC*.ttf', '!assets/ui-fonts/NotoSansSC*.ttf']),
+      : [
+          '!assets/ui-fonts/LXGWWenKai-Regular.ttf',
+          '!assets/ui-fonts/NotoSerifSC*.ttf',
+          '!assets/ui-fonts/NotoSansSC*.ttf',
+        ]),
     // onnxruntime-node: exclude other OSes AND other CPU architectures on the target OS
     ...platforms
       .filter((item) => item !== platform)

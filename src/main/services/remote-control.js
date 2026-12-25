@@ -3,6 +3,7 @@
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { publicSettings, messageView } = require('./remote-projection');
+const { featuresForEngine, normalizeEngine } = require('../../shared/backend-capabilities');
 const {
   RemoteService,
   ToolRegistry,
@@ -21,7 +22,11 @@ function createRemoteControl({
   storageDir,
   product = { name: 'Could I Be Your Partner', version: require('../../../package.json').version },
   capabilities = [],
+  backendEngine = 'node',
+  getAvailableEngines,
+  switchEngine,
 }) {
+  const activeEngine = normalizeEngine(backendEngine);
   const file = (name) => (storageDir ? path.join(storageDir, 'remote', name + '.json') : undefined);
   const service = new RemoteService({
     identityFile: file('identity'),
@@ -146,7 +151,32 @@ function createRemoteControl({
     boot: bootState(),
     pid: process.pid,
     platform: process.platform,
+    engine: activeEngine,
+    availableEngines:
+      typeof getAvailableEngines === 'function'
+        ? getAvailableEngines()
+        : { node: true, rust: false },
+    features: featuresForEngine(activeEngine),
   }));
+  if (typeof switchEngine === 'function') {
+    service.register(
+      'system.switchEngine',
+      'system.manage',
+      async (p) => {
+        const targetEngine = normalizeEngine(p?.engine || p?.targetEngine, '');
+        if (!targetEngine) throw new RemoteError('INVALID_PARAMS', 'Invalid engine');
+        const res = await switchEngine({ targetEngine, force: Boolean(p?.force) });
+        if (res?.ok === false) {
+          throw new RemoteError(
+            res.code === 'RESOURCE_BUSY' ? 'RESOURCE_BUSY' : 'OPERATION_FAILED',
+            String(res.error || 'Engine switch failed').slice(0, 300),
+          );
+        }
+        return res;
+      },
+      { write: true },
+    );
+  }
   service.register('session.list', 'sessions.read', (p) => ({
     ...page(
       runtime.listSessions().filter((s) => !['subagent', 'settings-assistant'].includes(s.profile)),

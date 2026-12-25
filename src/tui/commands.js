@@ -43,6 +43,7 @@ const COMMANDS = [
   { name: 'claude', args: true, group: 'general' },
   { name: 'devices', args: true, group: 'general' },
   { name: 'hardware', args: false, group: 'general' },
+  { name: 'backend', args: true, group: 'general' },
   { name: 'undo', args: false, group: 'message' },
   { name: 'cwd', args: false, group: 'general' },
   { name: 'config', args: true, group: 'general' },

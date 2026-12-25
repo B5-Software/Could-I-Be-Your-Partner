@@ -4,6 +4,8 @@
 const { createIpcDispatch } = require('./ipc-dispatch');
 const { existsSync, lstatSync } = require('node:fs');
 const { join } = require('node:path');
+const { featuresForEngine, normalizeEngine } = require('../../shared/backend-capabilities');
+const { availableEngines } = require('./backend-engine');
 
 // The preload is the single capability declaration for every frontend. Never
 // expose arbitrary properties of the runtime, Electron, or the IPC registry.
@@ -25,7 +27,13 @@ function createBackendDispatch({
   lean4Handler,
   product,
   getTrayManaged,
+  backendEngine = 'node',
+  getAvailableEngines,
+  switchEngine,
 }) {
+  const activeEngine = normalizeEngine(backendEngine);
+  const resolveAvailableEngines = () =>
+    typeof getAvailableEngines === 'function' ? getAvailableEngines() : availableEngines();
   const channels = new Set(require('../../shared/ipc-capabilities.json'));
   const ipc =
     bridge ||
@@ -379,8 +387,31 @@ function createBackendDispatch({
         platform: process.platform,
         pid: process.pid,
         trayManaged: Boolean(getTrayManaged?.()),
-        features: { quant: true },
+        backendEngine: activeEngine,
+        availableEngines: resolveAvailableEngines(),
+        features: featuresForEngine(activeEngine),
       };
+    }
+    if (method === 'backend:capabilities') {
+      return {
+        backendEngine: activeEngine,
+        availableEngines: resolveAvailableEngines(),
+        features: featuresForEngine(activeEngine),
+      };
+    }
+    if (method === 'backend:switchEngine') {
+      if (typeof switchEngine !== 'function') {
+        return {
+          ok: false,
+          code: 'CAPABILITY_UNAVAILABLE',
+          error: 'Backend engine switching is unavailable in this host.',
+        };
+      }
+      const opts = args[0] && typeof args[0] === 'object' ? args[0] : { engine: args[0] };
+      return switchEngine({
+        targetEngine: opts.engine || opts.targetEngine,
+        force: Boolean(opts.force),
+      });
     }
     if (method === 'settings:catalog')
       return require('./settings-catalog').settingsCatalog(await runtime.getSettings());
@@ -455,6 +486,9 @@ function createBackendDispatch({
     bootState,
     storageDir,
     product,
+    backendEngine: activeEngine,
+    getAvailableEngines: resolveAvailableEngines,
+    switchEngine,
   });
   return dispatch;
 }

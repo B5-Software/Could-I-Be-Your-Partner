@@ -33,5 +33,17 @@ fn sample(handle: HANDLE) -> Value {
     }
 }
 pub fn snapshot(pipe: Option<&Pipe>, s: &State) -> String {
-    json!({"gui":sample(unsafe{GetCurrentProcess()}),"node":pipe.map(|p|sample(p.child.as_raw_handle())),"ready":s.online&&!s.key.is_empty(),"shared":s.shared,"model":!s.model.is_empty()}).to_string()
+    json!({
+        "gui":sample(unsafe { GetCurrentProcess() }),
+        "node":pipe.map(|p|sample(p.child.as_raw_handle())),
+        "ready":s.online && !s.key.is_empty(),
+        "shared":s.shared,
+        "model":!s.model.is_empty(),
+        "backend":s.backend_engine,
+        "activeInSidebar":s.sessions.iter().any(|item|item.live && item.id == s.key),
+        "modelSelected":s.session_model_entries.iter().any(|e| e.id == s.selected_model_id && e.model == s.model),
+        "contextMax":s.chat_ext.stats.max,
+        "settingsLoaded":!s.setting_loading && !s.setting_fields.is_empty(),
+        "themeMode":s.theme_mode,
+    }).to_string()
 }

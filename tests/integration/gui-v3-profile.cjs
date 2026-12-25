@@ -7,6 +7,7 @@ const fs = require('node:fs'),
 const { once } = require('node:events');
 const assert = require('node:assert/strict');
 async function run() {
+  const rust = process.argv.includes('--rust');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cibyp-v3-profile-'));
   try {
     const docs = path.join(dir, 'documents');
@@ -16,7 +17,8 @@ async function run() {
       path.join(dir, 'data/settings.json'),
       JSON.stringify({
         onboardingCompleted: true,
-        runtime: { location: 'host' },
+        runtime: { location: 'host', backendEngine: rust ? 'rust' : 'node' },
+        theme: { mode: 'dark' },
         updates: { autoCheckEnabled: false },
         voice: { wakeEnabled: false },
         llm: {
@@ -24,6 +26,18 @@ async function run() {
           apiUrl: 'http://127.0.0.1:1/v1',
           model: 'fixture',
           apiKey: 'local',
+          ...(rust && {
+            activeEntryId: 'fixture-pool',
+            pool: [
+              {
+                id: 'fixture-pool',
+                provider: 'openai-compat',
+                apiUrl: 'http://127.0.0.1:1/v1',
+                model: 'selected',
+                contextLength: 65536,
+              },
+            ],
+          }),
         },
       }),
     );
@@ -38,8 +52,16 @@ async function run() {
       JSON.parse(fs.readFileSync(path.join(dir, 'sample-' + n + '.json'), 'utf8')),
     );
     console.log({ a, b });
-    assert.ok(b.ready && !b.shared && b.model);
-    assert.equal(b.node, null, 'Home should release its metadata reader');
+    if (rust) {
+      assert.equal(b.backend, 'rust');
+      assert.ok(b.ready && b.shared && b.model && b.modelSelected);
+      assert.ok(b.settingsLoaded && b.activeInSidebar);
+      assert.equal(b.contextMax, 65536);
+      assert.equal(b.themeMode, 'dark');
+    } else {
+      assert.ok(b.ready && !b.shared && b.model);
+      assert.equal(b.node, null, 'Home should release its metadata reader');
+    }
     for (const name of ['gui']) {
       const stats = b[name];
       console.log(

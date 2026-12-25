@@ -1079,8 +1079,7 @@ class TuiApp {
         answers: action.answers,
         ...(interaction && { questionnaireId: interaction.id, revision: interaction.revision }),
       });
-      if (result?.ok === false)
-        throw new Error(result.error || t('ui.tui.askSendFailed'));
+      if (result?.ok === false) throw new Error(result.error || t('ui.tui.askSendFailed'));
       if (this.state.modal === previous) this.state.modal = null;
     } catch (error) {
       previous.error = this._questionText(error.message);
@@ -1613,8 +1612,7 @@ class TuiApp {
                 (hostWorkspace && hostWorkspace !== workspacePath
                   ? '\n' + t('ui.tui.workspaceLocal', { path: hostWorkspace })
                   : '')
-              : t('ui.tui.mode.code') +
-                t('ui.tui.mode.codeNoWorkspace')
+              : t('ui.tui.mode.code') + t('ui.tui.mode.codeNoWorkspace')
             : t('ui.tui.mode.chat'),
     });
     if (workspaceError) this.pushEntry({ kind: 'system', text: this._workspaceFailure() });
@@ -1756,8 +1754,7 @@ class TuiApp {
       state.messages.push({
         kind: 'system',
         text:
-          t('ui.tui.sendFailedPrefix') +
-          (error && error.message ? error.message : String(error)),
+          t('ui.tui.sendFailedPrefix') + (error && error.message ? error.message : String(error)),
       });
     } finally {
       // A terminal event can arrive while the send acknowledgement is in flight.
@@ -2050,10 +2047,7 @@ class TuiApp {
         });
         this.pushEntry({
           kind: 'notice',
-          text:
-            t('ui.tui.attachedFilePrefix') +
-            filePath +
-            t('ui.tui.attachHint'),
+          text: t('ui.tui.attachedFilePrefix') + filePath + t('ui.tui.attachHint'),
         });
         return;
       }
@@ -2084,25 +2078,76 @@ class TuiApp {
         return;
       }
       case 'quant': {
+        if (this.runtime.isFeatureSupported && !this.runtime.isFeatureSupported('quant')) {
+          this.pushEntry({
+            role: 'system',
+            text: `${t('backend.engine.unavailableTitle')}\n${t('backend.engine.unavailableBody', { feature: 'Quant' })}\n/backend node`,
+          });
+          return;
+        }
         await this.quantBrowser.open();
         return;
       }
       case 'super': {
+        if (this.runtime.isFeatureSupported && !this.runtime.isFeatureSupported('superAgent')) {
+          this.pushEntry({
+            role: 'system',
+            text: `${t('backend.engine.unavailableTitle')}\n${t('backend.engine.unavailableBody', { feature: 'SuperAgent' })}\n/backend node`,
+          });
+          return;
+        }
         await this.superAgentBrowser.open();
         return;
       }
       case 'wallet': {
+        if (this.runtime.isFeatureSupported && !this.runtime.isFeatureSupported('wallet')) {
+          this.pushEntry({
+            role: 'system',
+            text: `${t('backend.engine.unavailableTitle')}\n${t('backend.engine.unavailableBody', { feature: 'Wallet' })}\n/backend node`,
+          });
+          return;
+        }
         await this.walletBrowser.open();
+        return;
+      }
+      case 'backend': {
+        const tokens = (argText || '').trim().split(/\s+/).filter(Boolean);
+        const force = tokens.includes('--force') || tokens.includes('-f');
+        const target = tokens.find((tok) => !tok.startsWith('-'));
+        if (!target) {
+          const cur = this.runtime.backendEngine || 'node';
+          const avail = this.runtime.availableEngines || { node: true, rust: false };
+          this.pushEntry({
+            role: 'system',
+            text:
+              `${t('backend.engine.title')}: ${cur.toUpperCase()} ` +
+              `(node=${avail.node ? 'ok' : 'no'}, rust=${avail.rust ? 'ok' : 'missing'})\n` +
+              `Usage: /backend node | /backend rust [--force]`,
+          });
+          return;
+        }
+        if (typeof this.runtime.switchBackendEngine !== 'function') {
+          this.pushEntry({ role: 'system', text: t('backend.engine.unavailableTitle') });
+          return;
+        }
+        this.pushEntry({
+          role: 'system',
+          text: t('backend.engine.switching', { engine: target.toUpperCase() }),
+        });
+        const res = await this.runtime.switchBackendEngine(target, { force });
+        if (res?.ok === false) {
+          this.pushEntry({
+            role: 'system',
+            text: res.error || t('backend.engine.busyPrompt'),
+          });
+        }
         return;
       }
       case 'devices':
       case 'hardware': {
         const call = async (method, params) => {
           const reply = await this.runtime.api.remoteCall(method, params);
-          if (!reply?.ok)
-            throw new Error(
-              reply?.error || t('ui.remoteDevices.unavailable'),
-            );
+          if (!reply?.ok) throw new Error(reply?.error || t('ui.remoteDevices.unavailable'));
           return reply.result;
         };
         const items = [];
@@ -2142,9 +2187,7 @@ class TuiApp {
           this.state.modal = {
             kind: 'updateConfirm',
             title:
-              state.kind === 'launcher'
-                ? t('ui.update.launcherConfirm')
-                : t('ui.update.confirm'),
+              state.kind === 'launcher' ? t('ui.update.launcherConfirm') : t('ui.update.confirm'),
             selected: 0,
             options: [
               { label: t('ui.update.later'), value: false },
@@ -2163,11 +2206,7 @@ class TuiApp {
       case 'cwd': {
         const result = await this.runtime.openCurrentDirectory(this.activeKey);
         if (!result.ok)
-          throw new Error(
-            result.code === 'NO_DESKTOP'
-              ? t('ui.tui.noDesktop')
-              : result.error,
-          );
+          throw new Error(result.code === 'NO_DESKTOP' ? t('ui.tui.noDesktop') : result.error);
         this.state.toast = { text: result.path };
         return;
       }
@@ -2237,6 +2276,13 @@ class TuiApp {
         return;
       }
       case 'claude': {
+        if (this.runtime.isFeatureSupported && !this.runtime.isFeatureSupported('claudeSdk')) {
+          this.pushEntry({
+            role: 'system',
+            text: `${t('backend.engine.unavailableTitle')}\n${t('backend.engine.unavailableBody', { feature: 'Claude SDK' })}\n/backend node`,
+          });
+          return;
+        }
         const [action, ...rest] = (argText || '').trim().split(/\s+/);
         if (action === 'code')
           this.editor.history = this.editor.history.filter(
@@ -2288,11 +2334,11 @@ class TuiApp {
           subtitle: t('ui.tui.relationshipStage.' + value.stage),
           body:
             t('ui.tui.relationshipMetrics', {
-                ...Object.fromEntries(
-                  Object.entries(value.metrics).map(([k, v]) => [k, Math.round(v)]),
-                ),
-                days: value.daysTogether,
-              }) +
+              ...Object.fromEntries(
+                Object.entries(value.metrics).map(([k, v]) => [k, Math.round(v)]),
+              ),
+              days: value.daysTogether,
+            }) +
             '\n\n' +
             (value.memories.length
               ? value.memories.map((m) => '• ' + m.content).join('\n')
@@ -2412,9 +2458,7 @@ class TuiApp {
             };
           return;
         }
-        await this._send(
-          t('ui.tui.compactHint'),
-        );
+        await this._send(t('ui.tui.compactHint'));
         return;
       }
       case 'quit': {
@@ -2475,9 +2519,7 @@ class TuiApp {
         this.state.minimalMode = result.minimalMode;
         this.pushEntry({
           kind: 'notice',
-          text: this.state.minimalMode
-            ? t('ui.tui.minimalOn')
-            : t('ui.tui.minimalOff'),
+          text: this.state.minimalMode ? t('ui.tui.minimalOn') : t('ui.tui.minimalOff'),
         });
         return;
       }
@@ -2492,9 +2534,7 @@ class TuiApp {
         await this._saveTuiPreferences({ followGuiTheme });
         this.pushEntry({
           kind: 'notice',
-          text: followGuiTheme
-            ? t('ui.tui.themeGui')
-            : t('ui.tui.themeTerminal'),
+          text: followGuiTheme ? t('ui.tui.themeGui') : t('ui.tui.themeTerminal'),
         });
         return;
       }
@@ -2509,13 +2549,18 @@ class TuiApp {
         await this._saveTuiPreferences({ mouse });
         this.pushEntry({
           kind: 'notice',
-          text: mouse
-            ? t('ui.tui.mouseOn')
-            : t('ui.tui.mouseOff'),
+          text: mouse ? t('ui.tui.mouseOn') : t('ui.tui.mouseOff'),
         });
         return;
       }
       case 'vmdesk': {
+        if (this.runtime.isFeatureSupported && !this.runtime.isFeatureSupported('vm')) {
+          this.pushEntry({
+            role: 'system',
+            text: `${t('backend.engine.unavailableTitle')}\n${t('backend.engine.unavailableBody', { feature: 'VM Desktop' })}\n/backend node`,
+          });
+          return;
+        }
         await this._openVmDesktop();
         return;
       }
@@ -2682,7 +2727,11 @@ class TuiApp {
       kind: 'usage',
       title: t('ui.tui.usageTitle'),
       body:
-        t('ui.tui.usageLine', { prompt: usage.prompt || 0, completion: usage.completion || 0, total: usage.total || 0 }) +
+        t('ui.tui.usageLine', {
+          prompt: usage.prompt || 0,
+          completion: usage.completion || 0,
+          total: usage.total || 0,
+        }) +
         (context?.max
           ? '\n' +
             t('ui.tui.usageContext', {
@@ -2707,8 +2756,7 @@ class TuiApp {
       modal.subtitle = indicator?.text || t('ui.tui.usageUnavailable');
       modal.usageRows = (data?.windows || []).map((window) => ({
         label:
-          (window.label ? window.label + ' · ' : '') +
-          t('ui.tui.usagePeriod.' + window.period),
+          (window.label ? window.label + ' · ' : '') + t('ui.tui.usagePeriod.' + window.period),
         pct: window.usedPercent,
         detail: window.resetsAt
           ? t('ui.tui.usageReset', {
@@ -2846,9 +2894,7 @@ class TuiApp {
     if (options.length === 0) {
       this.pushEntry({
         kind: 'system',
-        text: prefix
-          ? t('ui.tui.noMatchingSessions')
-          : t('ui.tui.historyEmpty', { mode }),
+        text: prefix ? t('ui.tui.noMatchingSessions') : t('ui.tui.historyEmpty', { mode }),
       });
       return;
     }
@@ -2891,9 +2937,7 @@ class TuiApp {
       if (loaded && loaded.ok === false) {
         state.messages.push({
           kind: 'system',
-          text:
-            t('ui.tui.openFailed') +
-            (loaded.error || t('ui.tui.unknownError')),
+          text: t('ui.tui.openFailed') + (loaded.error || t('ui.tui.unknownError')),
         });
         return;
       }
@@ -2921,9 +2965,7 @@ class TuiApp {
     } catch (error) {
       state.messages.push({
         kind: 'system',
-        text:
-          t('ui.tui.openFailed') +
-          (error && error.message ? error.message : String(error)),
+        text: t('ui.tui.openFailed') + (error && error.message ? error.message : String(error)),
       });
     }
   }
@@ -3021,9 +3063,7 @@ class TuiApp {
             value: item.id,
           }))
         : [{ label: t('ui.tui.helpClose'), value: 'close' }],
-      footer: todos.length
-        ? t('ui.tui.todoNav')
-        : '',
+      footer: todos.length ? t('ui.tui.todoNav') : '',
       selected: Math.max(
         0,
         selectedId == null ? 0 : todos.findIndex((item) => item.id === selectedId),
@@ -3064,8 +3104,7 @@ class TuiApp {
 
   _footerHints() {
     const hints = [];
-    if (this.state.selection?.moved)
-      hints.push(t('ui.tui.selectionHint'));
+    if (this.state.selection?.moved) hints.push(t('ui.tui.selectionHint'));
     else if (this.state.running) hints.push(t('ui.tui.escStop'));
     else hints.push(t('ui.tui.enterSend'));
     hints.push(t('ui.tui.hints'));

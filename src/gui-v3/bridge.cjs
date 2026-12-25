@@ -1692,17 +1692,28 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
       if (msg.op === 'settings_load') {
         const { nativeFields } = require('./settings.cjs');
         const version = ++settingsVersion;
-        const [catalog, settings, loc, images, vm] = await Promise.all([
+        const [catalog, settings, loc, images, vm, caps] = await Promise.all([
           call('settings:catalog'),
           call('getSettings'),
           call('ipc:invoke', 'runtime:getLocation').catch(() => ({ location: 'host' })),
           call('ipc:invoke', 'image:providers').catch(() => null),
           call('ipc:invoke', 'vm:variants').catch(() => null),
+          call('backend:capabilities').catch(() => null),
         ]);
         if (version !== settingsVersion) return;
         setLanguage(settings.language);
         keyboard.configure(settings.ime);
-        settingChoices = {};
+        settingChoices = {
+          'runtime.backendEngine': [
+            { value: 'node', label: __i18nT('backend.engine.node') },
+            {
+              value: 'rust',
+              label:
+                __i18nT('backend.engine.rust') +
+                (caps?.availableEngines?.rust ? '' : ' [!]'),
+            },
+          ],
+        };
         imageProviders = images?.providers || [];
         if (imageProviders.length) {
           settingChoices['imageGen.provider'] = imageProviders.map(p => ({ value: p.id, label: p.label }));
@@ -2045,6 +2056,22 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         await select('', false, false);
         return;
       }
+      if (msg.op === 'backend_switch') {
+        const target = String(msg.engine || 'node');
+        write({
+          type: 'note',
+          key: '',
+          text: __i18nT('backend.engine.switching', { engine: target.toUpperCase() }),
+        });
+        const res = await call('backend:switchEngine', {
+          engine: target,
+          force: Boolean(msg.force),
+        });
+        if (res?.ok === false) {
+          write({ type: 'error', key: '', text: String(res.error || __i18nT('backend.engine.busyPrompt')) });
+        }
+        return;
+      }
       if (msg.op === 'remote_disconnect' && typeof extra.disconnectRemote === 'function') {
         extra.disconnectRemote();
         write({ type: 'connection', online: true, shared: !!extra.shared, remote: '' });
@@ -2193,8 +2220,37 @@ async function main() {
     if (channel === 'terminal:data' || channel === 'terminal:created' || channel === 'terminal:exit')
       bridge?.event({ type: channel, ...payload });
     if (channel === 'backend:connection') bridge?.event({ type: 'connection', ...payload });
+    if (channel === 'backend:switching') {
+      const target = String(payload?.to || '').toLowerCase();
+      write({
+        type: 'note',
+        key: '',
+        text: __i18nT('backend.engine.switching', { engine: target ? target.toUpperCase() : 'NEW' }),
+      });
+      if (owner?.backend && target === 'rust') {
+        // In-process Node owner exits ~120ms after spawning Rust owner; delay 60ms so spawn completes first.
+        setTimeout(() => {
+          try {
+            write({ type: 'backend_switch_reconnect', engine: 'rust' });
+          } catch {}
+        }, 60);
+      }
+    }
     if (channel === 'backend:reconnected') {
       if (payload?.pid) write({ type: 'connection', online: true, ownerPid: payload.pid });
+      if (payload?.backendEngine || payload?.features) {
+        write({
+          type: 'backend_capabilities',
+          engine: payload.backendEngine || 'node',
+          availableEngines: payload.availableEngines || { node: true, rust: false },
+          features: payload.features || {},
+        });
+        if (payload.backendEngine === 'rust' && payload.availableEngines?.rust) {
+          // Hand off to direct Rust --v3-bridge so zero node.exe processes remain.
+          write({ type: 'backend_switch_reconnect', engine: 'rust' });
+          return;
+        }
+      }
       bridge?.event({ type: 'reconnected' });
     }
     if (channel === 'window:toolCall') {
@@ -2327,6 +2383,14 @@ async function main() {
     call('ipc:invoke', 'runtime:getLocation').catch(() => ({ location: 'host' })),
   ])
     .then(async ([settings, pending, snap, bootState, loc]) => {
+      if (snap?.backendEngine || snap?.features) {
+        write({
+          type: 'backend_capabilities',
+          engine: snap.backendEngine || 'node',
+          availableEngines: snap.availableEngines || { node: true, rust: false },
+          features: snap.features || {},
+        });
+      }
       const vmMode = loc?.location === 'vm';
       const vmStatus = vmMode ? await call('ipc:invoke', 'vm:status').catch(() => null) : null;
       const bootReady = bootState?.ready !== false;

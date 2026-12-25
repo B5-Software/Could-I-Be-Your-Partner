@@ -94,34 +94,29 @@ async function ensureBackend(
   const existing = await existingBackend(userData, fallbackDirs);
   if (existing) return existing;
   const root = path.resolve(__dirname, '../..');
-  fs.mkdirSync(path.join(userData, 'logs'), { recursive: true });
-  const log = fs.openSync(path.join(userData, 'logs/backend.log'), 'a');
+  const engineKit = require('../main/core/backend-engine');
   const packagedResources = process.env.CIBYP_PACKAGED_RESOURCES || process.resourcesPath || '';
-  const packagedNode = packagedResources
-    ? path.join(packagedResources, 'node', process.platform === 'win32' ? 'node.exe' : 'node')
-    : process.platform === 'win32'
-      ? path.join(root, 'assets/node', 'win-' + process.arch, 'node.exe')
-      : '';
-  const executable =
-    packagedNode && fs.existsSync(packagedNode)
-      ? packagedNode
-      : !process.versions.electron
-        ? process.execPath
-        : 'node';
-  const flags = ['--headless', '--backend-owner', ...args.filter((a) => a === '--web')];
-  const command = [
-    '--optimize-for-size',
-    '--no-sparkplug',
-    path.join(root, 'src/tui/node-entry.js'),
-    ...flags,
-  ];
-  const childEnv = { ...process.env, CIBYP_USER_DATA: userData };
-  delete childEnv.ELECTRON_RUN_AS_NODE;
-  const child = spawnProcess(executable, command, {
-    detached: true,
-    windowsHide: true,
-    stdio: ['ignore', log, log],
-    env: childEnv,
+  let preferred = engineKit.readPreferredEngine(userData, args, process.env);
+  let rustBin = '';
+  if (preferred === 'rust') {
+    rustBin = engineKit.findRustBackendBinary({ resources: packagedResources, root }) || '';
+    const probe = rustBin ? engineKit.probeRustBackendBinary(rustBin) : { ok: false };
+    if (!probe.ok) {
+      console.error(
+        '[backend] Rust backend requested but unavailable, falling back to Node:',
+        probe.error || 'binary missing',
+      );
+      preferred = 'node';
+      rustBin = '';
+    }
+  }
+  const child = engineKit.spawnEngineProcess(preferred, {
+    userData,
+    args,
+    resources: packagedResources,
+    root,
+    spawnProcess,
+    rustBinary: rustBin,
   });
   let failure;
   let cleanExitAt = 0;
@@ -144,8 +139,6 @@ async function ensureBackend(
       cleanExitAt = Date.now();
     }
   });
-  child.unref();
-  fs.closeSync(log);
   const until = Date.now() + 90000;
   while (Date.now() < until) {
     if (failure) throw failure;

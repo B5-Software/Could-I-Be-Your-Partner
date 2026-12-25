@@ -52,6 +52,8 @@ async function createNodeRuntime({
   plugins = [],
   updateAdapter,
   lock = true,
+  switchEngine,
+  getAvailableEngines,
 } = {}) {
   if (!dataDir) throw new TypeError('dataDir is required');
   dataDir = path.resolve(dataDir);
@@ -831,6 +833,8 @@ async function createNodeRuntime({
         setTimeout(() => publish('host:shutdown', {}), 100);
         return { ok: true };
       },
+      switchEngine,
+      getAvailableEngines,
       product: product || { name: 'CIBYP Mini', version: '0.1.0-alpha.1' },
       bootState: () => ({ ready: true }),
     });

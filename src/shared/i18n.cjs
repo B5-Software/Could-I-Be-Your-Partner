@@ -92,6 +92,9 @@ function openLocaleIndex(lang) {
         throw new Error('Unsupported locale index');
       if (fs.existsSync(jsonFile) && fs.statSync(jsonFile).size !== dir.sourceSize)
         throw new Error('Stale locale index');
+      const idxStat = fs.statSync(idxFile);
+      const idxSize = idxStat.size;
+      const idxMtimeMs = idxStat.mtimeMs;
       closeFd();
       const pages = new Map();
       const keyCache = new Map();
@@ -107,6 +110,7 @@ function openLocaleIndex(lang) {
         idleTimer.unref?.();
       };
       const entry = {
+        stale: false,
         get(key) {
           if (keyCache.has(key)) {
             const cached = keyCache.get(key);
@@ -115,10 +119,22 @@ function openLocaleIndex(lang) {
           const b = i18nBucket(key);
           let page = pages.get(b);
           if (!page) {
-            const [off, len] = dir.buckets[b];
-            page = JSON.parse(zlib.inflateRawSync(readSlice(off, len)).toString('utf8'));
-            pages.set(b, page);
-            armIdleRelease();
+            try {
+              const cur = fs.statSync(idxFile);
+              if (cur.size !== idxSize || cur.mtimeMs !== idxMtimeMs) {
+                throw new Error('Locale index updated on disk');
+              }
+              const [off, len] = dir.buckets[b];
+              page = JSON.parse(zlib.inflateRawSync(readSlice(off, len)).toString('utf8'));
+              pages.set(b, page);
+              armIdleRelease();
+            } catch {
+              // Locale index changed on disk (e.g. live dev rebuild); invalidate & signal reload.
+              entry.stale = true;
+              entry.dispose();
+              if (indexCache.get(lang) === entry) indexCache.delete(lang);
+              return I18N_STALE;
+            }
           }
           const val = Object.prototype.hasOwnProperty.call(page, key) ? page[key] : undefined;
           if (keyCache.size >= I18N_KEY_CACHE_MAX) keyCache.delete(keyCache.keys().next().value);
@@ -148,6 +164,8 @@ function openLocaleIndex(lang) {
   }
 }
 
+const I18N_STALE = Symbol('i18n-stale');
+
 function lookupRaw(lang, key) {
   if (!key) return undefined;
   if (materialized.has(lang)) {
@@ -155,7 +173,16 @@ function lookupRaw(lang, key) {
     return dict && Object.prototype.hasOwnProperty.call(dict, key) ? dict[key] : undefined;
   }
   const idx = openLocaleIndex(lang);
-  if (idx) return idx.get(key);
+  if (idx) {
+    const hit = idx.get(key);
+    if (hit !== I18N_STALE) return hit;
+    // Index was replaced on disk; reopen once cleanly before falling back to JSON.
+    const fresh = openLocaleIndex(lang);
+    if (fresh) {
+      const retry = fresh.get(key);
+      if (retry !== I18N_STALE) return retry;
+    }
+  }
   const dict = LOCALES[lang];
   return dict && Object.prototype.hasOwnProperty.call(dict, key) ? dict[key] : undefined;
 }

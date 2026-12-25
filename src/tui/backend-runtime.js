@@ -42,6 +42,9 @@ async function createBackendRuntime(client) {
   };
   const setSnapshot = (value) => {
     runtime.boot = value.boot;
+    runtime.backendEngine = value.backendEngine === 'rust' ? 'rust' : 'node';
+    runtime.availableEngines = value.availableEngines || { node: true, rust: false };
+    runtime.features = value.features || null;
     snapshotSequence = value.sequence;
     sessions = new Map(value.sessions.map((s) => [s.key, s]));
     views = new Map(Object.entries(value.views));
@@ -80,6 +83,18 @@ async function createBackendRuntime(client) {
   const runtime = {
     api,
     boot: snapshot.boot,
+    backendEngine: snapshot.backendEngine === 'rust' ? 'rust' : 'node',
+    availableEngines: snapshot.availableEngines || { node: true, rust: false },
+    features: snapshot.features || null,
+    isFeatureSupported(feature) {
+      if (!feature) return true;
+      if (runtime.features && Object.prototype.hasOwnProperty.call(runtime.features, feature)) {
+        return runtime.features[feature] !== false;
+      }
+      return true;
+    },
+    switchBackendEngine: (engine, opts = {}) =>
+      client.request('backend:switchEngine', { engine, force: Boolean(opts.force) }),
     getSettingsCatalog: () => client.request('settings:catalog'),
     onEvent(fn) {
       listeners.add(fn);
@@ -192,6 +207,10 @@ async function createBackendRuntime(client) {
       return;
     }
     for (const listener of channels.get(event.channel) || []) listener({}, event.payload);
+    if (event.channel === 'backend:switching') {
+      for (const listener of listeners) listener({ type: 'backend-switching', ...event.payload });
+      return;
+    }
     if (event.channel === 'updates:state') {
       for (const listener of listeners) listener({ type: 'update', state: event.payload });
       return;

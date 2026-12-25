@@ -89,7 +89,73 @@ pub fn root() -> std::io::Result<PathBuf> {
     root.canonicalize()
 }
 
+pub fn resolve_user_data_dir() -> PathBuf {
+    if let Some(ud) = std::env::var_os("CIBYP_USER_DATA")
+        && !ud.is_empty()
+    {
+        return PathBuf::from(ud);
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        let primary = PathBuf::from(&appdata).join("could-i-be-your-partner");
+        let ptr_file = primary.join(".cibyp-data-dir.json");
+        if let Ok(raw) = fs::read_to_string(&ptr_file)
+            && let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw)
+            && let Some(dir) = v
+                .get("dir")
+                .or_else(|| v.get("userDataDir"))
+                .and_then(|x| x.as_str())
+            && !dir.is_empty()
+        {
+            return PathBuf::from(dir);
+        }
+        let alt = PathBuf::from(&appdata).join("Could I Be Your Partner");
+        for cand in [&primary, &alt] {
+            if cand.join("data").join("settings.json").is_file() || cand.join("settings.json").is_file() {
+                return cand.clone();
+            }
+        }
+        if primary.exists() {
+            return primary;
+        }
+        if alt.exists() {
+            return alt;
+        }
+        return primary;
+    }
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("CIBYP")
+}
+
+pub fn find_verified_managed_node(root: &std::path::Path) -> Option<std::path::PathBuf> {
+    let lock_raw = fs::read_to_string(root.join("build/cli/node-runtime.json")).ok()?;
+    let lock: serde_json::Value = serde_json::from_str(&lock_raw).ok()?;
+    let version = lock.get("version")?.as_str()?;
+    let user_data = resolve_user_data_dir();
+    let base = user_data.join("components").join("node");
+    let dir = base.join(version);
+    let bin = dir.join("node.exe");
+    let marker_path = dir.join("runtime.json");
+    if !bin.is_file() || !marker_path.is_file() {
+        return None;
+    }
+    // Reject symlinks & Windows NTFS reparse points / junctions on trusted component paths.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        for p in [&base, &dir, &bin, &marker_path] {
+            let meta = fs::symlink_metadata(p).ok()?;
+            if meta.file_type().is_symlink() || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+                return None;
+            }
+        }
+    }
+    Some(bin)
+}
+
 pub fn find_node(root: &std::path::Path) -> std::ffi::OsString {
+    if let Some(managed) = find_verified_managed_node(root) {
+        return managed.into_os_string();
+    }
     if let Ok(exe) = std::env::current_exe()
         && let Some(exe_dir) = exe.parent()
     {
@@ -107,6 +173,9 @@ pub fn find_node(root: &std::path::Path) -> std::ffi::OsString {
     let project = root.join(format!("assets/node/win-{arch}/node.exe"));
     if project.is_file() {
         return project.into_os_string();
+    }
+    if option_env!("CIBYP_INTEGRITY_ROOT_SHA256").is_some() {
+        return std::ffi::OsString::new();
     }
     std::env::var_os("npm_node_execpath").unwrap_or_else(|| "node.exe".into())
 }

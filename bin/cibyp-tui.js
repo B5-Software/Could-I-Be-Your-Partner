@@ -33,12 +33,64 @@ if (args.includes('--help') || args.includes('-h')) {
   cibyp-tui                         Chat
   cibyp-tui --mode=babe             Babe
   cibyp-tui --mode=code --workspace=/path
+  cibyp-tui --engine=rust|node      Prefer Rust or Node backend engine
+  cibyp-tui --lite | --full         Use lightweight Rust TUI or full Node TUI
   cibyp-tui --headless --web        Web service
 
-Use /help for interactive commands, /workspace to choose a local Code directory.
+Use /help for interactive commands, /backend node|rust to switch engines.
 GUI, TUI and WebUI connect to one shared backend.`);
   return;
 }
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+
+function findRustTuiBinary() {
+  const exe = process.platform === 'win32' ? 'cibyp-tui-rs.exe' : 'cibyp-tui-rs';
+  const root = path.resolve(__dirname, '..');
+  for (const cand of [
+    process.env.CIBYP_RUST_TUI_BIN,
+    path.join(root, 'dist', 'rust-core', exe),
+    path.join(root, 'native', 'baby', 'target', 'release', exe),
+    path.join(root, 'native', 'baby', 'target', 'debug', exe),
+  ].filter(Boolean)) {
+    if (fs.existsSync(cand)) return cand;
+  }
+  return null;
+}
+
+const wantsHeadless = args.includes('--headless') || args.includes('--web');
+const wantsFull = args.includes('--full');
+const wantsLite = args.includes('--lite') || args.includes('--rust-tui');
+const { createAppPaths } = require('../src/tui/electron-shim');
+const engineKit = require('../src/main/core/backend-engine');
+const userData = createAppPaths().userData;
+const preferredEngine = engineKit.readPreferredEngine(userData, args, process.env);
+const rustTuiBin = !wantsHeadless && !wantsFull && (wantsLite || preferredEngine === 'rust')
+  ? findRustTuiBinary()
+  : null;
+
+if (rustTuiBin) {
+  require('../src/tui/backend-connect')
+    .ensureBackend(args)
+    .then((client) => {
+      client.close();
+      const child = spawn(rustTuiBin, ['--user-data', userData, ...args.filter((a) => a.startsWith('--mode'))], {
+        stdio: 'inherit',
+        env: { ...process.env, CIBYP_USER_DATA: userData },
+      });
+      child.once('exit', (code) => {
+        process.exitCode = code || 0;
+      });
+    })
+    .catch((error) => {
+      console.error('[cibyp-tui]', error.message);
+      process.exitCode = 1;
+    });
+  return;
+}
+
 require('../src/tui/backend-connect').launchClient(args).catch(error => {
   console.error('[cibyp-tui]', error.message);
   process.exitCode = 1;

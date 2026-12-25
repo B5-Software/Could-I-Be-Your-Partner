@@ -503,7 +503,8 @@ pub struct Frame {
     pub familiarity: f32,
     // Code
     pub root: String,
-    pub entries: Vec<CodeEntry>,
+    // Both code_tree and session_models use entries, with different item schemas.
+    pub entries: serde_json::Value,
     pub path: String,
     pub content: String,
     pub output: String,
@@ -574,7 +575,6 @@ pub struct Frame {
     #[serde(rename = "defaultEffort")]
     pub default_effort: String,
     pub variants: Vec<ReasoningVariant>,
-    pub entries_models: serde_json::Value,
     pub runtime: String,
     pub version: String,
     #[serde(rename = "builtinsCount")]
@@ -913,6 +913,7 @@ pub enum Action {
     MonitorStat(usize),
     MonitorPosition,
     MonitorPeriod,
+    SwitchBackendEngine(&'static str),
     InlineFocus(InlineTarget, String),
     RemoteDisconnect,
     RemoteConnectSubmit,
@@ -1234,6 +1235,9 @@ pub struct State {
     pub codeoss_version: String,
     pub metrics_json: serde_json::Value,
     pub owner_pid: Option<u32>,
+    pub backend_engine: String,
+    pub backend_rust_available: bool,
+    pub backend_features: HashMap<String, bool>,
     pub monitor: crate::desktop_metrics::Monitor,
     pub monitor_frozen: Option<Box<crate::desktop_metrics::Monitor>>,
     pub monitor_sort: usize,
@@ -1315,6 +1319,10 @@ impl State {
     pub fn set_inline(&mut self, rect: R, bg: Ink) {
         self.inline_rect = rect;
         self.edit_bgs[2] = bg;
+    }
+
+    pub fn feature_supported(&self, key: &str) -> bool {
+        self.backend_features.get(key).copied().unwrap_or(true)
     }
 
     pub fn set_record_rect(&mut self, rect: R, bg: Ink) {
@@ -1561,6 +1569,9 @@ impl State {
             codeoss_version: String::new(),
             metrics_json: serde_json::Value::Null,
             owner_pid: None,
+            backend_engine: "node".into(),
+            backend_rust_available: false,
+            backend_features: HashMap::new(),
             monitor: Default::default(),
             monitor_frozen: None,
             monitor_sort: 3,
@@ -1742,6 +1753,22 @@ impl State {
             "ui_locale" => {
                 crate::i18n::apply(f.extra.get("language").and_then(|v| v.as_str()).unwrap_or_default());
                 self.rich_sections.clear();
+            }
+            "backend_capabilities" => {
+                if let Some(eng) = f.extra.get("engine").and_then(|v| v.as_str()) {
+                    self.backend_engine = eng.to_owned();
+                }
+                if let Some(avail) = f.extra.get("availableEngines").and_then(|v| v.as_object()) {
+                    self.backend_rust_available = avail.get("rust").and_then(|v| v.as_bool()).unwrap_or(false);
+                }
+                if let Some(feats) = f.extra.get("features").and_then(|v| v.as_object()) {
+                    self.backend_features.clear();
+                    for (k, v) in feats {
+                        if let Some(b) = v.as_bool() {
+                            self.backend_features.insert(k.clone(), b);
+                        }
+                    }
+                }
             }
             "connection" => {
                 self.online = f.online;
@@ -2074,7 +2101,7 @@ impl State {
                     if self.code_root.is_empty() { self.code_root = f.root.clone(); }
                     self.code_dir = f.root;
                 }
-                self.code_entries = f.entries;
+                self.code_entries = serde_json::from_value(f.entries).unwrap_or_default();
             }
             "code_file" => {
                 self.code_file_path = f.path;
@@ -2303,12 +2330,8 @@ impl State {
             }
             "session_models" if current => {
                 self.busy = f.busy;
-                if !f.selected.is_empty() {
-                    self.selected_model_id = f.selected;
-                }
-                if !f.model.is_empty() {
-                    self.model = f.model;
-                }
+                self.selected_model_id = f.selected;
+                self.model = f.model;
                 if !f.effort.is_empty() {
                     self.effort = f.effort;
                 }
@@ -2316,7 +2339,7 @@ impl State {
                     self.default_effort = f.default_effort;
                 }
                 self.session_variants = f.variants;
-                if let Ok(list) = serde_json::from_value::<Vec<ModelEntry>>(f.extra.get("entries").cloned().unwrap_or(serde_json::Value::Null)) {
+                if let Ok(list) = serde_json::from_value::<Vec<ModelEntry>>(f.entries) {
                     self.session_model_entries = list;
                 }
                 if !self.slider_dragging {

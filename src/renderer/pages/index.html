@@ -3079,6 +3079,18 @@
 
             <div class="settings-panel" data-tab="runtime">
               <div class="settings-group">
+                <h3><i class="fa-solid fa-microchip"></i> <span data-i18n="backend.engine.title"></span></h3>
+                <div class="setting-item">
+                  <label class="setting-label" data-i18n="backend.engine.title"></label>
+                  <select id="setting-runtime-backend-engine" data-setting="runtime.backendEngine" style="width:260px">
+                    <option value="node" data-i18n="backend.engine.node"></option>
+                    <option value="rust" data-i18n="backend.engine.rust"></option>
+                  </select>
+                  <span id="backend-engine-status-badge" style="margin-left:10px;font-size:12px;opacity:0.8"></span>
+                  <p class="setting-hint" data-i18n="backend.engine.desc"></p>
+                </div>
+              </div>
+              <div class="settings-group">
                 <h3><i class="fa-solid fa-server"></i> <span data-i18n="ui.tui.configGroup.runtime"></span></h3>
                 <div class="setting-item">
                   <label class="setting-label" data-i18n="html.index.60ad8e7a"></label>

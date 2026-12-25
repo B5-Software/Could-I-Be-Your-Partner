@@ -38,9 +38,31 @@ function readFrontendPreference(userData, argv = [], { platform = process.platfo
   return chosen;
 }
 
-function resolveElectronExecutable({ resources, executable, root = DEFAULT_ROOT } = {}) {
+function resolveElectronExecutable({
+  userData = '',
+  resources,
+  executable,
+  root = DEFAULT_ROOT,
+  platform = process.platform,
+  arch = process.arch,
+} = {}) {
   if (executable) return executable;
-  if (process.env.CIBYP_ELECTRON_EXECUTABLE) return process.env.CIBYP_ELECTRON_EXECUTABLE;
+  const integrity = require('../../../scripts/lib/source-integrity.cjs');
+  const isSealedInstall = fs.existsSync(path.join(root, integrity.INTEGRITY_MANIFEST_NAME));
+  // 1. Prefer verified on-demand Electron runtime resource under <userData>/components/electron/<ver>/
+  if (userData) {
+    const managed = require('../services/runtime-components').resolveVerifiedManagedRuntime(
+      path.join(userData, 'components'),
+      'electron',
+      platform,
+      arch,
+    );
+    if (managed) return managed;
+  }
+  // 2. Allow CIBYP_ELECTRON_EXECUTABLE override ONLY in unsealed dev runs (anti-hijack)
+  if (!isSealedInstall && process.env.CIBYP_ELECTRON_EXECUTABLE) {
+    return process.env.CIBYP_ELECTRON_EXECUTABLE;
+  }
   if (resources) {
     try {
       const marker = JSON.parse(
@@ -103,21 +125,36 @@ async function launchFrontend(
     return { ok: true, frontend: 'v3', engine: 'rust' };
   }
 
-  const electronBin = resolveElectronExecutable({ resources, executable, root });
+  const integrity = require('../../../scripts/lib/source-integrity.cjs');
+  const isSealedInstall = fs.existsSync(path.join(root, integrity.INTEGRITY_MANIFEST_NAME));
+  if (isSealedInstall) {
+    const check = integrity.verifyIntegrityManifest(root);
+    if (!check.ok) {
+      throw new Error(`Refusing to launch Electron frontend (${check.code}): ${check.error}`);
+    }
+  }
+  const electronBin = resolveElectronExecutable({
+    userData: targetUserData,
+    resources,
+    executable,
+    root,
+    platform,
+  });
   if (!electronBin) {
-    throw new Error('Electron frontend executable is unavailable.');
+    throw new Error(
+      'Electron frontend runtime is not installed yet. Install the Electron runtime component from Settings -> Runtime Components, or use GUI V3.',
+    );
   }
   const forwarded = stripLauncherFlags(args);
   const spawnArgs = resources
     ? ['--frontend-only', `--frontend=${effectiveFrontend}`, ...forwarded]
     : [root, '--frontend-only', `--frontend=${effectiveFrontend}`, ...forwarded];
   const env = {
-    ...process.env,
+    ...integrity.sanitizeChildEnv(process.env, { sealed: isSealedInstall }),
     CIBYP_USER_DATA: targetUserData,
     CIBYP_FRONTEND: effectiveFrontend,
   };
   if (resources) env.CIBYP_PACKAGED_RESOURCES = resources;
-  delete env.ELECTRON_RUN_AS_NODE;
 
   const child = spawnProcess(electronBin, spawnArgs, {
     detached: true,
@@ -241,11 +278,28 @@ async function startApp(
     });
   }
   // The first native window can host the same headless owner inside its
-  // existing bridge. A separately requested web server must also survive a
-  // closed window. Existing owners are shared across all frontends.
-  if (!client && !backendOnly && frontend === 'v3' && !args.includes('--web')) {
+  // existing bridge when using the Node backend. When Rust backend is selected
+  // or a separately requested web server must survive a closed window, launch
+  // the shared external backend owner instead.
+  const preferredEngine = require('./backend-engine').readPreferredEngine(
+    targetUserData,
+    args,
+    process.env,
+  );
+  if (
+    !client &&
+    !backendOnly &&
+    frontend === 'v3' &&
+    preferredEngine !== 'rust' &&
+    !args.includes('--web')
+  ) {
     const result = await launchFrontendImpl(frontend, {
-      userData: targetUserData, resources, executable, args, spawnProcess, platform,
+      userData: targetUserData,
+      resources,
+      executable,
+      args,
+      spawnProcess,
+      platform,
     });
     return { ...result, embeddedOwner: true };
   }

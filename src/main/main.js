@@ -5347,6 +5347,35 @@ app.whenReady().then(async () => {
       setTimeout(() => app.quit(), 100);
       return { ok: true };
     },
+    switchEngine: ({ targetEngine, force = false } = {}) => {
+      const engineKit = require('./core/backend-engine');
+      return engineKit.performEngineSwitch({
+        currentEngine: 'node',
+        targetEngine,
+        force,
+        userData: app.getPath('userData'),
+        runtime: agentRuntime,
+        dispatch: backendDispatch,
+        eventBus,
+        webControlService,
+        resources: process.env.CIBYP_PACKAGED_RESOURCES || process.resourcesPath || '',
+        saveEngineSetting: async (engine) => {
+          settings.runtime = { ...(settings.runtime || {}), backendEngine: engine };
+          saveJSON(settingsPath, settings);
+        },
+        shutdownCurrent: () => {
+          if (process.versions.electron && mainWindow && !mainWindow.isDestroyed()) {
+            const extraArgs = process.argv
+              .slice(1)
+              .filter((a) => !['--headless', '--backend-owner', '--frontend-only'].includes(a));
+            app.relaunch({ args: ['--frontend-only', ...extraArgs] });
+          }
+          isQuitting = true;
+          pendingSaveDone = true;
+          app.quit();
+        },
+      });
+    },
   });
   ipcMain.handle('backend:request', (_, method, ...args) => backendDispatch({ method, args }));
   ipcMain.handle('remote:invoke', async (_, method, params) => {
@@ -5393,15 +5422,28 @@ app.whenReady().then(async () => {
     onFailed: error => { if (webStartupSplash) broadcastVm('vm:boot-failed', { message: error.message }); },
     onStopped: () => { rebuildTrayMenu(); if (webStartupSplash) closeSplash(); createAppTray(); }
   });
+  const engineKit = require('./core/backend-engine');
+  engineKit.clearSwitchPending(activeUserData);
+  const switchSession = engineKit.consumeSwitchSession(activeUserData);
   const webCfg = { ...settings.webControl };
   if (process.env.CIBYP_WEB_PASSWORD) webCfg.password = process.env.CIBYP_WEB_PASSWORD;
   if (process.env.CIBYP_WEB_PORT) webCfg.port = Number(process.env.CIBYP_WEB_PORT);
+  if (switchSession?.web?.running) {
+    if (switchSession.web.host) webCfg.host = switchSession.web.host;
+    if (switchSession.web.port) webCfg.port = Number(switchSession.web.port);
+  }
   webControlService.configure(webCfg);
   if (settings.remote?.tor?.autoStart) torRemote.start();
   networkPrivacy.autoStart();
-  if (WEB_FORCED || (webCfg.enabled && webCfg.autoStartOnOpen)) {
-    try { await webControlService.start(); }
-    catch (error) { console.error('[backend] WebUI startup failed:', error.message); }
+  if (WEB_FORCED || switchSession?.web?.running || (webCfg.enabled && webCfg.autoStartOnOpen)) {
+    try {
+      await webControlService.start();
+      if (switchSession?.sessions?.length) {
+        webControlService.backend?.importSwitchSessions?.(switchSession.sessions);
+      }
+    } catch (error) {
+      console.error('[backend] WebUI startup failed:', error.message);
+    }
   }
   console.log('[backend] Shared runtime ready:', address.url);
   backendReady = true;

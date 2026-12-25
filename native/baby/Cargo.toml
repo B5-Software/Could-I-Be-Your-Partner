@@ -1,0 +1,46 @@
+[workspace]
+resolver = "2"
+members = [
+    "cibyp-protocol",
+    "cibyp-baby-core",
+    "cibyp-backend",
+    "cibyp-tui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "sync", "time", "process", "signal", "fs"] }
+hyper = { version = "1.12", features = ["http1", "server", "client"] }
+hyper-util = { version = "0.1.21", features = ["tokio", "http1", "server"] }
+http = "1.6"
+http-body-util = "0.1.5"
+bytes = "1.12"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json", "stream", "charset", "http2"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10.9"
+hex = "0.4.3"
+subtle = "2.6.1"
+base64 = "0.22.1"
+uuid = { version = "1", features = ["v4"] }
+regex = "1.13"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+url = "2.5"
+walkdir = "2.5"
+mime_guess = "2.0"
+percent-encoding = "2.3"
+rand = "0.8"
+futures = "0.3"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Console"] }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"
+strip = true
+panic = "abort"

@@ -88,69 +88,155 @@ def upload(file):
     subprocess.run(['gh', 'release', 'upload', tag, str(file)], check=True)
 
 artifacts = api(f'actions/runs/{run_id}/artifacts?per_page=100')['artifacts']
+slim_entries = {}
+has_npm_runtimes = False
 for platform in platforms:
-    selected = [a for a in artifacts if a['name'] == 'npm-' + platform]
-    legacy = not selected
-    if legacy:
-        selected = [a for a in artifacts if a['name'] == 'dist-' + platform]
-    if len(selected) != 1 or selected[0]['expired']:
-        raise RuntimeError('Expected a complete runtime artifact: ' + platform)
-    artifact = selected[0]
-    print('Downloading verified build: ' + artifact['name'], flush=True)
-    with tempfile.TemporaryFile() as archive:
-        subprocess.run(['gh', 'api', f"repos/{repo}/actions/artifacts/{artifact['id']}/zip"], stdout=archive, check=True)
-        archive.seek(0)
-        with zipfile.ZipFile(archive) as bundle:
-            copied = []
-            for entry in bundle.infolist():
-                name = pathlib.PurePosixPath(entry.filename).name
-                if not name.startswith('cibyp-runtime-') or not name.endswith(('.tar.gz', '.json')):
-                    continue
-                if '\\' in name or entry.is_dir():
-                    raise RuntimeError('Invalid runtime archive entry')
-                file = destination / name
-                with bundle.open(entry) as stream, file.open('xb') as output:
-                    shutil.copyfileobj(stream, output, 1024 * 1024)
-                copied.append(file)
-            if len(copied) != 2:
-                raise RuntimeError('Incomplete runtime artifact')
-            metadata_file = next(file for file in copied if file.suffix == '.json')
-            metadata = json.loads(metadata_file.read_text())
-            binary = destination / metadata['file']
-            if binary not in copied or metadata['version'] != version or digest(binary) != 'sha256:' + metadata['sha256'] or binary.stat().st_size != metadata['size']:
-                raise RuntimeError('Runtime checksum verification failed')
-            upload(binary)
-            if not runtime_only and legacy:
-                for entry in bundle.infolist():
-                    name = pathlib.PurePosixPath(entry.filename).name
-                    if entry.is_dir() or not name.endswith(('.exe', '.dmg', '.pkg', '-mac.zip', '.AppImage', '.deb')):
-                        continue
-                    with tempfile.TemporaryDirectory() as temporary:
-                        file = pathlib.Path(temporary) / name
-                        with bundle.open(entry) as stream, file.open('xb') as output:
-                            shutil.copyfileobj(stream, output, 1024 * 1024)
-                        upload(file)
-    if not runtime_only and not legacy:
-        installers = [a for a in artifacts if a['name'] == 'dist-' + platform and not a['expired']]
-        if len(installers) != 1:
-            raise RuntimeError('Missing installer artifact')
+    slim_selected = [a for a in artifacts if a['name'] == 'slim-' + platform and not a['expired']]
+    npm_selected = [a for a in artifacts if a['name'] == 'npm-' + platform and not a['expired']]
+    dist_selected = [a for a in artifacts if a['name'] == 'dist-' + platform and not a['expired']]
+
+    if not slim_selected and not npm_selected and not dist_selected:
+        raise RuntimeError('Expected a verified slim or runtime artifact: ' + platform)
+
+    if slim_selected:
+        if len(slim_selected) != 1:
+            raise RuntimeError('Expected a single slim artifact: ' + platform)
+        slim_artifact = slim_selected[0]
+        print('Downloading verified slim package: ' + slim_artifact['name'], flush=True)
         with tempfile.TemporaryFile() as archive:
-            subprocess.run(['gh', 'api', f"repos/{repo}/actions/artifacts/{installers[0]['id']}/zip"], stdout=archive, check=True)
+            subprocess.run(['gh', 'api', f"repos/{repo}/actions/artifacts/{slim_artifact['id']}/zip"], stdout=archive, check=True)
             archive.seek(0)
             with zipfile.ZipFile(archive) as bundle:
+                copied = []
                 for entry in bundle.infolist():
                     name = pathlib.PurePosixPath(entry.filename).name
-                    if entry.is_dir() or not name.endswith(('.exe', '.dmg', '.pkg', '-mac.zip', '.AppImage', '.deb')):
-                        raise RuntimeError('Unexpected installer artifact entry')
-                    with tempfile.TemporaryDirectory() as temporary:
-                        file = pathlib.Path(temporary) / name
-                        with bundle.open(entry) as stream, file.open('xb') as output:
-                            shutil.copyfileobj(stream, output, 1024 * 1024)
-                        upload(file)
+                    if not name.startswith('cibyp-slim-') or not name.endswith(('.zip', '.tar.gz', '.json')):
+                        continue
+                    if '\\' in name or entry.is_dir():
+                        raise RuntimeError('Invalid slim archive entry')
+                    file = destination / name
+                    with bundle.open(entry) as stream, file.open('xb') as output:
+                        shutil.copyfileobj(stream, output, 1024 * 1024)
+                    copied.append(file)
+                if len(copied) != 2:
+                    raise RuntimeError('Incomplete slim artifact: ' + platform)
+                metadata_file = next(file for file in copied if file.suffix == '.json')
+                metadata = json.loads(metadata_file.read_text(encoding='utf-8'))
+                binary = destination / metadata['file']
+                if (
+                    binary not in copied
+                    or metadata.get('version') != version
+                    or metadata.get('kind') != 'slim-rust-first'
+                    or metadata.get('includesNode') is not False
+                    or metadata.get('includesElectron') is not False
+                    or metadata.get('includesNodeSource') is not True
+                    or len(str(metadata.get('integrityRootSha256') or '')) != 64
+                    or digest(binary) != 'sha256:' + metadata['sha256']
+                    or binary.stat().st_size != metadata['size']
+                ):
+                    raise RuntimeError('Slim package verification failed: ' + platform)
+                upload(binary)
+                slim_entries[f"{metadata['platform']}-{metadata['arch']}"] = {
+                    'file': metadata['file'],
+                    'size': metadata['size'],
+                    'sha256': metadata['sha256'],
+                    'integrityRootSha256': metadata['integrityRootSha256'],
+                    'integrityFileCount': metadata.get('integrityFileCount', 0),
+                    'binaries': metadata.get('binaries', {}),
+                }
 
-subprocess.run(['node', 'scripts/prepare-npm.cjs', '--manifest', '--assets', str(destination), '--revision', run['head_sha']], check=True)
+    selected = npm_selected
+    legacy = not selected and bool(dist_selected)
+    if legacy:
+        selected = dist_selected
+    if selected:
+        if len(selected) != 1 or selected[0]['expired']:
+            raise RuntimeError('Expected a complete runtime artifact: ' + platform)
+        has_npm_runtimes = True
+        artifact = selected[0]
+        print('Downloading verified build: ' + artifact['name'], flush=True)
+        with tempfile.TemporaryFile() as archive:
+            subprocess.run(['gh', 'api', f"repos/{repo}/actions/artifacts/{artifact['id']}/zip"], stdout=archive, check=True)
+            archive.seek(0)
+            with zipfile.ZipFile(archive) as bundle:
+                copied = []
+                for entry in bundle.infolist():
+                    name = pathlib.PurePosixPath(entry.filename).name
+                    if not name.startswith('cibyp-runtime-') or not name.endswith(('.tar.gz', '.json')):
+                        continue
+                    if '\\' in name or entry.is_dir():
+                        raise RuntimeError('Invalid runtime archive entry')
+                    file = destination / name
+                    with bundle.open(entry) as stream, file.open('xb') as output:
+                        shutil.copyfileobj(stream, output, 1024 * 1024)
+                    copied.append(file)
+                if len(copied) != 2:
+                    raise RuntimeError('Incomplete runtime artifact')
+                metadata_file = next(file for file in copied if file.suffix == '.json')
+                metadata = json.loads(metadata_file.read_text())
+                binary = destination / metadata['file']
+                if binary not in copied or metadata['version'] != version or digest(binary) != 'sha256:' + metadata['sha256'] or binary.stat().st_size != metadata['size']:
+                    raise RuntimeError('Runtime checksum verification failed')
+                upload(binary)
+                if not runtime_only and legacy:
+                    for entry in bundle.infolist():
+                        name = pathlib.PurePosixPath(entry.filename).name
+                        if entry.is_dir() or not name.endswith(('.exe', '.dmg', '.pkg', '-mac.zip', '.AppImage', '.deb')):
+                            continue
+                        with tempfile.TemporaryDirectory() as temporary:
+                            file = pathlib.Path(temporary) / name
+                            with bundle.open(entry) as stream, file.open('xb') as output:
+                                shutil.copyfileobj(stream, output, 1024 * 1024)
+                            upload(file)
+        if not runtime_only and not legacy:
+            installers = dist_selected
+            if len(installers) != 1:
+                raise RuntimeError('Missing installer artifact')
+            with tempfile.TemporaryFile() as archive:
+                subprocess.run(['gh', 'api', f"repos/{repo}/actions/artifacts/{installers[0]['id']}/zip"], stdout=archive, check=True)
+                archive.seek(0)
+                with zipfile.ZipFile(archive) as bundle:
+                    for entry in bundle.infolist():
+                        name = pathlib.PurePosixPath(entry.filename).name
+                        if entry.is_dir() or not name.endswith(('.exe', '.dmg', '.pkg', '-mac.zip', '.AppImage', '.deb')):
+                            raise RuntimeError('Unexpected installer artifact entry')
+                        with tempfile.TemporaryDirectory() as temporary:
+                            file = pathlib.Path(temporary) / name
+                            with bundle.open(entry) as stream, file.open('xb') as output:
+                                shutil.copyfileobj(stream, output, 1024 * 1024)
+                            upload(file)
+
+if has_npm_runtimes:
+    subprocess.run(['node', 'scripts/prepare-npm.cjs', '--manifest', '--assets', str(destination), '--revision', run['head_sha']], check=True)
 if not runtime_only:
     upload(notes_file)
-# The manifest is uploaded last: launchers cannot select a partially uploaded release.
-upload(destination / 'cibyp-runtime.json')
-print('Published six verified GitHub runtimes for ' + tag, flush=True)
+if slim_entries:
+    repo_root = pathlib.Path(__file__).resolve().parents[1]
+    node_lock = json.loads((repo_root / 'build/cli/node-runtime.json').read_text(encoding='utf-8'))
+    electron_lock = json.loads((repo_root / 'build/cli/electron-runtime.json').read_text(encoding='utf-8'))
+    slim_manifest_path = destination / 'cibyp-slim-manifest.json'
+    slim_manifest_path.write_text(
+        json.dumps(
+            {
+                'v': 1,
+                'kind': 'slim-rust-first',
+                'version': version,
+                'revision': run['head_sha'],
+                'includesNode': False,
+                'includesElectron': False,
+                'includesNodeSource': True,
+                'targets': slim_entries,
+                'runtimeResources': {
+                    'node': node_lock,
+                    'electron': electron_lock,
+                },
+            },
+            indent=2,
+        ) + '\n',
+        encoding='utf-8',
+    )
+    upload(slim_manifest_path)
+if has_npm_runtimes:
+    # The manifest is uploaded last: launchers cannot select a partially uploaded release.
+    upload(destination / 'cibyp-runtime.json')
+print('Published six verified GitHub release assets for ' + tag, flush=True)

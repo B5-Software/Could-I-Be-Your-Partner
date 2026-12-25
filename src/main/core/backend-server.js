@@ -6,6 +6,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const wire = require('../../shared/wire-values');
+const { featuresForEngine, normalizeEngine } = require('../../shared/backend-capabilities');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const cookieToken = (req) =>
@@ -45,7 +46,16 @@ function limitConcurrentRequests(max, message) {
 }
 
 class BackendServer {
-  constructor({ dispatch, eventBus, token = '', ui = false, config = {}, codeoss, desktop }) {
+  constructor({
+    dispatch,
+    eventBus,
+    token = '',
+    ui = false,
+    config = {},
+    codeoss,
+    desktop,
+    engine = 'node',
+  }) {
     this.dispatch = dispatch;
     this.eventBus = eventBus;
     this.token = token;
@@ -53,6 +63,7 @@ class BackendServer {
     this.config = config;
     this.codeoss = codeoss;
     this.desktop = ui ? null : desktop;
+    this.engine = normalizeEngine(engine);
     this.sequence = 0;
     this.events = [];
     this.eventBytes = 0;
@@ -142,6 +153,43 @@ class BackendServer {
   invalidateSessions() {
     for (const token of this.sessions.keys()) this.revoke(token);
     this.attempts.clear();
+  }
+
+  exportSwitchSessions() {
+    const now = Date.now();
+    const out = [];
+    for (const [token, session] of this.sessions.entries()) {
+      if (!session || session.expires <= now) continue;
+      out.push({
+        token,
+        expires: session.expires,
+        ...(Array.isArray(session.scopes) ? { scopes: session.scopes } : {}),
+      });
+    }
+    return out;
+  }
+
+  importSwitchSessions(list = []) {
+    const now = Date.now();
+    let imported = 0;
+    for (const item of Array.isArray(list) ? list : []) {
+      if (
+        !item ||
+        typeof item.token !== 'string' ||
+        item.token.length < 16 ||
+        item.token.length > 512
+      )
+        continue;
+      const expires = Number(item.expires || 0);
+      if (!Number.isFinite(expires) || expires <= now) continue;
+      this.sessions.set(item.token, {
+        expires,
+        ...(Array.isArray(item.scopes) ? { scopes: item.scopes } : {}),
+      });
+      imported++;
+    }
+    if (imported > 0) this.ensureSessionSweep();
+    return imported;
   }
 
   validOrigin(req) {
@@ -249,7 +297,13 @@ class BackendServer {
       next();
     };
     app.get('/api/health', (_req, res) =>
-      res.json({ ok: true, service: 'cibyp-backend', protocol: 1 }),
+      res.json({
+        ok: true,
+        service: 'cibyp-backend',
+        protocol: 1,
+        engine: this.engine,
+        features: featuresForEngine(this.engine),
+      }),
     );
     app.get('/api/files/download', async (req, res, next) => {
       if (!this.authorized(req)) return res.status(401).end();

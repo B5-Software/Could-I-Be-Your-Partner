@@ -1718,6 +1718,17 @@ impl App {
             let is_ds_approval = f.kind == "ds_approval";
             let is_game_invite = f.kind == "game_invite";
             let is_onboarding_status = f.kind == "onboarding_status";
+            if f.kind == "backend_switch_reconnect" {
+                if let Some(old_pipe) = self.pipe.take() {
+                    old_pipe.flush_and_close();
+                }
+                self.connect();
+                if self.s.page == Page::Settings {
+                    self.s.setting_loading = self.send_raw(json!({"op":"settings_load"}));
+                }
+                repaint = true;
+                break;
+            }
             if f.kind == "backend_shutdown" {
                 self.exit_app(true, None, false);
                 return;
@@ -3875,6 +3886,9 @@ impl App {
                 }
                 ClearChat => {
                     self.send_raw(json!({"op":"clear_chat"}));
+                }
+                SwitchBackendEngine(engine) => {
+                    self.send_raw(json!({"op":"backend_switch","engine":engine,"force":false}));
                 }
                 ToggleInspector => {
                     self.s.inspector_open = !self.s.inspector_open;

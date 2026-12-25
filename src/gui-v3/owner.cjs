@@ -34,7 +34,7 @@ function sharedDesktop(client, publish) {
       peer.on('error', reject);
       peer.on('close', () => {
         if (socket !== peer) return;
-        const error = Error(__i18nT("v3.bridge.ab81935e"));
+        const error = Error(__i18nT('v3.bridge.ab81935e'));
         reject(error);
         for (const item of pending.values()) item.reject(error);
         pending.clear();
@@ -169,7 +169,7 @@ async function bootInProcessOwner(publish, native) {
   const runtime = await waitForRuntime(main);
   const deadline = Date.now() + 60000;
   while (!main.getBackend()) {
-    if (Date.now() > deadline) throw Error(__i18nT("v3.bridge.d3f9d3f5"));
+    if (Date.now() > deadline) throw Error(__i18nT('v3.bridge.d3f9d3f5'));
     await delay(40);
   }
   const backend = main.getBackend();
@@ -234,8 +234,13 @@ async function localOwner(publish, native, deps = {}) {
   let closed = false;
   let recovering = false;
   let recoverTimer = null;
+  let switchingUntil = 0;
+  const initialSnap = await existing.connect({ metadataOnly: true });
   let active = {
-    pid: (await existing.connect({ metadataOnly: true })).pid,
+    pid: initialSnap.pid,
+    engine: initialSnap.backendEngine || 'node',
+    features: initialSnap.features || null,
+    availableEngines: initialSnap.availableEngines || null,
     client: existing,
     desktop: sharedDesktop(existing, publish),
     backend: null,
@@ -247,6 +252,9 @@ async function localOwner(publish, native, deps = {}) {
     const client = entry.client;
     client.onEvent((event) => {
       if (closed || active.client !== client) return;
+      if (event.channel === 'backend:switching') {
+        switchingUntil = Date.now() + 18000;
+      }
       if (event.channel === 'agent:session-event') entry.desktop.event(event.payload);
       if (event.type === 'connection' && event.connected) {
         entry.desktop.reconnect().catch(() => {});
@@ -297,11 +305,21 @@ async function localOwner(publish, native, deps = {}) {
           await active.desktop.reconnect().catch(() => {});
           return;
         }
-        const { pid } = await nextClient.connect({ metadataOnly: true });
+        const nextSnap = await nextClient.connect({ metadataOnly: true });
+        const { pid } = nextSnap;
         nextClient.snapshot = null;
         const nextDesktop = sharedDesktop(nextClient, publish);
         const old = active;
-        active = { pid, client: nextClient, desktop: nextDesktop, backend: null };
+        switchingUntil = 0;
+        active = {
+          pid,
+          engine: nextSnap.backendEngine || 'node',
+          features: nextSnap.features || null,
+          availableEngines: nextSnap.availableEngines || null,
+          client: nextClient,
+          desktop: nextDesktop,
+          backend: null,
+        };
         wireExisting(active);
         if (attachedKeys.size) {
           await nextDesktop.request('window:toolHost', 'ready').catch(() => {});
@@ -311,8 +329,19 @@ async function localOwner(publish, native, deps = {}) {
         }
         old.desktop.close();
         old.client.close();
-        publish('backend:reconnected', { pid });
+        publish('backend:reconnected', {
+          pid,
+          backendEngine: active.engine,
+          features: active.features,
+          availableEngines: active.availableEngines,
+        });
         publish('backend:connection', { connected: true });
+        return;
+      }
+      if (!closed && Date.now() < switchingUntil) {
+        // An intentional Node <-> Rust backend handoff is in flight; keep polling
+        // for the replacement owner instead of spawning a duplicate Node owner.
+        scheduleRecovery();
         return;
       }
       if (!closed && deps.promoteOnDisconnect !== false) {

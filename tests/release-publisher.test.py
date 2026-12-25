@@ -171,6 +171,49 @@ class PublisherTest(unittest.TestCase):
         self.assertNotIn('CHANGELOG.md', self.uploads)
         self.assertEqual(self.uploads[-1], 'cibyp-runtime.json')
 
+    def test_slim_only_release_verifies_zero_node_and_publishes_manifest(self):
+        self.artifacts = []
+        self.archives = {}
+        root_seal = 'a' * 64
+        for i, platform in enumerate(PLATFORMS):
+            system, arch = platform.split('-')
+            system = {'win': 'win32', 'mac': 'darwin'}.get(system, system)
+            ext = '.zip' if system == 'win32' else '.tar.gz'
+            name = f'cibyp-slim-{VERSION}-{platform}{ext}'
+            binary = ('slim rust-first payload ' + platform).encode()
+            metadata = {
+                'v': 1,
+                'kind': 'slim-rust-first',
+                'version': VERSION,
+                'platform': system,
+                'arch': arch,
+                'file': name,
+                'size': len(binary),
+                'sha256': hashlib.sha256(binary).hexdigest(),
+                'includesNode': False,
+                'includesElectron': False,
+                'includesNodeSource': True,
+                'integrityRootSha256': root_seal,
+                'integrityFileCount': 42,
+                'binaries': {'cibyp-backend-rs': {'file': 'cibyp-backend-rs', 'size': 10, 'sha256': 'b' * 64}},
+            }
+            self.add_artifact(100 + i, 'slim-' + platform, {
+                name: binary,
+                f'cibyp-slim-{VERSION}-{platform}.json': json.dumps(metadata).encode(),
+            })
+        self.publish()
+        self.assertEqual(self.uploads[-2:], ['CHANGELOG.md', 'cibyp-slim-manifest.json'])
+        for platform in PLATFORMS:
+            ext = '.zip' if platform.startswith('win-') else '.tar.gz'
+            self.assertIn(f'cibyp-slim-{VERSION}-{platform}{ext}', self.uploads)
+        manifest = json.loads((self.cwd / 'runtime-assets/cibyp-slim-manifest.json').read_text(encoding='utf-8'))
+        self.assertFalse(manifest['includesNode'])
+        self.assertFalse(manifest['includesElectron'])
+        self.assertTrue(manifest['includesNodeSource'])
+        self.assertEqual(len(manifest['targets']), 6)
+        self.assertIn('node', manifest['runtimeResources'])
+        self.assertIn('electron', manifest['runtimeResources'])
+
 
 if __name__ == '__main__':
     unittest.main()

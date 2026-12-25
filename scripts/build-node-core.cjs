@@ -52,7 +52,6 @@ require('esbuild')
       'serialport',
       '@anthropic-ai/claude-agent-sdk',
       '@opencode/ai',
-      'zod',
     ],
     plugins: [require('./lib/guest-tool-bundle.cjs').sdkMetadataPlugin()],
     define: {

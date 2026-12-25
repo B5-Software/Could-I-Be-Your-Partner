@@ -1,0 +1,23 @@
+[package]
+name = "cibyp-baby-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+cibyp-protocol = { path = "../cibyp-protocol" }
+futures.workspace = true
+hex.workspace = true
+rand.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+unicode-normalization = "0.1"
+url.workspace = true
+uuid.workspace = true
+walkdir.workspace = true

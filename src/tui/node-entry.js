@@ -70,20 +70,16 @@ module.exports = { bootNodeRuntime, waitForRuntime, ROOT };
 
 if (require.main === module) {
   const { t } = require('./text.js');
+  const { parseWaitPid, waitForPidExit } = require('../main/core/backend-engine');
   const args = process.argv.slice(2);
-  let main;
-  try {
-    main = bootNodeRuntime(args);
-  } catch (error) {
+  const waitPid = parseWaitPid(args);
+  (async () => {
+    if (waitPid > 0) await waitForPidExit(waitPid, 15000);
+    const main = bootNodeRuntime(args);
+    const runtime = await waitForRuntime(main);
+    console.error(t('ui.tui.cli.headlessReady', { count: runtime.listSessions().length }));
+  })().catch((error) => {
     console.error(t('ui.tui.cli.bootFailed'), error);
     process.exit(1);
-  }
-  waitForRuntime(main)
-    .then((runtime) => {
-      console.error(t('ui.tui.cli.headlessReady', { count: runtime.listSessions().length }));
-    })
-    .catch((error) => {
-      console.error(t('ui.tui.cli.runtimeNotReady'), error);
-      process.exit(1);
-    });
+  });
 }

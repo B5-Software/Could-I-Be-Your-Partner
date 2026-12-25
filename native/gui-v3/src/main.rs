@@ -980,6 +980,23 @@ mod tests {
     }
 
     #[test]
+    fn session_models_and_directory_entries_use_independent_schemas() {
+        let mut state = State::new();
+        for frame in [
+            serde_json::json!({"type":"view","key":"rs:test","stats":{"id":"rs:test","max":65536}}),
+            serde_json::json!({"type":"session_models","key":"rs:test","model":"demo","selected":"pool-1",
+                "entries":[{"id":"pool-1","model":"demo","label":"Demo","default":true}]}),
+            serde_json::json!({"type":"code_tree","key":"rs:test","entries":[{"name":"src","isDir":true}]}),
+        ] {
+            state.apply(serde_json::from_value(frame).unwrap());
+        }
+        assert_eq!(state.session_model_entries[0].id, "pool-1");
+        assert_eq!(state.selected_model_id, "pool-1");
+        assert_eq!(state.chat_ext.stats.max, 65536);
+        assert_eq!(state.code_entries[0].name, "src");
+    }
+
+    #[test]
     fn tray_prefs_settings_sync_and_quit_palette_entry() {
         let mut state = State::fixture(false);
         let entries = ui::modals::palette_entries(&state);

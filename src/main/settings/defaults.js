@@ -93,6 +93,7 @@ module.exports = function createDefaultSettings({ DEFAULT_DECISION_SETTINGS }) {
     // - vm.*         : QEMU 运行参数与资源目录（assetsDir 为空 = userData/vm）
     runtime: {
       location: 'host',
+      backendEngine: 'node',
       workspaceMode: 'shared',
       vm: {
         variant: 'base',

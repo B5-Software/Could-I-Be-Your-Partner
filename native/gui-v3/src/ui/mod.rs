@@ -61,6 +61,30 @@ pub const WINDOW_TOOLS: &[(&str, &str, &str)] = &[
     ("voice-bar", "v3.window.voiceBar", "microphone"),
 ];
 
+fn render_gated_feature(p: &mut Canvas, s: &mut State, c: Colors, area: R, feature_label: &str) {
+    let cw = area.w.min(460).max(260);
+    let ch = 188;
+    let card = r(area.x + (area.w - cw) / 2, area.y + ((area.h - ch) / 2).max(24), cw, ch);
+    p.panel(card, 10, c.line, c.surface);
+    p.icon("shield-half", r(card.x + cw / 2 - 16, card.y + 20, 32, 32), c.muted);
+    p.text(
+        r(card.x + 20, card.y + 60, cw - 40, 24),
+        tr("backend.engine.unavailableTitle"),
+        15,
+        SEMIBOLD,
+        c.ink,
+        CENTER,
+    );
+    let body = crate::i18n::tf("backend.engine.unavailableBody", &[("feature", feature_label)]);
+    p.prose(r(card.x + 24, card.y + 88, cw - 48, 42), &body, 12, NORMAL, Some(c.sub));
+    let btn_label = tr("backend.engine.switchToNode");
+    let bw = (p.width_of(btn_label, 13, MEDIUM) + 32).min(cw - 48).max(160);
+    let btn = r(card.x + (cw - bw) / 2, card.y + ch - 46, bw, 32);
+    let hot = link(s, btn, SwitchBackendEngine("node"));
+    p.round(btn, 6, if hot { mix_color(c.primary, c.bg, 0.14) } else { c.primary });
+    p.text(btn, btn_label, 13, MEDIUM, c.primary_fg, CENTER);
+}
+
 pub fn link(s: &mut State, b: R, id: Action) -> bool {
     let hover = b.hit(s.mouse.0, s.mouse.1);
     s.hits.push((b, id));
@@ -792,15 +816,31 @@ pub fn render_with_input(p: &mut Canvas, s: &mut State, max: bool, snap: bool,
         Page::Chat | Page::Babe => chat::render(p, s, c, main_area, snap, paint_input),
         Page::Code => code::render(p, s, c, main_area, snap, paint_input),
         Page::SuperAgent => {
-            workspace::render_superagent(p, s, c, main_area, snap);
-            if !snap && s.showing_overlay() { paint_input(p, s.input); }
+            if !s.feature_supported("superAgent") {
+                render_gated_feature(p, s, c, main_area, "SuperAgent");
+            } else {
+                workspace::render_superagent(p, s, c, main_area, snap);
+                if !snap && s.showing_overlay() { paint_input(p, s.input); }
+            }
         }
-        Page::Quant => workspace::render_quant(p, s, c, main_area, snap),
+        Page::Quant => {
+            if !s.feature_supported("quant") {
+                render_gated_feature(p, s, c, main_area, "Quant");
+            } else {
+                workspace::render_quant(p, s, c, main_area, snap);
+            }
+        }
         Page::Tools => panels::render_tools(p, s, c, main_area),
         Page::Skills => panels::render_skills(p, s, c, main_area),
         Page::Knowledge => panels::render_knowledge(p, s, c, main_area),
         Page::Memory => panels::render_memory(p, s, c, main_area),
-        Page::Automation => panels::render_automation(p, s, c, main_area),
+        Page::Automation => {
+            if !s.feature_supported("automation") {
+                render_gated_feature(p, s, c, main_area, "Automation");
+            } else {
+                panels::render_automation(p, s, c, main_area);
+            }
+        }
         Page::History => panels::render_history(p, s, c, main_area),
         Page::Settings => settings::render(p, s, c, main_area),
         Page::About => panels::render_about(p, s, c, main_area),

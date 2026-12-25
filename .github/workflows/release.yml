@@ -18,6 +18,11 @@ on:
         description: Publish existing build artifacts (leave empty for normal version detection)
         required: false
         type: string
+      include_full_electron:
+        description: Also build legacy full offline Electron + Node installers alongside default Rust-first slim packages
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -65,6 +70,11 @@ jobs:
           cargo +1.99.1 fmt --manifest-path native/wallet-signer/Cargo.toml --check
           cargo +1.99.1 test --manifest-path native/wallet-signer/Cargo.toml --locked
           cargo +1.99.1 clippy --manifest-path native/wallet-signer/Cargo.toml --all-targets --locked -- -D warnings
+          cargo +1.99.1 test --manifest-path native/baby/Cargo.toml
+          cargo +1.99.1 clippy --manifest-path native/baby/Cargo.toml --all-targets -- -D warnings
+          cargo +1.99.1 build --release --manifest-path native/baby/Cargo.toml --bin cibyp-backend-rs --bin cibyp-tui-rs
+          node --test tests/unit/source-integrity.test.cjs tests/unit/backend-engine.test.cjs
+          node tests/integration/dual-backend.cjs
           node --test tests/integration/quant-native-engine.test.cjs tests/integration/quant-strategies.test.cjs tests/integration/quant-event-replay.test.cjs tests/integration/quant-native-safety.test.cjs tests/integration/quant-execution-outbox.test.cjs
           node tests/integration/quant-native-backend.cjs --bundled
           node tests/integration/quant-event-replay.test.cjs --bundled
@@ -139,21 +149,33 @@ jobs:
         include:
           - name: win-x64
             os: windows-latest
+            arch: x64
+            slim_script: build:slim:win:x64
             script: build:win:x64
           - name: win-arm64
             os: windows-11-arm
+            arch: arm64
+            slim_script: build:slim:win:arm64
             script: build:win:arm64
           - name: mac-x64
             os: macos-26-intel
+            arch: x64
+            slim_script: build:slim:mac:x64
             script: build:mac:x64
           - name: mac-arm64
             os: macos-latest
+            arch: arm64
+            slim_script: build:slim:mac:arm64
             script: build:mac:arm64
           - name: linux-x64
             os: ubuntu-latest
+            arch: x64
+            slim_script: build:slim:linux:x64
             script: build:linux:x64
           - name: linux-arm64
             os: ubuntu-24.04-arm
+            arch: arm64
+            slim_script: build:slim:linux:arm64
             script: build:linux:arm64
     runs-on: ${{ matrix.os }}
     steps:
@@ -195,13 +217,36 @@ jobs:
             assets/node
           key: assets-${{ matrix.name }}-${{ hashFiles('scripts/download-voice-models.js', 'scripts/fetch-assets.sh', 'scripts/fetch-assets.ps1', 'scripts/download-aria2.js', 'scripts/build-ime-dicts.js', 'build/cli/node-runtime.json') }}
 
-      - name: Build (${{ matrix.name }})
+      - name: Prepare UI fonts and lightweight build assets
+        run: npm run prepare-build-assets && npm run download-assets
+
+      - name: Build macOS native tray helper
+        if: runner.os == 'macOS'
+        run: node scripts/build-macos-tray.js ${{ matrix.arch }}
+
+      - name: Build sealed Rust-first slim package (${{ matrix.name }})
+        run: npm run ${{ matrix.slim_script }}
+
+      - name: Upload sealed slim package (zero Node / zero Electron)
+        uses: actions/upload-artifact@v7
+        with:
+          name: slim-${{ matrix.name }}
+          path: |
+            dist/cibyp-slim-*.zip
+            dist/cibyp-slim-*.tar.gz
+            dist/cibyp-slim-*.json
+          if-no-files-found: error
+
+      - name: Build full offline Electron installer (${{ matrix.name }})
+        if: inputs.include_full_electron == true
         run: npm run ${{ matrix.script }}
 
       - name: Archive complete GitHub runtime
+        if: inputs.include_full_electron == true
         run: node scripts/prepare-npm.cjs --archive
 
-      - name: Upload artifacts
+      - name: Upload full Electron installers
+        if: inputs.include_full_electron == true
         uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.name }}
@@ -215,6 +260,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload portable runtime
+        if: inputs.include_full_electron == true
         uses: actions/upload-artifact@v7
         with:
           name: npm-${{ matrix.name }}
