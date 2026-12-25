@@ -2833,13 +2833,25 @@ impl App {
                         }
                     }
                     "clipboard" => {
-                        let dest = Self::capture_temp_path("clip");
-                        if let Some(path) = clipboard_image_to_png(self.hwnd, &dest) {
-                            self.s.draft.files.push(path.to_string_lossy().into_owned());
+                        let files = read_clipboard_files(self.hwnd);
+                        if !files.is_empty() {
+                            for p in files {
+                                let s = p.to_string_lossy().into_owned();
+                                if !self.s.draft.files.contains(&s) {
+                                    self.s.draft.files.push(s);
+                                }
+                            }
                             self.close_modal();
                             self.tell(tr("v3.ui.cc942370"));
                         } else {
-                            self.tell(tr("v3.ui.f7e9afda"));
+                            let dest = Self::capture_temp_path("clip");
+                            if let Some(path) = clipboard_image_to_png(self.hwnd, &dest) {
+                                self.s.draft.files.push(path.to_string_lossy().into_owned());
+                                self.close_modal();
+                                self.tell(tr("v3.ui.cc942370"));
+                            } else {
+                                self.tell(tr("v3.ui.f7e9afda"));
+                            }
                         }
                     }
                     "file" => {
@@ -5154,11 +5166,23 @@ impl App {
                     }
                 }
                 PASTE_IMAGE => {
-                    let dest = Self::capture_temp_path("paste");
-                    if let Some(path) = clipboard_image_to_png(self.hwnd, &dest) {
-                        self.s.draft.files.push(path.to_string_lossy().into_owned());
+                    let files = read_clipboard_files(self.hwnd);
+                    if !files.is_empty() {
+                        for p in files {
+                            let s = p.to_string_lossy().into_owned();
+                            if !self.s.draft.files.contains(&s) {
+                                self.s.draft.files.push(s);
+                            }
+                        }
                         self.tell(tr("v3.ui.fa52e5c8"));
                         invalidate(self.hwnd);
+                    } else {
+                        let dest = Self::capture_temp_path("paste");
+                        if let Some(path) = clipboard_image_to_png(self.hwnd, &dest) {
+                            self.s.draft.files.push(path.to_string_lossy().into_owned());
+                            self.tell(tr("v3.ui.fa52e5c8"));
+                            invalidate(self.hwnd);
+                        }
                     }
                 }
                 WM_ACTIVATE if (w as u16) == WA_INACTIVE as u16 => { self.commit_title(); return None; }

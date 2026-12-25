@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 base64.workspace = true
 bytes.workspace = true
+chrono.workspace = true
 cibyp-baby-core = { path = "../cibyp-baby-core" }
 cibyp-protocol = { path = "../cibyp-protocol" }
 futures.workspace = true

@@ -28,6 +28,8 @@ if (typeof i18nRegister === 'function') i18nRegister("de", {
   "agent.toolReturn.unknown_tool": "Unbekanntes Werkzeug: {name}",
   "agent.toolSchema.webFetch": "Webinhalte in fortsetzbaren Abschnitten lesen. Mit ref und nextOffset alle übrigen Inhalte lesen; maxChars=0 liest ausdrücklich alles. Markdown entfernt Skripte und Navigation; format=html behält die Quelle. Momentaufnahmen bleiben 30 Minuten verfügbar; der URL-Cache gilt 5 Minuten und kann mit refresh umgangen werden.",
   "agent.toolSchema.webSearch": "Mit Bing, Exa, Parallel, TinyFish oder Fusion suchen. Kompakte Ergebnisse enthalten URLs, Anbieterfehler und eine gespeicherte ref. Mit ref/resultOffset weitere Ergebnisse oder mit ref/offset/maxChars den vollständigen Quelltext ohne erneute Suche lesen. Relevante URLs zur Prüfung abrufen; unpassende Treffer sind keine Belege.",
+  "backend.engine.autoDeclineUnsupported": "Vom aktuellen Backend nicht unterstützte Werkzeuge automatisch ablehnen",
+  "backend.engine.autoDeclineUnsupportedDesc": "Wenn aktiviert, werden Node-spezifische Werkzeugaufrufe im leichten Rust-Backend sofort abgelehnt, ohne nach einem Backend-Wechsel zu fragen.",
   "backend.engine.busyPrompt": "Aktive Aufgaben laufen; zuerst stoppen oder mit --force wechseln.",
   "backend.engine.desc": "Zwischen vollständigem Node-Backend und leichtem Rust-Backend wechseln (startet das Backend automatisch neu und hält Frontends verbunden). Das Rust-Backend bietet Chat, Code, Dateien, Suche, Terminal, MCP und Hardware bei minimalem RAM.",
   "backend.engine.node": "Vollständiges Node-Backend",

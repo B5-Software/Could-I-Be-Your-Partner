@@ -26,6 +26,8 @@
   "agent.toolReturn.unknown_tool": "未知工具: {name}",
   "agent.toolSchema.webFetch": "按可续读分页方式读取网页内容。使用 ref 和 nextOffset 读取全部剩余文本；maxChars=0 明确表示读取全部。默认 markdown 格式会移除脚本和导航，format=html 保留原始源码。快照保留 30 分钟；URL 缓存保留 5 分钟，传入 refresh 可绕过缓存。",
   "agent.toolSchema.webSearch": "使用 Bing、Exa、Parallel、TinyFish 或 Fusion 搜索。紧凑结果包含 URL、失败的提供方和可续读的 ref。使用 ref/resultOffset 获取更多结果，或用 ref/offset/maxChars 直接读取完整原文而无需重新搜索。请抓取相关 URL 核实；无关结果不构成证据。",
+  "backend.engine.autoDeclineUnsupported": "自动拒绝当前后端不支持的工具请求",
+  "backend.engine.autoDeclineUnsupportedDesc": "开启后，当 AI 在纯 Rust 轻量后端调用需要完整 Node 后端的工具时，将直接自动拒绝并继续纯 Rust 运行，不再弹窗询问是否切换后端。",
   "backend.engine.busyPrompt": "当前有运行中的任务，请先停止任务或使用强制切换。",
   "backend.engine.desc": "自由切换 Node 完整后端与纯 Rust 轻量后端（自动重启后台并保持当前连接）。Rust 后端仅保留核心对话、编程、文件、搜索、终端、MCP 与硬件能力，常驻内存极低。",
   "backend.engine.node": "Node 完整后端",

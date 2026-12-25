@@ -2624,6 +2624,133 @@ function createAgentRuntime({
     }
     return Promise.allSettled([walletStopped, superStopped]);
   };
+  runtime.exportHotSessions = async () => {
+    const snapshots = [];
+    for (const session of sessions.values()) {
+      if (session.profile !== 'default') continue;
+      const a = session.agent;
+      if (!a?.contextManager) continue;
+      const history = a.contextManager.getHistoryMessages();
+      if (!history.length) continue;
+      try {
+        if (!a.temporary) await a.saveToHistory?.({ strict: false });
+      } catch {
+        /* best effort */
+      }
+      snapshots.push({
+        key: session.key,
+        mode: session.mode,
+        title: session.title || a.title || '',
+        historyId: a.conversationId || session.durableConversationId || '',
+        workspacePath: a.workspacePath || a.codeWorkspacePath || '',
+        workspaceExplicit: Boolean(a.workspaceExplicit),
+        temporary: Boolean(a.temporary),
+        minimalMode: Boolean(a.minimalMode),
+        poolEntryId: a.llmOverride?.poolEntryId || null,
+        reasoningEffort: a.llmOverride?.reasoningEffort || null,
+        approvalPolicy: a.approvalPolicy || null,
+        messages: history,
+        workingContext: a.contextManager.exportWorkingState(),
+        sessionUsage: a.sessionUsage || {},
+        sessionCostUSD: computeSessionCost(a, getSettings?.()) || 0,
+        workingMs: a.workingMs || 0,
+        createdAt: session.createdAt || Date.now(),
+        updatedAt: Date.now(),
+      });
+    }
+    return snapshots;
+  };
+
+  runtime.importHotSessions = async (hotSessions = []) => {
+    if (!Array.isArray(hotSessions) || !hotSessions.length) return 0;
+    let imported = 0;
+    for (const snap of hotSessions) {
+      if (!snap || !snap.key) continue;
+      try {
+        const session = createSession({
+          key: String(snap.key),
+          mode: String(snap.mode || 'chat'),
+          workspacePath: snap.workspacePath || null,
+          codeWorkspacePath: snap.mode === 'code' ? snap.workspacePath || null : null,
+          minimalMode: Boolean(snap.minimalMode),
+          temporary: Boolean(snap.temporary),
+          conversationId: snap.historyId || null,
+        });
+        await runtime.initialize(session.key, { includeView: false });
+        const a = session.agent;
+        if (snap.title) {
+          session.title = String(snap.title);
+          a.title = String(snap.title);
+        }
+        if (snap.workspacePath) {
+          a.workspacePath = String(snap.workspacePath);
+          if (session.mode === 'code') a.codeWorkspacePath = String(snap.workspacePath);
+        }
+        if (snap.poolEntryId || snap.reasoningEffort) {
+          a.llmOverride = {
+            ...(a.llmOverride || {}),
+            ...(snap.poolEntryId ? { poolEntryId: snap.poolEntryId } : {}),
+            ...(snap.reasoningEffort ? { reasoningEffort: snap.reasoningEffort } : {}),
+          };
+        }
+        if (snap.approvalPolicy) a.approvalPolicy = String(snap.approvalPolicy);
+        if (snap.workingMs) a.workingMs = Number(snap.workingMs) || 0;
+        // Hydrate exact workingContext v2 & frozen systemPrompt to preserve LLM KV prefix cache!
+        const msgs = Array.isArray(snap.messages) ? snap.messages : [];
+        a.contextManager.loadFromHistory(msgs, snap.workingContext || null);
+        if (snap.workingContext?.systemPrompt?.content) {
+          const frozenSys = String(snap.workingContext.systemPrompt.content);
+          a.contextManager.systemPrompt = { role: 'system', content: frozenSys };
+          a.contextManager._latestSystemPrompt = frozenSys;
+          if (!a.contextManager._admittedSources) {
+            a.contextManager._admittedSources = new Map([['系统提示', frozenSys]]);
+          }
+        }
+        emit({ type: 'view-changed', key: session.key });
+        imported++;
+
+        // If switched from Rust due to an approved Node-only tool call, execute it and resume turn!
+        const resumeTc = snap.resumeToolCall;
+        if (resumeTc && resumeTc.id && resumeTc.name && !session.busy) {
+          session.busy = true;
+          session.status = 'running';
+          session.startedAt = Date.now();
+          session.stopRequested = false;
+          const runId = ++a.runId;
+          a.stopped = false;
+          a.running = true;
+          a._emitWorkingStatus?.('working');
+          const runResume = async () => {
+            try {
+              const callId = String(resumeTc.id);
+              const toolName = String(resumeTc.name);
+              const toolArgs = resumeTc.args && typeof resumeTc.args === 'object' ? resumeTc.args : {};
+              handleToolCall(session, toolName, toolArgs, 'calling', null, callId);
+              const result = await a.executeTool(toolName, toolArgs, callId);
+              const ok = !(result && typeof result === 'object' && result.ok === false);
+              handleToolCall(session, toolName, toolArgs, ok ? 'done' : 'error', result, callId);
+              a.contextManager.addToolResult(callId, toolName, result);
+              await a.saveToHistory?.({ strict: false });
+              if (session.stopRequested || a.runId !== runId) return;
+              // Do NOT mutate frozen systemPrompt on resume so provider KV prefix cache stays warm!
+              await a.agentLoop(runId);
+              await a.saveToHistory?.({ strict: false });
+            } catch (error) {
+              session.lastError = error.message;
+              emit({ type: 'message', key: session.key, role: 'system', content: error.message });
+            } finally {
+              await finishAgentRun(session);
+            }
+          };
+          void runResume();
+        }
+      } catch (err) {
+        log.warn?.('[hot-handoff] Failed restoring session ' + snap.key + ': ' + err.message);
+      }
+    }
+    return imported;
+  };
+
   runtime.persistInterruptedSessions = () =>
     Promise.allSettled(
       [...sessions.values()]

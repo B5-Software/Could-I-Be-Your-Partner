@@ -362,6 +362,10 @@ pub struct TokenUsage {
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
     pub total_tokens: u64,
+    #[serde(default)]
+    pub cached_tokens: u64,
+    #[serde(default)]
+    pub cache_creation_tokens: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -1148,6 +1152,46 @@ fn build_responses_body(cfg: &LlmConfig, messages: &[Value], tools: &[Value]) ->
 fn build_anthropic_body(cfg: &LlmConfig, messages: &[Value], tools: &[Value]) -> Value {
     let mut system_parts = Vec::new();
     let mut conv = Vec::new();
+    let convert_content = |c: &Value| -> Value {
+        if let Some(s) = c.as_str() {
+            return json!(s);
+        }
+        if let Some(parts) = c.as_array() {
+            let mut blocks = Vec::new();
+            for p in parts {
+                match p.get("type").and_then(Value::as_str).unwrap_or("") {
+                    "text" => {
+                        if let Some(t) = p.get("text").and_then(Value::as_str) {
+                            blocks.push(json!({"type": "text", "text": t}));
+                        }
+                    }
+                    "image_url" => {
+                        if let Some(url) = p
+                            .pointer("/image_url/url")
+                            .or_else(|| p.get("image_url"))
+                            .and_then(Value::as_str)
+                            && let Some(rest) = url.strip_prefix("data:")
+                            && let Some((mime, b64)) = rest.split_once(";base64,")
+                        {
+                            blocks.push(json!({
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": mime,
+                                    "data": b64
+                                }
+                            }));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !blocks.is_empty() {
+                return Value::Array(blocks);
+            }
+        }
+        json!("")
+    };
     for m in messages {
         let role = m.get("role").and_then(Value::as_str).unwrap_or("user");
         let text = m.get("content").and_then(Value::as_str).unwrap_or("");
@@ -1195,7 +1239,7 @@ fn build_anthropic_body(cfg: &LlmConfig, messages: &[Value], tools: &[Value]) ->
             }
             conv.push(json!({"role": "assistant", "content": blocks}));
         } else {
-            conv.push(json!({"role": role, "content": text}));
+            conv.push(json!({"role": role, "content": convert_content(&m["content"])}));
         }
     }
     let mut body = json!({
@@ -1254,6 +1298,17 @@ fn consume_openai_event<F: FnMut(StreamDelta)>(
         if let Some(tt) = u.get("total_tokens").and_then(Value::as_u64) {
             usage.total_tokens = tt;
         }
+        if let Some(cached) = u
+            .pointer("/prompt_tokens_details/cached_tokens")
+            .or_else(|| u.get("prompt_cache_hit_tokens"))
+            .or_else(|| u.get("cache_read_input_tokens"))
+            .and_then(Value::as_u64)
+        {
+            usage.cached_tokens = cached;
+        }
+        if let Some(cc) = u.get("cache_creation_input_tokens").and_then(Value::as_u64) {
+            usage.cache_creation_tokens = cc;
+        }
     }
     // OpenAI Responses API events
     if let Some(kind) = ev.get("type").and_then(Value::as_str) {
@@ -1298,6 +1353,12 @@ fn consume_openai_event<F: FnMut(StreamDelta)>(
                 }
                 if let Some(tt) = u.get("total_tokens").and_then(Value::as_u64) {
                     usage.total_tokens = tt;
+                }
+                if let Some(cached) = u
+                    .pointer("/input_tokens_details/cached_tokens")
+                    .and_then(Value::as_u64)
+                {
+                    usage.cached_tokens = cached;
                 }
             }
         }
@@ -1378,7 +1439,17 @@ fn consume_anthropic_event<F: FnMut(StreamDelta)>(
                 .pointer("/message/usage/input_tokens")
                 .and_then(Value::as_u64)
             {
-                usage.prompt_tokens = pt;
+                let cr = ev
+                    .pointer("/message/usage/cache_read_input_tokens")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let cc = ev
+                    .pointer("/message/usage/cache_creation_input_tokens")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                usage.prompt_tokens = pt.saturating_add(cr).saturating_add(cc);
+                usage.cached_tokens = cr;
+                usage.cache_creation_tokens = cc;
             }
         }
         "message_delta" => {

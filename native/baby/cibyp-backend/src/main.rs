@@ -15,6 +15,7 @@ mod v3_settings;
 
 use bytes::Bytes;
 use cibyp_baby_core::agent::AgentRuntime;
+use cibyp_baby_core::budget::{budget_get_status, budget_summary_text, check_budget_exceeded, usage_get_range};
 use cibyp_baby_core::proxy::ProxyConfig;
 use cibyp_baby_core::tools::tool_catalog_items;
 use cibyp_protocol::capabilities::{
@@ -29,8 +30,8 @@ use cibyp_protocol::disk::{
     DataPaths, add_knowledge, add_memory, atomic_write_json, clear_auto_memories,
     default_babe_relationship, delete_knowledge, delete_memory, delete_skill, edit_auto_memory,
     load_auto_memories, load_babe_relationship, load_bundled_skills, load_knowledge, load_memories,
-    load_skills, load_todos, mutate_todos, read_json_or, remove_auto_memory,
-    save_babe_relationship, save_skill, save_todos, update_knowledge, update_memory,
+    load_skills, load_todo_state, load_todos, mutate_todos, read_json_or, remove_auto_memory,
+    save_babe_relationship, save_skill, update_knowledge, update_memory,
 };
 use cibyp_protocol::logging::{self, LogLevel};
 use cibyp_protocol::instance_lock::{LockAcquireResult, acquire_instance_lock};
@@ -49,7 +50,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
-use switcher::{SwitchContext, perform_rust_to_node_switch};
+use switcher::{SwitchContext, ensure_node_installed_and_switch, perform_rust_to_node_switch};
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, watch};
 
@@ -798,7 +799,23 @@ async fn dispatch_rpc(state: &Arc<ServerState>, method: &str, args: Vec<Value>) 
         }
         "compactSession" => {
             let key = args.first().and_then(Value::as_str).unwrap_or_default();
-            match state.runtime.compact_session(key).await {
+            let focus = args.get(1).and_then(Value::as_str).unwrap_or("");
+            match state.runtime.compact_session_with_focus(key, focus).await {
+                Ok(value) => json!({"result":value}),
+                Err(error) => json!({"error":error}),
+            }
+        }
+        "setMinimalMode" => {
+            let key = args.first().and_then(Value::as_str).unwrap_or_default();
+            let enabled = args.get(1).and_then(Value::as_bool).unwrap_or(false);
+            match state.runtime.set_minimal_mode(key, enabled).await {
+                Ok(value) => json!({"result":value}),
+                Err(error) => json!({"error":error}),
+            }
+        }
+        "undo" => {
+            let key = args.first().and_then(Value::as_str).unwrap_or_default();
+            match state.runtime.undo_session(key).await {
                 Ok(value) => json!({"result":value}),
                 Err(error) => json!({"error":error}),
             }
@@ -846,10 +863,16 @@ async fn dispatch_rpc(state: &Arc<ServerState>, method: &str, args: Vec<Value>) 
                 .and_then(|v| v.as_str().or_else(|| v.get("action").and_then(Value::as_str)))
                 .unwrap_or("");
             match action {
-                "compact" => match state.runtime.compact_session(key).await {
-                    Ok(value) => json!({"result":value}),
-                    Err(error) => json!({"error":error}),
-                },
+                "compact" | "compactNow" => {
+                    let focus = args
+                        .get(2)
+                        .and_then(|v| v.as_array()?.first()?.as_str().or_else(|| v.as_str()))
+                        .unwrap_or("");
+                    match state.runtime.compact_session_with_focus(key, focus).await {
+                        Ok(value) => json!({"result": {"ok": value["ok"] != false, "result": value}}),
+                        Err(error) => json!({"error":error}),
+                    }
+                }
                 "proactiveSend" => {
                     let prompt = "Send a warm, natural proactive check-in message in character based on our relationship and memories.".to_owned();
                     match state.runtime.send_message(key, prompt).await {
@@ -917,7 +940,20 @@ async fn dispatch_rpc(state: &Arc<ServerState>, method: &str, args: Vec<Value>) 
                         .or_else(|| v.get("text").and_then(Value::as_str).map(str::to_owned))
                 })
                 .unwrap_or_default();
-            match state.runtime.send_message(key, text).await {
+            let attachments = args
+                .get(2)
+                .and_then(Value::as_array)
+                .cloned()
+                .or_else(|| {
+                    args.get(1)
+                        .and_then(|v| v.get("attachments").and_then(Value::as_array).cloned())
+                })
+                .unwrap_or_default();
+            match state
+                .runtime
+                .send_message_with_attachments(key, text, attachments)
+                .await
+            {
                 Ok(v) => json!({ "result": v }),
                 Err(e) => json!({ "error": e }),
             }
@@ -979,22 +1015,17 @@ async fn dispatch_rpc(state: &Arc<ServerState>, method: &str, args: Vec<Value>) 
         }
         "getTodos" => json!({ "result": load_todos(&state.runtime.paths) }),
         "toggleTodo" => {
-            let id = args.first().and_then(Value::as_str).unwrap_or("");
-            let mut items = load_todos(&state.runtime.paths);
-            for item in &mut items {
-                let cur_id = item
-                    .get("id")
-                    .map(|v| v.as_u64().map(|n| n.to_string()).unwrap_or_else(|| v.as_str().unwrap_or("").to_owned()))
-                    .unwrap_or_default();
-                if cur_id == id {
-                    let cur = item.get("done").and_then(Value::as_bool).unwrap_or(false);
-                    item["done"] = json!(!cur);
-                    item["completed"] = json!(!cur);
+            let id = args.first().cloned().unwrap_or(Value::Null);
+            match mutate_todos(&state.runtime.paths, &json!({"action": "toggle", "id": id})) {
+                Ok(res) => {
+                    state
+                        .runtime
+                        .publish("todo:state", json!({"items": res["items"], "state": res["state"]}))
+                        .await;
+                    json!({ "result": res["items"] })
                 }
+                Err(e) => json!({ "error": e }),
             }
-            let _ = save_todos(&state.runtime.paths, &items);
-            state.runtime.publish("todo:state", json!({"items": items})).await;
-            json!({ "result": items })
         }
         "settings:catalog" => json!({ "result": v3_settings::catalog(&state.repo_root) }),
         "ipc:invoke" | "ipc:send" => {
@@ -1032,7 +1063,8 @@ async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -
             let id = args
                 .first()
                 .and_then(|v| v.as_str().or_else(|| v.get("id").and_then(Value::as_str)))
-                .unwrap_or("");
+                .unwrap_or("")
+                .to_owned();
             let s = state.runtime.get_settings().await;
             let default_mirror = s
                 .pointer("/resources/mirror")
@@ -1041,19 +1073,48 @@ async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -
             let mirror = args
                 .get(1)
                 .and_then(|v| v.as_str().or_else(|| v.get("mirror").and_then(Value::as_str)))
-                .unwrap_or(default_mirror);
+                .unwrap_or(default_mirror)
+                .to_owned();
+            let async_mode = args
+                .get(2)
+                .and_then(|v| v.get("background").and_then(Value::as_bool))
+                .or_else(|| args.first().and_then(|v| v.get("background").and_then(Value::as_bool)))
+                .unwrap_or(false);
             let proxy = ProxyConfig::from_settings(&s);
-            match runtime_resources::install_runtime_component(
-                &state.runtime.paths.user_data,
-                &state.repo_root,
-                id,
-                mirror,
-                &proxy,
-            )
-            .await
-            {
-                Ok(v) => json!({ "result": v }),
-                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            if async_mode {
+                let ud = state.runtime.paths.user_data.clone();
+                let rr = state.repo_root.clone();
+                let rt = Arc::clone(&state.runtime);
+                let id_c = id.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = runtime_resources::install_runtime_component(
+                        &ud,
+                        &rr,
+                        &id_c,
+                        &mirror,
+                        &proxy,
+                        Some(&rt),
+                    )
+                    .await
+                    {
+                        logging::error("resources", format!("background install failed ({id_c}): {e}"));
+                    }
+                });
+                json!({ "result": { "ok": true, "started": true, "id": id } })
+            } else {
+                match runtime_resources::install_runtime_component(
+                    &state.runtime.paths.user_data,
+                    &state.repo_root,
+                    &id,
+                    &mirror,
+                    &proxy,
+                    Some(&state.runtime),
+                )
+                .await
+                {
+                    Ok(v) => json!({ "result": v }),
+                    Err(e) => json!({ "result": { "ok": false, "error": e } }),
+                }
             }
         }
         "runtime-components:uninstall" => {
@@ -1064,19 +1125,36 @@ async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -
             }
         }
         "runtime:getLocation" => json!({ "result": { "location": "host", "engine": "rust" } }),
-        "todo:get" => json!({ "result": load_todos(&state.runtime.paths) }),
+        "todo:get" => json!({ "result": load_todo_state(&state.runtime.paths) }),
         "todo:mutate" => {
             let req = args.first().cloned().unwrap_or_else(|| json!({}));
             match mutate_todos(&state.runtime.paths, &req) {
                 Ok(res) => {
                     state
                         .runtime
-                        .publish("todo:state", json!({"items": res["items"]}))
+                        .publish("todo:state", json!({"items": res["items"], "state": res["state"]}))
                         .await;
                     json!({ "result": res })
                 }
                 Err(e) => json!({ "result": { "ok": false, "error": e } }),
             }
+        }
+        "usage:getRange" => {
+            let period = args.first().and_then(Value::as_str).unwrap_or("daily");
+            let s = state.runtime.get_settings().await;
+            json!({ "result": usage_get_range(&s, period) })
+        }
+        "budget:getStatus" => {
+            let s = state.runtime.get_settings().await;
+            json!({ "result": budget_get_status(&s) })
+        }
+        "budget:check" => {
+            let s = state.runtime.get_settings().await;
+            json!({ "result": check_budget_exceeded(&s) })
+        }
+        "budget:summary" => {
+            let s = state.runtime.get_settings().await;
+            json!({ "result": budget_summary_text(&s) })
         }
         "memory:search" | "memory:get" => {
             let q = args
@@ -1796,6 +1874,7 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    runtime.set_repo_root(cli.repo_root.clone()).await;
     logging::init(&cli.user_data, &runtime.get_settings().await);
     logging::info(
         "boot",
@@ -1836,6 +1915,10 @@ async fn main() {
             web_host = w.host;
             web_port = w.port;
         }
+        if !h.hot_sessions.is_empty() {
+            let imported = runtime.import_hot_sessions(&h.hot_sessions).await;
+            logging::info("boot", format!("imported {imported} hot-handoff session(s) preserving prompt cache"));
+        }
     }
 
     let listener = match TcpListener::bind((bind_host.as_str(), bind_port)).await {
@@ -1871,6 +1954,30 @@ async fn main() {
         serve_ui: false,
         repo_root: cli.repo_root.clone(),
     });
+
+    // Wire universal Node-only tool auto-switch handler across ALL frontends (V3, V1/V2, WebUI, TUI, Mini)
+    {
+        let st_for_switch = Arc::clone(&state);
+        runtime
+            .set_node_switch_handler(Arc::new(move |_sess_key, _tool, _args| {
+                let st = Arc::clone(&st_for_switch);
+                Box::pin(async move {
+                    let ctx = st.switch_ctx.lock().await.clone();
+                    let sessions = st.export_web_sessions().await;
+                    let tx = st.shutdown_tx.clone();
+                    Ok(ensure_node_installed_and_switch(
+                        &ctx,
+                        &st.runtime,
+                        sessions,
+                        Arc::new(move |code| {
+                            let _ = tx.send(Some(code));
+                        }),
+                    )
+                    .await)
+                })
+            }))
+            .await;
+    }
 
     // Optional separate WebUI HTTP server on preserved port (e.g., 3456)
     let mut web_task = None;

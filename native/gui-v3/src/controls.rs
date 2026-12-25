@@ -16,7 +16,7 @@ use windows_sys::Win32::{
     UI::{
         Controls::*,
         Input::KeyboardAndMouse::*,
-        Shell::{DefSubclassProc, SetWindowSubclass},
+        Shell::{DefSubclassProc, DragQueryFileW, HDROP, SetWindowSubclass},
         WindowsAndMessaging::*,
     },
 };
@@ -309,8 +309,67 @@ pub fn read_clipboard_text(hwnd: HWND) -> Option<String> {
     }
 }
 
-pub fn has_clipboard_image() -> bool {
-    unsafe { IsClipboardFormatAvailable(8) != 0 && IsClipboardFormatAvailable(13) == 0 }
+fn png_clipboard_format() -> u32 {
+    static FMT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *FMT.get_or_init(|| {
+        let name: Vec<u16> = "PNG\0".encode_utf16().collect();
+        unsafe { RegisterClipboardFormatW(name.as_ptr()) }
+    })
+}
+
+pub fn has_clipboard_files() -> bool {
+    unsafe { IsClipboardFormatAvailable(15) != 0 } // CF_HDROP
+}
+
+pub fn has_clipboard_attachment(hwnd: HWND) -> bool {
+    if has_clipboard_files() {
+        return true;
+    }
+    let has_img = unsafe {
+        let png_fmt = png_clipboard_format();
+        (png_fmt != 0 && IsClipboardFormatAvailable(png_fmt) != 0)
+            || IsClipboardFormatAvailable(17) != 0
+            || IsClipboardFormatAvailable(8) != 0
+    };
+    if !has_img {
+        return false;
+    }
+    if unsafe { IsClipboardFormatAvailable(13) == 0 } {
+        return true;
+    }
+    read_clipboard_text(hwnd).is_none_or(|t| t.trim().is_empty())
+}
+
+pub fn read_clipboard_files(hwnd: HWND) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return files;
+        }
+        let h = GetClipboardData(15); // CF_HDROP
+        if !h.is_null() {
+            let hdrop = h as HDROP;
+            let count = DragQueryFileW(hdrop, u32::MAX, null_mut(), 0).min(32);
+            for i in 0..count {
+                let len = DragQueryFileW(hdrop, i, null_mut(), 0);
+                if len == 0 || len > 4096 {
+                    continue;
+                }
+                let mut buf = vec![0u16; (len as usize) + 1];
+                let copied = DragQueryFileW(hdrop, i, buf.as_mut_ptr(), buf.len() as u32);
+                if copied > 0 {
+                    use std::ffi::OsString;
+                    use std::os::windows::ffi::OsStringExt;
+                    let p = PathBuf::from(OsString::from_wide(&buf[..copied as usize]));
+                    if p.is_file() {
+                        files.push(p);
+                    }
+                }
+            }
+        }
+        CloseClipboard();
+    }
+    files
 }
 
 fn write_rgba_png(dest: &Path, width: u32, height: u32, rgba: &[u8]) -> Option<PathBuf> {
@@ -325,46 +384,167 @@ fn write_rgba_png(dest: &Path, width: u32, height: u32, rgba: &[u8]) -> Option<P
     Some(dest.to_path_buf())
 }
 
+fn decode_dib_to_png(slice: &[u8], dest: &Path) -> Option<PathBuf> {
+    if slice.len() < size_of::<BITMAPINFOHEADER>() {
+        return None;
+    }
+    let hdr = unsafe { &*(slice.as_ptr().cast::<BITMAPINFOHEADER>()) };
+    let w = hdr.biWidth.max(0) as u32;
+    let top_down = hdr.biHeight < 0;
+    let h_px = hdr.biHeight.unsigned_abs();
+    let bpp = hdr.biBitCount;
+    let comp = hdr.biCompression;
+    if w == 0 || h_px == 0 || w > 8192 || h_px > 8192 || (bpp != 24 && bpp != 32) {
+        return None;
+    }
+    const BI_BITFIELDS_VAL: u32 = 3;
+    if comp != BI_RGB && comp != BI_BITFIELDS_VAL {
+        return None;
+    }
+    let hdr_size = hdr.biSize as usize;
+    if hdr_size < size_of::<BITMAPINFOHEADER>() || hdr_size > slice.len() {
+        return None;
+    }
+    let extra_masks = if comp == BI_BITFIELDS_VAL && hdr_size == size_of::<BITMAPINFOHEADER>() {
+        12usize
+    } else {
+        0
+    };
+    let palette_bytes = if hdr.biClrUsed > 0 {
+        hdr.biClrUsed as usize * 4
+    } else {
+        0
+    };
+    let header_bytes = hdr_size
+        .saturating_add(extra_masks)
+        .saturating_add(palette_bytes);
+    let stride = (w as usize * bpp as usize).div_ceil(32) * 4;
+    let needed = header_bytes.saturating_add(stride.saturating_mul(h_px as usize));
+    if slice.len() < needed {
+        return None;
+    }
+    // Extract bitfield channel masks for 32-bpp BI_BITFIELDS (default BGRA)
+    let (mut rm, mut gm, mut bm, mut am) = (0x00FF0000u32, 0x0000FF00u32, 0x000000FFu32, 0xFF000000u32);
+    if comp == BI_BITFIELDS_VAL && bpp == 32 {
+        let mask_off = if hdr_size == size_of::<BITMAPINFOHEADER>() {
+            hdr_size
+        } else {
+            40
+        };
+        if slice.len() >= mask_off + 12 {
+            rm = u32::from_le_bytes(slice[mask_off..mask_off + 4].try_into().ok()?);
+            gm = u32::from_le_bytes(slice[mask_off + 4..mask_off + 8].try_into().ok()?);
+            bm = u32::from_le_bytes(slice[mask_off + 8..mask_off + 12].try_into().ok()?);
+            if hdr_size >= 56 && slice.len() >= mask_off + 16 {
+                am = u32::from_le_bytes(slice[mask_off + 12..mask_off + 16].try_into().ok()?);
+            } else {
+                am = 0;
+            }
+        }
+    }
+    let shift_scale = |val: u32, mask: u32| -> u8 {
+        if mask == 0 {
+            return 0;
+        }
+        let tz = mask.trailing_zeros();
+        let max_v = mask >> tz;
+        if max_v == 0 {
+            return 0;
+        }
+        let comp_v = (val & mask) >> tz;
+        ((comp_v as u64 * 255) / max_v as u64).min(255) as u8
+    };
+    let pixels = &slice[header_bytes..needed];
+    let mut rgba = vec![255u8; (w as usize) * (h_px as usize) * 4];
+    let mut any_alpha = false;
+    for y in 0..h_px as usize {
+        let sy = if top_down { y } else { h_px as usize - 1 - y };
+        let row = &pixels[sy * stride..];
+        for x in 0..w as usize {
+            let si = x * (bpp as usize / 8);
+            let di = (y * w as usize + x) * 4;
+            if bpp == 32 && comp == BI_BITFIELDS_VAL {
+                let px = u32::from_le_bytes([row[si], row[si + 1], row[si + 2], row[si + 3]]);
+                rgba[di] = shift_scale(px, rm);
+                rgba[di + 1] = shift_scale(px, gm);
+                rgba[di + 2] = shift_scale(px, bm);
+                let a = if am != 0 { shift_scale(px, am) } else { 255 };
+                if a != 0 && a != 255 {
+                    any_alpha = true;
+                }
+                rgba[di + 3] = a;
+            } else {
+                rgba[di] = row[si + 2];
+                rgba[di + 1] = row[si + 1];
+                rgba[di + 2] = row[si];
+                if bpp == 32 {
+                    let a = row[si + 3];
+                    if a != 0 {
+                        any_alpha = true;
+                    }
+                    rgba[di + 3] = a;
+                } else {
+                    rgba[di + 3] = 255;
+                }
+            }
+        }
+    }
+    if bpp == 32 && !any_alpha {
+        for px in rgba.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+    }
+    write_rgba_png(dest, w, h_px, &rgba)
+}
+
 pub fn clipboard_image_to_png(hwnd: HWND, dest: &Path) -> Option<PathBuf> {
     unsafe {
         if OpenClipboard(hwnd) == 0 {
             return None;
         }
-        let h = GetClipboardData(8); // CF_DIB
         let mut out = None;
-        if !h.is_null() {
-            let size = GlobalSize(h);
-            let ptr = GlobalLock(h).cast::<u8>();
-            if !ptr.is_null() && size >= std::mem::size_of::<BITMAPINFOHEADER>() {
-                let hdr = &*ptr.cast::<BITMAPINFOHEADER>();
-                let w = hdr.biWidth.max(0) as u32;
-                let top_down = hdr.biHeight < 0;
-                let h_px = hdr.biHeight.unsigned_abs();
-                let bpp = hdr.biBitCount;
-                if w > 0 && h_px > 0 && w <= 8192 && h_px <= 8192 && hdr.biCompression == BI_RGB && (bpp == 24 || bpp == 32) {
-                    let palette_bytes = if hdr.biClrUsed > 0 { hdr.biClrUsed as usize * 4 } else { 0 };
-                    let header_bytes = (hdr.biSize as usize).saturating_add(palette_bytes);
-                    let stride = (w as usize * bpp as usize).div_ceil(32) * 4;
-                    let needed = header_bytes.saturating_add(stride.saturating_mul(h_px as usize));
-                    if size >= needed {
-                        let pixels = std::slice::from_raw_parts(ptr.add(header_bytes), stride * h_px as usize);
-                        let mut rgba = vec![255u8; (w as usize) * (h_px as usize) * 4];
-                        for y in 0..h_px as usize {
-                            let sy = if top_down { y } else { h_px as usize - 1 - y };
-                            let row = &pixels[sy * stride..];
-                            for x in 0..w as usize {
-                                let si = x * (bpp as usize / 8);
-                                let di = (y * w as usize + x) * 4;
-                                rgba[di] = row[si + 2];
-                                rgba[di + 1] = row[si + 1];
-                                rgba[di + 2] = row[si];
-                                rgba[di + 3] = 255;
-                            }
+        // 1. Prefer raw registered "PNG" format when available (browsers, Snipaste, Figma, etc.)
+        let png_fmt = png_clipboard_format();
+        if png_fmt != 0 {
+            let h = GetClipboardData(png_fmt);
+            if !h.is_null() {
+                let size = GlobalSize(h);
+                let ptr = GlobalLock(h).cast::<u8>();
+                if !ptr.is_null() && size >= 8 && size <= 48 * 1024 * 1024 {
+                    let bytes = std::slice::from_raw_parts(ptr, size);
+                    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                        if let Some(parent) = dest.parent() {
+                            let _ = std::fs::create_dir_all(parent);
                         }
-                        out = write_rgba_png(dest, w, h_px, &rgba);
+                        if std::fs::write(dest, bytes).is_ok() {
+                            out = Some(dest.to_path_buf());
+                        }
                     }
                 }
-                GlobalUnlock(h);
+                if !ptr.is_null() {
+                    GlobalUnlock(h);
+                }
+            }
+        }
+        // 2. Fallback to CF_DIBV5 (17) or CF_DIB (8), supporting both BI_RGB and BI_BITFIELDS
+        if out.is_none() {
+            for fmt in [17u32, 8u32] {
+                let h = GetClipboardData(fmt);
+                if h.is_null() {
+                    continue;
+                }
+                let size = GlobalSize(h);
+                let ptr = GlobalLock(h).cast::<u8>();
+                if !ptr.is_null() && size >= size_of::<BITMAPINFOHEADER>() {
+                    let slice = std::slice::from_raw_parts(ptr, size);
+                    out = decode_dib_to_png(slice, dest);
+                }
+                if !ptr.is_null() {
+                    GlobalUnlock(h);
+                }
+                if out.is_some() {
+                    break;
+                }
             }
         }
         CloseClipboard();
@@ -633,7 +813,7 @@ unsafe extern "system" fn edit_proc(
                         }
                         return 0;
                     }
-                    if kind == 0 && ctrl && key == 86 && has_clipboard_image() {
+                    if kind == 0 && ctrl && key == 86 && has_clipboard_attachment(hwnd) {
                         SKIP_CHAR.set(true);
                         PostMessageW(GetParent(hwnd), PASTE_IMAGE, 0, 0);
                         return 0;
@@ -653,6 +833,10 @@ unsafe extern "system" fn edit_proc(
                         return 0;
                     }
                 }
+            }
+            WM_PASTE if kind == 0 && has_clipboard_attachment(hwnd) => {
+                PostMessageW(GetParent(hwnd), PASTE_IMAGE, 0, 0);
+                return 0;
             }
             WM_CHAR if SKIP_CHAR.replace(false) => return 0,
             WM_ERASEBKGND => {

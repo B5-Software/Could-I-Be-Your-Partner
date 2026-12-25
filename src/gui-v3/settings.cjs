@@ -118,6 +118,7 @@ function withMissingDefaults(settings = {}) {
       },
     },
     ime: { opacity: 1, ...settings.ime },
+    runtime: { autoDeclineUnsupportedTools: false, ...settings.runtime },
     resources: { mirror: '', voiceModelDir: '', ...settings.resources },
     playwright: { ...playwrightDefaults, ...settings.playwright },
   };
@@ -156,6 +157,13 @@ function extraControls(t, language, layout) {
       t('v3.bridge.7835a77e'),
     ],
     ['runtime', t('v3.bridge.cc7428a0'), 'runtime.vm.variant', t('v3.bridge.cd66b4dd')],
+    [
+      'runtime',
+      t('backend.engine.title'),
+      'runtime.autoDeclineUnsupportedTools',
+      t('backend.engine.autoDeclineUnsupported'),
+      t('backend.engine.autoDeclineUnsupportedDesc'),
+    ],
     ['logs', t('v3.bridge.ec1a39e2'), 'logging.enabled', t('v3.bridge.9f0179dc')],
     ['logs', t('v3.bridge.ec1a39e2'), 'logging.level', t('panel.logs.level')],
     [

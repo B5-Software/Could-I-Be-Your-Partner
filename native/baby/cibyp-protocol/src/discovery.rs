@@ -132,6 +132,8 @@ pub struct SwitchSessionHandoff {
     pub sessions: Vec<SwitchSessionToken>,
     #[serde(default)]
     pub web: Option<SwitchWebInfo>,
+    #[serde(rename = "hotSessions", default)]
+    pub hot_sessions: Vec<serde_json::Value>,
 }
 
 pub fn now_ms() -> u64 {
@@ -146,6 +148,15 @@ pub fn write_switch_session(
     sessions: Vec<SwitchSessionToken>,
     web: Option<SwitchWebInfo>,
 ) -> Result<(), String> {
+    write_switch_session_with_hot(user_data, sessions, web, Vec::new())
+}
+
+pub fn write_switch_session_with_hot(
+    user_data: &Path,
+    sessions: Vec<SwitchSessionToken>,
+    web: Option<SwitchWebInfo>,
+    hot_sessions: Vec<serde_json::Value>,
+) -> Result<(), String> {
     let file = user_data.join("data").join(".switch-session.json");
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -157,6 +168,7 @@ pub fn write_switch_session(
         expires_at: now + 30_000,
         sessions,
         web,
+        hot_sessions,
     };
     let bytes = serde_json::to_vec_pretty(&payload).map_err(|e| e.to_string())?;
     let tmp = file.with_extension(format!("json.{}.tmp", std::process::id()));

@@ -5,7 +5,7 @@ use crate::proxy::ProxyConfig;
 use cibyp_protocol::logging;
 use cibyp_protocol::disk::{
     DataPaths, add_knowledge, add_memory, delete_knowledge, load_knowledge, load_memories,
-    load_skills, load_todos, save_memories, save_todos,
+    load_skills, mutate_todos, save_memories,
 };
 use regex::Regex;
 use serde_json::{Value, json};
@@ -33,6 +33,7 @@ pub const NATIVE_TOOL_NAMES: &[&str] = &[
     "memory",
     "knowledge",
     "skills",
+    "toolSearch",
 ];
 
 pub fn is_native_tool(name: &str) -> bool {
@@ -42,7 +43,7 @@ pub fn is_native_tool(name: &str) -> bool {
 pub fn is_read_only_tool(name: &str, args: &Value) -> bool {
     match name {
         "readFile" | "listDirectory" | "localSearch" | "searchInFiles" | "webFetch"
-        | "webSearch" | "skills" => true,
+        | "webSearch" | "skills" | "toolSearch" => true,
         "str_replace_editor" => args.get("command").and_then(Value::as_str) == Some("view"),
         "todoList" => args.get("action").and_then(Value::as_str) == Some("list"),
         "memory" | "knowledge" => matches!(
@@ -351,14 +352,25 @@ pub fn tool_schemas(mode: &str) -> Vec<Value> {
             "properties": { "query": {"type": "string"}, "limit": {"type": "integer"} },
             "required": ["query"]
         })),
-        schema("todoList", "Read or update the shared todo list.", json!({
+        schema("todoList", "Read or update the shared todo list (monotonic integer IDs matching Node TodoService).", json!({
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["list", "add", "toggle", "remove"]},
+                "action": {"type": "string", "enum": ["list", "add", "update", "toggle", "remove", "clearDone"]},
                 "text": {"type": "string"},
-                "id": {"type": "string"}
+                "id": {"type": ["integer", "string"]},
+                "operations": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "action": {"type": "string"},
+                            "text": {"type": "string"},
+                            "id": {"type": ["integer", "string"]}
+                        }
+                    }
+                }
             },
-            "required": ["action"]
+            "required": []
         })),
         schema("memory", "Search, add, or remove persistent user memories.", json!({
             "type": "object",
@@ -386,16 +398,142 @@ pub fn tool_schemas(mode: &str) -> Vec<Value> {
             "type": "object",
             "properties": {}
         })),
+        schema("toolSearch", "Search the complete CIBYP tool catalog (both native Rust tools and full Node-backend tools such as browser/Playwright, Office, CAD, PCB, image generation, email, OCR, Quant, Wallet, Voice, etc.). Discovered tools are activated so you can call them directly; calling a Node-only tool prompts the user to switch to the Node backend seamlessly.", json!({
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Keyword or tool name to search (e.g. 'image', 'browser', 'excel', 'cad', 'email', 'ocr')"},
+                "category": {"type": "string", "description": "Optional category filter"},
+                "limit": {"type": "integer", "description": "Max results (default 12, max 30)"}
+            },
+            "required": ["query"]
+        })),
     ];
     if mode == "babe" {
         list.retain(|t| {
             matches!(
                 t.pointer("/function/name").and_then(Value::as_str),
-                Some("todoList" | "memory" | "knowledge" | "webFetch" | "webSearch" | "skills")
+                Some("todoList" | "memory" | "knowledge" | "webFetch" | "webSearch" | "skills" | "toolSearch")
             )
         });
     }
     list
+}
+
+#[derive(Clone, Debug)]
+pub struct NodeCatalogTool {
+    pub name: String,
+    pub desc: String,
+    pub category: String,
+    pub sensitive: bool,
+    pub modes: Vec<String>,
+    pub parameters: Value,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct NodeToolCatalog {
+    pub tools: Vec<NodeCatalogTool>,
+}
+
+impl NodeToolCatalog {
+    pub fn load(repo_root: &Path) -> Self {
+        let path = repo_root.join("src/shared/generated/node-tools-catalog.json");
+        let Ok(raw) = fs::read_to_string(&path) else {
+            return Self::default();
+        };
+        let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+            return Self::default();
+        };
+        let tools = val["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| {
+                let name = t.get("name").and_then(Value::as_str)?.to_owned();
+                let desc = t.get("desc").and_then(Value::as_str).unwrap_or("").to_owned();
+                let category = t.get("category").and_then(Value::as_str).unwrap_or("other").to_owned();
+                let sensitive = t.get("sensitive").and_then(Value::as_bool).unwrap_or(false);
+                let modes = t
+                    .get("modes")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+                    .unwrap_or_else(|| vec!["chat".into(), "code".into()]);
+                let parameters = t
+                    .get("parameters")
+                    .cloned()
+                    .unwrap_or_else(|| json!({"type": "object", "properties": {}}));
+                Some(NodeCatalogTool {
+                    name,
+                    desc,
+                    category,
+                    sensitive,
+                    modes,
+                    parameters,
+                })
+            })
+            .collect();
+        Self { tools }
+    }
+
+    pub fn get_schema(&self, name: &str) -> Option<Value> {
+        let t = self.tools.iter().find(|t| t.name == name)?;
+        Some(schema(
+            &t.name,
+            &format!("[Node Backend Tool] {}", t.desc),
+            t.parameters.clone(),
+        ))
+    }
+
+    pub fn search(&self, query: &str, category: &str, mode: &str, limit: usize) -> Vec<Value> {
+        let q = query.trim().to_ascii_lowercase();
+        let cat_q = category.trim().to_ascii_lowercase();
+        let terms: Vec<&str> = q.split_whitespace().filter(|s| !s.is_empty()).collect();
+        let mut hits: Vec<(i32, Value)> = Vec::new();
+        for t in &self.tools {
+            if !mode.is_empty() && !t.modes.iter().any(|m| m == mode) {
+                continue;
+            }
+            if !cat_q.is_empty() && !t.category.to_ascii_lowercase().contains(&cat_q) {
+                continue;
+            }
+            let hay_name = t.name.to_ascii_lowercase();
+            let hay_desc = t.desc.to_ascii_lowercase();
+            let hay_cat = t.category.to_ascii_lowercase();
+            let score = if terms.is_empty() {
+                1
+            } else {
+                let mut s = 0;
+                for term in &terms {
+                    if hay_name == *term {
+                        s += 100;
+                    } else if hay_name.contains(term) {
+                        s += 40;
+                    }
+                    if hay_cat.contains(term) {
+                        s += 15;
+                    }
+                    if hay_desc.contains(term) {
+                        s += 10;
+                    }
+                }
+                s
+            };
+            if score > 0 {
+                let native = is_native_tool(&t.name);
+                hits.push((
+                    score,
+                    json!({
+                        "name": t.name,
+                        "description": t.desc,
+                        "category": t.category,
+                        "requiresNodeBackend": !native,
+                        "parameters": t.parameters
+                    }),
+                ));
+            }
+        }
+        hits.sort_by(|a, b| b.0.cmp(&a.0));
+        hits.into_iter().take(limit.clamp(1, 30)).map(|(_, v)| v).collect()
+    }
 }
 
 fn schema(name: &str, description: &str, parameters: Value) -> Value {
@@ -751,48 +889,10 @@ pub async fn execute_native_tool(name: &str, args: &Value, ctx: &ToolContext<'_>
                 Err(e) => json!({"ok": false, "error": e.to_string()}),
             }
         }
-        "todoList" => {
-            let action = args.get("action").and_then(Value::as_str).unwrap_or("list");
-            let mut items = load_todos(ctx.paths);
-            match action {
-                "list" => json!({"ok": true, "items": items}),
-                "add" => {
-                    let text = args.get("text").and_then(Value::as_str).unwrap_or("").trim();
-                    if text.is_empty() {
-                        return json!({"ok": false, "error": "text is required"});
-                    }
-                    let item = json!({
-                        "id": uuid::Uuid::new_v4().to_string(),
-                        "text": text,
-                        "done": false,
-                        "completed": false,
-                        "createdAt": cibyp_protocol::discovery::now_ms()
-                    });
-                    items.push(item.clone());
-                    let _ = save_todos(ctx.paths, &items);
-                    json!({"ok": true, "item": item, "items": items})
-                }
-                "toggle" => {
-                    let id = args.get("id").and_then(Value::as_str).unwrap_or("");
-                    for item in &mut items {
-                        if item.get("id").and_then(Value::as_str) == Some(id) {
-                            let cur = item.get("done").or_else(|| item.get("completed")).and_then(Value::as_bool).unwrap_or(false);
-                            item["done"] = json!(!cur);
-                            item["completed"] = json!(!cur);
-                        }
-                    }
-                    let _ = save_todos(ctx.paths, &items);
-                    json!({"ok": true, "items": items})
-                }
-                "remove" => {
-                    let id = args.get("id").and_then(Value::as_str).unwrap_or("");
-                    items.retain(|it| it.get("id").and_then(Value::as_str) != Some(id));
-                    let _ = save_todos(ctx.paths, &items);
-                    json!({"ok": true, "items": items})
-                }
-                _ => json!({"ok": false, "error": "Unknown todoList action"}),
-            }
-        }
+        "todoList" => match mutate_todos(ctx.paths, args) {
+            Ok(v) => v,
+            Err(e) => json!({"ok": false, "error": e}),
+        },
         "memory" => {
             let action = args.get("action").and_then(Value::as_str).unwrap_or("list");
             match action {

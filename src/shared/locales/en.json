@@ -26,6 +26,8 @@
   "agent.toolReturn.unknown_tool": "Unknown tool: {name}",
   "agent.toolSchema.webFetch": "Read web content in resumable pages. Use ref and nextOffset to read all remaining text; maxChars=0 explicitly reads everything. Default markdown removes scripts/navigation, format=html retains original source. Snapshots last 30 minutes; URL cache lasts 5 minutes and refresh bypasses it.",
   "agent.toolSchema.webSearch": "Search with Bing, Exa, Parallel, TinyFish or Fusion. Compact results include URLs, provider failures and a retained ref. Use ref/resultOffset for more results or ref/offset/maxChars to read the complete source text without searching again. Fetch relevant URLs to verify; unrelated results are not evidence.",
+  "backend.engine.autoDeclineUnsupported": "Auto-decline tools unsupported by current backend",
+  "backend.engine.autoDeclineUnsupportedDesc": "When enabled, Node-only tool calls on the lightweight Rust backend are immediately declined so execution stays on pure Rust without popping up a backend-switch prompt.",
   "backend.engine.busyPrompt": "Active tasks are running; stop them or pass --force to switch.",
   "backend.engine.desc": "Switch between the full Node backend and lightweight pure-Rust backend (auto-restarts backend while keeping frontends attached). Rust backend keeps core chat, coding, files, search, terminal, MCP, and hardware tools with minimal RAM.",
   "backend.engine.node": "Full Node Backend",

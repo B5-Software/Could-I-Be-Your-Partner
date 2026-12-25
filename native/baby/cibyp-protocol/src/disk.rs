@@ -149,6 +149,7 @@ pub fn default_settings() -> Value {
         "runtime": {
             "location": "host",
             "backendEngine": "rust",
+            "autoDeclineUnsupportedTools": false,
             "workspaceMode": "shared"
         },
         "theme": {
@@ -389,19 +390,146 @@ pub fn delete_history(paths: &DataPaths, mode: &str, id: &str) -> bool {
     fs::remove_file(path).is_ok()
 }
 
-pub fn load_todos(paths: &DataPaths) -> Vec<Value> {
-    let v = read_json_or(&paths.todos_file, json!([]));
-    if let Some(arr) = v.as_array() {
+/// Loads `todos.json` in exact `TodoService` v1 schema:
+/// `{ schemaVersion: 1, revision: u64, counter: u64, items: [{ id: u64, text: String, done: bool }] }`.
+/// Automatically normalizes legacy array files or non-integer IDs to monotonic integer IDs
+/// so Node's strict `TodoService` validation always succeeds across dual-backend switches.
+pub fn load_todo_state(paths: &DataPaths) -> Value {
+    let raw = read_json_or(
+        &paths.todos_file,
+        json!({"schemaVersion": 1, "revision": 0, "counter": 0, "items": []}),
+    );
+    let mut revision = raw.get("revision").and_then(Value::as_u64).unwrap_or(0);
+    let mut counter = raw.get("counter").and_then(Value::as_u64).unwrap_or(0);
+    let raw_items: Vec<Value> = if let Some(arr) = raw.as_array() {
         arr.clone()
-    } else if let Some(arr) = v.get("items").and_then(Value::as_array) {
+    } else if let Some(arr) = raw.get("items").and_then(Value::as_array) {
         arr.clone()
     } else {
         Vec::new()
+    };
+
+    // First pass: find highest valid positive integer ID so counter never collides.
+    for it in &raw_items {
+        if let Some(id) = parse_positive_u64(it.get("id")) {
+            counter = counter.max(id);
+        }
     }
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut items = Vec::new();
+    let mut migrated = !raw.is_object() || raw.get("schemaVersion").and_then(Value::as_u64) != Some(1);
+    for it in raw_items {
+        let text = it
+            .get("text")
+            .or_else(|| it.get("title"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_owned();
+        if text.is_empty() {
+            migrated = true;
+            continue;
+        }
+        let done = it
+            .get("done")
+            .or_else(|| it.get("completed"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let id = match parse_positive_u64(it.get("id")) {
+            Some(n) if seen_ids.insert(n) => {
+                if it.get("id").and_then(Value::as_u64).is_none() {
+                    migrated = true;
+                }
+                n
+            }
+            _ => {
+                counter += 1;
+                seen_ids.insert(counter);
+                migrated = true;
+                counter
+            }
+        };
+        items.push(json!({ "id": id, "text": text, "done": done }));
+    }
+    if migrated && paths.todos_file.exists() {
+        revision += 1;
+        let state = json!({
+            "schemaVersion": 1,
+            "revision": revision,
+            "counter": counter,
+            "items": items
+        });
+        let _ = atomic_write_json(&paths.todos_file, &state);
+        return state;
+    }
+    json!({
+        "schemaVersion": 1,
+        "revision": revision,
+        "counter": counter,
+        "items": items
+    })
+}
+
+fn parse_positive_u64(v: Option<&Value>) -> Option<u64> {
+    let v = v?;
+    let n = v
+        .as_u64()
+        .or_else(|| v.as_str()?.trim().parse::<u64>().ok())?;
+    (n >= 1).then_some(n)
+}
+
+pub fn load_todos(paths: &DataPaths) -> Vec<Value> {
+    load_todo_state(paths)["items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
 }
 
 pub fn save_todos(paths: &DataPaths, items: &[Value]) -> Result<(), String> {
-    atomic_write_json(&paths.todos_file, &Value::Array(items.to_vec()))
+    let prev = load_todo_state(paths);
+    let revision = prev["revision"].as_u64().unwrap_or(0) + 1;
+    let mut counter = prev["counter"].as_u64().unwrap_or(0);
+    for it in items {
+        if let Some(id) = parse_positive_u64(it.get("id")) {
+            counter = counter.max(id);
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut clean = Vec::new();
+    for it in items {
+        let text = it
+            .get("text")
+            .or_else(|| it.get("title"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if text.is_empty() {
+            continue;
+        }
+        let done = it
+            .get("done")
+            .or_else(|| it.get("completed"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let id = match parse_positive_u64(it.get("id")) {
+            Some(n) if seen.insert(n) => n,
+            _ => {
+                counter += 1;
+                seen.insert(counter);
+                counter
+            }
+        };
+        clean.push(json!({ "id": id, "text": text, "done": done }));
+    }
+    atomic_write_json(
+        &paths.todos_file,
+        &json!({
+            "schemaVersion": 1,
+            "revision": revision,
+            "counter": counter,
+            "items": clean
+        }),
+    )
 }
 
 pub fn load_memories(paths: &DataPaths) -> Vec<Value> {
@@ -560,18 +688,22 @@ pub fn delete_skill(paths: &DataPaths, id: &str) -> bool {
 }
 
 pub fn mutate_todos(paths: &DataPaths, req: &Value) -> Result<Value, String> {
-    let mut items = load_todos(paths);
-    let next_id = |list: &[Value]| -> u64 {
-        list.iter()
-            .filter_map(|it| {
-                it.get("id")
-                    .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse::<u64>().ok()))
-            })
-            .max()
-            .unwrap_or(0)
-            + 1
-    };
-    let apply_one = |list: &mut Vec<Value>, op: &Value| -> Result<(), String> {
+    let mut state = load_todo_state(paths);
+    if req.get("action").and_then(Value::as_str) == Some("list") && req.get("operations").is_none() {
+        return Ok(json!({
+            "ok": true,
+            "items": state["items"],
+            "state": state
+        }));
+    }
+    let mut revision = state["revision"].as_u64().unwrap_or(0);
+    let mut counter = state["counter"].as_u64().unwrap_or(0);
+    let mut items = state["items"].as_array().cloned().unwrap_or_default();
+
+    let mut results: Vec<Value> = Vec::new();
+    let mut any_changed = false;
+
+    let mut apply_one = |op: &Value| {
         let action = op.get("action").and_then(Value::as_str).unwrap_or("");
         match action {
             "add" | "create" => {
@@ -581,93 +713,130 @@ pub fn mutate_todos(paths: &DataPaths, req: &Value) -> Result<Value, String> {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .trim();
-                if text.is_empty() {
-                    return Err("Todo text is empty".into());
+                if text.is_empty() || text.chars().count() > 4000 {
+                    results.push(json!({"ok": false, "action": "add", "error": "Todo text must contain 1 to 4000 characters."}));
+                    return;
                 }
-                let id = next_id(list);
-                list.push(json!({
-                    "id": id,
-                    "text": text,
-                    "title": text,
-                    "done": false,
-                    "completed": false,
-                    "createdAt": now_ms()
-                }));
+                counter += 1;
+                let item = json!({ "id": counter, "text": text, "done": false });
+                items.push(item.clone());
+                any_changed = true;
+                results.push(json!({"ok": true, "action": "add", "id": counter, "text": text, "done": false}));
             }
             "update" | "edit" => {
-                let id_str = op
-                    .get("id")
-                    .map(|v| v.as_u64().map(|n| n.to_string()).unwrap_or_else(|| v.as_str().unwrap_or("").to_owned()))
-                    .unwrap_or_default();
+                let Some(id) = parse_positive_u64(op.get("id")) else {
+                    results.push(json!({"ok": false, "action": "update", "error": "Invalid todo id"}));
+                    return;
+                };
                 let text = op
                     .get("text")
                     .or_else(|| op.get("title"))
                     .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .trim();
-                for it in list.iter_mut() {
-                    let cur = it
-                        .get("id")
-                        .map(|v| v.as_u64().map(|n| n.to_string()).unwrap_or_else(|| v.as_str().unwrap_or("").to_owned()))
-                        .unwrap_or_default();
-                    if cur == id_str {
-                        if !text.is_empty() {
-                            it["text"] = json!(text);
-                            it["title"] = json!(text);
-                        }
-                        if let Some(done) = op.get("done").and_then(Value::as_bool) {
-                            it["done"] = json!(done);
-                            it["completed"] = json!(done);
-                        }
+                    .map(str::trim);
+                if let Some(it) = items.iter_mut().find(|it| it["id"].as_u64() == Some(id)) {
+                    if let Some(t) = text
+                        && !t.is_empty()
+                    {
+                        it["text"] = json!(t);
                     }
+                    if let Some(done) = op.get("done").and_then(Value::as_bool) {
+                        it["done"] = json!(done);
+                    }
+                    any_changed = true;
+                    results.push(json!({"ok": true, "action": "update", "id": id, "text": it["text"], "done": it["done"]}));
+                } else {
+                    results.push(json!({"ok": false, "action": "update", "id": id, "error": "Todo not found. Refresh the list and use its current ID."}));
                 }
             }
             "toggle" => {
-                let id_str = op
-                    .get("id")
-                    .map(|v| v.as_u64().map(|n| n.to_string()).unwrap_or_else(|| v.as_str().unwrap_or("").to_owned()))
-                    .unwrap_or_default();
-                for it in list.iter_mut() {
-                    let cur = it
-                        .get("id")
-                        .map(|v| v.as_u64().map(|n| n.to_string()).unwrap_or_else(|| v.as_str().unwrap_or("").to_owned()))
-                        .unwrap_or_default();
-                    if cur == id_str {
-                        let d = !it.get("done").and_then(Value::as_bool).unwrap_or(false);
-                        it["done"] = json!(d);
-                        it["completed"] = json!(d);
-                    }
+                let Some(id) = parse_positive_u64(op.get("id")) else {
+                    results.push(json!({"ok": false, "action": "toggle", "error": "Invalid todo id"}));
+                    return;
+                };
+                if let Some(it) = items.iter_mut().find(|it| it["id"].as_u64() == Some(id)) {
+                    let next = !it["done"].as_bool().unwrap_or(false);
+                    it["done"] = json!(next);
+                    any_changed = true;
+                    results.push(json!({"ok": true, "action": "toggle", "id": id, "text": it["text"], "done": next}));
+                } else {
+                    results.push(json!({"ok": false, "action": "toggle", "id": id, "error": "Todo not found. Refresh the list and use its current ID."}));
                 }
             }
             "remove" | "delete" => {
-                let id_str = op
-                    .get("id")
-                    .map(|v| v.as_u64().map(|n| n.to_string()).unwrap_or_else(|| v.as_str().unwrap_or("").to_owned()))
-                    .unwrap_or_default();
-                list.retain(|it| {
-                    let cur = it
-                        .get("id")
-                        .map(|v| v.as_u64().map(|n| n.to_string()).unwrap_or_else(|| v.as_str().unwrap_or("").to_owned()))
-                        .unwrap_or_default();
-                    cur != id_str
-                });
+                let Some(id) = parse_positive_u64(op.get("id")) else {
+                    results.push(json!({"ok": false, "action": "remove", "error": "Invalid todo id"}));
+                    return;
+                };
+                let before = items.len();
+                let removed = items.iter().find(|it| it["id"].as_u64() == Some(id)).cloned();
+                items.retain(|it| it["id"].as_u64() != Some(id));
+                if items.len() != before {
+                    any_changed = true;
+                    let r = removed.unwrap_or_else(|| json!({"id": id}));
+                    results.push(json!({"ok": true, "action": "remove", "id": id, "text": r["text"], "done": r["done"]}));
+                } else {
+                    results.push(json!({"ok": false, "action": "remove", "id": id, "error": "Todo not found. Refresh the list and use its current ID."}));
+                }
             }
             "clearDone" => {
-                list.retain(|it| !it.get("done").and_then(Value::as_bool).unwrap_or(false));
+                let before = items.len();
+                items.retain(|it| !it["done"].as_bool().unwrap_or(false));
+                if items.len() != before {
+                    any_changed = true;
+                }
+                results.push(json!({"ok": true, "action": "clearDone", "removed": before - items.len()}));
             }
-            _ => {}
+            _ => {
+                results.push(json!({"ok": false, "action": action, "error": "Unknown todo action."}));
+            }
         }
-        Ok(())
     };
+
     if let Some(ops) = req.get("operations").and_then(Value::as_array) {
+        if ops.is_empty() || ops.len() > 200 {
+            return Ok(json!({"ok": false, "error": "Provide between 1 and 200 todo operations.", "items": items, "state": state}));
+        }
         for op in ops {
-            apply_one(&mut items, op)?;
+            apply_one(op);
         }
     } else {
-        apply_one(&mut items, req)?;
+        apply_one(req);
     }
-    save_todos(paths, &items)?;
-    Ok(json!({"ok": true, "items": items}))
+
+    if any_changed {
+        revision += 1;
+        state = json!({
+            "schemaVersion": 1,
+            "revision": revision,
+            "counter": counter,
+            "items": items
+        });
+        atomic_write_json(&paths.todos_file, &state)?;
+    }
+
+    if results.len() == 1 {
+        let mut out = results.into_iter().next().unwrap();
+        out["items"] = state["items"].clone();
+        out["state"] = state;
+        Ok(out)
+    } else {
+        let ok = results.iter().all(|r| r["ok"] == true);
+        let succeeded = results.iter().filter(|r| r["ok"] == true).count();
+        let added: Vec<Value> = results
+            .iter()
+            .filter(|r| r["ok"] == true && r["action"] == "add")
+            .map(|r| r["id"].clone())
+            .collect();
+        Ok(json!({
+            "ok": ok,
+            "count": results.len(),
+            "succeeded": succeeded,
+            "results": results,
+            "added": added,
+            "items": state["items"],
+            "state": state
+        }))
+    }
 }
 
 pub fn update_memory(paths: &DataPaths, id: &str, data: &Value) -> Result<Value, String> {

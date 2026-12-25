@@ -4,6 +4,8 @@
 //! and forms shared by the Rust backend owner and native V3 bridge.
 use crate::runtime_resources;
 use crate::updater::app_version;
+use cibyp_baby_core::budget::{budget_get_status, usage_get_range};
+use cibyp_baby_core::context::TokenLimits;
 use cibyp_baby_core::llm::{LlmConfig, model_entries};
 use cibyp_baby_core::proxy::ProxyConfig;
 use cibyp_protocol::disk::read_json_or;
@@ -17,8 +19,6 @@ pub fn is_node_only_category(category: &str) -> bool {
         "decision"
             | "artifacts"
             | "image"
-            | "usage"
-            | "budget"
             | "wallet"
             | "voice"
             | "notifications"
@@ -40,7 +40,6 @@ pub fn is_node_only_setting_path(path: &str) -> bool {
         "decision.",
         "artifacts.",
         "imageGen.",
-        "budget.",
         "wallet.",
         "voice.",
         "notifications.",
@@ -174,6 +173,7 @@ fn localized(row: &Value, name: &str, lang: &str) -> String {
 fn field_value(settings: &Value, cfg: &LlmConfig, path: &str) -> Value {
     match path {
         "runtime.backendEngine" => json!("rust"),
+        "runtime.autoDeclineUnsupportedTools" => json!(settings.pointer("/runtime/autoDeclineUnsupportedTools").and_then(Value::as_bool).unwrap_or(false)),
         "runtime.location" => json!("host"),
         "llm.provider" => json!(cfg.provider),
         "llm.model" => json!(cfg.model),
@@ -207,6 +207,16 @@ fn field_value(settings: &Value, cfg: &LlmConfig, path: &str) -> Value {
         "updates.autoDownload" => json!(settings.pointer("/updates/autoDownload").and_then(Value::as_bool).unwrap_or(false)),
         "updates.intervalHours" => json!(settings.pointer("/updates/intervalHours").and_then(Value::as_u64).unwrap_or(24)),
         "updates.channel" => json!(settings.pointer("/updates/channel").and_then(Value::as_str).unwrap_or("stable")),
+        "fonts.zh" => json!(settings.pointer("/fonts/zh").and_then(Value::as_str).unwrap_or("")),
+        "fonts.en" => json!(settings.pointer("/fonts/en").and_then(Value::as_str).unwrap_or("")),
+        "fonts.de" => json!(settings.pointer("/fonts/de").and_then(Value::as_str).unwrap_or("")),
+        "budget.dailyLimitUSD" => json!(settings.pointer("/budget/dailyLimitUSD").and_then(Value::as_f64).unwrap_or(0.0)),
+        "budget.weeklyLimitUSD" => json!(settings.pointer("/budget/weeklyLimitUSD").and_then(Value::as_f64).unwrap_or(0.0)),
+        "budget.monthlyLimitUSD" => json!(settings.pointer("/budget/monthlyLimitUSD").and_then(Value::as_f64).unwrap_or(0.0)),
+        "budget.dailyTokenLimit" => json!(settings.pointer("/budget/dailyTokenLimit").and_then(Value::as_u64).unwrap_or(0)),
+        "budget.warningThreshold" => json!(settings.pointer("/budget/warningThreshold").and_then(Value::as_f64).unwrap_or(0.8)),
+        "budget.overLimitAction" => json!(settings.pointer("/budget/overLimitAction").and_then(Value::as_str).unwrap_or("warn")),
+        "budget.timezone" => json!(settings.pointer("/budget/timezone").and_then(Value::as_str).unwrap_or("Asia/Shanghai")),
         _ => settings
             .pointer(&format!("/{}", path.replace('.', "/")))
             .cloned()
@@ -218,14 +228,19 @@ pub fn appearance(settings: &Value, user_data: &Path) -> Value {
     let theme = &settings["theme"];
     let lang = settings["language"].as_str().unwrap_or("zh-CN");
     let fonts = &settings["fonts"];
-    let latin = if lang == "de" {
+    let order = if lang.starts_with("de") {
         ["de", "en"]
     } else {
         ["en", "de"]
     };
-    let latin = latin
-        .iter()
-        .find_map(|&key| fonts[key].as_str().filter(|s| !s.is_empty()));
+    let latin = order.iter().find_map(|&key| {
+        let name = fonts[key].as_str().unwrap_or("");
+        matches!(name, "Inter" | "Source Sans 3" | "Noto Sans").then_some(name)
+    });
+    let zh_font = match fonts["zh"].as_str().unwrap_or("") {
+        f @ ("Noto Sans SC" | "LXGW WenKai" | "Noto Serif SC") => f,
+        _ => "Microsoft YaHei",
+    };
     json!({
         "themeMode": theme["mode"].as_str().unwrap_or("system"),
         "dark": theme["mode"] == "dark",
@@ -237,7 +252,7 @@ pub fn appearance(settings: &Value, user_data: &Path) -> Value {
         "focusOutlines": theme["focusOutlines"] != false,
         "animations": settings["animations"] != false,
         "modalAnimations": settings["modalAnimations"] != false,
-        "fontFace": fonts["zh"].as_str().filter(|s| !s.is_empty()).unwrap_or("Microsoft YaHei"),
+        "fontFace": zh_font,
         "latinFont": latin.unwrap_or("Segoe UI"),
         "fontDir": user_data.join("components/ui-fonts"),
         "trayEnabled": settings["trayEnabled"] != false,
@@ -374,6 +389,56 @@ fn synthetic_fields(settings: &Value, cfg: &LlmConfig, lang: &str) -> Vec<Value>
         "kind": "boolean",
         "value": val_str("trayEnabled")
     }));
+
+    // Auto-decline unsupported backend tool calls (right under Backend Core Engine)
+    out.push(json!({
+        "path": "runtime.autoDeclineUnsupportedTools",
+        "category": "runtime",
+        "section": if zh { "后端核心引擎" } else { "Backend Core Engine" },
+        "label": if zh { "自动拒绝当前后端不支持的工具请求" } else { "Auto-decline tools unsupported by current backend" },
+        "help": if zh { "开启后，当 AI 在纯 Rust 轻量后端调用需要完整 Node 后端的工具时，将直接自动拒绝并继续纯 Rust 运行，不再弹窗询问是否切换后端。" } else { "When enabled, Node-only tool calls on the lightweight Rust backend are immediately declined without popping up a switch prompt." },
+        "kind": "boolean",
+        "value": val_str("runtime.autoDeclineUnsupportedTools")
+    }));
+
+    // Fonts selection matching src/gui-v3/settings.cjs fontOptions
+    let font_sec = if zh { "界面字体" } else { "Interface Fonts" };
+    let default_lbl = if zh { "系统默认" } else { "System Default" };
+    out.push(json!({
+        "path": "fonts.zh",
+        "category": "fonts",
+        "section": font_sec,
+        "label": if zh { "中文字体" } else { "Chinese Font" },
+        "help": if zh { "可在「资源下载」中一键安装思源黑体 / 霞鹜文楷 / 思源宋体 OFL 字体包。" } else { "Install the OFL CJK font pack from Resources to enable bundled Noto / LXGW fonts." },
+        "kind": "select",
+        "options": [
+            {"value": "", "label": default_lbl},
+            {"value": "Noto Sans SC", "label": if zh { "思源黑体 (Noto Sans SC)" } else { "Noto Sans SC" }},
+            {"value": "LXGW WenKai", "label": if zh { "霞鹜文楷 (LXGW WenKai)" } else { "LXGW WenKai" }},
+            {"value": "Noto Serif SC", "label": if zh { "思源宋体 (Noto Serif SC)" } else { "Noto Serif SC" }}
+        ],
+        "value": val_str("fonts.zh")
+    }));
+    for (script, zh_lbl, en_lbl) in [
+        ("en", "英文字体", "English Font"),
+        ("de", "德文字体", "German Font"),
+    ] {
+        let p = format!("fonts.{script}");
+        out.push(json!({
+            "path": p,
+            "category": "fonts",
+            "section": font_sec,
+            "label": if zh { zh_lbl } else { en_lbl },
+            "kind": "select",
+            "options": [
+                {"value": "", "label": default_lbl},
+                {"value": "Inter", "label": "Inter"},
+                {"value": "Source Sans 3", "label": "Source Sans 3"},
+                {"value": "Noto Sans", "label": "Noto Sans"}
+            ],
+            "value": val_str(&format!("fonts.{script}"))
+        }));
+    }
 
     out
 }
@@ -1019,38 +1084,109 @@ pub fn rich_section_frame(
         }
         "resources" => {
             title = if zh { "运行时组件与资源下载" } else { "Runtime Resources & Downloads" }.into();
+            subtitle = if zh { "支持 SHA-256 校验与国内高速镜像，下载进度实时更新" } else { "SHA-256 verified on-demand downloads with live progress" }.into();
             let rt_status = runtime_resources::component_status_json(user_data, repo_root);
             let comps = rt_status["components"].as_array().cloned().unwrap_or_default();
             for c in comps {
                 let id = c["id"].as_str().unwrap_or("");
                 let installed = c["installed"] == true;
+                let downloading = c["downloading"] == true;
                 let ver = c["version"].as_str().unwrap_or("");
                 let label = match id {
-                    "node" => format!("Node.js {ver} (Full Backend Runtime)"),
-                    "electron" => format!("Electron {ver} (Full Desktop GUI Runtime)"),
+                    "node" => format!("Node.js {ver} ({})", if zh { "完整后端运行时" } else { "Full Backend Runtime" }),
+                    "electron" => format!("Electron {ver} ({})", if zh { "V1/V2 桌面界面运行时" } else { "Full Desktop GUI Runtime" }),
+                    "ui-fonts" => if zh { "中文字体扩展包 (思源黑体 / 思源宋体 / 霞鹜文楷)" } else { "CJK UI Font Pack (Noto Sans/Serif SC, LXGW WenKai)" }.into(),
                     other => other.to_owned(),
                 };
-                rows.push(json!({
+                let prog_val = c.get("progress").and_then(Value::as_f64).map(|f| f as f32);
+                let phase = c["phase"].as_str().unwrap_or("");
+                let detail = if downloading {
+                    let pd = c["progressDetail"].as_str().unwrap_or("");
+                    match phase {
+                        "verifying" => if zh { "正在校验 SHA-256..." } else { "Verifying SHA-256..." }.to_owned(),
+                        "extracting" => if zh { "正在解压安装包..." } else { "Extracting archive..." }.to_owned(),
+                        _ if !pd.is_empty() => format!("{} {pd}", if zh { "下载中" } else { "Downloading" }),
+                        _ => if zh { "正在连接下载源..." } else { "Connecting..." }.to_owned(),
+                    }
+                } else if installed {
+                    c["path"].as_str().unwrap_or("Installed").to_owned()
+                } else if !c["error"].as_str().unwrap_or("").is_empty() {
+                    c["error"].as_str().unwrap_or("").to_owned()
+                } else if zh {
+                    "按需下载并校验 SHA-256，支持国内加速镜像".into()
+                } else {
+                    "SHA-256 verified on-demand download".into()
+                };
+                let badge = if downloading {
+                    let pct = (prog_val.unwrap_or(0.0) * 100.0).round() as i32;
+                    format!("{pct}%")
+                } else if installed {
+                    if zh { "已安装" } else { "INSTALLED" }.into()
+                } else {
+                    if zh { "未安装" } else { "AVAILABLE" }.into()
+                };
+                let tone = if downloading {
+                    "accent"
+                } else if installed {
+                    "green"
+                } else {
+                    ""
+                };
+                let mut row = json!({
                     "id": id,
                     "label": label,
-                    "sub": if installed {
-                        c["path"].as_str().unwrap_or("Installed")
-                    } else if !c["error"].as_str().unwrap_or("").is_empty() {
-                        c["error"].as_str().unwrap_or("")
-                    } else {
-                        "SHA-256 verified on-demand download"
-                    },
-                    "badge": if installed { "INSTALLED" } else { "AVAILABLE" },
-                    "tone": if installed { "green" } else { "accent" },
+                    "detail": detail,
+                    "badge": badge,
+                    "tone": tone,
                     "actions": [
-                        if installed {
+                        if downloading {
+                            json!({"action": "refresh", "target": id, "label": if zh { "下载中..." } else { "Installing..." }, "disabled": true})
+                        } else if installed {
                             json!({"action": "rt-uninstall", "target": id, "label": if zh { "卸载" } else { "Remove" }, "danger": true})
                         } else {
                             json!({"action": "rt-install", "target": id, "label": if zh { "下载安装" } else { "Install" }, "primary": true})
                         }
                     ]
-                }));
+                });
+                if downloading {
+                    row["progress"] = json!(prog_val.unwrap_or(0.02).clamp(0.01, 1.0));
+                }
+                rows.push(row);
             }
+        }
+        "context" => {
+            let limits = TokenLimits::resolve(settings, None, None);
+            let source_lbl = match limits.source.as_str() {
+                "pool" => if zh { "来源：模型池条目配置" } else { "Source: Model pool entry" },
+                "session" => if zh { "来源：会话覆盖" } else { "Source: Session override" },
+                _ => if zh { "来源：全局默认上限" } else { "Source: Global defaults" },
+            };
+            let tool_val = if settings.pointer("/toolExposure/mode").and_then(Value::as_str) == Some("all") {
+                if zh { "不限" } else { "Unlimited" }.to_owned()
+            } else {
+                limits.tool_tokens.to_string()
+            };
+            return json!({
+                "type": "rich_section",
+                "section": {
+                    "category": "context",
+                    "title": if zh { "上下文窗口分配" } else { "Context Window Allocation" },
+                    "status": source_lbl,
+                    "kpis": [
+                        {"label": if zh { "总上下文窗口" } else { "Context Window" }, "value": limits.context_tokens.to_string()},
+                        {"label": if zh { "输出预留上限" } else { "Output Reserve" }, "value": limits.output_tokens.to_string(),
+                         "sub": if limits.output_tokens < limits.requested_output { if zh { "已按窗口上限自动收紧" } else { "Clamped to window" } } else { "" }},
+                        {"label": if zh { "可用输入预算" } else { "Input Budget" }, "value": limits.input_tokens.to_string()},
+                        {"label": if zh { "工具 Schema 预算" } else { "Tool Budget" }, "value": tool_val}
+                    ]
+                }
+            });
+        }
+        "usage" => {
+            return usage_rich_section(settings, "daily");
+        }
+        "budget" => {
+            return budget_rich_section(settings);
         }
         "runtime" => {
             title = if zh { "后端引擎状态" } else { "Backend Engine Status" }.into();
@@ -1121,6 +1257,125 @@ pub fn rich_section_frame(
             "subtitle": subtitle,
             "toolbar": toolbar,
             "rows": rows
+        }
+    })
+}
+
+pub fn usage_rich_section(settings: &Value, period: &str) -> Value {
+    let zh = settings["language"].as_str().unwrap_or("zh-CN") == "zh-CN";
+    let tab = match period {
+        "weekly" | "monthly" => period,
+        _ => "daily",
+    };
+    let data = usage_get_range(settings, tab);
+    let tot = data["totalTokens"].as_u64().unwrap_or(0);
+    let pt = data["promptTokens"].as_u64().unwrap_or(0);
+    let ct = data["completionTokens"].as_u64().unwrap_or(0);
+    let rc = data["requestCount"].as_u64().unwrap_or(0);
+    let cost = data["costUSD"].as_f64().unwrap_or(0.0);
+    let mut kpis = vec![
+        json!({"label": if zh { "总 Token" } else { "Total Tokens" }, "value": tot.to_string(), "tone": "accent"}),
+        json!({"label": if zh { "输入 Token" } else { "Prompt Tokens" }, "value": pt.to_string()}),
+        json!({"label": if zh { "输出 Token" } else { "Completion Tokens" }, "value": ct.to_string()}),
+        json!({"label": if zh { "请求次数" } else { "Requests" }, "value": rc.to_string()}),
+    ];
+    if cost > 0.0 {
+        kpis.push(json!({"label": if zh { "累计费用" } else { "Total Cost" }, "value": format!("${cost:.4}"), "tone": "green"}));
+    }
+    let is_hourly = data["isHourly"] == true;
+    let pts = if is_hourly {
+        data["hours"].as_array().cloned().unwrap_or_default()
+    } else {
+        data["days"].as_array().cloned().unwrap_or_default()
+    };
+    let labels: Vec<String> = pts
+        .iter()
+        .map(|d| {
+            if is_hourly {
+                format!("{}h", d["hour"].as_u64().unwrap_or(0))
+            } else {
+                d["date"].as_str().unwrap_or("").chars().skip(5).collect()
+            }
+        })
+        .collect();
+    let values: Vec<f64> = pts
+        .iter()
+        .map(|d| d["total"].as_u64().unwrap_or(0) as f64)
+        .collect();
+    let mut rows: Vec<Value> = data["models"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, m)| {
+            let mt = m["total"].as_u64().unwrap_or(0);
+            let mc = m["count"].as_u64().unwrap_or(0);
+            let mcost = m["costUSD"].as_f64().unwrap_or(0.0);
+            json!({
+                "id": name,
+                "label": name,
+                "value": mt.to_string(),
+                "detail": format!("{mt} tokens · {mc} {}", if zh { "次请求" } else { "requests" }),
+                "badge": if mcost > 0.0 { format!("${mcost:.4}") } else { String::new() }
+            })
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        b["value"]
+            .as_str()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0)
+            .cmp(&a["value"].as_str().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0))
+    });
+    json!({
+        "type": "rich_section",
+        "section": {
+            "category": "usage",
+            "title": if zh { "用量统计" } else { "Token Usage" },
+            "active_tab": tab,
+            "tabs": [
+                {"id": "daily", "label": if zh { "今日" } else { "Daily" }},
+                {"id": "weekly", "label": if zh { "本周" } else { "Weekly" }},
+                {"id": "monthly", "label": if zh { "本月" } else { "Monthly" }}
+            ],
+            "kpis": kpis,
+            "chart": {
+                "kind": "bars",
+                "title": if is_hourly { if zh { "按小时分布" } else { "Hourly Usage" } } else { if zh { "按日分布" } else { "Daily Usage" } },
+                "labels": labels,
+                "values": values
+            },
+            "rows": rows
+        }
+    })
+}
+
+pub fn budget_rich_section(settings: &Value) -> Value {
+    let zh = settings["language"].as_str().unwrap_or("zh-CN") == "zh-CN";
+    let st = budget_get_status(settings);
+    let d_cost = st.pointer("/daily/costUSD").and_then(Value::as_f64).unwrap_or(0.0);
+    let d_lim = st.pointer("/daily/limitUSD").and_then(Value::as_f64).unwrap_or(0.0);
+    let w_cost = st.pointer("/weekly/costUSD").and_then(Value::as_f64).unwrap_or(0.0);
+    let w_lim = st.pointer("/weekly/limitUSD").and_then(Value::as_f64).unwrap_or(0.0);
+    let m_cost = st.pointer("/monthly/costUSD").and_then(Value::as_f64).unwrap_or(0.0);
+    let m_lim = st.pointer("/monthly/limitUSD").and_then(Value::as_f64).unwrap_or(0.0);
+    let t_used = st.pointer("/daily/tokensUsed").and_then(Value::as_u64).unwrap_or(0);
+    let t_lim = st.pointer("/daily/tokenLimit").and_then(Value::as_u64).unwrap_or(0);
+    let pct = |u: f64, l: f64| if l > 0.0 { (u / l).min(1.0) as f32 } else { 0.0 };
+    json!({
+        "type": "rich_section",
+        "section": {
+            "category": "budget",
+            "title": if zh { "预算控制" } else { "Budget Control" },
+            "subtitle": if zh { "实时监控每日 Token 与日/周/月费用限额，超限时按策略预警或拦截" } else { "Live daily token and daily/weekly/monthly spend limits" },
+            "chart": {
+                "kind": "rings",
+                "rings": [
+                    {"title": if zh { "今日费用" } else { "Daily USD" }, "sub": if d_lim > 0.0 { format!("${d_cost:.2} / ${d_lim:.2}") } else { format!("${d_cost:.4}") }, "pct": pct(d_cost, d_lim), "tone": "accent"},
+                    {"title": "Token", "sub": if t_lim > 0 { format!("{t_used} / {t_lim}") } else { t_used.to_string() }, "pct": pct(t_used as f64, t_lim as f64), "tone": "green"},
+                    {"title": if zh { "本周费用" } else { "Weekly USD" }, "sub": if w_lim > 0.0 { format!("${w_cost:.2} / ${w_lim:.2}") } else { format!("${w_cost:.4}") }, "pct": pct(w_cost, w_lim), "tone": "warn"},
+                    {"title": if zh { "本月费用" } else { "Monthly USD" }, "sub": if m_lim > 0.0 { format!("${m_cost:.2} / ${m_lim:.2}") } else { format!("${m_cost:.4}") }, "pct": pct(m_cost, m_lim), "tone": "accent"}
+                ]
+            }
         }
     })
 }
@@ -1273,7 +1528,17 @@ pub fn setting_patch(settings: &Value, path: &str, mut value: Value) -> Result<V
         if !value.is_number() {
             return Err(format!("Invalid number for {path}"));
         }
-        if path != "llm.temperature" {
+        let allow_float = matches!(
+            path,
+            "llm.temperature"
+                | "budget.dailyLimitUSD"
+                | "budget.weeklyLimitUSD"
+                | "budget.monthlyLimitUSD"
+                | "budget.warningThreshold"
+                | "contextCompaction.thresholdRatio"
+                | "contextCompaction.retainRatio"
+        );
+        if !allow_float {
             let number = value
                 .as_f64()
                 .filter(|n| *n >= 0. && n.fract() == 0.)

@@ -203,7 +203,7 @@ function switchSessionPath(userData) {
   return path.join(userData, 'data', SWITCH_SESSION_FILE);
 }
 
-function writeSwitchSession(userData, sessions = [], webConfig = null) {
+function writeSwitchSession(userData, sessions = [], webConfig = null, hotSessions = []) {
   if (!userData) return null;
   const now = Date.now();
   const payload = {
@@ -218,6 +218,7 @@ function writeSwitchSession(userData, sessions = [], webConfig = null) {
           port: Number(webConfig.port || 3456),
         }
       : null,
+    hotSessions: Array.isArray(hotSessions) ? hotSessions : [],
   };
   const file = switchSessionPath(userData);
   writeAtomicJson(file, payload);
@@ -475,12 +476,13 @@ async function performEngineSwitch({
       await saveEngineSetting(to);
     }
 
-    // 5. Preserve active WebUI session tokens across the handoff (30s TTL, 0600 file).
+    // 5. Preserve active WebUI session tokens & prompt-cache-preserving hot sessions across handoff.
     const webStatus = webControlService?.status?.();
     const webRunning = Boolean(webStatus?.running);
     const exportedSessions = webControlService?.backend?.exportSwitchSessions?.() || [];
-    if (userData && (webRunning || exportedSessions.length > 0)) {
-      writeSwitchSession(userData, exportedSessions, webStatus);
+    const hotSessions = (await runtime?.exportHotSessions?.().catch(() => [])) || [];
+    if (userData && (webRunning || exportedSessions.length > 0 || hotSessions.length > 0)) {
+      writeSwitchSession(userData, exportedSessions, webStatus, hotSessions);
     }
     if (userData) {
       writeSwitchPending(userData, { from, to, oldPid: process.pid });

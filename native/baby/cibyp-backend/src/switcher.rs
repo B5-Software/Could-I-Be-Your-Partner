@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Seamless Node <-> Rust engine switcher for Desktop Owner and CIBYP-Mini.
+use crate::runtime_resources::{install_runtime_component, resolve_verified_component_binary};
 use cibyp_baby_core::agent::AgentRuntime;
+use cibyp_baby_core::proxy::ProxyConfig;
 use cibyp_protocol::capabilities::{features_json, normalize_engine};
-use cibyp_protocol::discovery::{SwitchSessionToken, SwitchWebInfo, write_switch_session};
+use cibyp_protocol::discovery::{SwitchSessionToken, SwitchWebInfo, write_switch_session_with_hot};
 use cibyp_protocol::disk::{atomic_write_json, read_json_or};
 use cibyp_protocol::integrity::{
     is_sealed_build, sanitize_command_env, verify_runtime_binary, verify_source_tree,
 };
-use crate::runtime_resources::resolve_verified_component_binary;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -156,17 +157,26 @@ pub async fn perform_rust_to_node_switch(
         return json!({"ok": false, "code": "SWITCH_FAILED", "error": e});
     }
 
-    // Export active WebUI cookies for seamless browser reconnect.
-    if !ctx.is_mini && (ctx.web_running || !web_sessions.is_empty()) {
-        let _ = write_switch_session(
-            &ctx.user_data,
-            web_sessions,
-            Some(SwitchWebInfo {
-                running: ctx.web_running,
-                host: ctx.web_host.clone(),
-                port: ctx.web_port,
-            }),
-        );
+    // Export live sessions (preserving frozen systemPrompt, workingContext v2, realBasis, and
+    // optional resumeToolCall for KV prompt-cache preservation!) + WebUI cookies for seamless handoff.
+    if !ctx.is_mini {
+        let hot_sessions = runtime.export_hot_sessions().await;
+        if ctx.web_running || !web_sessions.is_empty() || !hot_sessions.is_empty() {
+            let _ = write_switch_session_with_hot(
+                &ctx.user_data,
+                web_sessions,
+                if ctx.web_running {
+                    Some(SwitchWebInfo {
+                        running: true,
+                        host: ctx.web_host.clone(),
+                        port: ctx.web_port,
+                    })
+                } else {
+                    None
+                },
+                hot_sessions,
+            );
+        }
     }
 
     runtime
@@ -260,4 +270,41 @@ pub async fn perform_rust_to_node_switch(
         "engine": "node",
         "features": features_json("node")
     })
+}
+
+/// Ensures the verified Node.js runtime is installed (downloading it with live progress events
+/// if missing in a slim release) and performs a prompt-cache-preserving hot handoff switch to Node.
+pub async fn ensure_node_installed_and_switch(
+    ctx: &SwitchContext,
+    runtime: &Arc<AgentRuntime>,
+    web_sessions: Vec<SwitchSessionToken>,
+    trigger_shutdown: Arc<dyn Fn(i32) + Send + Sync>,
+) -> Value {
+    if let Err(err) = find_verified_node_executable(&ctx.user_data, &ctx.repo_root) {
+        if err.starts_with("NODE_RUNTIME_NOT_INSTALLED") {
+            let s = runtime.get_settings().await;
+            let mirror = s
+                .pointer("/resources/mirror")
+                .and_then(Value::as_str)
+                .unwrap_or("cn");
+            let proxy = ProxyConfig::from_settings(&s);
+            if let Err(dl_err) = install_runtime_component(
+                &ctx.user_data,
+                &ctx.repo_root,
+                "node",
+                mirror,
+                &proxy,
+                Some(runtime),
+            )
+            .await
+            {
+                return json!({
+                    "ok": false,
+                    "code": "RUNTIME_DOWNLOAD_FAILED",
+                    "error": dl_err
+                });
+            }
+        }
+    }
+    perform_rust_to_node_switch(ctx, runtime, "node", true, web_sessions, trigger_shutdown).await
 }

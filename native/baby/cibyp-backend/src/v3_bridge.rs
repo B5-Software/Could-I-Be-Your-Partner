@@ -4,6 +4,7 @@
 //! directly against the shared `cibyp-backend-rs --desktop-owner` HTTP+WS server,
 //! eliminating `node.exe` completely when running on the Rust backend!
 use crate::{avatars, runtime_resources, updater, v3_settings};
+use base64::Engine as _;
 use cibyp_baby_core::tools::confine_path;
 use cibyp_protocol::capabilities::features_json;
 use cibyp_protocol::client::BackendClient;
@@ -100,24 +101,214 @@ fn normalize_todos(raw: &Value) -> Vec<Value> {
         .collect()
 }
 
-fn stats_frame(view: &Value) -> Value {
-    let ctx = &view["stats"]["context"];
-    let mut stats = ctx["detail"].clone();
-    if !stats.is_object() {
-        stats = json!({});
-    }
-    for key in ["used", "max", "reserve", "exact"] {
-        if !ctx[key].is_null() {
-            stats[key] = ctx[key].clone();
+#[derive(Clone, Debug)]
+struct LiveTool {
+    id: String,
+    name: String,
+    args: Value,
+    status: String,
+    result: String,
+}
+
+fn summarize_tool_args(args: &Value) -> String {
+    let Some(map) = args.as_object() else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    for (k, v) in map {
+        if k.starts_with("__") {
+            continue;
+        }
+        let val = match v {
+            Value::String(s) => s.replace(['\r', '\n'], " "),
+            Value::Bool(b) => b.to_string(),
+            Value::Number(n) => n.to_string(),
+            _ => continue,
+        };
+        let short: String = val.chars().take(60).collect();
+        parts.push(format!("{k}: {short}"));
+        if parts.len() >= 3 {
+            break;
         }
     }
-    stats["id"] = view["key"].clone();
-    stats["status"] = view["status"].clone();
-    stats["workspace"] = view["workspace"].clone();
-    stats
+    parts.join(" · ")
+}
+
+fn format_tool_detail(name: &str, args: &Value, status: &str, result: &str) -> String {
+    let mut out = format!("Tool: {name}\nStatus: {status}");
+    if !args.is_null() && args != &json!({}) {
+        if let Ok(pretty) = serde_json::to_string_pretty(args) {
+            out.push_str("\n\nArguments:\n");
+            out.push_str(&pretty);
+        }
+    }
+    if !result.trim().is_empty() {
+        out.push_str("\n\nResult:\n");
+        let capped: String = result.chars().take(65_536).collect();
+        out.push_str(&capped);
+    }
+    out
+}
+
+fn format_hhmm(ts_ms: u64) -> String {
+    if ts_ms == 0 {
+        return String::new();
+    }
+    let secs = (ts_ms / 1000) as i64;
+    if let Some(dt) = chrono::DateTime::from_timestamp(secs, 0) {
+        let local: chrono::DateTime<chrono::Local> = dt.with_timezone(&chrono::Local);
+        return local.format("%H:%M").to_string();
+    }
+    String::new()
+}
+
+fn is_local_image_path(p: &str) -> bool {
+    let lower = p.to_ascii_lowercase();
+    Path::new(p).is_absolute()
+        && !p.starts_with("\\\\")
+        && [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"]
+            .iter()
+            .any(|ext| lower.ends_with(ext))
+}
+
+fn load_file_attachment(file_path: &str) -> Result<Value, String> {
+    let p = Path::new(file_path);
+    if !p.is_file() {
+        return Err(format!("Attachment file not found: {file_path}"));
+    }
+    let meta = std::fs::metadata(p).map_err(|e| e.to_string())?;
+    let size = meta.len();
+    if size > 100 * 1024 * 1024 {
+        return Err(format!("Attachment exceeds 100 MiB limit: {file_path}"));
+    }
+    let name = p
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file")
+        .to_owned();
+    let lower = name.to_ascii_lowercase();
+    let img_mime = if lower.ends_with(".png") {
+        Some("image/png")
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        Some("image/jpeg")
+    } else if lower.ends_with(".webp") {
+        Some("image/webp")
+    } else if lower.ends_with(".gif") {
+        Some("image/gif")
+    } else if lower.ends_with(".bmp") {
+        Some("image/bmp")
+    } else {
+        None
+    };
+
+    if let Some(mime) = img_mime {
+        let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
+        // If huge image (>4 MiB), downscale cleanly to 1600px JPEG/PNG so vision APIs accept it reliably
+        let (final_mime, final_bytes) = if bytes.len() > 4 * 1024 * 1024
+            && let Ok(img) = image::load_from_memory(&bytes)
+        {
+            let resized = img.thumbnail(1600, 1600);
+            let mut out = std::io::Cursor::new(Vec::new());
+            if resized.write_to(&mut out, image::ImageFormat::Png).is_ok() {
+                ("image/png", out.into_inner())
+            } else {
+                (mime, bytes)
+            }
+        } else {
+            (mime, bytes)
+        };
+        let b64 = base64::engine::general_purpose::STANDARD.encode(final_bytes);
+        return Ok(json!({
+            "name": name,
+            "path": file_path,
+            "hostPath": file_path,
+            "size": size,
+            "mime": final_mime,
+            "isImage": true,
+            "dataUrl": format!("data:{final_mime};base64,{b64}")
+        }));
+    }
+
+    // Text/code files: extract up to 64 KiB UTF-8 excerpt cleanly for LLM context
+    let mut extracted = String::new();
+    if size <= 2 * 1024 * 1024
+        && let Ok(bytes) = std::fs::read(p)
+    {
+        let sample_len = bytes.len().min(8192);
+        let looks_binary = bytes[..sample_len].contains(&0);
+        if !looks_binary {
+            let text = String::from_utf8_lossy(&bytes);
+            extracted = text.chars().take(65_536).collect();
+        }
+    }
+    let mime = mime_guess::from_path(p)
+        .first_raw()
+        .unwrap_or("application/octet-stream");
+    Ok(json!({
+        "name": name,
+        "path": file_path,
+        "hostPath": file_path,
+        "size": size,
+        "mime": mime,
+        "isImage": false,
+        "extractedText": extracted
+    }))
+}
+
+fn stats_frame(view: &Value) -> Value {
+    let st = &view["stats"];
+    let ctx = &st["context"];
+    let detail = &ctx["detail"];
+    let usage = &st["usage"];
+    let mut rows: Vec<(String, String)> = Vec::new();
+    let total_tok = usage["totalTokens"].as_u64().unwrap_or(0);
+    let cached_tok = usage["cachedTokens"].as_u64().unwrap_or(0);
+    let prompt_tok = usage["promptTokens"].as_u64().unwrap_or(0);
+    let comp_tok = usage["completionTokens"].as_u64().unwrap_or(0);
+    if total_tok > 0 {
+        rows.push(("v3.ui.119c88c4".into(), format!("{total_tok}")));
+        rows.push(("v3.ui.d03e0f8d".into(), format!("{prompt_tok} / {comp_tok}")));
+        if cached_tok > 0 {
+            rows.push(("v3.ui.4e35ee62".into(), format!("{cached_tok}")));
+        }
+    }
+    let mut models: Vec<(String, String)> = Vec::new();
+    if let Some(map) = st["usageByModel"].as_object() {
+        for (m, u) in map {
+            let t = u["totalTokens"].as_u64().unwrap_or(0);
+            if t > 0 {
+                models.push((m.clone(), format!("{t}")));
+            }
+        }
+    }
+    json!({
+        "id": view["key"],
+        "status": view["status"],
+        "workspace": view["workspace"],
+        "used": ctx["used"].as_u64().unwrap_or(0),
+        "max": ctx["max"].as_u64().unwrap_or(0),
+        "reserve": ctx["reserve"].as_u64().unwrap_or(0),
+        "exact": ctx["exact"].as_bool().unwrap_or(false),
+        "system": detail["system"].as_u64().unwrap_or(0),
+        "tools": detail["tools"].as_u64().unwrap_or(0),
+        "chat": detail["chat"].as_u64().unwrap_or(0),
+        "tool": detail["tool"].as_u64().unwrap_or(0),
+        "summaries": detail["summaries"].as_u64().unwrap_or(0),
+        "session_cost": st["costUSD"].as_f64().unwrap_or(0.0),
+        "working_ms": st["workingMs"].as_u64().unwrap_or(0),
+        "run_ms": st["lastRunMs"].as_u64().unwrap_or(0),
+        "ticking": view["busy"] == true,
+        "rows": rows,
+        "models": models
+    })
 }
 
 fn extract_msg_text(m: &Value) -> String {
+    if let Some(disp) = m.pointer("/metadata/displayContent").and_then(Value::as_str)
+        && m["role"] == "user"
+    {
+        return disp.to_owned();
+    }
     m["content"]
         .as_str()
         .map(str::to_owned)
@@ -132,20 +323,90 @@ fn extract_msg_text(m: &Value) -> String {
         })
 }
 
-fn view_frame(view: &Value) -> Value {
+fn view_frame(view: &Value, live_tools: &[LiveTool]) -> Value {
     let mut msgs = Vec::new();
+    let mut calls: std::collections::HashMap<String, (String, Value)> =
+        std::collections::HashMap::new();
+    let mut seen_tool_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+
     for m in view["messages"].as_array().into_iter().flatten() {
+        if m.pointer("/metadata/kind").and_then(Value::as_str) == Some("context-update") {
+            continue;
+        }
+        if let Some(tcs) = m.get("tool_calls").and_then(Value::as_array) {
+            for tc in tcs {
+                if let Some(id) = tc.get("id").and_then(Value::as_str) {
+                    let name = tc
+                        .pointer("/function/name")
+                        .or_else(|| tc.get("name"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("tool")
+                        .to_owned();
+                    let args_val = tc
+                        .pointer("/function/arguments")
+                        .or_else(|| tc.get("args"))
+                        .map(|v| {
+                            v.as_str()
+                                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                                .unwrap_or_else(|| v.clone())
+                        })
+                        .unwrap_or_else(|| json!({}));
+                    calls.insert(id.to_owned(), (name, args_val));
+                }
+            }
+        }
         let role = text(m, "role");
         let content = extract_msg_text(m);
+        let time = format_hhmm(
+            m["timestamp"]
+                .as_u64()
+                .or_else(|| m["createdAt"].as_u64())
+                .unwrap_or(0),
+        );
         if role == "tool" {
-            let short: String = content.chars().take(240).collect();
+            let tcid = text(m, "tool_call_id");
+            if !tcid.is_empty() {
+                seen_tool_ids.insert(tcid.to_owned());
+            }
+            let call_meta = calls.get(tcid);
+            let tool_name = m
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .or_else(|| call_meta.map(|(n, _)| n.as_str()))
+                .unwrap_or("tool");
+            let mut tool_status = "done";
+            if let Ok(parsed) = serde_json::from_str::<Value>(&content) {
+                if parsed["ok"] == false || (parsed.get("error").is_some_and(|e| !e.is_null()) && parsed["ok"] != true) {
+                    tool_status = if parsed["declined"] == true { "denied" } else { "error" };
+                }
+            }
+            let single_line: String = content
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(180)
+                .collect();
+            let args_ref = call_meta.map(|(_, a)| a).unwrap_or(&Value::Null);
+            let preview = if single_line.is_empty() {
+                summarize_tool_args(args_ref)
+            } else {
+                single_line
+            };
+            let display_text = if preview.is_empty() {
+                tool_name.to_owned()
+            } else {
+                format!("{tool_name}   {preview}")
+            };
+            let detail = format_tool_detail(tool_name, args_ref, tool_status, &content);
             msgs.push(json!({
-                "id": text(m, "id"),
+                "id": if !tcid.is_empty() { tcid } else { text(m, "id") },
                 "role": "tool",
-                "toolName": m["name"].as_str().unwrap_or("tool"),
-                "toolStatus": "done",
-                "text": short,
-                "detail": content,
+                "toolName": tool_name,
+                "toolStatus": tool_status,
+                "text": display_text,
+                "detail": detail,
                 "editable": false
             }));
         } else if role == "assistant"
@@ -155,23 +416,116 @@ fn view_frame(view: &Value) -> Value {
         {
             continue;
         } else {
-            msgs.push(json!({
-                "id": text(m, "id"),
+            let raw_atts = m
+                .pointer("/metadata/attachments")
+                .or_else(|| m.get("attachments"))
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let mut attachments = Vec::new();
+            let mut images = Vec::new();
+            for a in raw_atts {
+                let path_s = a
+                    .get("hostPath")
+                    .or_else(|| a.get("path"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let is_img = a.get("isImage").and_then(Value::as_bool).unwrap_or(false)
+                    || is_local_image_path(path_s);
+                if is_img && is_local_image_path(path_s) {
+                    images.push(path_s.to_owned());
+                }
+                attachments.push(json!({
+                    "name": a.get("name").and_then(Value::as_str).unwrap_or("file"),
+                    "path": path_s,
+                    "size": a.get("size").and_then(Value::as_u64).unwrap_or(0),
+                    "isImage": is_img
+                }));
+            }
+            let mut row = json!({
+                "id": m.pointer("/metadata/messageId").and_then(Value::as_str).unwrap_or_else(|| text(m, "id")),
                 "role": role,
                 "text": content,
                 "reasoning": text(m, "reasoning"),
-                "excluded": m["contextExcluded"] == true,
+                "excluded": m["contextExcluded"] == true || m.pointer("/metadata/contextExcluded") == Some(&Value::Bool(true)),
                 "editable": role == "user" || role == "assistant"
-            }));
+            });
+            if !time.is_empty() {
+                row["time"] = json!(time);
+            }
+            if !attachments.is_empty() {
+                row["attachments"] = Value::Array(attachments);
+            }
+            if !images.is_empty() {
+                row["images"] = json!(images);
+            }
+            msgs.push(row);
         }
     }
+
+    // Append active live running tool pills so users see real-time tool names & args while executing!
+    for lt in live_tools {
+        if lt.name.is_empty() || (!lt.id.is_empty() && seen_tool_ids.contains(&lt.id)) {
+            continue;
+        }
+        let args_sum = summarize_tool_args(&lt.args);
+        let res_sum: String = lt
+            .result
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(140)
+            .collect();
+        let preview = if lt.status == "running" {
+            args_sum
+        } else if !res_sum.is_empty() {
+            res_sum
+        } else {
+            args_sum
+        };
+        let display_text = if preview.is_empty() {
+            lt.name.clone()
+        } else {
+            format!("{}   {}", lt.name, preview)
+        };
+        let detail = format_tool_detail(&lt.name, &lt.args, &lt.status, &lt.result);
+        msgs.push(json!({
+            "id": lt.id,
+            "role": "tool",
+            "toolName": lt.name,
+            "toolStatus": lt.status,
+            "text": display_text,
+            "detail": detail,
+            "editable": false
+        }));
+    }
+
     let stats = stats_frame(view);
     let pending = &view["pendingInteraction"];
     let prompt = pending.is_object().then(|| {
+        let tool_name = pending["toolName"].as_str().unwrap_or("");
+        let detail = if let Some(msg) = pending.pointer("/args/message").and_then(Value::as_str) {
+            format!(
+                "{msg}\n\nTool: {}\nArgs: {}",
+                pending.pointer("/args/tool").and_then(Value::as_str).unwrap_or(tool_name),
+                serde_json::to_string_pretty(&pending["args"]["arguments"]).unwrap_or_default()
+            )
+        } else {
+            format!(
+                "Tool: {tool_name}\nArgs: {}",
+                serde_json::to_string_pretty(&pending["args"]).unwrap_or_default()
+            )
+        };
         json!({
             "id": pending["id"],
             "kind": pending["kind"],
-            "detail": pending.to_string()
+            "title": if pending.pointer("/args/__nodeToolSwitch") == Some(&Value::Bool(true)) {
+                tool_name
+            } else {
+                ""
+            },
+            "detail": detail
         })
     });
     json!({
@@ -181,6 +535,7 @@ fn view_frame(view: &Value) -> Value {
         "title": view["title"],
         "busy": view["busy"],
         "temp": view["temporary"],
+        "minimal": view["minimalMode"] == true,
         "workspace": view["workspace"],
         "model": view["model"],
         "effort": view["reasoningEffort"],
@@ -324,6 +679,8 @@ struct Bridge {
     log_search: String,
     last_proxy_test: Option<Value>,
     last_update_check: Option<Value>,
+    live_tools: Vec<LiveTool>,
+    usage_tab: String,
 }
 
 impl Bridge {
@@ -450,7 +807,7 @@ impl Bridge {
     }
 
     fn show_view(&mut self, view: &Value) {
-        emit(view_frame(view));
+        emit(view_frame(view, &self.live_tools));
         if view["mode"] != "code" {
             self.code_root.clear();
         } else if text(view, "workspace") != self.code_root {
@@ -890,6 +1247,9 @@ impl Bridge {
             return Err("Invalid initialized session from Rust backend".into());
         }
         let reload = self.key.is_empty() || self.mode != view["mode"];
+        if self.key != text(&view, "key") {
+            self.live_tools.clear();
+        }
         self.key = text(&view, "key").to_owned();
         self.mode = text(&view, "mode").to_owned();
         self.show_view(&view);
@@ -902,7 +1262,7 @@ impl Bridge {
 
     async fn refresh(&mut self) -> Result<(), String> {
         self.load_settings().await?;
-        emit(view_frame(&self.view(&self.key).await?));
+        emit(view_frame(&self.view(&self.key).await?, &self.live_tools));
         self.models().await
     }
 
@@ -921,6 +1281,19 @@ impl Bridge {
             }
             "skills:changed" => {
                 let _ = self.emit_skills().await;
+            }
+            "runtime-components:progress" | "resources:components:progress" => {
+                emit(v3_settings::rich_section_frame(
+                    "resources",
+                    &self.settings,
+                    &self.user_data,
+                    &self.repo_root,
+                ));
+                if text(p, "componentId") == "ui-fonts" && text(p, "phase") == "done" {
+                    let mut fc = v3_settings::appearance(&self.settings, &self.user_data);
+                    fc["type"] = json!("fonts_changed");
+                    emit(fc);
+                }
             }
             "updates:state" => {
                 emit(json!({
@@ -969,10 +1342,50 @@ impl Bridge {
                         "error" => emit(json!({"type":"error","key":self.key,"text":p["error"]})),
                         "session-closed" => {
                             self.key.clear();
+                            self.live_tools.clear();
                             return self.activate(&json!({"op":"switch_mode"})).await;
                         }
+                        "tool-call" => {
+                            let id = text(p, "id").to_owned();
+                            let name = text(p, "name").to_owned();
+                            let raw_status = text(p, "status");
+                            let status = match raw_status {
+                                "completed" => "done",
+                                "denied" => "denied",
+                                "error" => "error",
+                                _ => "running",
+                            }
+                            .to_owned();
+                            let result_str = p
+                                .get("result")
+                                .map(|r| {
+                                    r.as_str()
+                                        .map(str::to_owned)
+                                        .unwrap_or_else(|| r.to_string())
+                                })
+                                .unwrap_or_default();
+                            if let Some(existing) = self.live_tools.iter_mut().find(|t| t.id == id && !id.is_empty()) {
+                                existing.status = status;
+                                if !result_str.is_empty() {
+                                    existing.result = result_str;
+                                }
+                            } else if !name.is_empty() {
+                                self.live_tools.push(LiveTool {
+                                    id,
+                                    name,
+                                    args: p.get("args").cloned().unwrap_or_else(|| json!({})),
+                                    status,
+                                    result: result_str,
+                                });
+                            }
+                            let view = self.view(&self.key).await?;
+                            self.show_view(&view);
+                        }
                         "message" | "status" | "stream-end" | "interaction" | "view-changed"
-                        | "tool-call" | "tool-result" | "title" => {
+                        | "tool-result" | "title" => {
+                            if kind == "stream-end" {
+                                self.live_tools.clear();
+                            }
                             let view = self.view(&self.key).await?;
                             self.show_view(&view);
                             if kind == "view-changed" {
@@ -1191,7 +1604,11 @@ impl Bridge {
                 }
             }
             "compact" => {
-                let res = self.client.rpc("compactSession", vec![key]).await?;
+                let focus = text(msg, "text");
+                let res = self
+                    .client
+                    .rpc("compactSession", vec![key, json!(focus)])
+                    .await?;
                 if res["ok"] == false {
                     return Err(text(&res, "error").to_owned());
                 }
@@ -1199,9 +1616,45 @@ impl Bridge {
                     emit(json!({"type":"note","text":note}));
                 }
             }
+            "minimal" => {
+                let enabled = msg["enabled"] == true;
+                let res = self
+                    .client
+                    .rpc("setMinimalMode", vec![key, json!(enabled)])
+                    .await?;
+                if res["ok"] == false {
+                    return Err(text(&res, "error").to_owned());
+                }
+                let view = self.view(&self.key).await?;
+                self.show_view(&view);
+            }
+            "undo" => {
+                let res = self.client.rpc("undo", vec![key]).await?;
+                if res["ok"] == false {
+                    return Err(text(&res, "error").to_owned());
+                }
+                emit(json!({"type":"draft","key":self.key,"text":text(&res,"text")}));
+                let view = self.view(&self.key).await?;
+                self.show_view(&view);
+            }
             "send" => {
+                let mut paths: Vec<String> = Vec::new();
+                if let Some(arr) = msg["files"].as_array() {
+                    for v in arr {
+                        if let Some(s) = v.as_str().filter(|s| !s.is_empty()) {
+                            paths.push(s.to_owned());
+                        }
+                    }
+                } else if let Some(s) = msg["file"].as_str().filter(|s| !s.is_empty()) {
+                    paths.push(s.to_owned());
+                }
+                let mut attachments = Vec::new();
+                for fp in paths {
+                    attachments.push(load_file_attachment(&fp)?);
+                }
+                self.live_tools.clear();
                 self.client
-                    .rpc("sendMessage", vec![key.clone(), msg["text"].clone()])
+                    .rpc("sendMessage", vec![key.clone(), msg["text"].clone(), Value::Array(attachments)])
                     .await?;
                 emit(json!({"type":"accepted","key":key}));
             }
@@ -1219,7 +1672,7 @@ impl Bridge {
                 if result["ok"] == false {
                     return Err(text(&result, "error").to_owned());
                 }
-                emit(view_frame(&self.view(&self.key).await?));
+                emit(view_frame(&self.view(&self.key).await?, &self.live_tools));
             }
             "msg_manager_load" => {
                 let rev = msg["revision"].as_u64().unwrap_or(0);
@@ -1337,6 +1790,12 @@ impl Bridge {
                     self.emit_appdata().await?;
                 } else if cat == "updates" {
                     self.emit_updates().await?;
+                } else if cat == "usage" {
+                    let tab = text(msg, "tab");
+                    if !tab.is_empty() {
+                        self.usage_tab = tab.to_owned();
+                    }
+                    emit(v3_settings::usage_rich_section(&self.settings, &self.usage_tab));
                 } else {
                     emit(v3_settings::section_frame(cat, &self.settings));
                     emit(v3_settings::rich_section_frame(
@@ -1374,6 +1833,16 @@ impl Bridge {
                     launch_electron_frontend(&self.user_data, &self.repo_root, fe)?;
                     emit(json!({"type":"frontend_switched","frontend":fe}));
                 }
+                if path.starts_with("fonts.") || path == "language" {
+                    if let Ok(fresh) = self.client.rpc("getSettings", vec![]).await
+                        && fresh.is_object()
+                    {
+                        self.settings = fresh;
+                    }
+                    let mut fc = v3_settings::appearance(&self.settings, &self.user_data);
+                    fc["type"] = json!("fonts_changed");
+                    emit(fc);
+                }
                 if path.starts_with("logging.") {
                     let _ = self.emit_logs().await;
                 } else if path.starts_with("proxy.") {
@@ -1386,6 +1855,13 @@ impl Bridge {
                         self.settings = fresh;
                     }
                     let _ = self.emit_updates().await;
+                } else if path.starts_with("budget.") {
+                    if let Ok(fresh) = self.client.rpc("getSettings", vec![]).await
+                        && fresh.is_object()
+                    {
+                        self.settings = fresh;
+                    }
+                    emit(v3_settings::budget_rich_section(&self.settings));
                 }
             }
             "settings_section_action" => {
@@ -1517,17 +1993,27 @@ impl Bridge {
                     ("resources" | "voice-models", "rt-install") => {
                         emit(json!({"type":"note","text":format!("Installing runtime component '{target}'...")}));
                         let res = self
-                            .ipc("runtime-components:install", vec![json!(target)])
+                            .ipc("runtime-components:install", vec![json!({"id": target, "background": true})])
                             .await?;
                         if res["ok"] == false {
                             return Err(text(&res, "error").to_owned());
                         }
                         emit(v3_settings::rich_section_frame(
-                            cat,
+                            "resources",
                             &self.settings,
                             &self.user_data,
                             &self.repo_root,
                         ));
+                    }
+                    ("usage", "tab") => {
+                        self.usage_tab = target.to_owned();
+                        emit(v3_settings::usage_rich_section(&self.settings, &self.usage_tab));
+                    }
+                    ("usage", "refresh") => {
+                        emit(v3_settings::usage_rich_section(&self.settings, &self.usage_tab));
+                    }
+                    ("budget", "refresh") => {
+                        emit(v3_settings::budget_rich_section(&self.settings));
                     }
                     ("resources" | "voice-models", "rt-uninstall") => {
                         let res = self
@@ -2032,9 +2518,15 @@ impl Bridge {
                 self.emit_downloads(false).await?;
             }
             "chat_meta_load" => {
+                let budget_summary = self
+                    .ipc("budget:summary", vec![])
+                    .await
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_default();
                 emit(json!({
                     "type": "chat_meta",
-                    "budgetSummary": "",
+                    "budgetSummary": budget_summary,
                     "noTarotBuild": false,
                     "tarotVisible": false,
                     "autoOptimizeTools": self.settings.pointer("/tools/autoOptimize").and_then(Value::as_bool).unwrap_or(true),
@@ -2141,6 +2633,8 @@ async fn run(user_data: PathBuf, repo_root: PathBuf) -> Result<(), String> {
         log_search: String::new(),
         last_proxy_test: None,
         last_update_check: None,
+        live_tools: Vec::new(),
+        usage_tab: "daily".into(),
     };
     let mut stdin_lines = BufReader::new(tokio::io::stdin()).lines();
     let mut pid = owner_pid;

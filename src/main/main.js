@@ -5447,6 +5447,14 @@ app.whenReady().then(async () => {
   }
   console.log('[backend] Shared runtime ready:', address.url);
   backendReady = true;
+  if (switchSession?.hotSessions?.length) {
+    agentRuntime
+      .importHotSessions?.(switchSession.hotSessions)
+      .then((n) => {
+        if (n > 0) console.log(`[backend] Restored ${n} hot-handoff session(s) preserving prompt cache`);
+      })
+      .catch((err) => console.warn('[backend] Hot-handoff restore failed:', err.message));
+  }
   if (desktopActivationPending) { desktopActivationPending = false; openDesktopView(); }
   createAppTray();
 

@@ -244,6 +244,51 @@ async function buildApp() {
     },
   });
   await require('./lib/guest-tool-bundle.cjs').buildGuestToolWorker(root);
+  // Export canonical Node tool schemas for Rust backend searchable full catalog
+  try {
+    const toolsDef = require('../src/renderer/js/tools-def.js');
+    const chatSchemas = new Map();
+    for (const s of toolsDef.getToolSchemas(null, 'chat') || []) {
+      const name = s?.function?.name;
+      if (name) chatSchemas.set(name, s);
+    }
+    const codeSchemas = new Map();
+    for (const s of toolsDef.getToolSchemas(null, 'code') || []) {
+      const name = s?.function?.name;
+      if (name) codeSchemas.set(name, s);
+    }
+    const defsByName = new Map();
+    for (const d of toolsDef.TOOL_DEFINITIONS || []) {
+      if (d?.name) defsByName.set(d.name, d);
+    }
+    const allNames = new Set([...defsByName.keys(), ...chatSchemas.keys(), ...codeSchemas.keys()]);
+    const catalogTools = [];
+    for (const name of allNames) {
+      const d = defsByName.get(name) || {};
+      const schema = chatSchemas.get(name) || codeSchemas.get(name) || null;
+      const modes = [];
+      if (toolsDef.isToolAvailableForMode(name, 'chat')) modes.push('chat');
+      if (toolsDef.isToolAvailableForMode(name, 'code')) modes.push('code');
+      if (toolsDef.isToolAvailableForMode(name, 'babe')) modes.push('babe');
+      catalogTools.push({
+        name,
+        desc: String(d.desc || schema?.function?.description || ''),
+        category: String(d.category || 'other'),
+        sensitive: Boolean(d.sensitive),
+        modes,
+        parameters: schema?.function?.parameters || { type: 'object', properties: {} },
+      });
+    }
+    const generatedDir = path.join(root, 'src/shared/generated');
+    fs.mkdirSync(generatedDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(generatedDir, 'node-tools-catalog.json'),
+      JSON.stringify({ version: 1, tools: catalogTools }, null, 2),
+      'utf8',
+    );
+  } catch (err) {
+    console.warn('[build] Skipped node-tools-catalog.json export:', err?.message || err);
+  }
   console.log(
     '[build] Built renderer, shared TypeScript and ' +
       preloads.length +
