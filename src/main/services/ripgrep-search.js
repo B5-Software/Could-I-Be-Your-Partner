@@ -3,6 +3,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { APP_ROOT, srcPath } = require('../../shared/repo-paths');
 const { spawn, spawnSync } = require('node:child_process');
 const { t: _t } = require('../../shared/i18n.cjs');
 const {
@@ -13,7 +14,7 @@ const {
 } = require('./file-search-worker');
 
 const BINARY_GLOB = `!*.{${[...BINARY_EXTS].join(',')}}`;
-const ROOT = path.resolve(__dirname, '../../..');
+const ROOT = APP_ROOT;
 
 let cachedBin = undefined;
 let cachedEnvOverride = undefined;
@@ -52,7 +53,7 @@ function findRipgrepBinary() {
 
   const roots = [
     ROOT,
-    path.resolve(__dirname, '../..'),
+    srcPath(),
     process.cwd(),
     process.env.CIBYP_PACKAGED_RESOURCES,
     process.env.CIBYP_PACKAGED_RESOURCES &&

@@ -3,6 +3,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { APP_ROOT, srcPath } = require('../../shared/repo-paths');
 const crypto = require('node:crypto');
 const { spawn, spawnSync } = require('node:child_process');
 const {
@@ -11,7 +12,7 @@ const {
   featuresForEngine,
 } = require('../../shared/backend-capabilities');
 
-const DEFAULT_ROOT = path.resolve(__dirname, '../../..');
+const DEFAULT_ROOT = APP_ROOT;
 const SWITCH_SESSION_FILE = '.switch-session.json';
 const SWITCH_PENDING_FILE = '.engine-switch-pending.json';
 const SWITCH_SESSION_TTL_MS = 30000;
@@ -80,7 +81,7 @@ function findRustBackendBinary({
       path.join(resources, 'app.asar.unpacked', 'assets', 'rust-backend', targetDir, exe),
     );
   }
-  const bases = [root, path.resolve(__dirname, '../..'), process.cwd()].filter(Boolean);
+  const bases = [root, srcPath(), process.cwd()].filter(Boolean);
   for (const base of bases) {
     candidates.push(path.join(base, 'dist', 'rust-core', exe));
     candidates.push(path.join(base, 'assets', 'rust-backend', targetDir, exe));

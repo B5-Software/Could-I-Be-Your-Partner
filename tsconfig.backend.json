@@ -1,0 +1,37 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "node20",
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "rootDir": ".",
+    "noEmit": true,
+    "strict": true,
+    "allowJs": true,
+    "checkJs": false,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": [
+    "src/shared/**/*.ts",
+    "src/shared/**/*.cts",
+    "src/main/**/*.ts",
+    "src/main/**/*.cts",
+    "src/agent/**/*.ts",
+    "src/agent/**/*.cts",
+    "src/gui-v3/**/*.ts",
+    "src/gui-v3/**/*.cts",
+    "src/tui/**/*.ts",
+    "src/tui/**/*.cts",
+    "src/preload/**/*.ts",
+    "src/preload/**/*.cts",
+    "bin/**/*.ts",
+    "src/types/**/*.d.ts"
+  ],
+  "exclude": ["**/generated/**", "src/renderer/**", "node_modules", "dist*", "build/backend"]
+}

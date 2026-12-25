@@ -9,6 +9,15 @@
 
 const { app, BrowserWindow, ipcMain: electronIpcMain, nativeTheme, dialog, clipboard, screen, shell, Notification, Tray, Menu, nativeImage, protocol, net, safeStorage, crashReporter } = require('electron');
 const _mainI18n = require('../shared/i18n.cjs');
+const {
+  APP_ROOT,
+  assetsPath,
+  binPath,
+  buildInfoPath,
+  preloadGeneratedPath,
+  rendererPath,
+  srcPath,
+} = require('../shared/repo-paths');
 const mainT = (key, params) => _mainI18n.translate(typeof settings !== 'undefined' ? settings?.language : _mainI18n.getLanguage(), key, params);
 require('./services/tls-trust').enforceNodeTrustLazily();
 require('./services/tls-trust').enforceElectronTrust(app);
@@ -169,7 +178,7 @@ if (
     const nodeBin = usePackaged ? packagedNode : 'node';
     const entryArgs = usePackaged
       ? [packagedEntry, 'tui', ...tuiArgs]
-      : [nodePath.resolve(__dirname, '../../bin/cibyp-tui.js'), ...tuiArgs];
+      : [binPath('cibyp-tui.js'), ...tuiArgs];
     try {
       const child = spawn(nodeBin, entryArgs, {
         detached: true,
@@ -304,11 +313,11 @@ const { createIpcRouter } = require('./core/ipc-router');
 const { createWindowSecurity } = require('./core/window-security');
 const { ROUTE_CHANNELS, createRoutedHandler } = require('./vm/vm-tools');
 let codeOSSService;
-const pagesDirectory = path.join(__dirname, '../renderer/pages');
+const pagesDirectory = rendererPath('pages');
 const windowSecurity = createWindowSecurity({
   pagesDirectory,
   pageNames: fs.readdirSync(pagesDirectory).filter(name => name.endsWith('.html')),
-  preloadDirectory: path.join(__dirname, '../preload/generated'),
+  preloadDirectory: preloadGeneratedPath(),
 });
 app.on('web-contents-created', (_event, contents) => windowSecurity.protectWebContents(contents));
 const remoteBackend = require('./core/remote-backend').createRemoteBackend();
@@ -1117,7 +1126,7 @@ let splashCreated = false;
 function getGitShortHash() {
   try {
     const candidates = [
-      path.join(__dirname, '..', 'build-info.json'),
+      buildInfoPath(),
       path.join(app.getAppPath(), 'build-info.json')
     ];
     for (const p of candidates) {
@@ -1129,7 +1138,7 @@ function getGitShortHash() {
   try {
     const { execSync } = require('child_process');
     return String(execSync('git rev-parse --short HEAD', {
-      cwd: path.join(__dirname, '..'),
+      cwd: APP_ROOT,
       encoding: 'utf8',
       timeout: 3000,
       stdio: ['ignore', 'pipe', 'ignore']
@@ -1283,7 +1292,7 @@ function createSplashWindow(forWeb = false) {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
-      preload: path.join(__dirname, '../preload/generated/splash-preload.js')
+      preload: preloadGeneratedPath('splash-preload.js')
     }
   });
   // Splash 跟随主题：深浅色 + 强调色 + 背景色 + 版本号
@@ -1321,7 +1330,7 @@ function createSplashWindow(forWeb = false) {
     }, 2000);
   }
   if (forWeb) { params.web = '1'; params.language = settings.language || 'zh'; }
-  splashWindow.loadFile(path.join(__dirname, '../renderer/pages/splash.html'), { query: params });
+  splashWindow.loadFile(rendererPath('pages', 'splash.html'), { query: params });
   splashWindow.webContents.once('did-finish-load', () => {
     try {
       splashWindow.webContents.send('vm:init', { vmMode, status: vmService.status() });
@@ -1361,13 +1370,13 @@ function createWindow() {
     title: 'Could I Be Your Partner',
     frame: false,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
-    icon: path.join(__dirname, '../../assets/icons/icon.png'),
+    icon: assetsPath('icons', 'icon.png'),
     show: false,
     backgroundColor: '#1e1e1e',
     // Initialize and paint the App behind Splash while the VM starts in parallel.
     paintWhenInitiallyHidden: true,
     webPreferences: {
-      preload: path.join(__dirname, '../preload/generated/preload.js'),
+      preload: preloadGeneratedPath('preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -1436,7 +1445,7 @@ function createWindow() {
   });
   loadingWindow.webContents.on('render-process-gone', (_event, detail) => reportStartupFailure(detail.reason));
   registerRendererReadyListener();
-  mainWindow.loadFile(path.join(__dirname, '../renderer/pages/index.html')).catch(error => reportStartupFailure(error.message));
+  mainWindow.loadFile(rendererPath('pages', 'index.html')).catch(error => reportStartupFailure(error.message));
   // 主窗口预加载就绪后关闭 Splash，并解除后台节流。
   mainWindow.on('show', () => {
     closeSplash();
@@ -1594,13 +1603,13 @@ function openCrashReportWindow() {
     show: false,
     backgroundColor: settings.theme.backgroundColor || (nativeTheme.shouldUseDarkColors ? '#1a1a2e' : '#f5f7fa'),
     webPreferences: {
-      preload: path.join(__dirname, '../preload/generated/crash-report-preload.js'),
+      preload: preloadGeneratedPath('crash-report-preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
   });
-  crashReportWindow.loadFile(path.join(__dirname, '../renderer/pages/crash-report.html'));
+  crashReportWindow.loadFile(rendererPath('pages', 'crash-report.html'));
   crashReportWindow.once('ready-to-show', () => crashReportWindow.show());
   crashReportWindow.on('closed', () => { crashReportWindow = null; });
 }
@@ -1885,12 +1894,12 @@ function createAppTray() {
   let trayIcon;
   try {
     if (process.platform === 'darwin') {
-      const iconPath = path.join(__dirname, '../../assets/icons/icons/trayHeartTemplate.png');
+      const iconPath = assetsPath('icons', 'icons', 'trayHeartTemplate.png');
       trayIcon = fs.existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
       if (!trayIcon.isEmpty()) trayIcon.setTemplateImage(true);
       else {
         // 模板资产缺失时回退到彩色图标（保持托盘可用），告警日志提示
-        const fallback = path.join(__dirname, '../../assets/icons/icon.png');
+        const fallback = assetsPath('icons', 'icon.png');
         trayIcon = fs.existsSync(fallback) ? nativeImage.createFromPath(fallback) : nativeImage.createEmpty();
         if (!trayIcon.isEmpty()) {
           try { trayIcon = trayIcon.resize({ width: 22, height: 22 }); } catch {}
@@ -1898,7 +1907,7 @@ function createAppTray() {
         }
       }
     } else {
-      const iconPath = path.join(__dirname, '../../assets/icons/icon.png');
+      const iconPath = assetsPath('icons', 'icon.png');
       if (fs.existsSync(iconPath)) {
         trayIcon = nativeImage.createFromPath(iconPath);
         if (!trayIcon.isEmpty()) {
@@ -2689,9 +2698,9 @@ ipcMain.handle('automation-editor:open', (_, payload = {}) => {
     frame: false,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     backgroundColor: settings.theme?.backgroundColor || '#f5f7fa',
-    icon: path.join(__dirname, '../../assets/icons/icon.png'),
+    icon: assetsPath('icons', 'icon.png'),
     webPreferences: {
-      preload: path.join(__dirname, '../preload/generated/automation-editor-preload.js'),
+      preload: preloadGeneratedPath('automation-editor-preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true
@@ -2699,7 +2708,7 @@ ipcMain.handle('automation-editor:open', (_, payload = {}) => {
   });
   const query = {};
   if (payload?.id) query.id = String(payload.id);
-  automationEditorWindow.loadFile(path.join(__dirname, '../renderer/pages/automation-editor.html'), { query });
+  automationEditorWindow.loadFile(rendererPath('pages', 'automation-editor.html'), { query });
   automationEditorWindow.on('closed', () => { automationEditorWindow = null; });
   return { ok: true };
 });
@@ -3213,14 +3222,14 @@ ipcMain.handle('code:runJS', (_, code, cwd, sandboxMode) => {
   if (vmLocationActive()) return runScriptInVm(code, cwd, 'node');
   const restrictedWin32 = process.platform === 'win32' && sandboxMode && sandboxMode !== 'danger-full-access';
   if (restrictedWin32) {
-    return runJSConfinedWin32(path.join(__dirname, '../tools/js-runner.js'), code, cwd, sandboxMode, cwd);
+    return runJSConfinedWin32(srcPath('tools', 'js-runner.js'), code, cwd, sandboxMode, cwd);
   }
   return new Promise((resolve) => {
     const { fork } = require('child_process');
     const forkOpts = { silent: true, timeout: 30000 };
     if (cwd && typeof cwd === 'string' && !fs.existsSync(cwd)) ensureWorkspaceDirSync(cwd);
     if (cwd && typeof cwd === 'string' && fs.existsSync(cwd)) forkOpts.cwd = cwd;
-    const runnerPath = path.join(__dirname, '../tools/js-runner.js');
+    const runnerPath = srcPath('tools', 'js-runner.js');
     const wrapped = sandboxConfineFor(sandboxMode, cwd, [process.execPath, runnerPath]);
     if (wrapped.error) {
       return resolve({ ok: false, error: wrapped.error.message, code: wrapped.error.code, sandboxUnavailable: true });
@@ -3250,14 +3259,14 @@ ipcMain.handle('code:runNodeJS', (_, code, cwd, sandboxMode) => {
   if (vmLocationActive()) return runScriptInVm(code, cwd, 'node');
   const restrictedWin32 = process.platform === 'win32' && sandboxMode && sandboxMode !== 'danger-full-access';
   if (restrictedWin32) {
-    return runJSConfinedWin32(path.join(__dirname, '../tools/js-runner-node.js'), code, cwd, sandboxMode, cwd);
+    return runJSConfinedWin32(srcPath('tools', 'js-runner-node.js'), code, cwd, sandboxMode, cwd);
   }
   return new Promise((resolve) => {
     const { fork } = require('child_process');
     const forkOpts = { silent: true, timeout: 30000 };
     if (cwd && typeof cwd === 'string' && !fs.existsSync(cwd)) ensureWorkspaceDirSync(cwd);
     if (cwd && typeof cwd === 'string' && fs.existsSync(cwd)) forkOpts.cwd = cwd;
-    const runnerPath = path.join(__dirname, '../tools/js-runner-node.js');
+    const runnerPath = srcPath('tools', 'js-runner-node.js');
     const wrapped = sandboxConfineFor(sandboxMode, cwd, [process.execPath, runnerPath]);
     if (wrapped.error) {
       return resolve({ ok: false, error: wrapped.error.message, code: wrapped.error.code, sandboxUnavailable: true });
@@ -3873,9 +3882,9 @@ ipcMain.handle('skill-editor:open', (_, payload = {}) => {
     frame: false,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     backgroundColor: settings.theme?.backgroundColor || '#f5f7fa',
-    icon: path.join(__dirname, '../../assets/icons/icon.png'),
+    icon: assetsPath('icons', 'icon.png'),
     webPreferences: {
-      preload: path.join(__dirname, '../preload/generated/skill-editor-preload.js'),
+      preload: preloadGeneratedPath('skill-editor-preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true
@@ -3884,7 +3893,7 @@ ipcMain.handle('skill-editor:open', (_, payload = {}) => {
   const query = {};
   if (payload?.id) query.id = String(payload.id);
   if (payload?.readonly) query.readonly = '1';
-  skillEditorWindow.loadFile(path.join(__dirname, '../renderer/pages/skill-editor.html'), { query });
+  skillEditorWindow.loadFile(rendererPath('pages', 'skill-editor.html'), { query });
   skillEditorWindow.on('closed', () => { skillEditorWindow = null; });
   return { ok: true };
 });

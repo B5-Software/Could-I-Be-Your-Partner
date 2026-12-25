@@ -161,6 +161,9 @@ function stageNodeSourceTree(appDstRoot, { platform }) {
     'integrations/wallet/runtime-lock.json',
     'integrations/tor/runtime-lock.json',
     'packages/npm/package.json',
+    'build/package.json',
+    'build/build/cli/node-runtime.json',
+    'build/build/cli/electron-runtime.json',
   ]) {
     copyIfExists(rel, appDstRoot);
   }
@@ -199,6 +202,10 @@ function stageNodeSourceTree(appDstRoot, { platform }) {
   for (const dir of [
     'bin',
     'src',
+    'build/backend',
+    'build/packages',
+    'build/integrations',
+    'build/scripts/lib',
     'packages/remote',
     'packages/npm/lib',
     'packages/npm/bin',
@@ -328,6 +335,7 @@ async function packageSlim(rawOpts = {}) {
   if (!opts.skipBuildBundle) {
     await require('./build-app-bundle').buildApp();
   }
+  await require('./build-backend-ts.cjs').buildBackend({ quiet: true });
   require('./check-micro-firmware.cjs').verify();
 
   const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8'));

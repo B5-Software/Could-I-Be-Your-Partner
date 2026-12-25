@@ -244,6 +244,7 @@ async function buildApp() {
     },
   });
   await require('./lib/guest-tool-bundle.cjs').buildGuestToolWorker(root);
+  await require('./build-backend-ts.cjs').buildBackend({ quiet: true });
   // Export canonical Node tool schemas for Rust backend searchable full catalog
   try {
     const toolsDef = require('../src/renderer/js/tools-def.js');

@@ -2,6 +2,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const { APP_ROOT } = require('../shared/repo-paths');
 const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { Agent, request } = require('undici');
@@ -93,7 +94,7 @@ async function ensureBackend(
   const fallbackDirs = process.env.CIBYP_USER_DATA ? [] : candidateUserDataDirs();
   const existing = await existingBackend(userData, fallbackDirs);
   if (existing) return existing;
-  const root = path.resolve(__dirname, '../..');
+  const root = APP_ROOT;
   const engineKit = require('../main/core/backend-engine');
   const packagedResources = process.env.CIBYP_PACKAGED_RESOURCES || process.resourcesPath || '';
   let preferred = engineKit.readPreferredEngine(userData, args, process.env);

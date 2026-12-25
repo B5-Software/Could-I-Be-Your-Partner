@@ -7341,6 +7341,7 @@ if (typeof i18nRegister === 'function') i18nRegister("en", {
   "ui.tui.approvalFooter": "y allow once · a always allow · n deny · Esc cancel",
   "ui.tui.approvalTitle": "Confirm tool execution",
   "ui.tui.args.attach": "<file path>",
+  "ui.tui.args.backend": "[node|rust]",
   "ui.tui.args.claude": "[login|code|cancel|logout|model]",
   "ui.tui.args.clear": "[context]",
   "ui.tui.args.config": "[search]",

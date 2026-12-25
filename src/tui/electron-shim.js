@@ -20,6 +20,7 @@
 
 const os = require('node:os');
 const path = require('node:path');
+const { APP_ROOT } = require('../shared/repo-paths');
 const fs = require('node:fs');
 const { EventEmitter } = require('node:events');
 
@@ -197,7 +198,7 @@ function createElectronShim() {
     },
     getName: () => appName,
     getVersion: () => app.version,
-    getAppPath: () => path.resolve(__dirname, '../..'),
+    getAppPath: () => APP_ROOT,
     getLocale: () => 'zh-CN',
     getSystemLocale: () => 'zh-CN',
     quit: () => {

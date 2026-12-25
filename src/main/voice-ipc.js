@@ -11,6 +11,7 @@
 'use strict';
 
 const path = require('path');
+const { preloadGeneratedPath, rendererPath } = require('../shared/repo-paths');
 const fs = require('fs');
 const { BrowserWindow, globalShortcut } = require('electron');
 const { VoiceEngine } = require('./voice-engine');
@@ -91,7 +92,7 @@ function openVoiceBar() {
     minimizable: false,
     fullscreenable: false,
     webPreferences: {
-      preload: path.join(__dirname, '../preload/generated/voice-preload.js'),
+      preload: preloadGeneratedPath('voice-preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -102,7 +103,7 @@ function openVoiceBar() {
     voiceBarWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     voiceBarWindow.setAlwaysOnTop(true, 'screen-saver');
   } catch (_) {}
-  voiceBarWindow.loadFile(path.join(__dirname, '../renderer/pages/voice-bar.html'));
+  voiceBarWindow.loadFile(rendererPath('pages', 'voice-bar.html'));
   voiceBarWindow.on('closed', () => {
     voiceBarWindow = null;
   });
@@ -142,14 +143,14 @@ function ensureCaptureWindow() {
     skipTaskbar: true,
     focusable: false,
     webPreferences: {
-      preload: path.join(__dirname, '../preload/generated/voice-preload.js'),
+      preload: preloadGeneratedPath('voice-preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
       backgroundThrottling: false,
     },
   });
-  captureWindow.loadFile(path.join(__dirname, '../renderer/pages/voice-capture.html'));
+  captureWindow.loadFile(rendererPath('pages', 'voice-capture.html'));
   captureWindow.on('closed', () => { captureWindow = null; });
   return captureWindow;
 }

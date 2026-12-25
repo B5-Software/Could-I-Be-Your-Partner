@@ -3,6 +3,7 @@
 const { t: _t } = require('../../shared/i18n.cjs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { rendererPath } = require('../../shared/repo-paths');
 const { randomUUID } = require('node:crypto');
 const { translate } = require('../../shared/i18n.cjs');
 const builtins = require('../../shared/avatar-frames.json');
@@ -89,7 +90,7 @@ function createAvatarPresets(dataDir, getSettings, nativeImage) {
     throw Error('Invalid preset action');
   }
   async function frames() {
-    const assets = path.join(__dirname, '../../renderer/assets/avatar-frames');
+    const assets = rendererPath('assets', 'avatar-frames');
     const legacy = (await fs.readdir(assets))
       .filter((f) => f.endsWith('.svg'))
       .sort()
@@ -112,7 +113,7 @@ function createAvatarPresets(dataDir, getSettings, nativeImage) {
   async function frame(id) {
     if (typeof id !== 'string' || !/^[\w-]+(?:\.svg)?$/.test(id))
       throw Error('Invalid avatar frame');
-    const assets = path.join(__dirname, '../../renderer/assets/avatar-frames');
+    const assets = rendererPath('assets', 'avatar-frames');
     if (Object.hasOwn(builtins, id) || validId.test(id)) {
       const file = validId.test(id) ? png(id) : path.join(assets, id + '.png');
       const b64 = await fs.readFile(file, 'base64');

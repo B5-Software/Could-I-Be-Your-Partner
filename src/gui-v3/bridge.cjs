@@ -6,6 +6,7 @@ const { t: __i18nT } = require('../shared/i18n.cjs');
 const { randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { rendererPath } = require('../shared/repo-paths');
 const vm = require('node:vm');
 const { presentation } = require('../shared/reasoning');
 const { presentation: userPresentation } = require('../shared/attachments');
@@ -1266,7 +1267,7 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         return;
       }
       if (msg.op === 'skills_import') {
-        const parser = await fs.readFile(path.resolve(__dirname, '../renderer/js/skill-parsers.js'), 'utf8');
+        const parser = await fs.readFile(rendererPath('js', 'skill-parsers.js'), 'utf8');
         const context = vm.createContext({ getPathBasename: path.basename, getPathDirname: path.dirname, joinPath: path.join, window: { api: { listDirectory: (dir) => call('ipc:invoke', 'fs:listDirectory', dir) } } });
         vm.runInContext(parser + '\nglobalThis.skillApi = {buildStandardSkillFromMarkdown, collectSkillScripts};', context, { timeout: 1000 });
         const failures = [];

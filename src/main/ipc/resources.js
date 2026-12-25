@@ -3,6 +3,7 @@
 const { t: _t } = require('../../shared/i18n.cjs');
 
 const path = require('node:path');
+const { APP_ROOT } = require('../../shared/repo-paths');
 
 module.exports = function registerResourcesIpc({
   ipcMain,
@@ -468,7 +469,7 @@ module.exports = function registerResourcesIpc({
         appPath && appPath.endsWith('.asar') ? appPath + '.unpacked' : '',
         process.resourcesPath ? path.join(process.resourcesPath, 'app.asar.unpacked') : '',
         process.resourcesPath ? path.join(process.resourcesPath, 'app') : '',
-        path.resolve(__dirname, '..', '..', '..'),
+        APP_ROOT,
       ].filter(Boolean);
       const seen = new Set();
       for (const root of roots) {

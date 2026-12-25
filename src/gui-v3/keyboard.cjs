@@ -7,11 +7,12 @@ const { t: __i18nT } = require('../shared/i18n.cjs');
 // package lacks the .idx file and must inflate the full 56 MiB gzipped JSON.
 const { fork } = require('node:child_process');
 const path = require('node:path');
+const { APP_ROOT } = require('../shared/repo-paths');
 const fs = require('node:fs');
 const { gunzipSync } = require('node:zlib');
 
 const ROOTS = [
-  path.resolve(__dirname, '../..'),
+  APP_ROOT,
   process.env.CIBYP_PACKAGED_RESOURCES,
   ...['app.asar.unpacked', 'app'].map(
     (dir) =>

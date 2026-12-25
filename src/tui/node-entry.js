@@ -22,9 +22,10 @@
 'use strict';
 
 const path = require('node:path');
+const { APP_ROOT } = require('../shared/repo-paths');
 const { installElectronShim } = require('./electron-shim.js');
 
-const ROOT = path.resolve(__dirname, '../..');
+const ROOT = APP_ROOT;
 
 /**
  * 启动纯 Node 运行时（不拉起 TUI，便于测试/嵌入）。

@@ -14,6 +14,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { nodeModulesPath } = require('../../shared/repo-paths');
 const { spawn, spawnSync } = require('child_process');
 
 let cachedShims = null;
@@ -27,18 +28,10 @@ function getShims() {
         .filter((name) => !['cordis', 'schemastery', 'dsh-tools'].includes(name))
         .map((name) => [
           '@deepseek-ai/' + name,
-          path.join(__dirname, '..', '..', '..', 'node_modules', '@deepseek-ai', name),
+          nodeModulesPath('@deepseek-ai', name),
         ]),
     ),
-    '@deepseek-ai/schemastery': path.join(
-      __dirname,
-      '..',
-      '..',
-      '..',
-      'node_modules',
-      '@deepseek-ai',
-      'schemastery',
-    ),
+    '@deepseek-ai/schemastery': nodeModulesPath('@deepseek-ai', 'schemastery'),
   };
   return cachedShims;
 }

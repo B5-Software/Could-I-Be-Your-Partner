@@ -31,6 +31,17 @@ module.exports = [
       'src/main/vm/generated/**',
       'src/renderer/js/app-parts/**',
       'tests/pw-browser-test/**',
+      // Backend TypeScript build output and runtime mirrors (generated).
+      'build/backend/**',
+      'build/packages/**',
+      'build/integrations/**',
+      'build/scripts/**',
+      'build/build/**',
+      // TypeScript sources are type-checked by tsc (tsc --noEmit and
+      // tsconfig.backend.json); ESLint only covers JavaScript sources.
+      'src/**/*.ts',
+      'src/**/*.cts',
+      '**/*.d.ts',
     ],
   },
   {

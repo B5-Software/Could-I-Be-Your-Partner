@@ -32,6 +32,7 @@
 const { parentPort, workerData } = require('worker_threads');
 const fs = require('fs');
 const path = require('path');
+const { nodeModulesPath } = require('../shared/repo-paths');
 const os = require('os');
 
 let sherpa = null;
@@ -49,7 +50,7 @@ function registerSherpaDllDir() {
   try {
     if (os.platform() !== 'win32') return;
     const arch = os.arch();
-    const pkgDir = path.join(__dirname, '..', '..', 'node_modules', `sherpa-onnx-win-${arch}`);
+    const pkgDir = nodeModulesPath(`sherpa-onnx-win-${arch}`);
     if (!fs.existsSync(path.join(pkgDir, 'sherpa-onnx.node'))) return;
     if (typeof os.add_dll_directory === 'function') {
       try { os.add_dll_directory(pkgDir); } catch { /* ignore */ }

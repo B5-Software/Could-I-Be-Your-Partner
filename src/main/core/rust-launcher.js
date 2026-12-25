@@ -3,6 +3,7 @@
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { APP_ROOT } = require('../../shared/repo-paths');
 
 function newestMtime(target) {
   let stat;
@@ -33,7 +34,7 @@ function needsRustBuild(dir, executable) {
 }
 
 function resolveRustPaths(app) {
-  const root = path.resolve(__dirname, '../../..');
+  const root = APP_ROOT;
   const resDir = app.resourcesPath || process.resourcesPath;
   const dir = app.isPackaged ? path.join(resDir, 'gui-v3') : path.join(root, 'native/gui-v3');
   const executable = path.join(dir, app.isPackaged ? '' : 'target/release', 'cibyp-gui.exe');

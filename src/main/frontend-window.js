@@ -5,6 +5,7 @@
 const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
+const { rendererPath, preloadGeneratedPath, preloadPath } = require('../shared/repo-paths');
 
 async function startFrontend(address, options = {}) {
   // Legacy Electron TUI owners used Chromium's --headless switch. Attach a
@@ -34,8 +35,8 @@ async function startFrontend(address, options = {}) {
   let currentSettings = await client.request('getSettings');
   await app.whenReady();
 
-  const pages = path.join(__dirname, '../renderer/pages');
-  const preloads = path.join(__dirname, '../preload/generated');
+  const pages = rendererPath('pages');
+  const preloads = preloadGeneratedPath();
   const security = require('./core/window-security').createWindowSecurity({
     pagesDirectory: pages,
     pageNames: ['index.html', 'splash.html'],
@@ -157,7 +158,7 @@ async function startFrontend(address, options = {}) {
   bootTimer.unref();
 
   const source = ['api-facade.js', 'splash-preload.js']
-    .map((file) => fs.readFileSync(path.join(__dirname, '../preload', file), 'utf8'))
+    .map((file) => fs.readFileSync(preloadPath(file), 'utf8'))
     .join('\n');
   const channels = new Set(
     [...source.matchAll(/ipcRenderer\.(?:invoke|send)\(['"]([^'"]+)['"]/g)].map((m) => m[1]),

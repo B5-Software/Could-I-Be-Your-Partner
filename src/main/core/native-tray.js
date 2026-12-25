@@ -3,10 +3,11 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { APP_ROOT } = require('../../shared/repo-paths');
 const readline = require('node:readline');
 const { spawn } = require('node:child_process');
 
-const DEFAULT_ROOT = path.resolve(__dirname, '../../..');
+const DEFAULT_ROOT = APP_ROOT;
 
 const { translate } = require('../../shared/i18n.cjs');
 

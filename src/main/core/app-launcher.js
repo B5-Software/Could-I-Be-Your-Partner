@@ -3,11 +3,12 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { APP_ROOT } = require('../../shared/repo-paths');
 const { spawn } = require('node:child_process');
 const { createAppPaths } = require('../../tui/electron-shim');
 const rustLauncher = require('./rust-launcher');
 
-const DEFAULT_ROOT = path.resolve(__dirname, '../../..');
+const DEFAULT_ROOT = APP_ROOT;
 
 function parseExplicitFrontend(argv = []) {
   let chosen = '';

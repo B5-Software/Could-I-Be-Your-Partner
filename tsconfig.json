@@ -14,5 +14,6 @@
     "noUncheckedIndexedAccess": true,
     "skipLibCheck": true
   },
-  "include": ["src/shared/**/*.ts", "src/renderer/core/**/*.ts"]
+  "include": ["src/shared/**/*.ts", "src/renderer/core/**/*.ts"],
+  "exclude": ["src/shared/repo-paths.ts"]
 }

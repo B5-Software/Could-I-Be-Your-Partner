@@ -23,6 +23,7 @@ function _cancelledError() {
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const { APP_ROOT } = require('../../shared/repo-paths');
 const crypto = require('node:crypto');
 const { once, EventEmitter } = require('node:events');
 const { spawnSync } = require('node:child_process');
@@ -349,7 +350,7 @@ function findCodeOSSAppDir(directory, depth = 0) {
 }
 
 function projectRootDir() {
-  return path.resolve(__dirname, '../../..');
+  return APP_ROOT;
 }
 
 function resolveExtensionSource() {

@@ -25,6 +25,7 @@
 
 const { spawnSync, execFileSync, execFile } = require('child_process');
 const path = require('path');
+const { assetsPath } = require('../shared/repo-paths');
 const os = require('os');
 const fs = require('fs');
 
@@ -188,7 +189,7 @@ function resolveWrapperPath() {
   if (process.resourcesPath) {
     candidates.push(path.join(process.resourcesPath, 'sandbox', 'cibyp-sandbox.exe'));
   }
-  candidates.push(path.join(__dirname, '..', '..', 'assets', 'sandbox', 'win', 'cibyp-sandbox.exe'));
+  candidates.push(assetsPath('sandbox', 'win', 'cibyp-sandbox.exe'));
   for (const c of candidates) {
     try {
       if (fs.existsSync(c)) {

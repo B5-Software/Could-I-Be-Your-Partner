@@ -2,6 +2,7 @@
 'use strict';
 
 const path = require('node:path');
+const { assetsPath, preloadGeneratedPath, rendererPath } = require('../../shared/repo-paths');
 
 /** The same sandboxed noVNC window in the GUI and the TUI companion process. */
 function createVmDesktopWindow({ BrowserWindow, theme = {}, systemDark = true }) {
@@ -18,18 +19,18 @@ function createVmDesktopWindow({ BrowserWindow, theme = {}, systemDark = true })
     minWidth: 820,
     minHeight: 560,
     title: 'VM Desktop | CIBYP',
-    icon: path.join(__dirname, '../../../assets/icons/icon.png'),
+    icon: assetsPath('icons', 'icon.png'),
     backgroundColor: background,
     show: false,
     frame: false,
     webPreferences: {
-      preload: path.join(__dirname, '../../preload/generated/vm-desktop-preload.js'),
+      preload: preloadGeneratedPath('vm-desktop-preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
   });
-  win.ready = win.loadFile(path.join(__dirname, '../../renderer/pages/vm-desktop.html'), {
+  win.ready = win.loadFile(rendererPath('pages', 'vm-desktop.html'), {
     query: { dark: dark ? '1' : '0', accent: accent.slice(1), bg: background.slice(1) },
   });
   win.once('ready-to-show', () => {

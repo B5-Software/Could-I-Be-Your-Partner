@@ -2,11 +2,12 @@
 'use strict';
 const { t: __i18nT } = require('../shared/i18n.cjs');
 const path = require('node:path');
+const { rendererPath } = require('../shared/repo-paths');
 const fs = require('node:fs/promises');
 const frames = require('../shared/avatar-frames.json');
 
 const roles = { ai: 'aiPersona', user: 'userProfile', babe: 'babe' };
-const framePath = path.resolve(__dirname, '../renderer/assets/avatar-frames');
+const framePath = rendererPath('assets', 'avatar-frames');
 const builtins = new Map();
 
 function fromUrl(dataUrl) {

@@ -12,6 +12,7 @@ const session = require('express-session');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const path = require('path');
+const { assetsPath, rendererPath, nodeModulesPath } = require('../shared/repo-paths');
 const fs = require('fs');
 const os = require('os');
 const { TOTP, Secret } = require('otpauth');
@@ -152,14 +153,14 @@ class WebControlService {
     // Serve FontAwesome from local assets
     // CSS 内部 url(../webfonts/...) 在 /static/fa/ 下解析为 /static/webfonts/...
     // 所以必须同时挂载 webfonts 目录，否则字体文件 404。
-    const faDir = path.join(__dirname, '../../assets/fonts');
-    const webfontsDir = path.join(__dirname, '../../assets/webfonts');
+    const faDir = assetsPath('fonts');
+    const webfontsDir = assetsPath('webfonts');
     app.use('/static/fa', express.static(faDir));
     app.use('/static/webfonts', express.static(webfontsDir));
     // 镜像模式：渲染器 CSS / 资源 / KaTeX 通过相对路径请求，需静态挂载
-    const rendererCssDir = path.join(__dirname, '..', 'renderer', 'css');
-    const assetsDir = path.join(__dirname, '..', '..', 'assets');
-    const katexDir = path.join(__dirname, '..', '..', 'node_modules', 'katex', 'dist');
+    const rendererCssDir = rendererPath('css');
+    const assetsDir = assetsPath();
+    const katexDir = nodeModulesPath('katex', 'dist');
     app.use('/css', express.static(rendererCssDir));
     app.use('/assets', express.static(assetsDir));
     app.use('/node_modules/katex/dist', express.static(katexDir));

@@ -9,7 +9,7 @@
 
 'use strict';
 
-function decodeXmlEntities(str) {
+function decodeXmlEntities(str?: unknown): string {
   return String(str || '')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
@@ -18,7 +18,7 @@ function decodeXmlEntities(str) {
     .replace(/&amp;/g, '&');
 }
 
-function encodeXmlEntities(str) {
+function encodeXmlEntities(str?: unknown): string {
   return String(str || '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -27,4 +27,4 @@ function encodeXmlEntities(str) {
     .replace(/'/g, '&apos;');
 }
 
-module.exports = { decodeXmlEntities, encodeXmlEntities };
+export { decodeXmlEntities, encodeXmlEntities };

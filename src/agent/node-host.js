@@ -11,6 +11,7 @@ const { createApiFacade } = require('../preload/api-facade');
 const { createAgentRuntime } = require('../main/agent-runtime');
 const { createBackendDispatch } = require('../main/core/backend-dispatch');
 const { BackendServer } = require('../main/core/backend-server');
+const { rendererPath } = require('../shared/repo-paths');
 
 function merge(base, patch) {
   if (!record(patch)) throw new TypeError('Settings must be an object');
@@ -308,12 +309,12 @@ async function createNodeRuntime({
         typeof CIBYP_AVATAR_FRAMES === 'undefined'
           ? Object.fromEntries(
               fs
-                .readdirSync(path.join(__dirname, '../renderer/assets/avatar-frames'))
+                .readdirSync(rendererPath('assets', 'avatar-frames'))
                 .filter((name) => name.endsWith('.svg'))
                 .map((name) => [
                   path.basename(name, '.svg'),
                   fs.readFileSync(
-                    path.join(__dirname, '../renderer/assets/avatar-frames', name),
+                    rendererPath('assets', 'avatar-frames', name),
                     'utf8',
                   ),
                 ]),

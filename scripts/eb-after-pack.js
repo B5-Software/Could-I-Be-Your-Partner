@@ -90,6 +90,7 @@ module.exports = async function afterPack(context) {
     '/bin/cibyp-tui.js',
     '/bin/cibyp-code.js',
     '/src/main/main.js',
+    '/build/backend/main/main.js',
     '/src/main/services/quant/native-engine.js',
     '/src/main/services/quant/native-binary.js',
     '/src/main/services/native-resource.js',

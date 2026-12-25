@@ -16,6 +16,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { assetsPath } = require('../shared/repo-paths');
 
 const GITHUB = 'https://github.com/k2-fsa/sherpa-onnx/releases/download';
 const KWS_DIR = 'kws/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20';
@@ -114,7 +115,7 @@ function resolveBundledModelRoot(app) {
     }
   } catch (_) {}
   try { candidates.push(path.join(app.getAppPath(), 'assets', 'voice-models')); } catch (_) {}
-  candidates.push(path.join(__dirname, '..', '..', 'assets', 'voice-models'));
+  candidates.push(assetsPath('voice-models'));
   for (const c of candidates) {
     try { if (fs.existsSync(c)) return c; } catch (_) {}
   }

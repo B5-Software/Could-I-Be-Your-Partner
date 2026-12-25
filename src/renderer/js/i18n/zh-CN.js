@@ -7341,6 +7341,7 @@ if (typeof i18nRegister === 'function') i18nRegister("zh-CN", {
   "ui.tui.approvalFooter": "y 允许 · a 总是允许 · n 拒绝 · Esc 取消",
   "ui.tui.approvalTitle": "工具执行确认",
   "ui.tui.args.attach": "<file path>",
+  "ui.tui.args.backend": "[node|rust]",
   "ui.tui.args.claude": "[login|code|cancel|logout|model]",
   "ui.tui.args.clear": "[context]",
   "ui.tui.args.config": "[search]",

@@ -4,6 +4,7 @@ const { t: _t } = require('../../shared/i18n.cjs');
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { assetsPath } = require('../../shared/repo-paths');
 const crypto = require('node:crypto');
 const { pathToFileURL, fileURLToPath } = require('node:url');
 const {
@@ -276,12 +277,12 @@ class CodeOSSService {
     if (app.isPackaged && process.resourcesPath) {
       candidates.push(path.join(process.resourcesPath, 'codeoss/app'));
     } else {
-      candidates.push(path.join(__dirname, '../../../assets/codeoss', sub, 'app'));
+      candidates.push(assetsPath('codeoss', sub, 'app'));
     }
     for (const dir of candidates) {
       if (this._isValidRuntimeDir(dir)) return dir;
     }
-    return candidates[0] || path.join(__dirname, '../../../assets/codeoss', sub, 'app');
+    return candidates[0] || assetsPath('codeoss', sub, 'app');
   }
   _isValidRuntimeDir(dir) {
     try {
@@ -418,7 +419,7 @@ class CodeOSSService {
   }
   applyBranding(contents) {
     const icon = fs
-      .readFileSync(path.join(__dirname, '../../../assets/icons/icons/256x256.png'))
+      .readFileSync(assetsPath('icons', 'icons', '256x256.png'))
       .toString('base64');
     void contents
       .insertCSS(
@@ -641,7 +642,7 @@ class CodeOSSService {
   createWindow(options, nativeCodeWindow) {
     options = {
       ...options,
-      icon: path.join(__dirname, '../../../assets/icons/icons/256x256.png'),
+      icon: assetsPath('icons', 'icons', '256x256.png'),
       webPreferences: { ...options.webPreferences, session: this.session() },
     };
     if (this.embeddedWindow && !this.embeddedWindow.isDestroyed()) {

@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
 const fs = require('node:fs');
-const path = require('node:path');
+const { srcPath } = require('../../shared/repo-paths');
 const { FIELDS } = require('../services/settings-assistant');
 
-const CATALOG_FILE = path.resolve(__dirname, '../../shared/generated/settings-catalog.json');
+const CATALOG_FILE = srcPath('shared', 'generated', 'settings-catalog.json');
 const CATALOG_TTL_MS = 15000;
 let cachedCatalog = null;
 let cachedByPath = null;

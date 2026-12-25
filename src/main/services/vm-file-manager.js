@@ -2,6 +2,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const { assetsPath, preloadGeneratedPath, rendererPath } = require('../../shared/repo-paths');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { pipeline } = require('node:stream/promises');
@@ -239,9 +240,9 @@ function registerVmFileManager({ ipcMain, BrowserWindow, vmService, getSettings,
       frame: false,
       title: 'VM Files | CIBYP',
       backgroundColor: theme.backgroundColor || (systemDark() ? '#17181d' : '#f5f7fa'),
-      icon: path.join(__dirname, '../../../assets/icons/icon.png'),
+      icon: assetsPath('icons', 'icon.png'),
       webPreferences: {
-        preload: path.join(__dirname, '../../preload/generated/vm-file-manager-preload.js'),
+        preload: preloadGeneratedPath('vm-file-manager-preload.js'),
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
@@ -256,7 +257,7 @@ function registerVmFileManager({ ipcMain, BrowserWindow, vmService, getSettings,
       win = null;
     });
     win
-      .loadFile(path.join(__dirname, '../../renderer/pages/vm-file-manager.html'))
+      .loadFile(rendererPath('pages', 'vm-file-manager.html'))
       .catch((error) => console.error('[vm-files]', error.message));
     return { ok: true };
   });

@@ -14,8 +14,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createRequire } = require('node:module');
+const { preloadPath } = require('../shared/repo-paths');
 
-const DEFAULT_PRELOAD = path.resolve(__dirname, '../preload/preload.js');
+const DEFAULT_PRELOAD = preloadPath('preload.js');
 
 /**
  * @param {{

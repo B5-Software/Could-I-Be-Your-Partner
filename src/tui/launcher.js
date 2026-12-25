@@ -2,6 +2,7 @@
 'use strict';
 
 const path = require('node:path');
+const { APP_ROOT } = require('../shared/repo-paths');
 const { spawn } = require('node:child_process');
 const { hasGraphicalEnvironment } = require('../main/core/graphical-environment');
 
@@ -21,7 +22,7 @@ async function launch(
     startTui = startTerminal,
   } = {},
 ) {
-  const root = path.resolve(__dirname, '../..');
+  const root = APP_ROOT;
   if (args[0] === 'alias') {
     const { aliasCommand } = require(
       resources

@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const { assetsPath } = require('../../shared/repo-paths');
 const crypto = require('node:crypto');
 const http = require('node:http');
 const net = require('node:net');
@@ -315,7 +316,7 @@ class CodeOSSWebService {
     }
     if (req.url.split('?')[0] === target.base + '/_cibyp-brand.js') {
       const icon = fs
-        .readFileSync(path.join(__dirname, '../../../assets/icons/icons/256x256.png'))
+        .readFileSync(assetsPath('icons', 'icons', '256x256.png'))
         .toString('base64');
       res.setHeader('Content-Type', 'text/javascript');
       res.setHeader('Cache-Control', 'no-store');

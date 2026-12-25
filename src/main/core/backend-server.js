@@ -5,10 +5,11 @@ const crypto = require('node:crypto');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const { APP_ROOT } = require('../../shared/repo-paths');
 const wire = require('../../shared/wire-values');
 const { featuresForEngine, normalizeEngine } = require('../../shared/backend-capabilities');
 
-const ROOT = path.resolve(__dirname, '../../..');
+const ROOT = APP_ROOT;
 const cookieToken = (req) =>
   /(?:^|;\s*)cibyp_session=([^;]+)/.exec(req.headers.cookie || '')?.[1] || '';
 const bearerToken = (req) =>

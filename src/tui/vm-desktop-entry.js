@@ -3,6 +3,7 @@
 
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('node:path');
+const { rendererPath, preloadGeneratedPath } = require('../shared/repo-paths');
 const fs = require('node:fs');
 const os = require('node:os');
 const { createWindowSecurity } = require('../main/core/window-security');
@@ -15,9 +16,9 @@ function startDesktopHost({ onWindow = () => {} } = {}) {
   app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'cibyp-vm-desktop-')));
   app.setName('CIBYP VM Desktop');
   const security = createWindowSecurity({
-    pagesDirectory: path.join(__dirname, '../renderer/pages'),
+    pagesDirectory: rendererPath('pages'),
     pageNames: ['vm-desktop.html'],
-    preloadDirectory: path.join(__dirname, '../preload/generated'),
+    preloadDirectory: preloadGeneratedPath(),
   });
   app.on('web-contents-created', (_event, contents) => security.protectWebContents(contents));
   let win,

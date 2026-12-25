@@ -2,6 +2,7 @@
 'use strict';
 
 const path = require('node:path');
+const { rendererPath } = require('../../shared/repo-paths');
 const { WebContentsView } = require('electron');
 
 // Host DOM cannot paint above an embedded native view. Mirror only the small,
@@ -38,7 +39,7 @@ class CodeOSSOverlay {
     parent.contentView.addChildView(view);
     parent.once('closed', (this.onParentClosed = () => this.destroy()));
     this.loading = view.webContents
-      .loadFile(path.join(__dirname, '../../renderer/pages/codeoss-overlay.html'))
+      .loadFile(rendererPath('pages', 'codeoss-overlay.html'))
       .then(() => view);
     return this.loading;
   }
