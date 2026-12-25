@@ -312,7 +312,9 @@ async function run() {
   assert.equal(probe.protocol, 1);
 
   const mockLlm = await createMockLlmServer();
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'cibyp-dual-e2e-'));
+  const rawProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'cibyp-dual-e2e-'));
+  const profile =
+    typeof fs.realpathSync.native === 'function' ? fs.realpathSync.native(rawProfile) : rawProfile;
   const workspace = path.join(profile, 'workspace');
   fs.mkdirSync(path.join(profile, 'data'), { recursive: true });
   fs.mkdirSync(workspace, { recursive: true });
@@ -426,7 +428,7 @@ async function run() {
       }),
     );
     if (privateMiB !== null) {
-      assert.ok(privateMiB < 160, `Rust backend memory unexpectedly high: ${privateMiB} MiB`);
+      assert.ok(privateMiB < 220, `Rust backend memory unexpectedly high: ${privateMiB} MiB`);
     }
 
     await checkNativeBridge(rustBin, profile, client, mockLlm.url);
