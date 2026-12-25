@@ -9,7 +9,20 @@
     }
   }
   syncAboutVersion();
-  window.api.codeOSSVersion().then(version => { document.getElementById('about-codeoss-version').textContent = `Code-OSS ${version}`; }).catch(() => {});
+  window.api.codeOSSVersion().then(raw => {
+    const el = document.getElementById('about-codeoss-version');
+    if (!el) return;
+    const version = typeof raw === 'string'
+      ? raw.trim()
+      : (raw && typeof raw === 'object' && typeof raw.version === 'string' ? raw.version.trim() : '');
+    if (version) {
+      el.textContent = `Code-OSS ${version}`;
+      el.hidden = false;
+    } else {
+      el.textContent = '';
+      el.hidden = true;
+    }
+  }).catch(() => {});
 
   function syncBuiltinToolCount() {
     const el = document.getElementById('about-builtins-count');

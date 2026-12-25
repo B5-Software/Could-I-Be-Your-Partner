@@ -137,9 +137,10 @@ async function startFrontend(
   const { clientFor } = require('../tui/backend-connect') as {
     clientFor: (address: BackendAddress) => BackendClientLike;
   };
-  const client = clientFor(address);
+  let currentAddress: BackendAddress = address;
+  let client = clientFor(currentAddress);
   const snapshot = await client.connect({ metadataOnly: true });
-  if (snapshot.pid !== address.pid)
+  if (snapshot.pid !== currentAddress.pid)
     throw new Error('The shared backend changed; restart the client');
   const version = (require('../../package.json') as { version: string }).version;
   let currentSettings = await client.request<SettingsLike>('getSettings');
@@ -231,57 +232,86 @@ async function startFrontend(
     if (!window.isDestroyed()) window.webContents.send(channel, payload);
     if (splash && !splash.isDestroyed()) splash.webContents.send(channel, payload);
   };
-  const isRustBackend = address.engine === 'rust';
-  const desktopEndpoint: LocalDesktopEndpoint = isRustBackend
-    ? (() => {
-        const { nativeImage } = require('electron') as typeof import('electron');
-        const { createAvatarPresets } = require('./services/avatar-presets') as {
-          createAvatarPresets: (
-            dataDir: string,
-            getSettings: () => SettingsLike,
-            nativeImage: unknown,
-          ) => { request(action: unknown, args: unknown): Promise<unknown> };
-        };
-        const presets = createAvatarPresets(
-          path.join(ownerUserData, 'data'),
-          () => currentSettings,
-          nativeImage,
-        );
-        return {
-          request(channel: string, ...args: unknown[]) {
-            if (channel === 'window:toolHost') return undefined;
-            if (channel === 'window:avatarPresets') return presets.request(args[0], args[1]);
-            if (channel === 'window:avatarGenerate') {
-              return {
-                ok: false,
-                code: 'REQUIRES_NODE_BACKEND',
-                error: 'AI avatar generation requires the full Node backend.',
-              };
-            }
-            return undefined;
-          },
-          close() {},
-        };
-      })()
-    : (
-        require('../gui-v3/owner.cjs') as {
-          sharedDesktop: (
-            client: BackendAddress,
-            publish: (channel: string, payload: unknown) => void,
-          ) => LocalDesktopEndpoint;
-        }
-      ).sharedDesktop(address, send);
-  const { createClientFilePicker } = require('../shared/client-file-picker') as {
-    createClientFilePicker: (
-      request: (channel: string, ...args: unknown[]) => Promise<unknown>,
-      publish: (channel: string, payload: unknown) => void,
-    ) => ClientFilePickerLike;
+  const createDesktopEndpointFor = (addr: BackendAddress): LocalDesktopEndpoint => {
+    if (addr.engine === 'rust') {
+      const { nativeImage } = require('electron') as typeof import('electron');
+      const { createAvatarPresets } = require('./services/avatar-presets') as {
+        createAvatarPresets: (
+          dataDir: string,
+          getSettings: () => SettingsLike,
+          nativeImage: unknown,
+        ) => { request(action: unknown, args: unknown): Promise<unknown> };
+      };
+      const presets = createAvatarPresets(
+        path.join(ownerUserData, 'data'),
+        () => currentSettings,
+        nativeImage,
+      );
+      return {
+        request(channel: string, ...args: unknown[]) {
+          if (channel === 'window:toolHost') return undefined;
+          if (channel === 'window:avatarPresets') return presets.request(args[0], args[1]);
+          if (channel === 'window:avatarGenerate') {
+            return {
+              ok: false,
+              code: 'REQUIRES_NODE_BACKEND',
+              error: 'AI avatar generation requires the full Node backend.',
+            };
+          }
+          return undefined;
+        },
+        close() {},
+      };
+    }
+    return (
+      require('../gui-v3/owner.cjs') as {
+        sharedDesktop: (
+          client: BackendAddress,
+          publish: (channel: string, payload: unknown) => void,
+        ) => LocalDesktopEndpoint;
+      }
+    ).sharedDesktop(addr, send);
   };
-  const picker = createClientFilePicker(
-    (channel, ...args) => client.request('ipc:invoke', channel, ...args),
-    send,
-  );
-  const remote = require('./core/remote-backend').createRemoteBackend() as RemoteBackendLike;
+  let desktopEndpoint: LocalDesktopEndpoint = createDesktopEndpointFor(currentAddress);
+  const attachedToolKeys = new Set<string>();
+  let switchingUntil = 0;
+  let recovering: Promise<boolean> | null = null;
+  let windowClosed = false;
+
+  const isTransientConnectionError = (error: unknown): boolean => {
+    const code = String((error as { code?: unknown } | null | undefined)?.code || '');
+    const msg = String((error as { message?: unknown } | null | undefined)?.message || error || '');
+    return (
+      ['ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET'].includes(code) ||
+      /ECONNREFUSED|ECONNRESET|EPIPE|fetch failed|Unexpected server response|Desktop closed|socket hang up|Backend closed/i.test(
+        msg,
+      )
+    );
+  };
+
+  const discoverBackendAddress = (): BackendAddress | null => {
+    const discovery = require('./core/backend-discovery') as {
+      readBackend(dir: string): BackendAddress | null;
+    };
+    const dirs = [ownerUserData];
+    if (!process.env.CIBYP_USER_DATA) {
+      try {
+        const extra = (
+          require('../tui/electron-shim') as { candidateUserDataDirs(): string[] }
+        ).candidateUserDataDirs();
+        for (const d of extra) {
+          if (d && !dirs.includes(d)) dirs.push(d);
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    for (const dir of dirs) {
+      const hit = discovery.readBackend(dir);
+      if (hit) return hit;
+    }
+    return null;
+  };
 
   const refreshSettings = () =>
     client
@@ -291,26 +321,171 @@ async function startFrontend(
       })
       .catch(() => {});
 
-  client.onEvent((event) => {
-    if (remote.has(window.webContents)) return;
-    if (event.channel === 'backend:shutting-down') {
-      appQuitting = true;
-      if (!window.isDestroyed()) window.destroy();
-      return;
+  const ensureReconnected = (waitForNewPid = false): Promise<boolean> => {
+    if (windowClosed || appQuitting) return Promise.resolve(false);
+    if (recovering) return recovering;
+    const oldPid = currentAddress.pid;
+    const oldUrl = currentAddress.url;
+    const oldToken = currentAddress.token;
+    const deadline = Date.now() + (waitForNewPid || Date.now() < switchingUntil ? 25000 : 8000);
+    recovering = (async () => {
+      while (!windowClosed && !appQuitting && Date.now() < deadline) {
+        const nextAddr = discoverBackendAddress();
+        if (nextAddr) {
+          const isSame =
+            nextAddr.pid === oldPid && nextAddr.url === oldUrl && nextAddr.token === oldToken;
+          if (!isSame || (!waitForNewPid && Date.now() >= switchingUntil)) {
+            const candidate = clientFor(nextAddr);
+            try {
+              const nextSnap = await candidate.connect({ metadataOnly: true });
+              if (nextSnap.pid === nextAddr.pid) {
+                if (isSame) {
+                  candidate.close();
+                  return true;
+                }
+                const oldClient = client;
+                const oldDesktop = desktopEndpoint;
+                currentAddress = nextAddr;
+                client = candidate;
+                desktopEndpoint = createDesktopEndpointFor(nextAddr);
+                switchingUntil = 0;
+                wireClient(candidate);
+                if (nextAddr.engine !== 'rust' && attachedToolKeys.size > 0) {
+                  await Promise.resolve(desktopEndpoint.request('window:toolHost', 'ready')).catch(
+                    () => {},
+                  );
+                  for (const key of attachedToolKeys) {
+                    await Promise.resolve(
+                      desktopEndpoint.request('window:toolHost', 'attach', key),
+                    ).catch(() => {});
+                  }
+                }
+                try {
+                  oldDesktop.close();
+                } catch {
+                  /* ignore */
+                }
+                try {
+                  oldClient.close();
+                } catch {
+                  /* ignore */
+                }
+                void refreshSettings();
+                send('backend:reconnected', nextSnap);
+                send('backend:connection', { connected: true });
+                return true;
+              }
+              candidate.close();
+            } catch {
+              try {
+                candidate.close();
+              } catch {
+                /* ignore */
+              }
+            }
+          }
+        }
+        await new Promise<void>((resolve) => setTimeout(resolve, 150));
+      }
+      return false;
+    })().finally(() => {
+      recovering = null;
+    });
+    return recovering;
+  };
+
+  async function requestBackend<T = unknown>(method: string, ...args: unknown[]): Promise<T> {
+    if (recovering) {
+      await recovering;
     }
-    if (event.channel === 'settings:changed') void refreshSettings();
-    if (event.channel) send(event.channel, event.payload);
-    else if (event.type === 'snapshot') send('backend:reconnected', event.snapshot);
-    else if (event.type === 'connection') send('backend:connection', event);
-  });
+    try {
+      return await client.request<T>(method, ...args);
+    } catch (error) {
+      if (!windowClosed && !appQuitting && isTransientConnectionError(error)) {
+        const recovered = await ensureReconnected(Date.now() < switchingUntil);
+        if (recovered) {
+          return client.request<T>(method, ...args);
+        }
+      }
+      throw error;
+    }
+  }
+
+  async function requestDesktop(channel: string, ...args: unknown[]): Promise<unknown> {
+    if (channel === 'window:toolHost') {
+      if (args[0] === 'ready') attachedToolKeys.clear();
+      if (args[0] === 'attach' && typeof args[1] === 'string' && args[1]) {
+        attachedToolKeys.add(args[1]);
+      }
+    }
+    if (recovering) {
+      await recovering;
+    }
+    try {
+      return await desktopEndpoint.request(channel, ...args);
+    } catch (error) {
+      if (!windowClosed && !appQuitting && isTransientConnectionError(error)) {
+        const recovered = await ensureReconnected(Date.now() < switchingUntil);
+        if (recovered) {
+          return await desktopEndpoint.request(channel, ...args);
+        }
+      }
+      throw error;
+    }
+  }
+
+  const { createClientFilePicker } = require('../shared/client-file-picker') as {
+    createClientFilePicker: (
+      request: (channel: string, ...args: unknown[]) => Promise<unknown>,
+      publish: (channel: string, payload: unknown) => void,
+    ) => ClientFilePickerLike;
+  };
+  const picker = createClientFilePicker(
+    (channel, ...args) => requestBackend('ipc:invoke', channel, ...args),
+    send,
+  );
+  const remote = require('./core/remote-backend').createRemoteBackend() as RemoteBackendLike;
+
+  function wireClient(targetClient: BackendClientLike): void {
+    targetClient.onEvent((event) => {
+      if (client !== targetClient) return;
+      if (remote.has(window.webContents)) return;
+      if (event.channel === 'backend:switching') {
+        switchingUntil = Date.now() + 25000;
+        send(event.channel, event.payload);
+        void ensureReconnected(true);
+        return;
+      }
+      if (event.channel === 'backend:shutting-down') {
+        const reason = (event.payload as { reason?: string } | null | undefined)?.reason;
+        if (reason === 'engine-switch' || Date.now() < switchingUntil) {
+          switchingUntil = Math.max(switchingUntil, Date.now() + 25000);
+          void ensureReconnected(true);
+          return;
+        }
+        appQuitting = true;
+        if (!window.isDestroyed()) window.destroy();
+        return;
+      }
+      if (event.channel === 'settings:changed') void refreshSettings();
+      if (event.channel) send(event.channel, event.payload);
+      else if (event.type === 'snapshot') send('backend:reconnected', event.snapshot);
+      else if (event.type === 'connection') {
+        if ((event as { connected?: boolean }).connected === false) {
+          void ensureReconnected(Date.now() < switchingUntil);
+        }
+        send('backend:connection', event);
+      }
+    });
+  }
+  wireClient(client);
 
   const bootTimer = setInterval(() => {
     if (bootReady) {
       clearInterval(bootTimer);
       return;
     }
-    client
-      .request<{ ready?: unknown }>('boot:state')
+    requestBackend<{ ready?: unknown }>('boot:state')
       .then((state) => {
         bootReady = !!state.ready;
         showWhenReady();
@@ -362,11 +537,19 @@ async function startFrontend(
         throw Error('Desktop window required');
       const [key, rawOptions] = args;
       const options = rawOptions as { closeElectron?: boolean } | null | undefined;
+      const rustApp = {
+        isPackaged: app.isPackaged,
+        resourcesPath: (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath || '',
+        getPath: (name: string) =>
+          name === 'userData'
+            ? ownerUserData
+            : app.getPath(name as Parameters<typeof app.getPath>[0]),
+      };
       const result = await (
         require('./core/rust-launcher') as {
           openRustWindow: (app: unknown, key?: unknown) => Promise<unknown>;
         }
-      ).openRustWindow(app, key);
+      ).openRustWindow(rustApp, key);
       if (options?.closeElectron) {
         closingAction = 'background';
         setImmediate(() => {
@@ -379,17 +562,34 @@ async function startFrontend(
       if (event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame)
         throw Error('Desktop window required');
       if (args[0] === 'devtools') {
-        window.webContents.openDevTools({ mode: 'detach' });
-        return { ok: true };
+        window.webContents.openDevTools({ mode: 'detach', activate: true });
+        return true;
       }
-      return { ok: true, pid: process.pid, ownerPid: address.pid };
+      if (args[0] === 'metrics') {
+        const metrics = app.getAppMetrics();
+        const usePrivate =
+          metrics.length > 0 && metrics.every((m) => Number.isFinite(m.memory.privateBytes));
+        const mainRenderer = event.sender.getOSProcessId();
+        return {
+          privateMemory: usePrivate,
+          processes: metrics.map(({ pid, type, name, cpu, memory }) => ({
+            pid,
+            type: pid === mainRenderer ? 'MainWindow' : type,
+            name: name || '',
+            cpu: Math.max(0, cpu.percentCPUUsage || 0),
+            memory: usePrivate ? (memory.privateBytes as number) : memory.workingSetSize,
+            peak: memory.peakWorkingSetSize,
+          })),
+        };
+      }
+      return { ok: true, pid: process.pid, ownerPid: currentAddress.pid };
     }
     if (
       channel === 'window:toolHost' ||
       channel === 'window:avatarPresets' ||
       channel === 'window:avatarGenerate'
     ) {
-      return desktopEndpoint.request(channel, ...args);
+      return requestDesktop(channel, ...args);
     }
     if (channel === 'window:minimize') return window.minimize();
     if (channel === 'window:maximize')
@@ -420,24 +620,24 @@ async function startFrontend(
     if (channel === 'tray:set-enabled') {
       const enabled = !!args[0];
       currentSettings = { ...currentSettings, trayEnabled: enabled };
-      await client.request('ipc:invoke', 'settings:set', { trayEnabled: enabled });
-      return { ok: true, settings: await client.request<SettingsLike>('getSettings') };
+      await requestBackend('ipc:invoke', 'settings:set', { trayEnabled: enabled });
+      return { ok: true, settings: await requestBackend<SettingsLike>('getSettings') };
     }
     if (channel === 'tray:set-close-to-tray') {
       const mode = args[0] as string;
       if (!['ask', 'always', 'never', 'once'].includes(mode))
         return { ok: false, error: 'Invalid mode' };
       currentSettings = { ...currentSettings, closeToTray: mode };
-      await client.request('ipc:invoke', 'settings:set', { closeToTray: mode });
-      return { ok: true, settings: await client.request<SettingsLike>('getSettings') };
+      await requestBackend('ipc:invoke', 'settings:set', { closeToTray: mode });
+      return { ok: true, settings: await requestBackend<SettingsLike>('getSettings') };
     }
     if (channel === 'tray:respond-close-decision') {
       const decision = args[0];
       if (decision === 'always') {
         currentSettings = { ...currentSettings, closeToTray: 'always' };
-        await client
-          .request('ipc:invoke', 'settings:set', { closeToTray: 'always' })
-          .catch(() => {});
+        await requestBackend('ipc:invoke', 'settings:set', { closeToTray: 'always' }).catch(
+          () => {},
+        );
         closingAction = 'background';
         if (!window.isDestroyed()) window.close();
       } else if (decision === 'once') {
@@ -446,11 +646,11 @@ async function startFrontend(
         if (!window.isDestroyed()) window.close();
       } else if (decision === 'never') {
         currentSettings = { ...currentSettings, closeToTray: 'never' };
-        await client
-          .request('ipc:invoke', 'settings:set', { closeToTray: 'never' })
-          .catch(() => {});
+        await requestBackend('ipc:invoke', 'settings:set', { closeToTray: 'never' }).catch(
+          () => {},
+        );
         closingAction = 'quit-all';
-        await client.request('backend:shutdown').catch(() => {});
+        await requestBackend('backend:shutdown').catch(() => {});
         if (!window.isDestroyed()) window.destroy();
       }
       return null;
@@ -467,9 +667,10 @@ async function startFrontend(
       return { ok: true };
     }
     if (channel === 'dialog:openFile' || channel === 'dialog:saveFile') {
-      const loc = await client
-        .request<{ location?: string } | null>('ipc:invoke', 'runtime:getLocation')
-        .catch(() => null);
+      const loc = await requestBackend<{ location?: string } | null>(
+        'ipc:invoke',
+        'runtime:getLocation',
+      ).catch(() => null);
       if (loc?.location !== 'vm') {
         if (channel === 'dialog:openFile') {
           const opts = (args[0] || {}) as DialogFileOptions;
@@ -496,7 +697,7 @@ async function startFrontend(
     if (channel === 'codeoss:layout') return null;
     if (picker.handles(channel)) return picker.invoke(channel, ...args);
     if (channel === 'codeoss:open') {
-      const result = await client.request<{ webUrl?: unknown; [key: string]: unknown }>(
+      const result = await requestBackend<{ webUrl?: unknown; [key: string]: unknown }>(
         'ipc:invoke',
         'codeoss:open-web',
         ...args,
@@ -506,8 +707,21 @@ async function startFrontend(
         webUrl: result.webUrl ? new URL(result.webUrl as string, client.url).href : undefined,
       };
     }
-    if (channel === 'backend:request') return client.request(...(args as [string, ...unknown[]]));
-    return client.request(
+    if (channel === 'backend:request') {
+      const res = await requestBackend(...(args as [string, ...unknown[]]));
+      if (
+        args[0] === 'backend:switchEngine' &&
+        res &&
+        typeof res === 'object' &&
+        (res as { ok?: unknown; switching?: unknown }).ok !== false &&
+        (res as { switching?: unknown }).switching
+      ) {
+        switchingUntil = Math.max(switchingUntil, Date.now() + 25000);
+        void ensureReconnected(true);
+      }
+      return res;
+    }
+    return requestBackend(
       invokeChannels.has(channel) ? 'ipc:invoke' : 'ipc:send',
       channel,
       ...args,
@@ -554,6 +768,7 @@ async function startFrontend(
   });
 
   window.once('closed', () => {
+    windowClosed = true;
     clearInterval(bootTimer);
     clearTimeout(startupTimer);
     splash?.destroy();

@@ -2804,6 +2804,7 @@ async function main() {
   const code = createCodeWorkspace();
   let remote: any = null;
   let bridge: ReturnType<typeof makeBridge> | undefined;
+  let switchingUntil = 0;
   const panelsState = createPanelsState();
   const publish = (channel: string, payload: any) => {
     if (channel === 'agent:session-event') {
@@ -2814,7 +2815,10 @@ async function main() {
         cancelGames(panelsState, payload.key);
       bridge?.event(payload);
     }
-    if (channel === 'backend:shutting-down') write({ type: 'backend_shutdown' });
+    if (channel === 'backend:shutting-down') {
+      if (payload?.reason === 'engine-switch' || Date.now() < switchingUntil) return;
+      write({ type: 'backend_shutdown' });
+    }
     if (channel === 'tray:state') {
       write({ type: 'tray_prefs', ownerTray: Boolean(payload?.managed) });
     }
@@ -2847,6 +2851,7 @@ async function main() {
       bridge?.event({ type: channel, ...payload });
     if (channel === 'backend:connection') bridge?.event({ type: 'connection', ...payload });
     if (channel === 'backend:switching') {
+      switchingUntil = Date.now() + 25000;
       const target = String(payload?.to || '').toLowerCase();
       write({
         type: 'note',
@@ -2991,17 +2996,37 @@ async function main() {
         key: '',
         text: __i18nT('v3.bridgeFmt.3403aae1', { p0: frontend.toUpperCase() }),
       });
-      void require('../main/core/app-launcher')
-        .launchFrontend(frontend, {
+      void (async () => {
+        const resources = process.env.CIBYP_PACKAGED_RESOURCES || undefined;
+        // When V3 hosts an in-process embedded Node owner, spawn a detached replacement
+        // Node backend waiting on our PID before exiting so the launched Electron V1/V2
+        // window has a clean surviving backend owner.
+        if (owner?.backend) {
+          try {
+            require('../main/core/backend-engine').spawnEngineProcess('node', {
+              userData: dir,
+              waitPid: process.pid,
+              resources: resources || '',
+            });
+          } catch {
+            /* best effort; Electron --frontend-only also calls ensureBackend if needed */
+          }
+        }
+        await require('../main/core/app-launcher').launchFrontend(frontend, {
           userData: dir,
-          resources: process.env.CIBYP_PACKAGED_RESOURCES || undefined,
-        })
-        .then(() => {
-          write({ type: 'frontend_switched', frontend });
-        })
-        .catch((err: any) =>
-          write({ type: 'error', text: err.message || __i18nT('v3.bridge.9afe8a62') }),
-        );
+          resources,
+        });
+        write({ type: 'frontend_switched', frontend });
+        if (owner?.backend) {
+          setTimeout(() => {
+            try {
+              owner.close({ force: true });
+            } catch {}
+          }, 150);
+        }
+      })().catch((err: any) =>
+        write({ type: 'error', text: err.message || __i18nT('v3.bridge.9afe8a62') }),
+      );
     },
     upload: (name: string, bytes: any) =>
       require('./desktop.cjs').saveUpload(remote || owner, name, bytes),

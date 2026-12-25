@@ -110,28 +110,50 @@ export function installBackendGating(): void {
     return true;
   }
 
+  let switchingInFlight = false;
+
   async function switchEngine(engine: 'node' | 'rust', force = false): Promise<unknown> {
+    if (switchingInFlight && !force) {
+      return { ok: true, switching: true, alreadySwitching: true, engine };
+    }
     const api = (
       window as unknown as {
         api?: { backendRequest?: (m: string, ...a: unknown[]) => Promise<Record<string, unknown>> };
       }
     ).api;
     if (!api?.backendRequest) return { ok: false, error: 'Backend API unavailable' };
+    switchingInFlight = true;
+    const sel = document.getElementById(
+      'setting-runtime-backend-engine',
+    ) as HTMLSelectElement | null;
+    if (sel) sel.disabled = true;
     notify(translate('backend.engine.switching', { engine: engine.toUpperCase() }), 'info');
     try {
       const res = await api.backendRequest('backend:switchEngine', { engine, force });
       if (res && res.ok === false) {
         if (res.code === 'RESOURCE_BUSY' && !force) {
           const ok = window.confirm(String(res.error || translate('backend.engine.busyPrompt')));
-          if (ok) return switchEngine(engine, true);
+          if (ok) {
+            switchingInFlight = false;
+            return switchEngine(engine, true);
+          }
         } else {
           notify(String(res.error || translate('backend.engine.rustMissing')), 'error');
         }
+        switchingInFlight = false;
+        if (sel) sel.disabled = false;
         syncSelector();
         return res;
       }
+      // Release lock after a safety window in case reconnect event was missed.
+      setTimeout(() => {
+        switchingInFlight = false;
+        if (sel) sel.disabled = false;
+      }, 15000);
       return res;
     } catch (err) {
+      switchingInFlight = false;
+      if (sel) sel.disabled = false;
       notify(String((err as Error)?.message || err), 'error');
       syncSelector();
       return { ok: false, error: String(err) };
@@ -255,7 +277,13 @@ export function installBackendGating(): void {
     const api = (window as unknown as { api?: { onBackendReconnected?: (cb: () => void) => void } })
       .api;
     api?.onBackendReconnected?.(() => {
+      switchingInFlight = false;
+      const sel = document.getElementById(
+        'setting-runtime-backend-engine',
+      ) as HTMLSelectElement | null;
+      if (sel) sel.disabled = false;
       void refresh().then(() => {
+        window.dispatchEvent(new CustomEvent('cibyp:backend-reconnected', { detail: state }));
         notify(
           translate('backend.engine.switched', { engine: state.backendEngine.toUpperCase() }),
           'info',

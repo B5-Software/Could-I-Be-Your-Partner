@@ -34,9 +34,8 @@
     radial-gradient(ellipse 46% 36% at 10% 34%, rgba(56, 242, 255, 0.12), transparent 62%),
     linear-gradient(180deg, #060918 0%, #080d20 48%, #050814 100%);
   border: 1px solid rgba(130, 162, 255, 0.2);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 20px 60px rgba(3, 6, 18, 0.45);
+  background-clip: padding-box;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   color: var(--eo-text);
   gap: 18px;
 }

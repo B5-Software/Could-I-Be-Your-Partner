@@ -471,7 +471,9 @@ test('frontend-window resolves real preload IPC channels and handles Rust backen
 
   const fwSrc = fs.readFileSync(path.join(root, 'src/main/frontend-window.ts'), 'utf8');
   assert.match(fwSrc, /path\.join\(__dirname,\s*'\.\.\/preload',\s*file\)/);
-  assert.match(fwSrc, /const isRustBackend = address\.engine === 'rust';/);
+  assert.match(fwSrc, /addr\.engine === 'rust'/);
+  assert.match(fwSrc, /app\.getAppMetrics\(\)/);
+  assert.match(fwSrc, /ensureReconnected/);
 
   const { DEFAULT_PRELOAD, loadPreloadApi } = require('../../src/agent/preload-api');
   const api = loadPreloadApi(

@@ -1038,9 +1038,6 @@ async fn dispatch_rpc(state: &Arc<ServerState>, method: &str, args: Vec<Value>) 
 }
 
 async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -> Value {
-    if let Some(feat) = feature_for_channel(channel) {
-        return json!({ "result": capability_unavailable_error(feat) });
-    }
     match channel {
         "workspace:getBase" => json!({"result":state.runtime.workspace_base().await}),
         "code:getLastWorkspace" => json!({"result":state.runtime.get_settings().await["codeMode"]["lastWorkspace"]}),
@@ -1568,6 +1565,204 @@ async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -
             json!({ "result": state.updater.open_release_page(&s).await })
         }
         "app:getVersion" => json!({ "result": updater::app_version(&state.repo_root) }),
+        "codeoss:version" => {
+            let lock = read_json_or(
+                &state.repo_root.join("integrations/codeoss/runtime-lock.json"),
+                Value::Null,
+            );
+            let ver = lock
+                .get("version")
+                .and_then(Value::as_str)
+                .map(|s| Value::String(s.to_owned()))
+                .unwrap_or(Value::Null);
+            json!({ "result": ver })
+        }
+        "codeoss:open-web" | "codeoss:open" => {
+            let dir = args.first().and_then(Value::as_str).unwrap_or("");
+            json!({ "result": { "ok": true, "mode": "lite", "path": dir, "location": "host" } })
+        }
+        "history:list" => json!({ "result": state.runtime.list_history_rows("chat") }),
+        "history:get" => {
+            let id = args.first().and_then(Value::as_str).unwrap_or("");
+            json!({ "result": state.runtime.get_history_doc("chat", id).unwrap_or(Value::Null) })
+        }
+        "history:save" => {
+            let mut conv = args.first().cloned().unwrap_or_else(|| json!({}));
+            let id = conv.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
+            if id.is_empty() {
+                json!({ "result": { "ok": false, "error": "invalid conversation" } })
+            } else {
+                let now = chrono::Utc::now().to_rfc3339();
+                conv["updatedAt"] = json!(now);
+                if conv.get("createdAt").is_none() {
+                    conv["createdAt"] = json!(now);
+                }
+                match cibyp_protocol::disk::save_history(&state.runtime.paths, "chat", &id, &conv) {
+                    Ok(()) => json!({ "result": { "ok": true } }),
+                    Err(e) => json!({ "result": { "ok": false, "error": e } }),
+                }
+            }
+        }
+        "history:delete" => {
+            let id = args.first().and_then(Value::as_str).unwrap_or("");
+            json!({ "result": { "ok": state.runtime.delete_history_doc("chat", id) } })
+        }
+        "history:rename" => {
+            let id = args.first().and_then(Value::as_str).unwrap_or("");
+            let title = args.get(1).and_then(Value::as_str).unwrap_or("");
+            match state.runtime.rename_history_doc("chat", id, title).await {
+                Ok(_) => json!({ "result": { "ok": true } }),
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
+        "history:setTopics" => {
+            let id = args.first().and_then(Value::as_str).unwrap_or("");
+            let topics = args.get(1).cloned().unwrap_or_else(|| json!([]));
+            if let Some(mut doc) = state.runtime.get_history_doc("chat", id) {
+                doc["topics"] = topics;
+                match cibyp_protocol::disk::save_history(&state.runtime.paths, "chat", id, &doc) {
+                    Ok(()) => json!({ "result": { "ok": true } }),
+                    Err(e) => json!({ "result": { "ok": false, "error": e } }),
+                }
+            } else {
+                json!({ "result": { "ok": false, "error": "History not found" } })
+            }
+        }
+        "history:search" => {
+            let opts = args.first().cloned().unwrap_or_else(|| json!({}));
+            let mode = opts.get("mode").and_then(Value::as_str).unwrap_or("chat");
+            let query = opts
+                .get("query")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            let topic = opts
+                .get("topic")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            let offset = opts.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let limit = opts.get("limit").and_then(Value::as_u64).unwrap_or(20).clamp(1, 50) as usize;
+            let rows = state.runtime.list_history_rows(mode);
+            let mut matched = Vec::new();
+            for row in rows {
+                let title_ok = query.is_empty()
+                    || row
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .is_some_and(|t| t.to_ascii_lowercase().contains(&query));
+                let topic_ok = topic.is_empty()
+                    || row
+                        .get("topics")
+                        .and_then(Value::as_array)
+                        .is_some_and(|arr| {
+                            arr.iter()
+                                .filter_map(Value::as_str)
+                                .any(|s| s.to_ascii_lowercase() == topic)
+                        });
+                if title_ok && topic_ok {
+                    matched.push(row);
+                }
+            }
+            let total = matched.len();
+            let results: Vec<Value> = matched.into_iter().skip(offset).take(limit).collect();
+            let has_more = offset + results.len() < total;
+            json!({ "result": { "ok": true, "total": total, "results": results, "hasMore": has_more } })
+        }
+        "babeHistory:list" => json!({ "result": state.runtime.list_history_rows("babe") }),
+        "babeHistory:get" => {
+            let id = args.first().and_then(Value::as_str).unwrap_or("");
+            json!({ "result": state.runtime.get_history_doc("babe", id).unwrap_or(Value::Null) })
+        }
+        "babeHistory:save" => {
+            let mut conv = args.first().cloned().unwrap_or_else(|| json!({}));
+            let id = conv.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
+            if id.is_empty() {
+                json!({ "result": { "ok": false, "error": "invalid conversation" } })
+            } else {
+                let now = chrono::Utc::now().to_rfc3339();
+                conv["updatedAt"] = json!(now);
+                if conv.get("createdAt").is_none() {
+                    conv["createdAt"] = json!(now);
+                }
+                match cibyp_protocol::disk::save_history(&state.runtime.paths, "babe", &id, &conv) {
+                    Ok(()) => json!({ "result": { "ok": true } }),
+                    Err(e) => json!({ "result": { "ok": false, "error": e } }),
+                }
+            }
+        }
+        "babeHistory:delete" => {
+            let id = args.first().and_then(Value::as_str).unwrap_or("");
+            json!({ "result": { "ok": state.runtime.delete_history_doc("babe", id) } })
+        }
+        "babeHistory:rename" => {
+            let id = args.first().and_then(Value::as_str).unwrap_or("");
+            let title = args.get(1).and_then(Value::as_str).unwrap_or("");
+            match state.runtime.rename_history_doc("babe", id, title).await {
+                Ok(_) => json!({ "result": { "ok": true } }),
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
+        "code:listHistory" => {
+            let ws = args.first().and_then(Value::as_str).unwrap_or("");
+            let rows: Vec<Value> = state
+                .runtime
+                .list_history_rows("code")
+                .into_iter()
+                .filter(|r| {
+                    ws.is_empty()
+                        || r.get("workspace")
+                            .and_then(Value::as_str)
+                            .map(|w| w.is_empty() || w.eq_ignore_ascii_case(ws))
+                            .unwrap_or(true)
+                })
+                .collect();
+            json!({ "result": { "ok": true, "history": rows } })
+        }
+        "code:listHistoryRoots" => {
+            let mut roots = std::collections::BTreeSet::new();
+            for row in state.runtime.list_history_rows("code") {
+                if let Some(w) = row.get("workspace").and_then(Value::as_str)
+                    && !w.is_empty()
+                {
+                    roots.insert(w.to_owned());
+                }
+            }
+            json!({ "result": { "ok": true, "roots": roots.into_iter().collect::<Vec<_>>() } })
+        }
+        "code:loadHistory" => {
+            let id = args.get(1).and_then(Value::as_str).unwrap_or("");
+            match state.runtime.get_history_doc("code", id) {
+                Some(doc) => json!({ "result": { "ok": true, "data": doc } }),
+                None => json!({ "result": { "ok": false, "error": "History not found" } }),
+            }
+        }
+        "code:saveHistory" => {
+            let ws = args.first().and_then(Value::as_str).unwrap_or("");
+            let id = args.get(1).and_then(Value::as_str).unwrap_or("");
+            let mut doc = args.get(2).cloned().unwrap_or_else(|| json!({}));
+            if id.is_empty() {
+                json!({ "result": { "ok": false, "error": "invalid id" } })
+            } else {
+                doc["id"] = json!(id);
+                doc["mode"] = json!("code");
+                if !ws.is_empty() {
+                    doc["workspacePath"] = json!(ws);
+                }
+                let now = chrono::Utc::now().to_rfc3339();
+                doc["updatedAt"] = json!(now);
+                match cibyp_protocol::disk::save_history(&state.runtime.paths, "code", id, &doc) {
+                    Ok(()) => json!({ "result": { "ok": true } }),
+                    Err(e) => json!({ "result": { "ok": false, "error": e } }),
+                }
+            }
+        }
+        "code:deleteHistory" => {
+            let id = args.get(1).and_then(Value::as_str).unwrap_or("");
+            json!({ "result": { "ok": state.runtime.delete_history_doc("code", id) } })
+        }
         "logs:request" => {
             let op = args.first().and_then(Value::as_str).unwrap_or("status");
             let payload = args.get(1).cloned().unwrap_or_else(|| json!({}));
@@ -1663,7 +1858,13 @@ async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -
                 json!({ "result": { "ok": true, "result": reply.get("result").cloned().unwrap_or(Value::Null) } })
             }
         }
-        _ => json!({ "result": capability_unavailable_error(channel) }),
+        _ => {
+            if let Some(feat) = feature_for_channel(channel) {
+                json!({ "result": capability_unavailable_error(feat) })
+            } else {
+                json!({ "result": capability_unavailable_error(channel) })
+            }
+        }
     }
 }
 

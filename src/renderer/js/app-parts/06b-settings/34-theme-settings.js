@@ -58,6 +58,13 @@
     const chosen = e.target.value;
     ThemeManager.initialFrontend = null;
     ThemeManager.frontendOverride = null;
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('frontend')) {
+        url.searchParams.delete('frontend');
+        window.history.replaceState(null, '', url.toString());
+      }
+    } catch { /* ignore */ }
     if (chosen === 'v3') {
       if (typeof window.openRustDesktop !== 'function') {
         showToast(t('js.34themesettings.4124f151'), 'error');

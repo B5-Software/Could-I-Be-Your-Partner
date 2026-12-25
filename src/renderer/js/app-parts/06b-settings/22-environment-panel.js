@@ -17,9 +17,10 @@
     const rows = buildEnvironmentRows(result.results || {});
     const missing = rows.filter(r => !r.found && !r.optional).map(r => r.kind);
     list.innerHTML = rows.map(row => {
+      const badgeTitle = escapeHtml(row.fullText || row.text || t('panel.environment.installed'));
       const badge = row.found
-        ? `<span class="env-badge ok"><i class="fa-solid fa-circle-check"></i> ${escapeHtml(row.text || t('panel.environment.installed'))}</span>`
-        : `<span class="env-badge missing"><i class="fa-solid fa-triangle-exclamation"></i> ${row.optional ? t('v3.bridge.ca168139') : t('v3.bridge.6b23a287')}</span>`;
+        ? `<span class="env-badge ok" title="${badgeTitle}"><i class="fa-solid fa-circle-check"></i><span class="env-badge-text">${escapeHtml(row.text || t('panel.environment.installed'))}</span></span>`
+        : `<span class="env-badge missing"><i class="fa-solid fa-triangle-exclamation"></i><span class="env-badge-text">${row.optional ? t('v3.bridge.ca168139') : t('v3.bridge.6b23a287')}</span></span>`;
       const pathLine = (row.found && row.path) ? `<div class="env-path" title="${escapeHtml(row.path)}">${escapeHtml(row.path)}</div>` : '';
       const disabled = isRemoteMode ? t('js.22environmentpanel.46d0470e') : '';
       let installBtns = '';

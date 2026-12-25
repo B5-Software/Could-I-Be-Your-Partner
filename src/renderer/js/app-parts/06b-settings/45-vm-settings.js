@@ -250,24 +250,8 @@
     if (row) row.hidden = false;
   }
 
-  document.getElementById('setting-runtime-backend-engine')?.addEventListener('change', async (e) => {
-    const sel = e.target;
-    const target = sel.value;
-    if (!window.api?.backendRequest) return;
-    try {
-      window.showToast?.(t('backend.engine.switching', { engine: target.toUpperCase() }), 'info', 3000);
-      const res = await window.api.backendRequest('backend:switchEngine', { engine: target, force: false });
-      if (res && res.ok === false) {
-        window.showToast?.(res.error || t('backend.engine.busyPrompt'), 'error', 4000);
-        await refreshBackendEngineSettings();
-      } else {
-        window.showToast?.(t('backend.engine.switched', { engine: target.toUpperCase() }), 'success', 3000);
-      }
-    } catch (err) {
-      window.showToast?.(err?.message || String(err), 'error', 4000);
-      await refreshBackendEngineSettings();
-    }
-  });
+  // Note: #setting-runtime-backend-engine change events are handled centrally by
+  // src/renderer/core/backend-gating.ts (prevents duplicate concurrent backend:switchEngine calls).
 
   document.getElementById('setting-runtime-location')?.addEventListener('change', async (e) => {
     const target = e.target.value;

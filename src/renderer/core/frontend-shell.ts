@@ -281,6 +281,9 @@ export class FrontendShell {
       this.closeDrawer();
     });
     window.addEventListener('languagechange', () => this.refresh());
+    window.addEventListener('cibyp:backend-reconnected', () => {
+      if (this.frontend === 'v2') void this.loadHistory(true);
+    });
     window.addEventListener('focus', () => {
       if (this.frontend === 'v2') void this.loadHistory(true);
     });

@@ -1088,8 +1088,8 @@ html[data-animations="off"] .page {
   background: var(--bg-hover);
   color: var(--accent);
 }
-.env-detect-row .env-main { flex: 1; min-width: 0; }
-.env-detect-row .env-name { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+.env-detect-row .env-main { flex: 1 1 200px; min-width: 160px; }
+.env-detect-row .env-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; font-weight: 600; font-size: 13px; }
 .env-detect-row .env-hint { font-weight: 400; font-size: 11px; color: var(--text-tertiary); }
 .env-detect-row .env-actions { display: flex; gap: 6px; flex: none; }
 .env-detect-row .env-path {
@@ -1104,10 +1104,18 @@ html[data-animations="off"] .page {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  flex: none;
+  flex: 0 1 auto;
+  max-width: 48%;
+  min-width: 0;
   padding: 3px 9px;
   border-radius: 999px;
   font-size: 12px;
+}
+.env-badge > i { flex: none; }
+.env-badge-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .env-badge.ok { color: #22c55e; background: rgba(34, 197, 94, 0.12); }
 .env-badge.missing { color: var(--danger); background: rgba(239, 68, 68, 0.12); }

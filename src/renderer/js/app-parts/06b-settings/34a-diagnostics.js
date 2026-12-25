@@ -81,12 +81,13 @@
       try {
         const data = await api.sample();
         if (!needsMetrics()) return;
-        const cpu = data.processes.reduce((sum, item) => sum + item.cpu, 0);
-        const memory = data.processes.reduce((sum, item) => sum + item.memory, 0);
+        const processes = Array.isArray(data?.processes) ? data.processes : [];
+        const cpu = processes.reduce((sum, item) => sum + (Number(item?.cpu) || 0), 0);
+        const memory = processes.reduce((sum, item) => sum + (Number(item?.memory) || 0), 0);
         show('cpu', cpuText(cpu));
         show('memory', memoryText(memory));
         if (dialog.open && !paused) {
-          snapshot = { ...data, cpu, memory };
+          snapshot = { ...data, processes, cpu, memory };
           drawTable();
         }
       } catch (error) {

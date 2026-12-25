@@ -1176,6 +1176,7 @@ export class SuperAgentPanel {
   }
 
   private async preferences(status: Status): Promise<void> {
+    if (!status?.config || typeof status.config !== 'object') return;
     const s = await this.options.settings();
     const form = this.root.querySelector<HTMLFormElement>('[data-preferences]')!;
     const c = status.config;

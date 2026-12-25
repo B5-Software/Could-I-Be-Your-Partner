@@ -578,6 +578,8 @@ function spawnEngineProcess(
   return child;
 }
 
+const activeEngineSwitches = new Map<string, { from: string; to: string; startedAt: number }>();
+
 async function performEngineSwitch({
   currentEngine = 'node',
   targetEngine,
@@ -610,6 +612,27 @@ async function performEngineSwitch({
       switched: false,
       engine: from,
       features: featuresForEngine(from),
+    };
+  }
+
+  const switchKey = path.resolve(String(userData || 'default'));
+  const inFlight = activeEngineSwitches.get(switchKey);
+  if (inFlight && Date.now() - inFlight.startedAt < 20000) {
+    if (inFlight.to === to) {
+      return {
+        ok: true,
+        switched: true,
+        switching: true,
+        from: inFlight.from,
+        to,
+        engine: to,
+        features: featuresForEngine(to),
+      };
+    }
+    return {
+      ok: false,
+      code: 'SWITCH_IN_PROGRESS',
+      error: `A backend switch (${inFlight.from} -> ${inFlight.to}) is already in progress.`,
     };
   }
 
@@ -652,6 +675,7 @@ async function performEngineSwitch({
     }
   }
 
+  activeEngineSwitches.set(switchKey, { from, to, startedAt: Date.now() });
   try {
     // 3. Interrupt busy sessions gracefully when force=true.
     if (force && activeSessions.length > 0 && typeof runtime?.stop === 'function') {
@@ -729,6 +753,7 @@ async function performEngineSwitch({
       features: featuresForEngine(to),
     };
   } catch (error) {
+    activeEngineSwitches.delete(switchKey);
     releaseTradingGuard?.();
     if (userData) clearSwitchPending(userData);
     return { ok: false, code: 'SWITCH_FAILED', error: (error as Error).message };

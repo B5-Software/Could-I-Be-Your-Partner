@@ -55,6 +55,7 @@
     hint: string;
     found: boolean;
     text: string | null;
+    fullText?: string | null;
     path: string | null;
     choices: string[] | null;
     optional: boolean;
@@ -190,15 +191,22 @@
     rows.splice(1, 0, runtime);
     const lean = d.lean || {};
     const lake = d.lake || {};
+    const rawLeanVer = String(lean.version || '').trim();
+    const leanVerMatch = rawLeanVer.match(/\bversion\s+([^\s,)]+)/i);
+    const shortLeanVer = leanVerMatch
+      ? `v${leanVerMatch[1].replace(/^v/i, '')}`
+      : rawLeanVer || tx('panel.environment.installed');
+    const fullLeanText = lean.found
+      ? `${rawLeanVer || tx('panel.environment.installed')}${lake.found ? ' · lake' : ''}`
+      : null;
     rows.push({
       kind: 'lean4',
       label: 'Lean 4',
       icon: 'fa-solid fa-shield-halved',
       hint: tx('panel.environment.leanHint'),
       found: !!lean.found,
-      text: lean.found
-        ? `${lean.version || tx('panel.environment.installed')}${lake.found ? ' · lake' : ''}`
-        : null,
+      text: lean.found ? `${shortLeanVer}${lake.found ? ' · lake' : ''}` : null,
+      fullText: fullLeanText,
       path: lean.path || null,
       choices: null,
       optional: true,

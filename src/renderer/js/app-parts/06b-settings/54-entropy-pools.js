@@ -43,7 +43,8 @@
       }));
     }
 
-    function drawActivity(reports) {
+    function drawActivity(rawReports) {
+      const reports = Array.isArray(rawReports) ? rawReports.filter(r => r && typeof r === 'object') : [];
       const key = JSON.stringify(reports);
       if (key === lastActivity) return;
       lastActivity = key;
@@ -54,18 +55,19 @@
           source: saved.source || 'csprng',
           activePoolId: saved.activePoolId || '',
           pools: saved.pools || [],
-          sources: last?.sources || [],
+          sources: Array.isArray(last?.sources) ? last.sources : [],
         },
       }));
       activity.querySelector('[data-pool-empty]').hidden = reports.length > 0;
       grid.replaceChildren(...reports.slice().reverse().map(report => {
         const row = document.createElement('div');
         const time = document.createElement('time');
-        time.dateTime = new Date(report.time).toISOString();
-        time.textContent = new Date(report.time).toLocaleTimeString();
+        time.dateTime = new Date(report.time || Date.now()).toISOString();
+        time.textContent = new Date(report.time || Date.now()).toLocaleTimeString();
         row.append(time);
-        const devices = report.sources.map(source => source.device).filter(Boolean);
-        for (const source of report.sources) {
+        const reportSources = Array.isArray(report.sources) ? report.sources : [];
+        const devices = reportSources.map(source => source.device).filter(Boolean);
+        for (const source of reportSources) {
           const cell = document.createElement('span');
           markSource(cell, source, devices);
           cell.title = [sourceName(source), sampleStatus(source), source.round && '#' + source.round].filter(Boolean).join(' · ');
