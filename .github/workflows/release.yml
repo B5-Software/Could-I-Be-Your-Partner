@@ -236,6 +236,8 @@ jobs:
           }
 
       - name: Build sealed Rust-first slim package (${{ matrix.name }})
+        env:
+          RUSTUP_TOOLCHAIN: 1.99.1
         run: npm run ${{ matrix.slim_script }}
 
       - name: Upload sealed slim package (zero Node / zero Electron)
