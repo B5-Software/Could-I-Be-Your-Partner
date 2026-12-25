@@ -14,6 +14,7 @@ mod v3_settings;
 
 use bytes::Bytes;
 use cibyp_baby_core::agent::AgentRuntime;
+use cibyp_baby_core::proxy::ProxyConfig;
 use cibyp_baby_core::tools::tool_catalog_items;
 use cibyp_protocol::capabilities::{
     CAPABILITIES_VERSION, capability_unavailable_error, feature_for_channel, feature_for_rpc,
@@ -30,6 +31,7 @@ use cibyp_protocol::disk::{
     load_todos, mutate_todos, read_json_or, remove_auto_memory, save_babe_relationship,
     save_skill, save_todos, update_knowledge, update_memory,
 };
+use cibyp_protocol::logging::{self, LogLevel};
 use cibyp_protocol::instance_lock::{LockAcquireResult, acquire_instance_lock};
 use cibyp_protocol::ws::{WsMessage, read_ws_frame, write_ws_frame, write_ws_text, ws_accept_key};
 use http_body_util::{BodyExt, Full};
@@ -860,6 +862,40 @@ async fn dispatch_rpc(state: &Arc<ServerState>, method: &str, args: Vec<Value>) 
             let s = state.runtime.get_settings().await;
             json!({"result": avatars::avatar_data_frame(&s, &state.runtime.paths.user_data, &state.repo_root)})
         }
+        "logs:request" => {
+            let op = args.first().and_then(Value::as_str).unwrap_or("status");
+            let payload = args.get(1).cloned().unwrap_or_else(|| json!({}));
+            json!({"result": handle_logs_request(state, op, &payload).await})
+        }
+        "appdata:request" => {
+            let op = args.first().and_then(Value::as_str).unwrap_or("inspect");
+            let payload = args.get(1).cloned().unwrap_or_else(|| json!({}));
+            json!({"result": handle_appdata_request(state, op, &payload).await})
+        }
+        "proxy:test" => {
+            let url = args
+                .first()
+                .and_then(|v| v.as_str().or_else(|| v.get("url").and_then(Value::as_str)))
+                .unwrap_or("");
+            let s = state.runtime.get_settings().await;
+            let cfg = ProxyConfig::from_settings(&s);
+            json!({"result": cfg.test_connectivity(url).await})
+        }
+        "proxy:status" => {
+            let s = state.runtime.get_settings().await;
+            let cfg = ProxyConfig::from_settings(&s);
+            let (h, https, bypass, src) = cfg.effective_summary();
+            json!({
+                "result": {
+                    "ok": true,
+                    "mode": cfg.mode,
+                    "source": src,
+                    "httpProxy": h.unwrap_or_default(),
+                    "httpsProxy": https.unwrap_or_default(),
+                    "bypass": bypass
+                }
+            })
+        }
         "listSessions" => json!({ "result": state.runtime.list_sessions().await }),
         "getSession" | "getSessionDetails" => {
             let key = args.first().and_then(Value::as_str).unwrap_or("");
@@ -995,16 +1031,22 @@ async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -
                 .first()
                 .and_then(|v| v.as_str().or_else(|| v.get("id").and_then(Value::as_str)))
                 .unwrap_or("");
+            let s = state.runtime.get_settings().await;
+            let default_mirror = s
+                .pointer("/resources/mirror")
+                .and_then(Value::as_str)
+                .unwrap_or("cn");
             let mirror = args
                 .get(1)
                 .and_then(|v| v.as_str().or_else(|| v.get("mirror").and_then(Value::as_str)))
-                .unwrap_or("cn");
+                .unwrap_or(default_mirror);
+            let proxy = ProxyConfig::from_settings(&s);
             match runtime_resources::install_runtime_component(
                 &state.runtime.paths.user_data,
                 &state.repo_root,
                 id,
                 mirror,
-                None,
+                &proxy,
             )
             .await
             {
@@ -1332,9 +1374,7 @@ async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -
             let url = args.first().and_then(Value::as_str).unwrap_or("");
             let opts = args.get(1).cloned().unwrap_or_else(|| json!({}));
             let s = state.runtime.get_settings().await;
-            let proxy = (s.pointer("/proxy/enabled").and_then(Value::as_bool) == Some(true))
-                .then(|| s.pointer("/proxy/url").and_then(Value::as_str).map(str::to_owned))
-                .flatten();
+            let proxy = ProxyConfig::from_settings(&s);
             json!({ "result": state.aria2.add_uri(url, &opts, proxy).await })
         }
         "aria2:pause" => {
@@ -1359,6 +1399,40 @@ async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -
         "avatars:data" => {
             let s = state.runtime.get_settings().await;
             json!({ "result": avatars::avatar_data_frame(&s, &state.runtime.paths.user_data, &state.repo_root) })
+        }
+        "logs:request" => {
+            let op = args.first().and_then(Value::as_str).unwrap_or("status");
+            let payload = args.get(1).cloned().unwrap_or_else(|| json!({}));
+            json!({ "result": handle_logs_request(state, op, &payload).await })
+        }
+        "appdata:request" => {
+            let op = args.first().and_then(Value::as_str).unwrap_or("inspect");
+            let payload = args.get(1).cloned().unwrap_or_else(|| json!({}));
+            json!({ "result": handle_appdata_request(state, op, &payload).await })
+        }
+        "proxy:test" => {
+            let url = args
+                .first()
+                .and_then(|v| v.as_str().or_else(|| v.get("url").and_then(Value::as_str)))
+                .unwrap_or("");
+            let s = state.runtime.get_settings().await;
+            let cfg = ProxyConfig::from_settings(&s);
+            json!({ "result": cfg.test_connectivity(url).await })
+        }
+        "proxy:status" => {
+            let s = state.runtime.get_settings().await;
+            let cfg = ProxyConfig::from_settings(&s);
+            let (h, https, bypass, src) = cfg.effective_summary();
+            json!({
+                "result": {
+                    "ok": true,
+                    "mode": cfg.mode,
+                    "source": src,
+                    "httpProxy": h.unwrap_or_default(),
+                    "httpsProxy": https.unwrap_or_default(),
+                    "bypass": bypass
+                }
+            })
         }
         "mcp:listTools" => json!({ "result": { "tools": state.runtime.mcp.tool_schemas().await } }),
         "webControl:status" => {
@@ -1632,6 +1706,17 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    logging::init(&cli.user_data, &runtime.get_settings().await);
+    logging::info(
+        "boot",
+        format!(
+            "cibyp-backend-rs v{} starting (mode={}, pid={}, userData={})",
+            env!("CARGO_PKG_VERSION"),
+            if cli.mini { "mini" } else { "desktop-owner" },
+            std::process::id(),
+            cli.user_data.display()
+        ),
+    );
     let remote = RemoteV2State::new(paths.remote_dir.clone());
     let aria2_mgr = aria2::Aria2Manager::new(
         cli.repo_root.clone(),
@@ -1749,6 +1834,14 @@ async fn main() {
         }
     };
 
+    logging::info(
+        "boot",
+        format!(
+            "listening at {url} (mode={}, pid={})",
+            if cli.mini { "mini" } else { "desktop-owner" },
+            std::process::id()
+        ),
+    );
     eprintln!(
         "[cibyp-backend-rs] listening at {url} (mode={}, pid={})",
         if cli.mini { "mini" } else { "desktop-owner" },
@@ -1776,4 +1869,215 @@ fn random_hex_token() -> String {
     let mut bytes = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut bytes);
     hex::encode(bytes)
+}
+
+fn open_folder_in_os(path: &Path) -> Result<(), String> {
+    let _ = std::fs::create_dir_all(path);
+    if !path.is_dir() {
+        return Err("Directory does not exist".into());
+    }
+    let program = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(program)
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+async fn handle_logs_request(state: &Arc<ServerState>, op: &str, payload: &Value) -> Value {
+    match op {
+        "status" => logging::status(),
+        "getConfig" => logging::status()["config"].clone(),
+        "tail" => {
+            let file = payload.get("file").and_then(Value::as_str);
+            let level = payload
+                .get("level")
+                .and_then(Value::as_str)
+                .unwrap_or("all");
+            let search = payload.get("search").and_then(Value::as_str).unwrap_or("");
+            let lines = payload
+                .get("lines")
+                .and_then(Value::as_u64)
+                .unwrap_or(100) as usize;
+            logging::tail(file, level, search, lines)
+        }
+        "clear" => {
+            let res = logging::clear();
+            logging::info("logs", "log files cleared by user");
+            res
+        }
+        "configure" | "setConfig" => {
+            if let Err(e) = state
+                .runtime
+                .save_settings(&json!({ "logging": payload }))
+                .await
+            {
+                return json!({ "ok": false, "error": e });
+            }
+            logging::status()
+        }
+        "openDir" => {
+            let dir = logging::effective_dir()
+                .unwrap_or_else(|| state.runtime.paths.user_data.join("logs"));
+            match open_folder_in_os(&dir) {
+                Ok(()) => json!({ "ok": true, "dir": dir }),
+                Err(e) => json!({ "ok": false, "error": e }),
+            }
+        }
+        "write" => {
+            let lvl = payload
+                .get("level")
+                .and_then(Value::as_str)
+                .unwrap_or("info");
+            let src = payload
+                .get("source")
+                .and_then(Value::as_str)
+                .unwrap_or("client");
+            let msg = payload
+                .get("message")
+                .or_else(|| payload.get("text"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if !msg.is_empty() {
+                logging::log(LogLevel::parse(lvl), src, msg);
+            }
+            json!({ "ok": true })
+        }
+        _ => json!({ "ok": false, "error": format!("Unsupported logs operation: {op}") }),
+    }
+}
+
+fn dir_stats(dir: &Path) -> (u64, u64) {
+    if !dir.exists() {
+        return (0, 0);
+    }
+    let mut bytes = 0u64;
+    let mut files = 0u64;
+    let mut visited = 0usize;
+    for entry in walkdir::WalkDir::new(dir).max_depth(5).into_iter().flatten() {
+        visited += 1;
+        if visited > 15_000 {
+            break;
+        }
+        if entry.file_type().is_file()
+            && let Ok(meta) = entry.metadata()
+        {
+            bytes = bytes.saturating_add(meta.len());
+            files = files.saturating_add(1);
+        }
+    }
+    (bytes, files)
+}
+
+async fn handle_appdata_request(state: &Arc<ServerState>, op: &str, payload: &Value) -> Value {
+    let ud = state.runtime.paths.user_data.clone();
+    let ws = state.runtime.workspace_base().await;
+    let logs_dir = logging::effective_dir().unwrap_or_else(|| ud.join("logs"));
+    let dl_dir = ud.join("downloads");
+    let hist_dir = state.runtime.paths.history_dir.clone();
+    let babe_hist = state.runtime.paths.babe_history_dir.clone();
+    let skills_dir = state.runtime.paths.skills_dir.clone();
+    let avatars_dir = state.runtime.paths.avatars_dir.clone();
+
+    match op {
+        "inspect" => {
+            let ud_c = ud.clone();
+            let ws_c = ws.clone();
+            let stats = tokio::task::spawn_blocking(move || {
+                (
+                    dir_stats(&logs_dir),
+                    dir_stats(&dl_dir),
+                    dir_stats(&hist_dir),
+                    dir_stats(&babe_hist),
+                    dir_stats(&skills_dir),
+                    dir_stats(&avatars_dir),
+                    dir_stats(&ws_c),
+                    dir_stats(&ud_c),
+                )
+            })
+            .await
+            .unwrap_or_default();
+            let ((logs_b, logs_f), (dl_b, dl_f), (h1_b, h1_f), (h2_b, h2_f), (sk_b, sk_f), (av_b, av_f), (ws_b, ws_f), (ud_b, _)) = stats;
+            let total = ud_b.saturating_add(ws_b);
+            json!({
+                "ok": true,
+                "userDataDir": ud,
+                "workspacesDir": ws,
+                "canOpenDir": true,
+                "userDataBytes": ud_b,
+                "workspacesBytes": ws_b,
+                "workspacesFiles": ws_f,
+                "totalAgentBytes": total,
+                "diskFreeBytes": 0,
+                "categories": [
+                    {"id": "workspaces", "label": "Workspaces", "detail": "Session workspaces", "bytes": ws_b, "files": ws_f, "cleanable": false, "safety": "protected", "color": "#4f8cff"},
+                    {"id": "history", "label": "History", "detail": "Chat & Babe transcripts", "bytes": h1_b + h2_b, "files": h1_f + h2_f, "cleanable": false, "safety": "protected", "color": "#00b894"},
+                    {"id": "logs", "label": "Logs", "detail": "Node & Rust log files", "bytes": logs_b, "files": logs_f, "cleanable": true, "safety": "safe", "color": "#f59e0b"},
+                    {"id": "downloads", "label": "Downloads", "detail": "aria2 / HTTP downloads", "bytes": dl_b, "files": dl_f, "cleanable": true, "safety": "safe", "color": "#8b5cf6"},
+                    {"id": "skills", "label": "Skills", "detail": "Installed custom skills", "bytes": sk_b, "files": sk_f, "cleanable": false, "safety": "protected", "color": "#ec4899"},
+                    {"id": "avatars", "label": "Avatars", "detail": "Custom avatar images", "bytes": av_b, "files": av_f, "cleanable": false, "safety": "protected", "color": "#06b6d4"}
+                ]
+            })
+        }
+        "openDir" => {
+            let cat = payload.get("category").and_then(Value::as_str).unwrap_or("");
+            let target = match cat {
+                "logs" => logs_dir,
+                "downloads" => dl_dir,
+                "history" => hist_dir.clone(),
+                "skills" => skills_dir.clone(),
+                "avatars" => avatars_dir.clone(),
+                "workspaces" => ws,
+                _ => ud.clone(),
+            };
+            match open_folder_in_os(&target) {
+                Ok(()) => json!({ "ok": true, "dir": target }),
+                Err(e) => json!({ "ok": false, "error": e }),
+            }
+        }
+        "clean" => {
+            let cats: Vec<String> = payload
+                .get("categories")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+                .unwrap_or_default();
+            let mut freed = 0u64;
+            let mut removed = 0u64;
+            for c in cats {
+                match c.as_str() {
+                    "logs" => {
+                        let r = logging::clear();
+                        freed += r["freedBytes"].as_u64().unwrap_or(0);
+                        removed += r["removedFiles"].as_u64().unwrap_or(0);
+                    }
+                    "downloads" => {
+                        if let Ok(entries) = std::fs::read_dir(&dl_dir) {
+                            for e in entries.flatten() {
+                                let p = e.path();
+                                if p.is_file() {
+                                    let sz = p.metadata().map(|m| m.len()).unwrap_or(0);
+                                    if std::fs::remove_file(&p).is_ok() {
+                                        freed += sz;
+                                        removed += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            json!({ "ok": true, "freedBytes": freed, "removedFiles": removed })
+        }
+        _ => json!({ "ok": false, "error": format!("Unsupported appdata operation: {op}") }),
+    }
 }

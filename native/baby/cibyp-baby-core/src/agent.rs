@@ -6,6 +6,7 @@ use crate::llm::{
     stream_completion,
 };
 use crate::mcp::McpManager;
+use crate::proxy::ProxyConfig;
 use crate::tools::{
     ToolContext, execute_native_tool, is_native_tool, needs_approval, tool_schemas,
 };
@@ -16,6 +17,7 @@ use cibyp_protocol::disk::{
     load_auto_memories, load_babe_relationship, load_history, load_knowledge, load_memories,
     load_settings, load_skills, load_todos, save_history, save_settings_patch, timestamp_ms,
 };
+use cibyp_protocol::logging;
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
@@ -218,6 +220,8 @@ impl AgentRuntime {
         project_active_model(&mut updated);
         *settings = updated.clone();
         drop(settings);
+        logging::reconfigure(&updated);
+        logging::info("settings", "settings updated");
         self.publish("settings:changed", json!({})).await;
         Ok(updated)
     }
@@ -976,6 +980,7 @@ impl AgentRuntime {
                 Ok(r) => r,
                 Err(err) => {
                     if err != "Aborted" {
+                        logging::error("agent", format!("session={key} turn={turn} error={err}"));
                         self.publish(
                             "agent:session-event",
                             json!({"type": "error", "key": key, "error": err}),
@@ -1092,11 +1097,12 @@ impl AgentRuntime {
                 let tool_result = if !approved {
                     json!({"ok": false, "error": "Tool execution denied by user"})
                 } else if is_native_tool(&tc.name) {
+                    let proxy_cfg = ProxyConfig::from_settings(&settings);
                     let ctx = ToolContext {
                         workspace: &workspace,
                         paths: &self.paths,
                         sandbox_mode: &sandbox_mode,
-                        proxy_url: cfg.proxy_url.as_deref(),
+                        proxy: &proxy_cfg,
                     };
                     if !matches!(
                         tc.name.as_str(),

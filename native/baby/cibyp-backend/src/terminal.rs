@@ -2,6 +2,8 @@
 //! Interactive persistent terminal sessions for the Rust backend.
 //! Streams stdout/stderr via `terminal:data` & `terminal:exit` events with ring-buffer history.
 use cibyp_baby_core::agent::AgentRuntime;
+use cibyp_baby_core::proxy::ProxyConfig;
+use cibyp_protocol::logging;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -84,12 +86,18 @@ impl TerminalManager {
                 .into_owned()
         };
         let (program, args, shell_name) = Self::resolve_shell();
+        let settings = runtime.get_settings().await;
+        let proxy = ProxyConfig::from_settings(&settings);
         let mut cmd = Command::new(&program);
         cmd.args(&args)
             .current_dir(&cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        for (k, v) in proxy.env_overrides() {
+            cmd.env(k, v);
+        }
+        logging::info("terminal", format!("spawning {shell_name} in {cwd}"));
         #[cfg(windows)]
         {
             cmd.creation_flags(0x08000000);

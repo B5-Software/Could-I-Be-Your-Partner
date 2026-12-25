@@ -2,11 +2,15 @@
 //! Streaming LLM client supporting OpenAI Chat Completions, OpenAI Responses,
 //! and Anthropic Messages protocols with retries, proxies, and cancellation.
 use crate::opencode;
+use crate::proxy::ProxyConfig;
+use cibyp_protocol::logging;
 use futures::StreamExt;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::error::Error as StdError;
+use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
 #[derive(Clone, Debug)]
@@ -21,6 +25,7 @@ pub struct LlmConfig {
     pub max_tokens: u32,
     pub temperature: Option<f64>,
     pub timeout_ms: u64,
+    pub proxy: ProxyConfig,
     pub proxy_url: Option<String>,
     auto_opencode_headers: bool,
     opencode_version: String,
@@ -203,16 +208,8 @@ impl LlmConfig {
             .and_then(Value::as_u64)
             .unwrap_or(120_000)
             .clamp(5_000, 600_000);
-        let proxy_url = settings.get("proxy").and_then(|p| {
-            if p.get("enabled").and_then(Value::as_bool) == Some(true) {
-                p.get("url")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.trim().is_empty())
-                    .map(|s| s.trim().to_owned())
-            } else {
-                None
-            }
-        });
+        let proxy = ProxyConfig::from_settings(settings);
+        let proxy_url = proxy.effective_url();
         Self {
             entry_id,
             context_length,
@@ -224,6 +221,7 @@ impl LlmConfig {
             max_tokens,
             temperature,
             timeout_ms,
+            proxy,
             proxy_url,
             auto_opencode_headers: source["autoOpencodeHeaders"]
                 .as_bool()
@@ -384,23 +382,95 @@ pub fn build_http_client(
     timeout_ms: u64,
     proxy_url: Option<&str>,
 ) -> Result<reqwest::Client, String> {
-    http_builder(timeout_ms, proxy_url)?
+    let proxy = ProxyConfig::from_single_url(proxy_url);
+    build_http_client_with_proxy(timeout_ms, &proxy)
+}
+
+pub fn build_http_client_with_proxy(
+    timeout_ms: u64,
+    proxy: &ProxyConfig,
+) -> Result<reqwest::Client, String> {
+    http_builder(timeout_ms, proxy, false)?
         .build()
         .map_err(|e| e.to_string())
 }
 
 fn http_builder(
     timeout_ms: u64,
-    proxy_url: Option<&str>,
+    proxy: &ProxyConfig,
+    streaming: bool,
 ) -> Result<reqwest::ClientBuilder, String> {
     let mut builder = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_millis(timeout_ms))
+        .connect_timeout(Duration::from_secs(30))
         .user_agent("CIBYP-Rust-Baby/0.1");
-    if let Some(proxy) = proxy_url {
-        let p = reqwest::Proxy::all(proxy).map_err(|e| format!("Invalid proxy URL: {e}"))?;
-        builder = builder.proxy(p);
+    if streaming {
+        // Use per-chunk read idle timeout so long reasoning / streaming turns are never killed
+        // mid-response by a total body lifetime timeout.
+        builder = builder.read_timeout(Duration::from_millis(timeout_ms));
+    } else {
+        builder = builder.timeout(Duration::from_millis(timeout_ms));
     }
-    Ok(builder)
+    proxy.apply_to_builder(builder)
+}
+
+fn format_error_chain(err: &(dyn StdError + 'static)) -> String {
+    let mut parts = vec![err.to_string()];
+    let mut cur = err.source();
+    while let Some(src) = cur {
+        let s = src.to_string();
+        if !parts.iter().any(|p| p == &s) {
+            parts.push(s);
+        }
+        cur = src.source();
+    }
+    parts.join(" -> ")
+}
+
+fn extract_upstream_error(val: &Value) -> Option<String> {
+    if let Some(err) = val.get("error") {
+        if let Some(msg) = err.as_str().filter(|s| !s.trim().is_empty()) {
+            return Some(msg.to_owned());
+        }
+        if let Some(msg) = err
+            .get("message")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+        {
+            let kind = err.get("type").or_else(|| err.get("code")).and_then(Value::as_str);
+            return Some(match kind {
+                Some(k) if !k.is_empty() => format!("[{k}] {msg}"),
+                _ => msg.to_owned(),
+            });
+        }
+        if !err.is_null() {
+            return Some(err.to_string());
+        }
+    }
+    if val.get("type").and_then(Value::as_str) == Some("response.failed") {
+        if let Some(msg) = val
+            .pointer("/response/error/message")
+            .and_then(Value::as_str)
+        {
+            return Some(msg.to_owned());
+        }
+        return Some("Upstream response failed".into());
+    }
+    None
+}
+
+fn same_origin_redirect() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() < 10
+            && attempt
+                .previous()
+                .first()
+                .is_some_and(|url| url.origin() == attempt.url().origin())
+        {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    })
 }
 
 pub async fn stream_completion<F>(
@@ -416,25 +486,24 @@ where
     if *cancel.borrow() {
         return Err("Aborted".into());
     }
-    // Don't forward provider routing headers or conversation data to another origin.
-    let client = http_builder(cfg.timeout_ms, cfg.proxy_url.as_deref())?
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() < 10
-                && attempt
-                    .previous()
-                    .first()
-                    .is_some_and(|url| url.origin() == attempt.url().origin())
-            {
-                attempt.follow()
-            } else {
-                attempt.stop()
-            }
-        }))
-        .build()
-        .map_err(|e| e.to_string())?;
     let is_anthropic = cfg.is_anthropic();
+    let endpoint = cfg.endpoint();
+    let started = Instant::now();
+    logging::info(
+        "llm",
+        format!(
+            "request provider={} model={} endpoint={} effort={} proxyMode={} msgs={} tools={}",
+            cfg.provider,
+            cfg.model,
+            endpoint,
+            cfg.effort,
+            cfg.proxy.mode,
+            messages.len(),
+            tools.len()
+        ),
+    );
 
-    let body = if is_anthropic {
+    let base_body = if is_anthropic {
         build_anthropic_body(cfg, messages, tools)
     } else if cfg.is_responses() {
         build_responses_body(cfg, messages, tools)
@@ -443,31 +512,30 @@ where
     };
 
     let mut last_err = String::new();
-    let mut force_http1 = false;
+    let mut raw_http1 = false;
+    let mut disable_stream = false;
+
     for attempt in 0..3u32 {
         if *cancel.borrow() {
             return Err("Aborted".into());
         }
-        let active_client = if force_http1 {
-            http_builder(cfg.timeout_ms, cfg.proxy_url.as_deref())?
+        let mut body = base_body.clone();
+        if disable_stream {
+            body["stream"] = json!(false);
+            if let Some(obj) = body.as_object_mut() {
+                obj.remove("stream_options");
+            }
+        }
+        let mut builder = http_builder(cfg.timeout_ms, &cfg.proxy, !disable_stream)?
+            .redirect(same_origin_redirect());
+        if raw_http1 {
+            builder = builder
                 .http1_only()
-                .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                    if attempt.previous().len() < 10
-                        && attempt
-                            .previous()
-                            .first()
-                            .is_some_and(|url| url.origin() == attempt.url().origin())
-                    {
-                        attempt.follow()
-                    } else {
-                        attempt.stop()
-                    }
-                }))
-                .build()
-                .map_err(|e| e.to_string())?
-        } else {
-            client.clone()
-        };
+                .no_gzip()
+                .no_deflate()
+                .no_brotli();
+        }
+        let active_client = builder.build().map_err(|e| e.to_string())?;
         let req = cfg.request(&active_client, &body)?;
 
         let resp = tokio::select! {
@@ -477,11 +545,15 @@ where
         let resp = match resp {
             Ok(r) => r,
             Err(e) => {
-                last_err = format!("LLM request failed: {e}");
-                force_http1 = true;
+                let chain = format_error_chain(&e);
+                logging::warn(
+                    "llm",
+                    format!("attempt {} transport error: {chain}", attempt + 1),
+                );
+                last_err = format!("LLM request failed: {chain}");
+                raw_http1 = true;
                 if attempt < 2 {
-                    tokio::time::sleep(std::time::Duration::from_millis(400 * (1 << attempt)))
-                        .await;
+                    tokio::time::sleep(Duration::from_millis(400 * (1 << attempt))).await;
                     continue;
                 }
                 return Err(last_err);
@@ -489,51 +561,110 @@ where
         };
 
         let status = resp.status();
-        if !status.is_success() {
-            let err_text = resp.text().await.unwrap_or_default();
-            last_err = format!(
-                "LLM HTTP {}: {}",
-                status.as_u16(),
-                err_text.chars().take(400).collect::<String>()
-            );
-            if matches!(status.as_u16(), 429 | 500 | 502 | 503 | 504) && attempt < 2 {
-                tokio::time::sleep(std::time::Duration::from_millis(500 * (1 << attempt))).await;
-                continue;
-            }
-            return Err(last_err);
-        }
-
         let content_type = resp
             .headers()
             .get("content-type")
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
             .to_ascii_lowercase();
+        let content_encoding = resp
+            .headers()
+            .get("content-encoding")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("identity")
+            .to_owned();
+        logging::debug(
+            "llm",
+            format!(
+                "attempt {} response status={} ct='{}' ce='{}' stream={}",
+                attempt + 1,
+                status.as_u16(),
+                content_type,
+                content_encoding,
+                !disable_stream
+            ),
+        );
 
-        // Support both SSE streaming and plain JSON responses (useful for mock/non-streaming gateways).
-        if content_type.contains("application/json") && !content_type.contains("event-stream") {
-            let text = match resp.text().await {
-                Ok(t) => t,
+        if !status.is_success() {
+            let err_text = resp.text().await.unwrap_or_default();
+            let parsed_msg = serde_json::from_str::<Value>(&err_text)
+                .ok()
+                .and_then(|v| extract_upstream_error(&v));
+            let detail = parsed_msg
+                .unwrap_or_else(|| err_text.chars().take(400).collect::<String>());
+            last_err = format!("LLM HTTP {}: {detail}", status.as_u16());
+            logging::warn("llm", format!("attempt {} {last_err}", attempt + 1));
+            if matches!(status.as_u16(), 429 | 500 | 502 | 503 | 504) && attempt < 2 {
+                tokio::time::sleep(Duration::from_millis(500 * (1 << attempt))).await;
+                continue;
+            }
+            return Err(last_err);
+        }
+
+        // Plain JSON response (non-streaming gateway, error payload, or stream:false fallback).
+        if disable_stream
+            || (content_type.contains("application/json")
+                && !content_type.contains("event-stream"))
+        {
+            let bytes = match resp.bytes().await {
+                Ok(b) => b,
                 Err(e) if attempt < 2 => {
-                    last_err = e.to_string();
-                    force_http1 = true;
-                    tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                    let chain = format_error_chain(&e);
+                    logging::warn(
+                        "llm",
+                        format!("attempt {} JSON body read error: {chain}", attempt + 1),
+                    );
+                    last_err = format!("Failed reading JSON response: {chain}");
+                    raw_http1 = true;
+                    tokio::time::sleep(Duration::from_millis(350)).await;
                     continue;
                 }
-                Err(e) => return Err(e.to_string()),
+                Err(e) => return Err(format_error_chain(&e)),
             };
-            let val: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-            return parse_non_streaming_response(&val, is_anthropic, &mut on_delta);
+            let text = String::from_utf8_lossy(&bytes);
+            let trimmed = text.trim_start_matches('\u{feff}').trim();
+            let val: Value = serde_json::from_str(trimmed).map_err(|e| {
+                let preview: String = trimmed.chars().take(240).collect();
+                logging::error(
+                    "llm",
+                    format!("JSON parse failed: {e}; preview={preview:?}"),
+                );
+                format!("Invalid JSON response from LLM: {e}")
+            })?;
+            if let Some(up_err) = extract_upstream_error(&val) {
+                logging::error("llm", format!("upstream JSON error: {up_err}"));
+                return Err(format!("LLM error: {up_err}"));
+            }
+            let out = parse_non_streaming_response(&val, is_anthropic, &mut on_delta)?;
+            logging::info(
+                "llm",
+                format!(
+                    "completed (json) elapsed={}ms content={} reasoning={} tools={} tokens={}",
+                    started.elapsed().as_millis(),
+                    out.content.len(),
+                    out.reasoning.len(),
+                    out.tool_calls.len(),
+                    out.usage.total_tokens
+                ),
+            );
+            return Ok(out);
         }
 
         let mut stream = resp.bytes_stream();
-        let mut buf = String::new();
+        let mut raw_buf: Vec<u8> = Vec::with_capacity(8192);
+        let mut raw_non_sse = String::new();
+        let mut sse_data_lines: Vec<String> = Vec::new();
+        let mut sse_event_name = String::new();
+        let mut sse_events_parsed = 0usize;
+        let mut malformed_events = 0usize;
+        let mut total_bytes = 0usize;
         let mut content = String::new();
         let mut reasoning = String::new();
         let mut usage = TokenUsage::default();
         let mut tool_acc: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
         let mut anthropic_block_to_idx: BTreeMap<usize, usize> = BTreeMap::new();
         let mut stream_decode_err: Option<String> = None;
+        let mut upstream_sse_err: Option<String> = None;
 
         'sse: loop {
             let next_chunk = tokio::select! {
@@ -551,71 +682,168 @@ where
             let chunk = match chunk_res {
                 Ok(c) => c,
                 Err(e) => {
-                    // Many OpenAI-compatible proxies drop HTTP/2 or chunked EOF abruptly after [DONE]
-                    // or final content chunk. Keep completed turns; retry HTTP/1.1 if empty.
-                    if !content.is_empty() || !tool_acc.is_empty() {
+                    let chain = format_error_chain(&e);
+                    if !content.is_empty() || !reasoning.is_empty() || !tool_acc.is_empty() {
+                        logging::warn(
+                            "llm",
+                            format!(
+                                "stream closed early after partial/complete output (bytes={total_bytes}, events={sse_events_parsed}): {chain}"
+                            ),
+                        );
                         break;
                     }
-                    stream_decode_err = Some(e.to_string());
+                    logging::warn(
+                        "llm",
+                        format!(
+                            "attempt {} stream decode error (bytes={total_bytes}, ct='{content_type}', ce='{content_encoding}'): {chain}",
+                            attempt + 1
+                        ),
+                    );
+                    stream_decode_err = Some(chain);
                     break;
                 }
             };
-            buf.push_str(&String::from_utf8_lossy(&chunk));
+            total_bytes += chunk.len();
+            raw_buf.extend_from_slice(&chunk);
 
-            while let Some(pos) = buf.find('\n') {
-                let line = buf[..pos].trim_end_matches('\r').to_owned();
-                buf.drain(..=pos);
-                let Some(data) = line.strip_prefix("data:") else {
-                    continue;
-                };
-                let data = data.trim();
-                if data.is_empty() {
-                    continue;
+            while let Some(pos) = raw_buf.iter().position(|&b| b == b'\n') {
+                let mut line_bytes: Vec<u8> = raw_buf.drain(..=pos).collect();
+                line_bytes.pop(); // '\n'
+                if line_bytes.last() == Some(&b'\r') {
+                    line_bytes.pop();
                 }
-                if data == "[DONE]" {
-                    break 'sse;
-                }
-                let Ok(ev) = serde_json::from_str::<Value>(data) else {
-                    continue;
-                };
-                if is_anthropic {
-                    let done = ev.get("type").and_then(Value::as_str) == Some("message_stop");
-                    consume_anthropic_event(
-                        &ev,
-                        &mut content,
-                        &mut reasoning,
-                        &mut usage,
-                        &mut tool_acc,
-                        &mut anthropic_block_to_idx,
-                        &mut on_delta,
-                    );
-                    if done {
-                        break 'sse;
-                    }
-                } else {
-                    let done = ev.get("type").and_then(Value::as_str) == Some("response.completed");
-                    consume_openai_event(
-                        &ev,
-                        &mut content,
-                        &mut reasoning,
-                        &mut usage,
-                        &mut tool_acc,
-                        &mut on_delta,
-                    );
-                    if done {
+                let line_owned = String::from_utf8_lossy(&line_bytes).into_owned();
+                let line = line_owned.trim_start_matches('\u{feff}');
+                match process_sse_line(
+                    line,
+                    is_anthropic,
+                    &mut sse_event_name,
+                    &mut sse_data_lines,
+                    &mut raw_non_sse,
+                    &mut sse_events_parsed,
+                    &mut malformed_events,
+                    &mut content,
+                    &mut reasoning,
+                    &mut usage,
+                    &mut tool_acc,
+                    &mut anthropic_block_to_idx,
+                    &mut on_delta,
+                ) {
+                    SseAction::Continue => {}
+                    SseAction::Done => break 'sse,
+                    SseAction::Error(err) => {
+                        upstream_sse_err = Some(err);
                         break 'sse;
                     }
                 }
             }
         }
+
+        // Flush any remaining trailing bytes (no final '\n') and buffered multi-line SSE payload.
+        if upstream_sse_err.is_none() && !raw_buf.is_empty() {
+            let tail = String::from_utf8_lossy(&raw_buf).into_owned();
+            let tail_clean = tail.trim_start_matches('\u{feff}').trim_end_matches('\r');
+            match process_sse_line(
+                tail_clean,
+                is_anthropic,
+                &mut sse_event_name,
+                &mut sse_data_lines,
+                &mut raw_non_sse,
+                &mut sse_events_parsed,
+                &mut malformed_events,
+                &mut content,
+                &mut reasoning,
+                &mut usage,
+                &mut tool_acc,
+                &mut anthropic_block_to_idx,
+                &mut on_delta,
+            ) {
+                SseAction::Error(err) => upstream_sse_err = Some(err),
+                _ => {}
+            }
+        }
+        if upstream_sse_err.is_none() && !sse_data_lines.is_empty() {
+            match flush_sse_event(
+                is_anthropic,
+                &mut sse_event_name,
+                &mut sse_data_lines,
+                &mut sse_events_parsed,
+                &mut malformed_events,
+                &mut content,
+                &mut reasoning,
+                &mut usage,
+                &mut tool_acc,
+                &mut anthropic_block_to_idx,
+                &mut on_delta,
+            ) {
+                SseAction::Error(err) => upstream_sse_err = Some(err),
+                _ => {}
+            }
+        }
+
+        if let Some(err) = upstream_sse_err {
+            logging::error("llm", format!("upstream SSE error: {err}"));
+            return Err(format!("LLM error: {err}"));
+        }
+
+        // If gateway sent a plain JSON body with text/event-stream or text/plain (no `data:` lines).
+        if sse_events_parsed == 0 && !raw_non_sse.trim().is_empty() {
+            let trimmed = raw_non_sse.trim();
+            if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+                if let Some(up_err) = extract_upstream_error(&val) {
+                    logging::error("llm", format!("upstream non-SSE error: {up_err}"));
+                    return Err(format!("LLM error: {up_err}"));
+                }
+                let out = parse_non_streaming_response(&val, is_anthropic, &mut on_delta)?;
+                logging::info(
+                    "llm",
+                    format!(
+                        "completed (non-sse fallback) elapsed={}ms content={} tools={}",
+                        started.elapsed().as_millis(),
+                        out.content.len(),
+                        out.tool_calls.len()
+                    ),
+                );
+                return Ok(out);
+            }
+        }
+
         if let Some(err) = stream_decode_err {
-            last_err = err;
-            force_http1 = true;
-            if attempt < 2 {
-                tokio::time::sleep(std::time::Duration::from_millis(350 * (1 << attempt))).await;
+            last_err = format!("Stream decode failed: {err}");
+            if attempt == 0 {
+                raw_http1 = true;
+                logging::warn("llm", "retrying with HTTP/1.1 + disabled compression");
+                tokio::time::sleep(Duration::from_millis(350)).await;
+                continue;
+            }
+            if attempt == 1 {
+                raw_http1 = true;
+                disable_stream = true;
+                logging::warn(
+                    "llm",
+                    "SSE stream still failing; falling back to non-streaming JSON request",
+                );
+                tokio::time::sleep(Duration::from_millis(450)).await;
                 continue;
             }
             return Err(last_err);
+        }
+
+        if content.is_empty()
+            && reasoning.is_empty()
+            && tool_acc.is_empty()
+            && malformed_events > 0
+            && attempt < 2
+        {
+            raw_http1 = true;
+            disable_stream = true;
+            logging::warn(
+                "llm",
+                format!(
+                    "SSE produced 0 content with {malformed_events} malformed chunks; retrying with stream=false"
+                ),
+            );
+            continue;
         }
 
         let tool_calls = tool_acc
@@ -634,11 +862,22 @@ where
                     arguments
                 },
             })
-            .collect();
+            .collect::<Vec<_>>();
 
         if usage.total_tokens == 0 {
             usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
         }
+        logging::info(
+            "llm",
+            format!(
+                "completed (sse) elapsed={}ms bytes={total_bytes} events={sse_events_parsed} malformed={malformed_events} content={} reasoning={} tools={} tokens={}",
+                started.elapsed().as_millis(),
+                content.len(),
+                reasoning.len(),
+                tool_calls.len(),
+                usage.total_tokens
+            ),
+        );
         return Ok(LlmResponse {
             content,
             reasoning,
@@ -647,6 +886,166 @@ where
         });
     }
     Err(last_err)
+}
+
+enum SseAction {
+    Continue,
+    Done,
+    Error(String),
+}
+
+#[allow(clippy::too_many_arguments)]
+fn process_sse_line<F: FnMut(StreamDelta)>(
+    line: &str,
+    is_anthropic: bool,
+    sse_event_name: &mut String,
+    sse_data_lines: &mut Vec<String>,
+    raw_non_sse: &mut String,
+    sse_events_parsed: &mut usize,
+    malformed_events: &mut usize,
+    content: &mut String,
+    reasoning: &mut String,
+    usage: &mut TokenUsage,
+    tool_acc: &mut BTreeMap<usize, (String, String, String)>,
+    anthropic_block_to_idx: &mut BTreeMap<usize, usize>,
+    on_delta: &mut F,
+) -> SseAction {
+    if line.is_empty() {
+        if !sse_data_lines.is_empty() {
+            return flush_sse_event(
+                is_anthropic,
+                sse_event_name,
+                sse_data_lines,
+                sse_events_parsed,
+                malformed_events,
+                content,
+                reasoning,
+                usage,
+                tool_acc,
+                anthropic_block_to_idx,
+                on_delta,
+            );
+        }
+        sse_event_name.clear();
+        return SseAction::Continue;
+    }
+    if line.starts_with(':') {
+        return SseAction::Continue;
+    }
+    if let Some(ev_name) = line.strip_prefix("event:") {
+        *sse_event_name = ev_name.trim().to_owned();
+        return SseAction::Continue;
+    }
+    if line.starts_with("id:") || line.starts_with("retry:") {
+        return SseAction::Continue;
+    }
+    if let Some(raw_data) = line.strip_prefix("data:") {
+        let data = raw_data.strip_prefix(' ').unwrap_or(raw_data).trim();
+        if data.is_empty() {
+            return SseAction::Continue;
+        }
+        if data == "[DONE]" {
+            sse_data_lines.clear();
+            return SseAction::Done;
+        }
+        sse_data_lines.push(data.to_owned());
+        // Fast path: flush immediately when single-line JSON is already complete so streaming
+        // tokens arrive with zero buffering delay (also supports servers that omit blank lines).
+        if sse_data_lines.len() == 1 && serde_json::from_str::<Value>(data).is_ok() {
+            return flush_sse_event(
+                is_anthropic,
+                sse_event_name,
+                sse_data_lines,
+                sse_events_parsed,
+                malformed_events,
+                content,
+                reasoning,
+                usage,
+                tool_acc,
+                anthropic_block_to_idx,
+                on_delta,
+            );
+        }
+        return SseAction::Continue;
+    }
+    // Not a standard SSE field — collect up to 512 KiB in case the server sent plain JSON.
+    if raw_non_sse.len() < 512 * 1024 {
+        raw_non_sse.push_str(line);
+        raw_non_sse.push('\n');
+    }
+    SseAction::Continue
+}
+
+#[allow(clippy::too_many_arguments)]
+fn flush_sse_event<F: FnMut(StreamDelta)>(
+    is_anthropic: bool,
+    sse_event_name: &mut String,
+    sse_data_lines: &mut Vec<String>,
+    sse_events_parsed: &mut usize,
+    malformed_events: &mut usize,
+    content: &mut String,
+    reasoning: &mut String,
+    usage: &mut TokenUsage,
+    tool_acc: &mut BTreeMap<usize, (String, String, String)>,
+    anthropic_block_to_idx: &mut BTreeMap<usize, usize>,
+    on_delta: &mut F,
+) -> SseAction {
+    let payload = sse_data_lines.join("\n");
+    sse_data_lines.clear();
+    let ev_name = std::mem::take(sse_event_name);
+    let trimmed = payload.trim();
+    if trimmed.is_empty() {
+        return SseAction::Continue;
+    }
+    if trimmed == "[DONE]" {
+        return SseAction::Done;
+    }
+    let ev = match serde_json::from_str::<Value>(trimmed) {
+        Ok(v) => v,
+        Err(e) => {
+            *malformed_events += 1;
+            if *malformed_events <= 3 {
+                let preview: String = trimmed.chars().take(160).collect();
+                logging::debug(
+                    "llm",
+                    format!("skipping malformed SSE JSON ({e}): {preview:?}"),
+                );
+            }
+            return SseAction::Continue;
+        }
+    };
+    *sse_events_parsed += 1;
+    if ev_name == "error"
+        || ev.get("type").and_then(Value::as_str) == Some("error")
+        || ev.get("type").and_then(Value::as_str) == Some("response.failed")
+        || ev.get("error").is_some_and(|e| !e.is_null())
+    {
+        if let Some(msg) = extract_upstream_error(&ev) {
+            return SseAction::Error(msg);
+        }
+    }
+    if is_anthropic {
+        let done = ev.get("type").and_then(Value::as_str) == Some("message_stop");
+        consume_anthropic_event(
+            &ev,
+            content,
+            reasoning,
+            usage,
+            tool_acc,
+            anthropic_block_to_idx,
+            on_delta,
+        );
+        if done {
+            return SseAction::Done;
+        }
+    } else {
+        let done = ev.get("type").and_then(Value::as_str) == Some("response.completed");
+        consume_openai_event(&ev, content, reasoning, usage, tool_acc, on_delta);
+        if done {
+            return SseAction::Done;
+        }
+    }
+    SseAction::Continue
 }
 
 fn build_openai_body(cfg: &LlmConfig, messages: &[Value], tools: &[Value]) -> Value {
@@ -889,31 +1288,59 @@ fn consume_openai_event<F: FnMut(StreamDelta)>(
             if let Some(name) = ev.pointer("/item/name").and_then(Value::as_str) {
                 entry.1 = name.to_owned();
             }
+        } else if kind == "response.completed" {
+            if let Some(u) = ev.pointer("/response/usage") {
+                if let Some(pt) = u.get("input_tokens").and_then(Value::as_u64) {
+                    usage.prompt_tokens = pt;
+                }
+                if let Some(ct) = u.get("output_tokens").and_then(Value::as_u64) {
+                    usage.completion_tokens = ct;
+                }
+                if let Some(tt) = u.get("total_tokens").and_then(Value::as_u64) {
+                    usage.total_tokens = tt;
+                }
+            }
         }
         return;
     }
 
-    let Some(delta) = ev.pointer("/choices/0/delta") else {
+    let Some(delta) = ev
+        .pointer("/choices/0/delta")
+        .or_else(|| ev.pointer("/choices/0/message"))
+    else {
         return;
     };
     if let Some(rc) = delta
         .get("reasoning_content")
         .or_else(|| delta.get("reasoning"))
+        .or_else(|| delta.get("thinking"))
         .and_then(Value::as_str)
         && !rc.is_empty()
     {
         reasoning.push_str(rc);
         on_delta(StreamDelta::Reasoning(rc.to_owned()));
     }
-    if let Some(c) = delta.get("content").and_then(Value::as_str)
-        && !c.is_empty()
-    {
-        content.push_str(c);
-        on_delta(StreamDelta::Content(c.to_owned()));
+    if let Some(c) = delta.get("content").and_then(Value::as_str) {
+        if !c.is_empty() {
+            content.push_str(c);
+            on_delta(StreamDelta::Content(c.to_owned()));
+        }
+    } else if let Some(parts) = delta.get("content").and_then(Value::as_array) {
+        for part in parts {
+            if let Some(t) = part
+                .get("text")
+                .or_else(|| part.get("content"))
+                .and_then(Value::as_str)
+                && !t.is_empty()
+            {
+                content.push_str(t);
+                on_delta(StreamDelta::Content(t.to_owned()));
+            }
+        }
     }
     if let Some(tcs) = delta.get("tool_calls").and_then(Value::as_array) {
-        for tc in tcs {
-            let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+        for (pos, tc) in tcs.iter().enumerate() {
+            let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(pos as u64) as usize;
             let entry = tool_acc.entry(idx).or_default();
             if let Some(id) = tc.get("id").and_then(Value::as_str)
                 && !id.is_empty()
@@ -925,8 +1352,12 @@ fn consume_openai_event<F: FnMut(StreamDelta)>(
             {
                 entry.1.push_str(name);
             }
-            if let Some(args) = tc.pointer("/function/arguments").and_then(Value::as_str) {
-                entry.2.push_str(args);
+            if let Some(args_val) = tc.pointer("/function/arguments") {
+                if let Some(s) = args_val.as_str() {
+                    entry.2.push_str(s);
+                } else if args_val.is_object() {
+                    entry.2 = args_val.to_string();
+                }
             }
         }
     }
@@ -1315,5 +1746,110 @@ mod tests {
             cfg.endpoint(),
             "https://opencode.ai/inference/anthropic/v1/messages"
         );
+    }
+
+    #[tokio::test]
+    async fn sse_handles_split_utf8_chinese_trailing_eof_and_plain_json_fallback() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        install_tls();
+
+        // Case 1: Split 3-byte UTF-8 Chinese character ("你好世界") across two TCP chunks
+        // plus final data line without trailing '\n'.
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = server.local_addr().unwrap();
+        let srv = tokio::spawn(async move {
+            let (mut sock, _) = server.accept().await.unwrap();
+            let mut req_buf = [0u8; 4096];
+            let _ = sock.read(&mut req_buf).await;
+            let payload1 = "data: {\"choices\":[{\"delta\":{\"content\":\"你好";
+            let payload2 = "世界\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"！\"}}]}";
+            let mut full = Vec::new();
+            full.extend_from_slice(payload1.as_bytes());
+            full.extend_from_slice(payload2.as_bytes());
+            // Split right in the middle of a multi-byte Chinese UTF-8 sequence!
+            let cut = "data: {\"choices\":[{\"delta\":{\"content\":\"".len() + 2;
+            let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+            sock.write_all(head).await.unwrap();
+            sock.write_all(&full[..cut]).await.unwrap();
+            sock.flush().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            sock.write_all(&full[cut..]).await.unwrap();
+            let _ = sock.shutdown().await;
+        });
+
+        let cfg = LlmConfig::from_settings(
+            &json!({
+                "proxy": { "mode": "none" },
+                "llm": { "provider": "openai-compat", "apiUrl": format!("http://{addr}/v1"), "model": "test-model" }
+            }),
+            None,
+        );
+        let (_tx, rx) = watch::channel(false);
+        let mut streamed = String::new();
+        let resp = stream_completion(&cfg, &[json!({"role":"user","content":"hi"})], &[], rx, |d| {
+            if let StreamDelta::Content(s) = d {
+                streamed.push_str(&s);
+            }
+        })
+        .await
+        .unwrap();
+        srv.await.unwrap();
+        assert_eq!(resp.content, "你好世界！");
+        assert_eq!(streamed, "你好世界！");
+        assert!(!resp.content.contains('\u{FFFD}'));
+
+        // Case 2: Non-SSE plain JSON returned under text/event-stream with upstream error
+        let server2 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr2 = server2.local_addr().unwrap();
+        let srv2 = tokio::spawn(async move {
+            let (mut sock, _) = server2.accept().await.unwrap();
+            let mut req_buf = [0u8; 4096];
+            let _ = sock.read(&mut req_buf).await;
+            let body = r#"{"error":{"message":"Quota exceeded","type":"rate_limit"}}"#;
+            let raw = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(raw.as_bytes()).await.unwrap();
+        });
+        let cfg2 = LlmConfig::from_settings(
+            &json!({
+                "proxy": { "mode": "none" },
+                "llm": { "provider": "openai-compat", "apiUrl": format!("http://{addr2}/v1"), "model": "test-model" }
+            }),
+            None,
+        );
+        let (_tx2, rx2) = watch::channel(false);
+        let err = stream_completion(&cfg2, &[json!({"role":"user","content":"hi"})], &[], rx2, |_| {})
+            .await
+            .unwrap_err();
+        srv2.await.unwrap();
+        assert!(err.contains("Quota exceeded"), "got: {err}");
+    }
+
+    #[test]
+    fn openai_delta_parses_content_arrays_reasoning_and_object_tool_args() {
+        let mut content = String::new();
+        let mut reasoning = String::new();
+        let mut usage = TokenUsage::default();
+        let mut tools = BTreeMap::new();
+        let ev = json!({
+            "choices": [{
+                "delta": {
+                    "reasoning": "step1",
+                    "content": [{"type": "text", "text": "hello "}, {"type": "text", "text": "world"}],
+                    "tool_calls": [{
+                        "id": "call_abc",
+                        "function": { "name": "readFile", "arguments": { "path": "a.txt" } }
+                    }]
+                }
+            }]
+        });
+        consume_openai_event(&ev, &mut content, &mut reasoning, &mut usage, &mut tools, &mut |_| {});
+        assert_eq!(reasoning, "step1");
+        assert_eq!(content, "hello world");
+        assert_eq!(tools[&0].1, "readFile");
+        assert!(tools[&0].2.contains("a.txt"));
     }
 }

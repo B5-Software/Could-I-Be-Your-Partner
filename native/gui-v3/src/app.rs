@@ -3717,7 +3717,10 @@ impl App {
                     self.s.setting_query.clear();
                     self.s.inline_target = None;
                     ui::settings::reveal_category(&mut self.s);
-                    if ui::settings::has_section(&cat) {
+                    if !ui::settings::category_gated(&self.s, &cat)
+                        && (ui::settings::has_section(&cat)
+                            || (self.s.backend_engine == "rust" && cat == "network"))
+                    {
                         self.load_settings_section(&cat);
                     }
                 }

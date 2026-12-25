@@ -5,4 +5,5 @@ pub mod discovery;
 pub mod disk;
 pub mod instance_lock;
 pub mod integrity;
+pub mod logging;
 pub mod ws;

@@ -68,6 +68,33 @@ fn category_label(id: &str) -> &str {
     SETTINGS_RAIL.iter().find_map(|entry| match entry { TabEntry::Tab(key, _, label) if *key == id => Some(tr(label)), _ => None }).unwrap_or(id)
 }
 
+pub fn category_gated(s: &State, category: &str) -> bool {
+    if s.backend_engine != "rust" {
+        return false;
+    }
+    matches!(
+        category,
+        "decision"
+            | "artifacts"
+            | "image"
+            | "usage"
+            | "budget"
+            | "wallet"
+            | "voice"
+            | "notifications"
+            | "email"
+            | "fedikitten"
+            | "cibypim"
+            | "playwright"
+            | "automation"
+            | "plugins"
+            | "network-privacy"
+            | "entropy"
+            | "firmware"
+            | "environment"
+    )
+}
+
 pub fn has_section(category: &str) -> bool {
     matches!(
         category,
@@ -223,6 +250,7 @@ pub fn render(p: &mut Canvas, s: &mut State, c: Colors, area: R) {
                 }
                 TabEntry::Tab(id, icon, label) => {
                     let active = s.setting_cat == *id && s.setting_query.is_empty();
+                    let gated = category_gated(s, id);
                     if active {
                         active_rail_y = Some(y + 5);
                     }
@@ -236,9 +264,14 @@ pub fn render(p: &mut Canvas, s: &mut State, c: Colors, area: R) {
                         } else if ht > 0.01 {
                             p.layer(b, 6, c.hover, (ht * 255.0).round() as u8);
                         }
-                        let ink = mix_color(c.sub, c.ink, at.max(ht * 0.55));
+                        let base_ink = if gated { c.muted } else { c.sub };
+                        let ink = mix_color(base_ink, c.ink, at.max(ht * 0.55));
                         p.icon(icon, r(b.x + 11, b.y + 8, 14, 14), ink);
-                        p.text(r(b.x + 34, b.y, b.w - 38, b.h), tr(label), 12, if active { SEMIBOLD } else { NORMAL }, ink, LEFT);
+                        let right_pad = if gated { 24 } else { 4 };
+                        p.text(r(b.x + 34, b.y, (b.w - 34 - right_pad).max(12), b.h), tr(label), 12, if active { SEMIBOLD } else { NORMAL }, ink, LEFT);
+                        if gated {
+                            p.icon("lock", r(b.right() - 18, b.y + 9, 12, 12), c.muted);
+                        }
                     }
                     y += 32;
                 }
@@ -265,6 +298,10 @@ pub fn render(p: &mut Canvas, s: &mut State, c: Colors, area: R) {
     p.with_clip(content, |p| {
         let category = s.setting_cat.clone();
         let query = s.setting_query.trim().to_lowercase();
+        if query.is_empty() && category_gated(s, &category) {
+            ui::render_gated_feature(p, s, c, content, category_label(&category));
+            return;
+        }
         if query.is_empty() {
             if category == "overview" {
                 y += 6;
@@ -289,7 +326,9 @@ pub fn render(p: &mut Canvas, s: &mut State, c: Colors, area: R) {
                 }
                 _ => {}
             }
-            if has_section(&category) && !matches!(category.as_str(), "context" | "budget" | "ai" | "user" | "babe") {
+            if (has_section(&category) && !matches!(category.as_str(), "context" | "budget" | "ai" | "user" | "babe"))
+                || (category == "network" && s.rich_sections.contains_key("network"))
+            {
                 y = render_section(p, s, c, content, y, &category);
             }
             if category == "history-management" || category == "automatic-memory" || category == "automation" {

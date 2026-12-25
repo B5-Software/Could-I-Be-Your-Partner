@@ -1,12 +1,62 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Complete V2/V3 Settings catalog, layouts, rich sections, and Model Pool / Resources forms
-//! shared by the Rust backend owner and native V3 bridge.
+//! Complete V2/V3 Settings catalog, layouts, capability gating, rich sections
+//! (Model Pool, Network Proxy, Logs Viewer, App-Data Storage, Resources, Runtime, MCP, Updates),
+//! and forms shared by the Rust backend owner and native V3 bridge.
 use crate::runtime_resources;
 use cibyp_baby_core::llm::{LlmConfig, model_entries};
+use cibyp_baby_core::proxy::ProxyConfig;
 use cibyp_protocol::disk::read_json_or;
 use cibyp_protocol::integrity::is_sealed_build;
 use serde_json::{Value, json};
 use std::path::Path;
+
+pub fn is_node_only_category(category: &str) -> bool {
+    matches!(
+        category,
+        "decision"
+            | "artifacts"
+            | "image"
+            | "usage"
+            | "budget"
+            | "wallet"
+            | "voice"
+            | "notifications"
+            | "email"
+            | "fedikitten"
+            | "cibypim"
+            | "playwright"
+            | "automation"
+            | "plugins"
+            | "network-privacy"
+            | "entropy"
+            | "firmware"
+            | "environment"
+    )
+}
+
+pub fn is_node_only_setting_path(path: &str) -> bool {
+    let prefixes = [
+        "decision.",
+        "artifacts.",
+        "imageGen.",
+        "budget.",
+        "wallet.",
+        "voice.",
+        "notifications.",
+        "email.",
+        "fedikitten.",
+        "cibypIm.",
+        "playwright.",
+        "automation.",
+        "plugins.",
+        "networkPrivacy.",
+        "entropy.",
+        "firmware.",
+        "runtime.vm.",
+        "lean4.",
+    ];
+    prefixes.iter().any(|p| path.starts_with(p))
+}
 
 // Fallback fields used only when running standalone without generated desktop settings-catalog.json.
 const FALLBACK_FIELDS: &[(&str, &str, &str)] = &[
@@ -41,8 +91,9 @@ const FALLBACK_FIELDS: &[(&str, &str, &str)] = &[
     ("ime.enabled", "ime", "Input method"),
     ("ime.mode", "ime", "Mode"),
     ("ime.schema", "ime", "Schema"),
-    ("proxy.enabled", "network", "Proxy"),
-    ("proxy.url", "network", "Proxy URL"),
+    ("proxy.http", "network", "HTTP Proxy"),
+    ("proxy.https", "network", "HTTPS Proxy"),
+    ("proxy.bypass", "network", "Bypass List"),
 ];
 
 pub fn catalog(root: &Path) -> Value {
@@ -78,7 +129,11 @@ pub fn catalog(root: &Path) -> Value {
         "mcp",
         "resources",
         "security",
+        "terminal",
         "network",
+        "logs",
+        "app-data",
+        "updates",
         "about",
     ]
     .iter()
@@ -87,7 +142,8 @@ pub fn catalog(root: &Path) -> Value {
     let fields: Vec<_> = FALLBACK_FIELDS
         .iter()
         .map(|&(path, category, label)| {
-            let mut f = json!({"path": path, "category": category, "label": label, "type": "string"});
+            let mut f =
+                json!({"path": path, "category": category, "label": label, "type": "string"});
             if path == "llm.apiKey" {
                 f["secret"] = json!(true);
             }
@@ -117,6 +173,7 @@ fn localized(row: &Value, name: &str, lang: &str) -> String {
 fn field_value(settings: &Value, cfg: &LlmConfig, path: &str) -> Value {
     match path {
         "runtime.backendEngine" => json!("rust"),
+        "runtime.location" => json!("host"),
         "llm.provider" => json!(cfg.provider),
         "llm.model" => json!(cfg.model),
         "llm.apiUrl" if matches!(cfg.provider.as_str(), "opencode-go" | "opencode-zen") => {
@@ -131,6 +188,20 @@ fn field_value(settings: &Value, cfg: &LlmConfig, path: &str) -> Value {
         "llm.maxContextLength" => json!(cfg.context_length),
         "llm.maxResponseTokens" => json!(cfg.max_tokens),
         "llm.timeoutMs" => json!(cfg.timeout_ms / 1000),
+        "proxy.mode" => json!(ProxyConfig::from_settings(settings).mode),
+        "proxy.http" => json!(ProxyConfig::from_settings(settings).http),
+        "proxy.https" => json!(ProxyConfig::from_settings(settings).https),
+        "proxy.bypass" => json!(ProxyConfig::from_settings(settings).bypass),
+        "logging.enabled" => json!(settings.pointer("/logging/enabled").and_then(Value::as_bool).unwrap_or(true)),
+        "logging.level" => json!(settings.pointer("/logging/level").and_then(Value::as_str).unwrap_or("info")),
+        "logging.dir" => json!(settings.pointer("/logging/dir").and_then(Value::as_str).unwrap_or("")),
+        "logging.captureRenderer" => json!(settings.pointer("/logging/captureRenderer").and_then(Value::as_bool).unwrap_or(true)),
+        "logging.maxFileSizeMB" => json!(settings.pointer("/logging/maxFileSizeMB").and_then(Value::as_u64).unwrap_or(10)),
+        "logging.maxTotalSizeMB" => json!(settings.pointer("/logging/maxTotalSizeMB").and_then(Value::as_u64).unwrap_or(100)),
+        "logging.maxFiles" => json!(settings.pointer("/logging/maxFiles").and_then(Value::as_u64).unwrap_or(20)),
+        "logging.autoOverwrite" => json!(settings.pointer("/logging/autoOverwrite").and_then(Value::as_bool).unwrap_or(true)),
+        "resources.mirror" => json!(settings.pointer("/resources/mirror").and_then(Value::as_str).unwrap_or("cn")),
+        "trayEnabled" => json!(settings.get("trayEnabled").and_then(Value::as_bool).unwrap_or(true)),
         _ => settings
             .pointer(&format!("/{}", path.replace('.', "/")))
             .cloned()
@@ -173,23 +244,181 @@ pub fn appearance(settings: &Value, user_data: &Path) -> Value {
     })
 }
 
+fn synthetic_fields(settings: &Value, cfg: &LlmConfig, lang: &str) -> Vec<Value> {
+    let zh = lang == "zh-CN";
+    let mut out = Vec::new();
+    let val_str = |path: &str| match field_value(settings, cfg, path) {
+        Value::String(s) => s,
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => n.to_string(),
+        _ => String::new(),
+    };
+
+    // Network proxy mode (segmented buttons in V3 UI)
+    let proxy_sec = if zh { "网络代理" } else { "Network Proxy" };
+    out.push(json!({
+        "path": "proxy.mode",
+        "category": "network",
+        "section": proxy_sec,
+        "label": if zh { "代理模式" } else { "Proxy Mode" },
+        "help": if zh { "控制 LLM、网页工具、下载器与终端子进程的网络代理。" } else { "Controls network proxy for LLM requests, web tools, downloads, and terminals." },
+        "kind": "select",
+        "options": [
+            {"value": "none", "label": if zh { "不使用代理" } else { "Direct (None)" }},
+            {"value": "system", "label": if zh { "跟随系统" } else { "System Proxy" }},
+            {"value": "manual", "label": if zh { "手动配置" } else { "Manual" }}
+        ],
+        "value": val_str("proxy.mode")
+    }));
+
+    // Logging configuration fields (matching src/gui-v3/settings.cjs)
+    let log_basic = if zh { "日志采集" } else { "Logging" };
+    let log_ret = if zh { "日志保留与轮转" } else { "Retention & Rotation" };
+    out.push(json!({
+        "path": "logging.enabled",
+        "category": "logs",
+        "section": log_basic,
+        "label": if zh { "启用持久化日志" } else { "Enable file logging" },
+        "help": if zh { "将 Rust 后端运行、流式解析、工具调用与错误日志写入本地文件。" } else { "Write Rust backend runtime, streaming diagnostics, tool calls, and errors to disk." },
+        "kind": "boolean",
+        "value": val_str("logging.enabled")
+    }));
+    out.push(json!({
+        "path": "logging.level",
+        "category": "logs",
+        "section": log_basic,
+        "label": if zh { "日志级别" } else { "Log Level" },
+        "kind": "select",
+        "options": [
+            {"value": "debug", "label": "Debug"},
+            {"value": "info", "label": "Info"},
+            {"value": "warn", "label": "Warn"},
+            {"value": "error", "label": "Error"}
+        ],
+        "value": val_str("logging.level")
+    }));
+    out.push(json!({
+        "path": "logging.dir",
+        "category": "logs",
+        "section": log_basic,
+        "label": if zh { "日志目录" } else { "Log Directory" },
+        "help": if zh { "留空则使用默认应用数据目录下的 logs 文件夹。" } else { "Leave empty to use default <userData>/logs directory." },
+        "placeholder": "<userData>/logs",
+        "kind": "string",
+        "value": val_str("logging.dir")
+    }));
+    out.push(json!({
+        "path": "logging.maxFileSizeMB",
+        "category": "logs",
+        "section": log_ret,
+        "label": if zh { "单文件大小上限 (MB)" } else { "Max File Size (MB)" },
+        "kind": "number",
+        "min": 1,
+        "max": 200,
+        "value": val_str("logging.maxFileSizeMB")
+    }));
+    out.push(json!({
+        "path": "logging.maxTotalSizeMB",
+        "category": "logs",
+        "section": log_ret,
+        "label": if zh { "总体积上限 (MB)" } else { "Max Total Size (MB)" },
+        "kind": "number",
+        "min": 10,
+        "max": 2048,
+        "value": val_str("logging.maxTotalSizeMB")
+    }));
+    out.push(json!({
+        "path": "logging.maxFiles",
+        "category": "logs",
+        "section": log_ret,
+        "label": if zh { "最大保留文件数" } else { "Max Log Files" },
+        "kind": "number",
+        "min": 1,
+        "max": 200,
+        "value": val_str("logging.maxFiles")
+    }));
+    out.push(json!({
+        "path": "logging.autoOverwrite",
+        "category": "logs",
+        "section": log_ret,
+        "label": if zh { "超限时自动轮转覆盖旧日志" } else { "Auto-rotate old logs when limit reached" },
+        "kind": "boolean",
+        "value": val_str("logging.autoOverwrite")
+    }));
+
+    // Resources download mirror
+    out.push(json!({
+        "path": "resources.mirror",
+        "category": "resources",
+        "section": if zh { "下载镜像" } else { "Download Mirror" },
+        "label": if zh { "运行时组件下载源" } else { "Runtime Component Mirror" },
+        "kind": "select",
+        "options": [
+            {"value": "cn", "label": if zh { "国内镜像优先 (CN)" } else { "China Mirror (CN)" }},
+            {"value": "official", "label": if zh { "官方源 (Official)" } else { "Official Upstream" }}
+        ],
+        "value": val_str("resources.mirror")
+    }));
+
+    // System tray toggle in security
+    out.push(json!({
+        "path": "trayEnabled",
+        "category": "security",
+        "section": if zh { "托盘与窗口行为" } else { "Tray & Window" },
+        "label": if zh { "启用系统托盘" } else { "Enable System Tray" },
+        "kind": "boolean",
+        "value": val_str("trayEnabled")
+    }));
+
+    out
+}
+
 pub fn settings_frame(catalog: &Value, settings: &Value, user_data: &Path) -> Value {
     let lang = settings["language"].as_str().unwrap_or("zh-CN");
+    let zh = lang == "zh-CN";
     let cfg = LlmConfig::from_settings(settings, None);
+    let proxy = ProxyConfig::from_settings(settings);
+    let proxy_summary = match proxy.mode.as_str() {
+        "none" => if zh { "直连" } else { "Direct" }.to_owned(),
+        "manual" => proxy
+            .effective_url()
+            .unwrap_or_else(|| if zh { "手动" } else { "Manual" }.into()),
+        _ => proxy
+            .effective_url()
+            .map(|u| format!("System ({u})"))
+            .unwrap_or_else(|| if zh { "跟随系统" } else { "System" }.into()),
+    };
+    let log_level = settings
+        .pointer("/logging/level")
+        .and_then(Value::as_str)
+        .unwrap_or("info");
+
     let categories: Vec<_> = catalog["categories"]
         .as_array()
         .into_iter()
         .flatten()
         .map(|row| {
-            let summary = match row["id"].as_str() {
-                Some("llm") => cfg.model.as_str(),
-                Some("runtime") => "Rust",
-                Some("theme") => settings["theme"]["mode"].as_str().unwrap_or_default(),
-                Some("language") => lang,
-                Some("security") => settings["approval"]["defaultPolicy"]
-                    .as_str()
-                    .unwrap_or("ask"),
-                _ => "",
+            let id = row["id"].as_str().unwrap_or("");
+            let summary = if is_node_only_category(id) {
+                if zh { "需要完整 Node 后端" } else { "Node Backend Only" }.to_owned()
+            } else {
+                match id {
+                    "llm" => cfg.model.clone(),
+                    "context" => format!("{}K / {}", cfg.context_length / 1024, cfg.max_tokens),
+                    "runtime" => "Rust (Host)".into(),
+                    "theme" => settings["theme"]["mode"]
+                        .as_str()
+                        .unwrap_or("system")
+                        .to_owned(),
+                    "language" => lang.to_owned(),
+                    "network" => proxy_summary.clone(),
+                    "logs" => format!("Level: {}", log_level.to_ascii_uppercase()),
+                    "security" => settings["approval"]["defaultPolicy"]
+                        .as_str()
+                        .unwrap_or("ask")
+                        .to_owned(),
+                    _ => String::new(),
+                }
             };
             json!({
                 "id": row["id"],
@@ -199,68 +428,309 @@ pub fn settings_frame(catalog: &Value, settings: &Value, user_data: &Path) -> Va
             })
         })
         .collect();
-    let fields: Vec<_> = catalog["fields"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|f| {
-            let path = f["path"].as_str()?;
-            let raw_val = field_value(settings, &cfg, path);
-            let ftype = f["type"].as_str().unwrap_or("");
-            let options: Vec<_> = f["options"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|opt| {
-                    json!({
-                        "value": opt["value"].as_str().unwrap_or_default(),
-                        "label": localized(opt, "label", lang)
-                    })
+
+    let mut fields: Vec<Value> = Vec::new();
+    let mut seen_paths = std::collections::HashSet::new();
+    // Prepend synthetic fields (proxy.mode, logging.*, resources.mirror, trayEnabled) so proxy.mode
+    // appears cleanly at the top of the Network section above proxy.http/https/bypass.
+    for sf in synthetic_fields(settings, &cfg, lang) {
+        if let Some(p) = sf["path"].as_str() {
+            seen_paths.insert(p.to_owned());
+        }
+        fields.push(sf);
+    }
+
+    for f in catalog["fields"].as_array().into_iter().flatten() {
+        let Some(path) = f["path"].as_str() else {
+            continue;
+        };
+        let cat = f["category"].as_str().unwrap_or("");
+        if is_node_only_category(cat)
+            || is_node_only_setting_path(path)
+            || seen_paths.contains(path)
+        {
+            continue;
+        }
+        let raw_val = field_value(settings, &cfg, path);
+        let ftype = f["type"].as_str().unwrap_or("");
+        let options: Vec<_> = f["options"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|opt| {
+                json!({
+                    "value": opt["value"].as_str().unwrap_or_default(),
+                    "label": localized(opt, "label", lang)
                 })
-                .collect();
-            let kind = if !options.is_empty() {
-                "select"
-            } else if raw_val.is_boolean() || ftype == "boolean" {
-                "boolean"
-            } else if raw_val.is_number() || ftype == "number" || ftype == "range" {
-                "number"
-            } else if raw_val.is_string() || ftype == "string" || ftype == "textarea" {
-                "string"
-            } else {
-                return None;
-            };
-            let val_str = match &raw_val {
-                Value::String(s) => s.clone(),
-                Value::Bool(b) => b.to_string(),
-                Value::Number(n) => n.to_string(),
-                Value::Null => String::new(),
-                other => other.to_string(),
-            };
-            let number = |v: &Value| v.as_f64().or_else(|| v.as_str()?.parse::<f64>().ok());
-            Some(json!({
-                "path": path,
-                "category": f["category"],
-                "label": localized(f, "label", lang),
-                "section": localized(f, "section", lang),
-                "help": localized(f, "help", lang),
-                "intro": localized(f, "intro", lang),
-                "kind": kind,
-                "options": options,
-                "multiline": ftype == "textarea" || f["multiline"] == true,
-                "secret": f["secret"] == true,
-                "value": val_str,
-                "min": number(&f["min"]),
-                "max": number(&f["max"]),
-                "step": if ftype == "range" { number(&f["step"]).unwrap_or(0.) } else { 0. }
-            }))
-        })
-        .collect();
+            })
+            .collect();
+        let kind = if !options.is_empty() {
+            "select"
+        } else if raw_val.is_boolean() || ftype == "boolean" || ftype == "checkbox" {
+            "boolean"
+        } else if raw_val.is_number() || ftype == "number" || ftype == "range" {
+            "number"
+        } else if raw_val.is_string()
+            || matches!(ftype, "string" | "text" | "password" | "textarea")
+        {
+            "string"
+        } else {
+            continue;
+        };
+        let val_str = match &raw_val {
+            Value::String(s) => s.clone(),
+            Value::Bool(b) => b.to_string(),
+            Value::Number(n) => n.to_string(),
+            Value::Null => String::new(),
+            other => other.to_string(),
+        };
+        let number = |v: &Value| v.as_f64().or_else(|| v.as_str()?.parse::<f64>().ok());
+        // Group proxy.* under the exact same section heading as proxy.mode!
+        let section = if path.starts_with("proxy.") {
+            if zh { "网络代理" } else { "Network Proxy" }.to_owned()
+        } else {
+            localized(f, "section", lang)
+        };
+        seen_paths.insert(path.to_owned());
+        fields.push(json!({
+            "path": path,
+            "category": cat,
+            "label": localized(f, "label", lang),
+            "section": section,
+            "help": localized(f, "help", lang),
+            "intro": localized(f, "intro", lang),
+            "kind": kind,
+            "options": options,
+            "multiline": ftype == "textarea" || f["multiline"] == true,
+            "secret": f["secret"] == true || ftype == "password",
+            "value": val_str,
+            "min": number(&f["min"]),
+            "max": number(&f["max"]),
+            "step": if ftype == "range" { number(&f["step"]).unwrap_or(0.) } else { 0. }
+        }));
+    }
+
     let mut data = appearance(settings, user_data);
     data["type"] = json!("settings_data");
     data["fields"] = json!(fields);
     data["categories"] = json!(categories);
     data["location"] = json!("host");
     data
+}
+
+pub fn format_bytes(n: u64) -> String {
+    if n < 1024 {
+        format!("{n} B")
+    } else if n < 1024 * 1024 {
+        format!("{:.1} KB", n as f64 / 1024.0)
+    } else if n < 1024 * 1024 * 1024 {
+        format!("{:.2} MB", n as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{:.2} GB", n as f64 / (1024.0 * 1024.0 * 1024.0))
+    }
+}
+
+pub fn logs_rich_section(
+    settings: &Value,
+    status: &Value,
+    tail: &Value,
+    selected_file: &str,
+    level: &str,
+    search: &str,
+) -> Value {
+    let zh = settings["language"].as_str().unwrap_or("zh-CN") == "zh-CN";
+    let dir = status["effectiveDir"].as_str().unwrap_or("");
+    let total = status["totalBytes"].as_u64().unwrap_or(0);
+    let count = status["fileCount"].as_u64().unwrap_or(0);
+    let mut files = vec![String::new()];
+    for f in status["files"].as_array().into_iter().flatten() {
+        if let Some(name) = f["name"].as_str()
+            && !name.is_empty()
+        {
+            files.push(name.to_owned());
+        }
+    }
+    let lines = tail["lines"].as_array().cloned().unwrap_or_default();
+    json!({
+        "type": "rich_section",
+        "section": {
+            "category": "logs",
+            "title": if zh { "Rust 后端日志查看器" } else { "Rust Backend Logs" },
+            "subtitle": if zh { "与 Node 共享 logs 目录，自动脱敏凭据并按容量轮转" } else { "Shared logs directory with automatic secret redaction and rotation" },
+            "status": format!("{dir} · {} · {} {}", format_bytes(total), count, if zh { "个日志文件" } else { "files" }),
+            "toolbar": [
+                {"action": "refresh", "target": "", "label": if zh { "刷新" } else { "Refresh" }, "icon": "refresh"},
+                {"action": "logs-open-dir", "target": "", "label": if zh { "打开目录" } else { "Open Folder" }, "icon": "folder-open"},
+                {"action": "logs-clear", "target": "", "label": if zh { "清空日志" } else { "Clear Logs" }, "danger": true}
+            ],
+            "viewer": {
+                "files": files,
+                "selected_file": selected_file,
+                "level": if level.is_empty() { "all" } else { level },
+                "search": search,
+                "lines": lines
+            }
+        }
+    })
+}
+
+pub fn network_rich_section(settings: &Value, last_test: Option<&Value>) -> Value {
+    let zh = settings["language"].as_str().unwrap_or("zh-CN") == "zh-CN";
+    let proxy = ProxyConfig::from_settings(settings);
+    let (h, s, bypass, src) = proxy.effective_summary();
+    let eff = match (&h, &s) {
+        (None, None) => if zh { "直连（未启用代理）" } else { "Direct (no proxy)" }.to_owned(),
+        (Some(a), Some(b)) if a == b => a.clone(),
+        (a, b) => format!(
+            "HTTP: {}  |  HTTPS: {}",
+            a.as_deref().unwrap_or("—"),
+            b.as_deref().unwrap_or("—")
+        ),
+    };
+    let status = match last_test {
+        Some(t) if t["ok"] == true => format!(
+            "{} HTTP {} · {} ms",
+            if zh { "代理连通正常：" } else { "Proxy OK: " },
+            t["status"].as_u64().unwrap_or(200),
+            t["latencyMs"].as_u64().unwrap_or(0)
+        ),
+        Some(t) => format!(
+            "{}{}",
+            if zh { "连通性测试失败：" } else { "Proxy test failed: " },
+            t["error"].as_str().unwrap_or("error")
+        ),
+        None => format!(
+            "{}: {} ({})",
+            if zh { "当前生效策略" } else { "Effective" },
+            eff,
+            src
+        ),
+    };
+    json!({
+        "type": "rich_section",
+        "section": {
+            "category": "network",
+            "title": if zh { "网络代理状态与检测" } else { "Network Proxy Status" },
+            "subtitle": if zh { "实时同步至 LLM 流式请求、网页工具、下载器与终端环境" } else { "Applied across LLM streaming, web tools, downloads, and terminals" },
+            "status": status,
+            "toolbar": [
+                {"action": "proxy-test", "target": "", "label": if zh { "测试代理连通性" } else { "Test Proxy" }, "primary": true},
+                {"action": "refresh", "target": "", "label": if zh { "刷新状态" } else { "Refresh" }, "icon": "refresh"}
+            ],
+            "rows": [
+                {
+                    "id": "effective",
+                    "label": if zh { "生效代理地址" } else { "Effective Proxy" },
+                    "sub": format!("mode={} · source={src}", proxy.mode),
+                    "value": eff,
+                    "badge": src.to_ascii_uppercase(),
+                    "tone": if h.is_some() || s.is_some() { "green" } else { "" }
+                },
+                {
+                    "id": "bypass",
+                    "label": if zh { "不代理列表 (NO_PROXY)" } else { "Bypass Rules (NO_PROXY)" },
+                    "sub": if bypass.is_empty() { "—" } else { &bypass },
+                    "value": ""
+                }
+            ]
+        }
+    })
+}
+
+pub fn appdata_rich_section(settings: &Value, inspect: &Value) -> Value {
+    let zh = settings["language"].as_str().unwrap_or("zh-CN") == "zh-CN";
+    let user_dir = inspect["userDataDir"].as_str().unwrap_or("");
+    let ws_dir = inspect["workspacesDir"].as_str().unwrap_or("");
+    let total = inspect["totalAgentBytes"].as_u64().unwrap_or(0);
+    let user_bytes = inspect["userDataBytes"].as_u64().unwrap_or(0);
+    let cats = inspect["categories"].as_array().cloned().unwrap_or_default();
+    let segments: Vec<Value> = cats
+        .iter()
+        .filter(|c| c["bytes"].as_u64().unwrap_or(0) > 0)
+        .map(|c| {
+            let lbl = c["label"].as_str().or_else(|| c["id"].as_str()).unwrap_or("");
+            let b = c["bytes"].as_u64().unwrap_or(0);
+            json!({
+                "label": format!("{lbl}  {}", format_bytes(b)),
+                "value": b as f32,
+                "color": c["color"].as_str().unwrap_or("#4f8cff")
+            })
+        })
+        .collect();
+    let rows: Vec<Value> = cats
+        .iter()
+        .map(|c| {
+            let id = c["id"].as_str().unwrap_or("");
+            let b = c["bytes"].as_u64().unwrap_or(0);
+            let files = c["files"].as_u64().unwrap_or(0);
+            let cleanable = c["cleanable"] == true;
+            let mut actions = vec![json!({
+                "action": "data-open",
+                "target": id,
+                "label": if zh { "打开" } else { "Open" },
+                "icon": "folder-open"
+            })];
+            if cleanable {
+                actions.push(json!({
+                    "action": "data-clean",
+                    "target": id,
+                    "label": if zh { "清理" } else { "Clean" },
+                    "disabled": b == 0,
+                    "danger": true
+                }));
+            }
+            json!({
+                "id": id,
+                "label": c["label"].as_str().unwrap_or(id),
+                "detail": c["detail"].as_str().unwrap_or(""),
+                "value": format_bytes(b),
+                "sub": format!("{files} {}", if zh { "个文件" } else { "files" }),
+                "badge": if cleanable { if zh { "可清理" } else { "SAFE" } } else { if zh { "受保护" } else { "PROTECTED" } },
+                "tone": if cleanable { "safe" } else { "" },
+                "color": c["color"].as_str().unwrap_or("#4f8cff"),
+                "actions": actions
+            })
+        })
+        .collect();
+
+    json!({
+        "type": "rich_section",
+        "section": {
+            "category": "app-data",
+            "title": if zh { "应用数据与存储" } else { "Application Data & Storage" },
+            "subtitle": if zh { "Rust 后端与 Node 后端共享同一份用户数据目录" } else { "Shared user data directory between Rust and Node backends" },
+            "toolbar": [
+                {"action": "refresh", "target": "", "label": if zh { "刷新" } else { "Refresh" }, "icon": "refresh"},
+                {"action": "data-open", "target": "", "label": if zh { "打开数据目录" } else { "Open Data Folder" }, "icon": "folder-open"}
+            ],
+            "locations": [
+                {
+                    "id": "data",
+                    "label": if zh { "应用数据目录" } else { "User Data Directory" },
+                    "value": user_dir,
+                    "badge": if zh { "共享" } else { "SHARED" },
+                    "actions": [{"action": "data-open", "target": "", "label": if zh { "打开目录" } else { "Open" }, "icon": "folder-open"}]
+                },
+                {
+                    "id": "workspaces",
+                    "label": if zh { "默认工作区目录" } else { "Workspaces Directory" },
+                    "value": ws_dir,
+                    "badge": "HOST",
+                    "actions": [{"action": "data-open", "target": "workspaces", "label": if zh { "打开目录" } else { "Open" }, "icon": "folder-open"}]
+                }
+            ],
+            "kpis": [
+                {"label": if zh { "总占用" } else { "Total Used" }, "value": format_bytes(total)},
+                {"label": if zh { "数据目录" } else { "User Data" }, "value": format_bytes(user_bytes)}
+            ],
+            "chart": {
+                "title": if zh { "存储分布" } else { "Storage Breakdown" },
+                "kind": "stacked",
+                "segments": segments
+            },
+            "rows": rows
+        }
+    })
 }
 
 pub fn rich_section_frame(
@@ -324,7 +794,7 @@ pub fn rich_section_frame(
                 }));
             }
         }
-        "resources" | "voice-models" => {
+        "resources" => {
             title = if zh { "运行时组件与资源下载" } else { "Runtime Resources & Downloads" }.into();
             let rt_status = runtime_resources::component_status_json(user_data, repo_root);
             let comps = rt_status["components"].as_array().cloned().unwrap_or_default();
@@ -398,6 +868,33 @@ pub fn rich_section_frame(
                     }));
                 }
             }
+        }
+        "updates" => {
+            title = if zh { "版本与更新" } else { "Version & Updates" }.into();
+            subtitle = format!("cibyp-backend-rs v{}", env!("CARGO_PKG_VERSION"));
+            rows.push(json!({
+                "id": "current",
+                "label": if zh { "当前运行版本" } else { "Current Version" },
+                "sub": if is_sealed_build() { "Sealed Slim Release" } else { "Local Development Build" },
+                "value": format!("v{}", env!("CARGO_PKG_VERSION")),
+                "badge": "RUST",
+                "tone": "green"
+            }));
+        }
+        "webcontrol" => {
+            title = if zh { "WebUI 控制服务" } else { "WebUI Control Server" }.into();
+            let host = settings.pointer("/webControl/host").and_then(Value::as_str).unwrap_or("127.0.0.1");
+            let port = settings.pointer("/webControl/port").and_then(Value::as_u64).unwrap_or(3456);
+            rows.push(json!({
+                "id": "webui",
+                "label": format!("http://{host}:{port}"),
+                "sub": if zh { "可在 Rust / Node 双后端切换时保持会话登录态" } else { "Web sessions persist seamlessly across Rust/Node backend switches" },
+                "badge": if settings.pointer("/webControl/enabled").and_then(Value::as_bool) == Some(true) { "ENABLED" } else { "STANDBY" }
+            }));
+        }
+        "devices" => {
+            title = if zh { "Remote v2 与硬件设备" } else { "Remote v2 & Micro Devices" }.into();
+            subtitle = if zh { "纯 Rust 后端原生支持 Remote v2 协议与 Micro 设备网关" } else { "Native Rust support for Remote v2 and Micro hardware gateway" }.into();
         }
         _ => {}
     }
@@ -542,6 +1039,11 @@ pub fn open_code_create_form(zh: bool, action: &str, dir: &str) -> Value {
 }
 
 pub fn setting_patch(settings: &Value, path: &str, mut value: Value) -> Result<Value, String> {
+    if is_node_only_setting_path(path) {
+        return Err(format!(
+            "Setting '{path}' requires the full Node backend."
+        ));
+    }
     let cfg = LlmConfig::from_settings(settings, None);
     let previous = field_value(settings, &cfg, path);
     if previous.is_boolean()

@@ -15,20 +15,62 @@ const GATED_SELECTORS: Array<{ selector: string; feature: string; label: string 
     label: 'Playwright',
   },
   {
-    selector: '[data-tab="ds-plugins"], [data-tab="plugins"]',
+    selector: '[data-tab="ds-plugins"], [data-tab="plugins"], [data-settings-tab="plugins"]',
     feature: 'dsPlugins',
     label: 'Plugins',
   },
-  { selector: '[data-tab="voice"]', feature: 'voice', label: 'Voice' },
-  { selector: '[data-tab="email"]', feature: 'email', label: 'Email' },
-  { selector: '[data-tab="automation"]', feature: 'automation', label: 'Automation' },
+  { selector: '[data-tab="voice"], [data-settings-tab="voice"]', feature: 'voice', label: 'Voice' },
+  {
+    selector:
+      '[data-tab="email"], [data-settings-tab="email"], [data-tab="fedikitten"], [data-settings-tab="fedikitten"], [data-tab="cibypim"], [data-settings-tab="cibypim"]',
+    feature: 'email',
+    label: 'Email / IM',
+  },
+  {
+    selector: '[data-tab="automation"], [data-settings-tab="automation"]',
+    feature: 'automation',
+    label: 'Automation',
+  },
+  {
+    selector: '[data-tab="decision"], [data-settings-tab="decision"]',
+    feature: 'superAgent',
+    label: 'System One',
+  },
+  {
+    selector:
+      '[data-tab="artifacts"], [data-settings-tab="artifacts"], [data-tab="image"], [data-settings-tab="image"]',
+    feature: 'office',
+    label: 'Artifacts / Image',
+  },
+  {
+    selector:
+      '[data-tab="usage"], [data-settings-tab="usage"], [data-tab="budget"], [data-settings-tab="budget"]',
+    feature: 'quant',
+    label: 'Usage / Budget',
+  },
+  {
+    selector: '[data-tab="network-privacy"], [data-settings-tab="network-privacy"]',
+    feature: 'browserControl',
+    label: 'Tor Network Privacy',
+  },
+  {
+    selector:
+      '[data-tab="entropy"], [data-settings-tab="entropy"], [data-tab="firmware"], [data-settings-tab="firmware"], [data-tab="environment"], [data-settings-tab="environment"], [data-tab="notifications"], [data-settings-tab="notifications"]',
+    feature: 'vm',
+    label: 'Node Desktop Subsystem',
+  },
   {
     selector: '#btn-super-agent, [data-mode="super-agent"]',
     feature: 'superAgent',
     label: 'SuperAgent',
   },
   { selector: '#btn-quant, [data-panel="quant"]', feature: 'quant', label: 'Quant' },
-  { selector: '#btn-wallet, [data-panel="wallet"]', feature: 'wallet', label: 'Wallet' },
+  {
+    selector:
+      '#btn-wallet, [data-panel="wallet"], [data-tab="wallet"], [data-settings-tab="wallet"]',
+    feature: 'wallet',
+    label: 'Wallet',
+  },
   { selector: '#btn-cad, [data-tool="cad"]', feature: 'cad', label: 'CAD' },
   { selector: '#btn-pcb, [data-tool="pcb"]', feature: 'pcb', label: 'PCB' },
   { selector: '#btn-games, [data-tool="games"]', feature: 'games', label: 'Games' },

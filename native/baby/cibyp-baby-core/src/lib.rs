@@ -3,5 +3,6 @@ pub mod agent;
 pub mod llm;
 pub mod mcp;
 mod opencode;
+pub mod proxy;
 pub mod tools;
 mod workspaces;

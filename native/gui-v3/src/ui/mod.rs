@@ -61,7 +61,7 @@ pub const WINDOW_TOOLS: &[(&str, &str, &str)] = &[
     ("voice-bar", "v3.window.voiceBar", "microphone"),
 ];
 
-fn render_gated_feature(p: &mut Canvas, s: &mut State, c: Colors, area: R, feature_label: &str) {
+pub(super) fn render_gated_feature(p: &mut Canvas, s: &mut State, c: Colors, area: R, feature_label: &str) {
     let cw = area.w.min(540).max(280);
     let ch = 196;
     let card = r(area.x + (area.w - cw) / 2, area.y + ((area.h - ch) / 2).max(24), cw, ch);

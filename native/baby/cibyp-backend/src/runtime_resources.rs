@@ -4,7 +4,9 @@
 //! zero Node/Electron binaries) to download, SHA-256 verify against sealed
 //! `build/cli/{node,electron}-runtime.json`, extract safely without Zip-Slip,
 //! and verify binary integrity on every subsequent launch.
-use cibyp_baby_core::llm::build_http_client;
+use cibyp_baby_core::llm::build_http_client_with_proxy;
+use cibyp_baby_core::proxy::ProxyConfig;
+use cibyp_protocol::logging;
 use cibyp_protocol::integrity::{
     assert_no_reparse_or_symlink, ct_hex_eq, is_sealed_build, sha256_file, verify_runtime_binary,
     verify_source_tree,
@@ -136,10 +138,11 @@ pub async fn install_runtime_component(
     repo_root: &Path,
     kind: &str,
     mirror: &str,
-    proxy_url: Option<&str>,
+    proxy: &ProxyConfig,
 ) -> Result<Value, String> {
     // Always verify sealed source tree BEFORE trusting build/cli/*-runtime.json lockfiles!
     verify_source_tree(repo_root, None)?;
+    logging::info("resources", format!("installing runtime component kind={kind} mirror={mirror}"));
 
     let lock = load_lockfile(repo_root, kind)?;
     let version = lock
@@ -168,7 +171,7 @@ pub async fn install_runtime_component(
     fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
     let archive_path = staging.join(file_name);
 
-    let client = build_http_client(300_000, proxy_url)?;
+    let client = build_http_client_with_proxy(300_000, proxy)?;
     let mut downloaded = false;
     let mut last_err = String::new();
     for url in &urls {

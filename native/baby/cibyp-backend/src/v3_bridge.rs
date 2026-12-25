@@ -250,6 +250,10 @@ struct Bridge {
     catalog: Value,
     history: Vec<Value>,
     code_root: String,
+    log_file: String,
+    log_level: String,
+    log_search: String,
+    last_proxy_test: Option<Value>,
 }
 
 impl Bridge {
@@ -281,6 +285,10 @@ impl Bridge {
             s,
             &self.user_data,
             &self.repo_root,
+        ));
+        emit(v3_settings::network_rich_section(
+            s,
+            self.last_proxy_test.as_ref(),
         ));
         emit(avatars::avatar_data_frame(s, &self.user_data, &self.repo_root));
         emit(json!({
@@ -372,6 +380,54 @@ impl Bridge {
                 );
             }
         }
+    }
+
+    async fn emit_logs(&self) -> Result<(), String> {
+        let st = self
+            .client
+            .rpc("logs:request", vec![json!("status"), json!({})])
+            .await?;
+        let tail = self
+            .client
+            .rpc(
+                "logs:request",
+                vec![
+                    json!("tail"),
+                    json!({
+                        "file": self.log_file,
+                        "level": self.log_level,
+                        "search": self.log_search,
+                        "lines": 100
+                    }),
+                ],
+            )
+            .await?;
+        emit(v3_settings::logs_rich_section(
+            &self.settings,
+            &st,
+            &tail,
+            &self.log_file,
+            &self.log_level,
+            &self.log_search,
+        ));
+        Ok(())
+    }
+
+    async fn emit_network(&self) -> Result<(), String> {
+        emit(v3_settings::network_rich_section(
+            &self.settings,
+            self.last_proxy_test.as_ref(),
+        ));
+        Ok(())
+    }
+
+    async fn emit_appdata(&self) -> Result<(), String> {
+        let data = self
+            .client
+            .rpc("appdata:request", vec![json!("inspect"), json!({})])
+            .await?;
+        emit(v3_settings::appdata_rich_section(&self.settings, &data));
+        Ok(())
     }
 
     async fn emit_babe(&self) -> Result<(), String> {
@@ -1062,23 +1118,34 @@ impl Bridge {
             "settings_load" => self.refresh().await?,
             "settings_section" => {
                 let cat = text(msg, "category");
-                emit(v3_settings::section_frame(cat, &self.settings));
-                emit(v3_settings::rich_section_frame(
-                    cat,
-                    &self.settings,
-                    &self.user_data,
-                    &self.repo_root,
-                ));
-                if matches!(cat, "ai" | "user" | "babe") {
-                    emit(avatars::avatar_data_frame(
+                if v3_settings::is_node_only_category(cat) {
+                    return Ok(());
+                }
+                if cat == "logs" {
+                    self.emit_logs().await?;
+                } else if cat == "network" {
+                    self.emit_network().await?;
+                } else if cat == "app-data" {
+                    self.emit_appdata().await?;
+                } else {
+                    emit(v3_settings::section_frame(cat, &self.settings));
+                    emit(v3_settings::rich_section_frame(
+                        cat,
                         &self.settings,
                         &self.user_data,
                         &self.repo_root,
                     ));
-                    emit(avatars::avatar_library_frame(&self.repo_root));
-                }
-                if cat == "babe" {
-                    let _ = self.emit_babe().await;
+                    if matches!(cat, "ai" | "user" | "babe") {
+                        emit(avatars::avatar_data_frame(
+                            &self.settings,
+                            &self.user_data,
+                            &self.repo_root,
+                        ));
+                        emit(avatars::avatar_library_frame(&self.repo_root));
+                    }
+                    if cat == "babe" {
+                        let _ = self.emit_babe().await;
+                    }
                 }
             }
             "settings_set" => {
@@ -1089,12 +1156,74 @@ impl Bridge {
                 if msg["editor"] == true {
                     emit(json!({"type":"record_saved","id":path}));
                 }
+                if path.starts_with("logging.") {
+                    let _ = self.emit_logs().await;
+                } else if path.starts_with("proxy.") {
+                    self.last_proxy_test = None;
+                    let _ = self.emit_network().await;
+                }
             }
             "settings_section_action" => {
                 let cat = text(msg, "category");
                 let act = text(msg, "action");
                 let target = text(msg, "target");
+                if v3_settings::is_node_only_category(cat) {
+                    return Err(format!("Category '{cat}' requires the full Node backend."));
+                }
                 match (cat, act) {
+                    ("logs", "log-file") => {
+                        self.log_file = target.to_owned();
+                        self.emit_logs().await?;
+                    }
+                    ("logs", "log-level") => {
+                        self.log_level = if target.is_empty() { "all" } else { target }.to_owned();
+                        self.emit_logs().await?;
+                    }
+                    ("logs", "log-search") => {
+                        self.log_search = target.to_owned();
+                        self.emit_logs().await?;
+                    }
+                    ("logs", "logs-clear") => {
+                        self.client
+                            .rpc("logs:request", vec![json!("clear"), json!({})])
+                            .await?;
+                        self.emit_logs().await?;
+                    }
+                    ("logs", "logs-open-dir") => {
+                        self.client
+                            .rpc("logs:request", vec![json!("openDir"), json!({})])
+                            .await?;
+                    }
+                    ("logs", "refresh") => self.emit_logs().await?,
+                    ("network", "proxy-test") => {
+                        let res = self.client.rpc("proxy:test", vec![json!(target)]).await?;
+                        self.last_proxy_test = Some(res);
+                        self.emit_network().await?;
+                    }
+                    ("network", "refresh") => self.emit_network().await?,
+                    ("app-data", "data-open") => {
+                        self.client
+                            .rpc(
+                                "appdata:request",
+                                vec![json!("openDir"), json!({"category": target})],
+                            )
+                            .await?;
+                    }
+                    ("app-data", "data-clean" | "data-clean-safe") => {
+                        let cats = if act == "data-clean-safe" {
+                            json!(["logs", "downloads"])
+                        } else {
+                            json!([target])
+                        };
+                        self.client
+                            .rpc(
+                                "appdata:request",
+                                vec![json!("clean"), json!({"categories": cats})],
+                            )
+                            .await?;
+                        self.emit_appdata().await?;
+                    }
+                    ("app-data", "refresh") => self.emit_appdata().await?,
                     ("llm", "model-default") => {
                         let current = self.client.rpc("getSettings", vec![]).await?;
                         let patch = v3_settings::setting_patch(
@@ -1734,6 +1863,10 @@ async fn run(user_data: PathBuf, repo_root: PathBuf) -> Result<(), String> {
         catalog: Value::Null,
         history: vec![],
         code_root: String::new(),
+        log_file: String::new(),
+        log_level: "all".into(),
+        log_search: String::new(),
+        last_proxy_test: None,
     };
     let mut stdin_lines = BufReader::new(tokio::io::stdin()).lines();
     let mut pid = owner_pid;

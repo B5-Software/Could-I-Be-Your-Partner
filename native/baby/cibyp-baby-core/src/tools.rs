@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Native sandboxed core tools (~15 tools) for the lightweight Rust backend.
-use crate::llm::build_http_client;
+use crate::llm::build_http_client_with_proxy;
+use crate::proxy::ProxyConfig;
+use cibyp_protocol::logging;
 use cibyp_protocol::disk::{
     DataPaths, add_knowledge, add_memory, delete_knowledge, load_knowledge, load_memories,
     load_skills, load_todos, save_memories, save_todos,
@@ -411,10 +413,11 @@ pub struct ToolContext<'a> {
     pub workspace: &'a Path,
     pub paths: &'a DataPaths,
     pub sandbox_mode: &'a str,
-    pub proxy_url: Option<&'a str>,
+    pub proxy: &'a ProxyConfig,
 }
 
 pub async fn execute_native_tool(name: &str, args: &Value, ctx: &ToolContext<'_>) -> Value {
+    logging::debug("tools", format!("exec tool={name}"));
     let allow_outside = ctx.sandbox_mode == "danger-full-access";
     if ctx.sandbox_mode == "read-only" && !is_read_only_tool(name, args) {
         return json!({"ok": false, "error": "Read-only session"});
@@ -696,7 +699,7 @@ pub async fn execute_native_tool(name: &str, args: &Value, ctx: &ToolContext<'_>
             if !matches!(parsed.scheme(), "http" | "https") {
                 return json!({"ok": false, "error": "Only http/https URLs are supported"});
             }
-            let client = match build_http_client(20_000, ctx.proxy_url) {
+            let client = match build_http_client_with_proxy(20_000, ctx.proxy) {
                 Ok(c) => c,
                 Err(e) => return json!({"ok": false, "error": e}),
             };
@@ -721,7 +724,7 @@ pub async fn execute_native_tool(name: &str, args: &Value, ctx: &ToolContext<'_>
                 return json!({"ok": false, "error": "query is required"});
             }
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(5).clamp(1, 10) as usize;
-            let client = match build_http_client(15_000, ctx.proxy_url) {
+            let client = match build_http_client_with_proxy(15_000, ctx.proxy) {
                 Ok(c) => c,
                 Err(e) => return json!({"ok": false, "error": e}),
             };

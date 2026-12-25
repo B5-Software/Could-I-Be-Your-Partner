@@ -177,6 +177,25 @@ pub fn default_settings() -> Value {
         "sandbox": {
             "mode": "workspace-write"
         },
+        "proxy": {
+            "mode": "system",
+            "http": "",
+            "https": "",
+            "bypass": "localhost,127.0.0.1,::1"
+        },
+        "logging": {
+            "enabled": true,
+            "level": "info",
+            "dir": "",
+            "maxFileSizeMB": 10,
+            "maxTotalSizeMB": 100,
+            "maxFiles": 20,
+            "autoOverwrite": true,
+            "captureRenderer": true
+        },
+        "resources": {
+            "mirror": "cn"
+        },
         "webControl": {
             "enabled": false,
             "host": "127.0.0.1",

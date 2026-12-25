@@ -4,7 +4,9 @@
 //!   2. Transparently falls back to a built-in native async Rust HTTP downloader with the
 //!      exact same `aria2:*` task schema (`gid`, `status`, `totalLength`, `completedLength`,
 //!      `downloadSpeed`, `files`) when `aria2c` is not bundled (e.g. slim packages).
-use cibyp_baby_core::llm::build_http_client;
+use cibyp_baby_core::llm::{build_http_client, build_http_client_with_proxy};
+use cibyp_baby_core::proxy::ProxyConfig;
+use cibyp_protocol::logging;
 use futures::StreamExt;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -211,15 +213,22 @@ impl Aria2Manager {
         json!({"active": active, "waiting": waiting, "stopped": stopped})
     }
 
-    pub async fn add_uri(&self, url: &str, opts: &Value, proxy_url: Option<String>) -> Value {
+    pub async fn add_uri(&self, url: &str, opts: &Value, proxy: ProxyConfig) -> Value {
         let clean_url = url.trim();
         if !(clean_url.starts_with("http://") || clean_url.starts_with("https://")) {
             return json!({"ok": false, "error": "Only http:// and https:// URLs are supported"});
         }
+        let mut rpc_opts = opts.clone();
+        if let Some(obj) = rpc_opts.as_object_mut()
+            && let Some(p_url) = proxy.effective_url()
+        {
+            obj.entry("all-proxy").or_insert_with(|| json!(p_url));
+        }
         if let Ok(gid) = self
-            .rpc_call("aria2.addUri", vec![json!([clean_url]), opts.clone()])
+            .rpc_call("aria2.addUri", vec![json!([clean_url]), rpc_opts])
             .await
         {
+            logging::info("aria2", format!("queued via aria2c gid={gid} url={clean_url}"));
             return json!({"ok": true, "gid": gid});
         }
 
@@ -274,7 +283,7 @@ impl Aria2Manager {
         let url_bg = clean_url.to_owned();
         tokio::spawn(async move {
             let res: Result<(), String> = async {
-                let client = build_http_client(600_000, proxy_url.as_deref())?;
+                let client = build_http_client_with_proxy(600_000, &proxy)?;
                 let resp = client.get(&url_bg).send().await.map_err(|e| e.to_string())?;
                 if !resp.status().is_success() {
                     return Err(format!("HTTP {}", resp.status().as_u16()));
@@ -366,7 +375,7 @@ impl Aria2Manager {
                 "dir": dest.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
                 "out": dest.file_name().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
             });
-            return self.add_uri(&url, &opts, None).await;
+            return self.add_uri(&url, &opts, ProxyConfig::default()).await;
         }
         json!({"ok": false})
     }
