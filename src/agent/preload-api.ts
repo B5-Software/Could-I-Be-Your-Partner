@@ -18,7 +18,10 @@ const { preloadPath } = require('../shared/repo-paths') as {
   preloadPath: (...segments: string[]) => string;
 };
 
-const DEFAULT_PRELOAD = preloadPath('preload.js');
+const compiledPreload = path.join(__dirname, '..', 'preload', 'preload.js');
+const DEFAULT_PRELOAD = fs.existsSync(compiledPreload)
+  ? compiledPreload
+  : preloadPath('preload.js');
 
 interface PreloadBridge {
   invoke(channel: string, ...args: unknown[]): unknown;
@@ -91,6 +94,7 @@ function loadPreloadApi(
     exports: {},
     // preload.js 顶层只用 window.addEventListener 卸载订阅
     window: {
+      location: { protocol: '' },
       addEventListener() {},
       removeEventListener() {},
     },

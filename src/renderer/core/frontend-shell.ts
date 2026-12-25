@@ -566,7 +566,11 @@ export class FrontendShell {
     try {
       const items = await this.actions.history(mode);
       if (generation !== this.historyGeneration || this.frontend !== 'v2') return;
-      this.recent = items;
+      this.recent = Array.isArray(items)
+        ? items
+        : Array.isArray((items as unknown as { items?: Recent[] })?.items)
+          ? (items as unknown as { items: Recent[] }).items
+          : [];
       this.status.dataset.state = 'ready';
     } catch (error) {
       if (generation !== this.historyGeneration) return;

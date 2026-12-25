@@ -115,8 +115,9 @@ async function startFrontend(
   // Legacy Electron TUI owners used Chromium's --headless switch. Attach a
   // window in a separate client profile instead of asking that process to show
   // an invisible native window. Agent services and VM still belong to the owner.
+  const ownerUserData = app.getPath('userData');
   if (address.native) {
-    const profile = path.join(app.getPath('userData'), 'desktop-client');
+    const profile = path.join(ownerUserData, 'desktop-client');
     fs.mkdirSync(profile, { recursive: true });
     app.setPath('userData', profile);
   }
@@ -230,13 +231,46 @@ async function startFrontend(
     if (!window.isDestroyed()) window.webContents.send(channel, payload);
     if (splash && !splash.isDestroyed()) splash.webContents.send(channel, payload);
   };
-  const { sharedDesktop } = require('../gui-v3/owner.cjs') as {
-    sharedDesktop: (
-      client: BackendAddress,
-      publish: (channel: string, payload: unknown) => void,
-    ) => LocalDesktopEndpoint;
-  };
-  const desktopEndpoint = sharedDesktop(address, send);
+  const isRustBackend = address.engine === 'rust';
+  const desktopEndpoint: LocalDesktopEndpoint = isRustBackend
+    ? (() => {
+        const { nativeImage } = require('electron') as typeof import('electron');
+        const { createAvatarPresets } = require('./services/avatar-presets') as {
+          createAvatarPresets: (
+            dataDir: string,
+            getSettings: () => SettingsLike,
+            nativeImage: unknown,
+          ) => { request(action: unknown, args: unknown): Promise<unknown> };
+        };
+        const presets = createAvatarPresets(
+          path.join(ownerUserData, 'data'),
+          () => currentSettings,
+          nativeImage,
+        );
+        return {
+          request(channel: string, ...args: unknown[]) {
+            if (channel === 'window:toolHost') return undefined;
+            if (channel === 'window:avatarPresets') return presets.request(args[0], args[1]);
+            if (channel === 'window:avatarGenerate') {
+              return {
+                ok: false,
+                code: 'REQUIRES_NODE_BACKEND',
+                error: 'AI avatar generation requires the full Node backend.',
+              };
+            }
+            return undefined;
+          },
+          close() {},
+        };
+      })()
+    : (
+        require('../gui-v3/owner.cjs') as {
+          sharedDesktop: (
+            client: BackendAddress,
+            publish: (channel: string, payload: unknown) => void,
+          ) => LocalDesktopEndpoint;
+        }
+      ).sharedDesktop(address, send);
   const { createClientFilePicker } = require('../shared/client-file-picker') as {
     createClientFilePicker: (
       request: (channel: string, ...args: unknown[]) => Promise<unknown>,
@@ -285,9 +319,25 @@ async function startFrontend(
   }, 400);
   bootTimer.unref();
 
-  const source = ['api-facade.js', 'splash-preload.js']
-    .map((file) => fs.readFileSync(preloadPath(file), 'utf8'))
-    .join('\n');
+  const readPreloadChannelsSource = (file: string): string => {
+    const candidates = [
+      path.join(__dirname, '../preload', file),
+      preloadPath(file.replace(/\.js$/, '.ts')),
+      preloadPath(file),
+      preloadGeneratedPath(file === 'api-facade.js' ? 'preload.js' : file),
+    ];
+    for (const candidate of candidates) {
+      try {
+        if (!fs.existsSync(candidate)) continue;
+        const text = fs.readFileSync(candidate, 'utf8');
+        if (/ipcRenderer\.(?:invoke|send)\(['"][^'"]+['"]/.test(text)) return text;
+      } catch {
+        /* Try next preload candidate. */
+      }
+    }
+    throw new Error(`Failed to resolve preload IPC channels for ${file}`);
+  };
+  const source = ['api-facade.js', 'splash-preload.js'].map(readPreloadChannelsSource).join('\n');
   const channels = new Set(
     [...source.matchAll(/ipcRenderer\.(?:invoke|send)\(['"]([^'"]+)['"]/g)].map(
       (m) => m[1] as string,

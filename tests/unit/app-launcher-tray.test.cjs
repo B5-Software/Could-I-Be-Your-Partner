@@ -452,3 +452,37 @@ test('main process guards async native tray startup and broadcasts tray:state to
   assert.match(bridgeSrc, /if \(channel === 'tray:state'\)/);
   assert.match(bridgeSrc, /type: 'tray_prefs',\s*ownerTray: Boolean\(payload\?\.managed\)/);
 });
+
+test('frontend-window resolves real preload IPC channels and handles Rust backend desktop endpoint', () => {
+  const root = path.resolve(__dirname, '../..');
+  const compiledApiFacade = path.join(root, 'build/backend/preload/api-facade.js');
+  const compiledSplashPreload = path.join(root, 'build/backend/preload/splash-preload.js');
+  const combined =
+    fs.readFileSync(compiledApiFacade, 'utf8') +
+    '\n' +
+    fs.readFileSync(compiledSplashPreload, 'utf8');
+  const channels = new Set(
+    [...combined.matchAll(/ipcRenderer\.(?:invoke|send)\(['"]([^'"]+)['"]/g)].map((m) => m[1]),
+  );
+  assert.ok(channels.has('app:renderer-ready'), 'app:renderer-ready must be discovered');
+  assert.ok(channels.has('settings:get'), 'settings:get must be discovered');
+  assert.ok(channels.has('runtime:getLocation'), 'runtime:getLocation must be discovered');
+  assert.ok(channels.size > 400, `Expected >400 discovered IPC channels, got ${channels.size}`);
+
+  const fwSrc = fs.readFileSync(path.join(root, 'src/main/frontend-window.ts'), 'utf8');
+  assert.match(fwSrc, /path\.join\(__dirname,\s*'\.\.\/preload',\s*file\)/);
+  assert.match(fwSrc, /const isRustBackend = address\.engine === 'rust';/);
+
+  const { DEFAULT_PRELOAD, loadPreloadApi } = require('../../src/agent/preload-api');
+  const api = loadPreloadApi(
+    {
+      invoke: async () => ({}),
+      send: () => {},
+      on: () => {},
+      off: () => {},
+    },
+    { preloadPath: DEFAULT_PRELOAD },
+  );
+  assert.equal(typeof api.getSettings, 'function');
+  assert.equal(typeof api.rendererReady, 'function');
+});
