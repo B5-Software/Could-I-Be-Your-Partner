@@ -9,7 +9,11 @@ const { makeBridge } = require('../../src/gui-v3/bridge.cjs');
 const { workingTree } = require('../../src/main/services/code-working-tree');
 
 function fixture(t) {
-  const workspace = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'cibyp-code-'));
+  const rawWorkspace = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'cibyp-code-'));
+  const workspace =
+    typeof fs.realpathSync.native === 'function'
+      ? fs.realpathSync.native(rawWorkspace)
+      : rawWorkspace;
   const handlers = new Map();
   const files = require('../../src/main/ipc/files')({
     ipcMain: { handle: (name, func) => handlers.set(name, func) },

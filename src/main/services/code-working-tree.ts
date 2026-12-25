@@ -2,6 +2,7 @@
 'use strict';
 
 const path = require('node:path') as typeof import('node:path');
+const fsSync = require('node:fs') as typeof import('node:fs');
 const fs = require('node:fs/promises') as typeof import('node:fs/promises');
 const { execFile } = require('node:child_process') as typeof import('node:child_process');
 const { promisify } = require('node:util') as typeof import('node:util');
@@ -39,7 +40,15 @@ async function workingTree(
   file: string | null = '',
 ): Promise<WorkingTreeResult> {
   if (!directory || !path.isAbsolute(directory)) return { ok: true, changes: [] };
-  const root = path.resolve(directory);
+  let root = path.resolve(directory);
+  try {
+    root =
+      typeof fsSync.realpathSync.native === 'function'
+        ? fsSync.realpathSync.native(root)
+        : fsSync.realpathSync(root);
+  } catch {
+    /* keep resolved path if unreadable */
+  }
   const git = async (...args: string[]): Promise<string> =>
     (
       await run(
