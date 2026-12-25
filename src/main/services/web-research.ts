@@ -39,8 +39,9 @@ interface RequestOptions {
   maxBytes?: number;
   [key: string]: unknown;
 }
+type FetchInit = RequestInit & { dispatcher?: unknown };
 interface PublicDispatcher {
-  dispatcher?: RequestInit['dispatcher'];
+  dispatcher?: FetchInit['dispatcher'];
   dispose?(): Promise<unknown> | void;
 }
 interface VmInstanceLike {

@@ -131,11 +131,14 @@ function xdh(privB64: string | { d: string }, pubB64: string): string {
   });
   return b64url(diffieHellman({ privateKey: pk, publicKey: pub }));
 }
+function asBufferSource(value: Uint8Array | Buffer): BufferSource {
+  return value as unknown as BufferSource;
+}
 function concatBytes(arrs: Uint8Array[]): Buffer {
   return Buffer.concat(arrs.map((a) => Buffer.from(a)));
 }
 async function sha256(data: Uint8Array): Promise<Uint8Array> {
-  return new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', asBufferSource(data)));
 }
 async function hkdf(
   ikm: Uint8Array,
@@ -143,11 +146,19 @@ async function hkdf(
   info: Uint8Array,
   len: number,
 ): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey('raw', ikm, { name: 'HKDF', hash: 'SHA-256' }, false, [
-    'deriveBits',
-  ]);
+  const key = await crypto.subtle.importKey(
+    'raw',
+    asBufferSource(ikm),
+    { name: 'HKDF', hash: 'SHA-256' },
+    false,
+    ['deriveBits'],
+  );
   return new Uint8Array(
-    await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, key, len * 8),
+    await crypto.subtle.deriveBits(
+      { name: 'HKDF', hash: 'SHA-256', salt: asBufferSource(salt), info: asBufferSource(info) },
+      key,
+      len * 8,
+    ),
   );
 }
 async function aesEncrypt(
@@ -155,12 +166,20 @@ async function aesEncrypt(
   data: Uint8Array,
   aad: Uint8Array,
 ): Promise<{ iv: Uint8Array; ct: Uint8Array }> {
-  const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, [
-    'encrypt',
-  ]);
+  const key = await crypto.subtle.importKey(
+    'raw',
+    asBufferSource(keyBytes),
+    { name: 'AES-GCM' },
+    false,
+    ['encrypt'],
+  );
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(
-    await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, data),
+    await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv: asBufferSource(iv), additionalData: asBufferSource(aad) },
+      key,
+      asBufferSource(data),
+    ),
   );
   return { iv, ct };
 }
@@ -170,11 +189,19 @@ async function aesDecrypt(
   ct: Uint8Array,
   aad: Uint8Array,
 ): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, [
-    'decrypt',
-  ]);
+  const key = await crypto.subtle.importKey(
+    'raw',
+    asBufferSource(keyBytes),
+    { name: 'AES-GCM' },
+    false,
+    ['decrypt'],
+  );
   return new Uint8Array(
-    await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, ct),
+    await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: asBufferSource(iv), additionalData: asBufferSource(aad) },
+      key,
+      asBufferSource(ct),
+    ),
   );
 }
 async function x3dhInit(
@@ -1481,7 +1508,11 @@ class CibypImService {
       'encrypt',
     ]);
     const ct = new Uint8Array(
-      await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, aesKey, plain),
+      await crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv: asBufferSource(iv), additionalData: asBufferSource(aad) },
+        aesKey,
+        asBufferSource(plain),
+      ),
     );
     const fd = new FormData();
     fd.append('file', new Blob([ct], { type: 'application/octet-stream' }), 'enc.bin');
@@ -1521,7 +1552,7 @@ class CibypImService {
     if (key) {
       const aesKey = await crypto.subtle.importKey(
         'raw',
-        unb64url(key),
+        asBufferSource(unb64url(key)),
         { name: 'AES-GCM' },
         false,
         ['decrypt'],
@@ -1530,11 +1561,11 @@ class CibypImService {
         await crypto.subtle.decrypt(
           {
             name: 'AES-GCM',
-            iv: unb64url(iv || ''),
-            additionalData: TE.encode('CIBYP-IM:FILE:v1'),
+            iv: asBufferSource(unb64url(iv || '')),
+            additionalData: asBufferSource(TE.encode('CIBYP-IM:FILE:v1')),
           },
           aesKey,
-          encBytes,
+          asBufferSource(encBytes),
         ),
       );
       if (this.fileAccess) await this.fileAccess.write(savePath, Buffer.from(plain));

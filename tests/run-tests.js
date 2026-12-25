@@ -32,7 +32,7 @@ function readMainSource() {
       .map((file) => fs.readFileSync(path.join(root, dir, file), 'utf8'))
       .join('\n');
   return (
-    fs.readFileSync(path.join(root, 'main.js'), 'utf8') +
+    fs.readFileSync(path.join(root, 'main.ts'), 'utf8') +
     '\n' +
     dirs.flatMap((dir) => sourceFiles(dir)).join('\n')
   );
@@ -40,7 +40,7 @@ function readMainSource() {
 function readPreloadSource() {
   const fs = require('node:fs'),
     path = require('node:path');
-  return ['preload.js', 'api-facade.js']
+  return ['preload.ts', 'api-facade.ts']
     .map((file) => fs.readFileSync(path.join(__dirname, '../src/preload', file), 'utf8'))
     .join('\n');
 }
@@ -1886,7 +1886,7 @@ test('PCB-EDA: preload exposes pcb APIs (main + sub window)', () => {
     assert.ok(preloadContent.includes(api), 'main preload missing: ' + api);
   }
   const subPreload = fs.readFileSync(
-    path_.join(__dirname, '../src/preload/pcbeda-preload.js'),
+    path_.join(__dirname, '../src/preload/pcbeda-preload.ts'),
     'utf-8',
   );
   for (const api of [
@@ -4017,12 +4017,16 @@ test('preload.js: updatesCheck / updatesSave / updatesOpenRelease 暴露', () =>
     '缺 updatesCheck',
   );
   assert.ok(
-    preloadContent2.includes("updatesSave: (cfg) => ipcRenderer.invoke('updates:save', cfg)"),
+    /updatesSave:\s*\(cfg(?:\s*:\s*[^)]+)?\)\s*=>\s*ipcRenderer\.invoke\('updates:save',\s*cfg\)/.test(
+      preloadContent2,
+    ),
     '缺 updatesSave',
   );
   assert.ok(
     preloadContent2.includes(
-      "updatesOpenRelease: (url) => ipcRenderer.invoke('updates:openRelease', url)",
+      /updatesOpenRelease:\s*\(url(?:\s*:\s*[^)]+)?\)\s*=>\s*ipcRenderer\.invoke\('updates:openRelease',\s*url\)/.test(
+        preloadContent2,
+      ),
     ),
     '缺 updatesOpenRelease',
   );
@@ -8825,7 +8829,7 @@ test('自动化 UI/IPC 接线（nav/页面/Monaco 编辑器/分发回执）', ()
   );
   const preloadContent = readPreloadSource();
   const editorPreload = fs.readFileSync(
-    require('path').join(__dirname, '../src/preload/automation-editor-preload.js'),
+    require('path').join(__dirname, '../src/preload/automation-editor-preload.ts'),
     'utf-8',
   );
   const mainContent = readMainSource();

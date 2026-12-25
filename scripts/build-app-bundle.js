@@ -35,6 +35,16 @@ function emitLegacySharedScripts() {
     if (!fs.existsSync(src)) throw new Error('Missing compiled shared script: ' + name);
     fs.copyFileSync(src, path.join(outDir, name));
   }
+  const hostScript = path.join(root, 'build/backend/agent/host.js');
+  if (!fs.existsSync(hostScript)) throw new Error('Missing compiled shared script: agent/host.js');
+  const hostClassic = fs
+    .readFileSync(hostScript, 'utf8')
+    .replace(
+      /^module\.exports = AgentHostKit;$/m,
+      'if (typeof module !== "undefined" && module.exports) module.exports = AgentHostKit;',
+    )
+    .replace(/^\/\/# sourceMappingURL=.*$/m, '');
+  fs.writeFileSync(path.join(outDir, 'agent-host.js'), hostClassic);
   const prompts = path.join(root, 'build/backend/shared/locales/agent-prompts.js');
   if (!fs.existsSync(prompts)) throw new Error('Missing compiled shared script: agent-prompts.js');
   fs.copyFileSync(prompts, path.join(outDir, 'agent-prompts.js'));
@@ -199,22 +209,22 @@ async function buildApp() {
     },
   });
   await esbuild.build({
-    entryPoints: [path.join(preloadDirectory, 'preload.js')],
+    entryPoints: [path.join(preloadDirectory, 'preload.ts')],
     outfile: path.join(preloadDirectory, 'generated/browser-preload.js'),
     bundle: true,
     platform: 'browser',
     format: 'iife',
     target: 'chrome120',
-    alias: { electron: path.join(preloadDirectory, 'browser-electron.js') },
+    alias: { electron: path.join(preloadDirectory, 'browser-electron.ts') },
     define: { 'process.platform': 'window.cibypPlatform', __CIBYP_RUST__: 'false' },
   });
   const preloads = fs
     .readdirSync(preloadDirectory)
-    .filter((file) => file === 'preload.js' || file.endsWith('-preload.js'));
+    .filter((file) => file === 'preload.ts' || file.endsWith('-preload.ts'));
   for (const page of Object.values(require('../build/backend/shared/browser-pages.js'))) {
     await esbuild.build({
       stdin: {
-        contents: "require('./preload.js'); require('./" + page + "-preload.js');",
+        contents: "require('./preload.ts'); require('./" + page + "-preload.ts');",
         resolveDir: preloadDirectory,
       },
       outfile: path.join(preloadDirectory, 'generated/browser-' + page + '-preload.js'),
@@ -222,14 +232,15 @@ async function buildApp() {
       platform: 'browser',
       format: 'iife',
       target: 'chrome120',
-      alias: { electron: path.join(preloadDirectory, 'browser-electron.js') },
+      alias: { electron: path.join(preloadDirectory, 'browser-electron.ts') },
       define: { 'process.platform': 'window.cibypPlatform', __CIBYP_RUST__: 'false' },
     });
   }
   const surfaces = require('../src/gui-v3/surfaces.cjs').pages;
   for (const page of ['', ...Object.values(surfaces)]) {
     const preload = page ? page + '-preload.js' : 'preload.js';
-    const source = page.startsWith('voice-') ? 'voice-preload.js' : preload;
+    const preloadSource = page ? page + '-preload.ts' : 'preload.ts';
+    const source = page.startsWith('voice-') ? 'voice-preload.ts' : preloadSource;
     const isolated = page === 'vm-desktop' || page.startsWith('voice-');
     const preamble =
       "window.cibypPlatform='win32';" +
@@ -238,7 +249,7 @@ async function buildApp() {
       stdin: {
         contents:
           preamble +
-          (isolated ? '' : "require('./preload.js');") +
+          (isolated ? '' : "require('./preload.ts');") +
           (page ? "require('./" + source + "');" : ''),
         resolveDir: preloadDirectory,
       },
@@ -247,7 +258,7 @@ async function buildApp() {
       platform: 'browser',
       format: 'iife',
       target: 'chrome120',
-      alias: { electron: path.join(preloadDirectory, 'browser-electron.js') },
+      alias: { electron: path.join(preloadDirectory, 'browser-electron.ts') },
       define: { 'process.platform': '"win32"', __CIBYP_RUST__: 'true' },
     });
   }

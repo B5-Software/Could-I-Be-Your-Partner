@@ -648,7 +648,7 @@ async function fetchLLMWithRetry(cfg: FetchLLMConfig): Promise<FetchLLMResult> {
         : { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
       const resp = await fetch(currentEndpoint, {
         method: 'POST',
-        headers,
+        headers: headers as HeadersInit,
         body: JSON.stringify(reqBody),
         signal: opts.signal ? AbortSignal.any([controller.signal, opts.signal]) : controller.signal,
       });

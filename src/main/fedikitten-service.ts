@@ -58,7 +58,10 @@ async function detectMime(filePath: string, bytes: Uint8Array | null): Promise<s
   return EXT_MIME[path.extname(filePath).toLowerCase()] || '';
 }
 
-type FetchDispatcher = NonNullable<RequestInit['dispatcher']>;
+interface FetchDispatcher {
+  close?(): unknown;
+}
+type FetchInit = RequestInit & { dispatcher?: FetchDispatcher };
 interface ProxyAgentConstructor {
   new (url: string): FetchDispatcher;
 }
@@ -446,7 +449,7 @@ class FediKittenService {
   }
 
   _requestOptions(extra: RequestInit = {}): RequestInit {
-    const opts = { ...extra };
+    const opts: FetchInit = { ...extra };
     if (this.dispatcher) opts.dispatcher = this.dispatcher;
     return opts;
   }
@@ -1088,7 +1091,11 @@ class FediKittenService {
       return { ok: false, error: `读取文件失败: ${(e as { message?: string }).message}` };
     }
     const fd = new FormData();
-    fd.append('file', new Blob([bytes], { type: mime }), path.basename(filePath));
+    fd.append(
+      'file',
+      new Blob([bytes as unknown as BlobPart], { type: mime }),
+      path.basename(filePath),
+    );
     if (description) fd.append('description', description);
     let res;
     try {
@@ -1205,9 +1212,7 @@ class FediKittenService {
           aria2Manager: {
             ensureStarted(): Promise<unknown>;
             addUri(url: string, opts: Record<string, unknown>): Promise<string>;
-            tellStatus(
-              gid: string,
-            ): Promise<{
+            tellStatus(gid: string): Promise<{
               status?: string;
               files?: Array<{ path?: string }>;
               completedLength?: string;

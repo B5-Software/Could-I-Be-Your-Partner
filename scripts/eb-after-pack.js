@@ -48,8 +48,8 @@ module.exports = async function afterPack(context) {
   );
   const preloads = fs
     .readdirSync(path.join(__dirname, '../src/preload'))
-    .filter((file) => file === 'preload.js' || file.endsWith('-preload.js'))
-    .map((file) => `/src/preload/generated/${file}`);
+    .filter((file) => file === 'preload.ts' || file.endsWith('-preload.ts'))
+    .map((file) => `/src/preload/generated/${file.replace(/\.ts$/, '.js')}`);
   const v3Preloads = fs
     .readdirSync(path.join(__dirname, '../src/preload/generated'))
     .filter((file) => file.startsWith('v3-') && file.endsWith('.js'))

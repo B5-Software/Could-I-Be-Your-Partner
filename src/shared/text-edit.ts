@@ -154,6 +154,6 @@ declare function i18nToolReturn(
 
   const api = { replace };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  const maybeWindow = (globalThis as { window?: Record<string, unknown> }).window;
+  const maybeWindow = (globalThis as unknown as { window?: Record<string, unknown> }).window;
   if (maybeWindow) maybeWindow.CibypTextEdit = api;
 })();

@@ -6,7 +6,7 @@ const root = path.resolve(__dirname, '..');
 const channels = new Set();
 for (const name of fs
   .readdirSync(path.join(root, 'src/preload'))
-  .filter((v) => v === 'api-facade.js' || v.endsWith('-preload.js'))) {
+  .filter((v) => v === 'api-facade.ts' || v.endsWith('-preload.ts'))) {
   const source = fs.readFileSync(path.join(root, 'src/preload', name), 'utf8');
   for (const match of source.matchAll(/ipcRenderer\.(?:invoke|send)\(['"]([^'"]+)['"]/g))
     channels.add(match[1]);

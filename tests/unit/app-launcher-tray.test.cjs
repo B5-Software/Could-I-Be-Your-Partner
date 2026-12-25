@@ -441,7 +441,7 @@ test('CIBYP-CAD display labels contain no CIPYP-CAD typo across zh/en/de and V3'
 
 test('main process guards async native tray startup and broadcasts tray:state to V3 bridge', () => {
   const root = path.resolve(__dirname, '../..');
-  const mainSrc = fs.readFileSync(path.join(root, 'src/main/main.js'), 'utf8');
+  const mainSrc = fs.readFileSync(path.join(root, 'src/main/main.ts'), 'utf8');
   const bridgeSrc = fs.readFileSync(path.join(root, 'src/gui-v3/bridge.cjs'), 'utf8');
   assert.match(mainSrc, /let nativeTrayStarting = false;/);
   assert.match(mainSrc, /eventBus\?\.publish\('tray:state'/);
