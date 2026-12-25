@@ -13,6 +13,15 @@ async function buildApp() {
   if (process.platform === 'win32') require('./lib/ime-index.cjs').prepareImeIndex(root);
   require('./lib/i18n-build.cjs').buildI18nArtifacts(root);
   require('./lib/settings-catalog.cjs').buildSettingsCatalog(root);
+  {
+    const bundledSkills = require('../src/data/bundled-skills').BUNDLED_SKILLS || [];
+    const outDir = path.join(root, 'src/shared/generated');
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(outDir, 'bundled-skills.json'),
+      JSON.stringify(bundledSkills, null, 2) + '\n',
+    );
+  }
   require('./generate-interface-icons.cjs');
   const widgetWorker = await esbuild.build({
     entryPoints: [path.join(root, 'src/renderer/core/interactive-worker.ts')],

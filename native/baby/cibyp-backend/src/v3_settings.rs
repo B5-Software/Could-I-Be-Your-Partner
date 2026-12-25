@@ -3,6 +3,7 @@
 //! (Model Pool, Network Proxy, Logs Viewer, App-Data Storage, Resources, Runtime, MCP, Updates),
 //! and forms shared by the Rust backend owner and native V3 bridge.
 use crate::runtime_resources;
+use crate::updater::app_version;
 use cibyp_baby_core::llm::{LlmConfig, model_entries};
 use cibyp_baby_core::proxy::ProxyConfig;
 use cibyp_protocol::disk::read_json_or;
@@ -202,6 +203,10 @@ fn field_value(settings: &Value, cfg: &LlmConfig, path: &str) -> Value {
         "logging.autoOverwrite" => json!(settings.pointer("/logging/autoOverwrite").and_then(Value::as_bool).unwrap_or(true)),
         "resources.mirror" => json!(settings.pointer("/resources/mirror").and_then(Value::as_str).unwrap_or("cn")),
         "trayEnabled" => json!(settings.get("trayEnabled").and_then(Value::as_bool).unwrap_or(true)),
+        "updates.autoCheckEnabled" => json!(settings.pointer("/updates/autoCheckEnabled").and_then(Value::as_bool).unwrap_or(true)),
+        "updates.autoDownload" => json!(settings.pointer("/updates/autoDownload").and_then(Value::as_bool).unwrap_or(false)),
+        "updates.intervalHours" => json!(settings.pointer("/updates/intervalHours").and_then(Value::as_u64).unwrap_or(24)),
+        "updates.channel" => json!(settings.pointer("/updates/channel").and_then(Value::as_str).unwrap_or("stable")),
         _ => settings
             .pointer(&format!("/{}", path.replace('.', "/")))
             .cloned()
@@ -530,6 +535,224 @@ pub fn format_bytes(n: u64) -> String {
     }
 }
 
+fn format_timestamp_ms(ms: u64) -> String {
+    if ms == 0 {
+        return String::new();
+    }
+    let secs = (ms / 1000) as i64;
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    let hour = sod / 3600;
+    let min = (sod % 3600) / 60;
+    // Howard Hinnant civil-from-days algorithm
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    format!("{year:04}-{m:02}-{d:02} {hour:02}:{min:02} UTC")
+}
+
+pub fn updates_rich_section(
+    settings: &Value,
+    status: &Value,
+    check_result: Option<&Value>,
+    repo_root: &Path,
+) -> Value {
+    let zh = settings["language"].as_str().unwrap_or("zh-CN") == "zh-CN";
+    let upd = &settings["updates"];
+    let last = upd.get("lastResult").filter(|v| v.is_object());
+    let phase = status["phase"].as_str().unwrap_or("idle");
+    let source = status
+        .pointer("/installation/source")
+        .and_then(Value::as_str)
+        .unwrap_or(if is_sealed_build() { "release" } else { "development" });
+    let raw_err = check_result
+        .and_then(|c| c["error"].as_str())
+        .or_else(|| if phase == "error" { status["error"].as_str() } else { None })
+        .unwrap_or("")
+        .trim();
+    let no_releases = raw_err.eq_ignore_ascii_case("no releases found");
+    let latest_obj = check_result
+        .filter(|c| c["ok"] == true)
+        .and_then(|c| c.get("latest"))
+        .or(last);
+    let update_available = if let Some(c) = check_result.filter(|c| c["ok"] == true) {
+        c["updateAvailable"] == true
+    } else if phase == "available" || phase == "ready" || phase == "downloading" {
+        true
+    } else {
+        last.and_then(|l| l["updateAvailable"].as_bool()).unwrap_or(false)
+    };
+
+    let cur_ver = check_result
+        .and_then(|c| c["current"].as_str())
+        .or_else(|| status["currentVersion"].as_str())
+        .map(str::to_owned)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| app_version(repo_root));
+    let cur_clean = cur_ver.trim_start_matches(['v', 'V']);
+    let latest_ver = latest_obj
+        .and_then(|o| o["version"].as_str())
+        .or_else(|| status["version"].as_str())
+        .unwrap_or("")
+        .trim_start_matches(['v', 'V']);
+
+    let checked_ms = upd["lastCheckedAt"].as_u64().unwrap_or(0);
+    let checked_text = if checked_ms > 0 {
+        format_timestamp_ms(checked_ms)
+    } else if zh {
+        "尚未检查".into()
+    } else {
+        "Never".into()
+    };
+    let channel = upd["channel"].as_str().unwrap_or("stable");
+    let channel_label = if channel == "all" {
+        if zh { "全部版本（含预发布）" } else { "All (incl. prereleases)" }
+    } else if zh {
+        "仅稳定版"
+    } else {
+        "Stable only"
+    };
+    let source_label = match source {
+        "launcher" => if zh { "启动器托管安装" } else { "Launcher managed" },
+        "release" => if zh { "官方发行版" } else { "Official release" },
+        _ => if zh { "源码开发构建" } else { "Development build" },
+    };
+
+    let downloaded = status["downloaded"].as_u64().unwrap_or(0);
+    let total = status["total"].as_u64().unwrap_or(0);
+    let status_text: String = if no_releases {
+        (if zh { "当前通道暂无已发布版本" } else { "No published releases on this channel" }).into()
+    } else if phase == "checking" {
+        (if zh { "正在检查更新..." } else { "Checking for updates..." }).into()
+    } else if phase == "downloading" {
+        if total > 0 {
+            let pct = (downloaded.saturating_mul(100) / total).min(100);
+            format!(
+                "{} {pct}% ({} / {})",
+                if zh { "正在下载更新" } else { "Downloading update" },
+                format_bytes(downloaded),
+                format_bytes(total)
+            )
+        } else {
+            format!(
+                "{} ({})",
+                if zh { "正在下载更新" } else { "Downloading update" },
+                format_bytes(downloaded)
+            )
+        }
+    } else if phase == "ready" {
+        (if zh { "更新包已下载并校验完成，可立即安装" } else { "Update verified and ready to install" }).into()
+    } else if phase == "installing" {
+        (if zh { "正在启动更新安装程序..." } else { "Launching update installer..." }).into()
+    } else if update_available {
+        (if zh { "发现新版本" } else { "Update available" }).into()
+    } else if check_result.is_some_and(|c| c["ok"] == true) || phase == "current" {
+        (if zh { "当前已是最新版本" } else { "You are up to date" }).into()
+    } else if phase == "error" {
+        (if zh { "更新检查失败" } else { "Update error" }).into()
+    } else if zh {
+        "空闲".into()
+    } else {
+        "Idle".into()
+    };
+
+    let markdown: String = latest_obj
+        .and_then(|o| o["body"].as_str())
+        .or_else(|| status["releaseNotes"].as_str())
+        .unwrap_or("")
+        .chars()
+        .take(8000)
+        .collect();
+
+    let mut toolbar = vec![json!({
+        "action": "updates-check",
+        "target": "",
+        "label": if zh { "立即检查更新" } else { "Check Now" },
+        "primary": phase != "ready"
+    })];
+    if phase != "ready" && (source != "development" || update_available) {
+        toolbar.push(json!({
+            "action": "updates-download",
+            "target": "",
+            "label": if zh { "下载更新" } else { "Download Update" },
+            "disabled": phase == "downloading" || phase == "checking"
+        }));
+    }
+    if phase == "ready" {
+        toolbar.push(json!({
+            "action": "updates-install",
+            "target": "",
+            "label": if zh { "立即安装更新" } else { "Install Update" },
+            "primary": true
+        }));
+    }
+    toolbar.push(json!({
+        "action": "updates-open-release",
+        "target": "",
+        "label": if zh { "打开发布页面" } else { "Open Release Page" }
+    }));
+
+    let hint = if no_releases {
+        if zh { "当前所选更新通道暂无已发布的 GitHub Release，可尝试切换为「全部版本」通道。" } else { "No releases published on the selected channel yet; try switching to All releases." }
+    } else if source == "development" {
+        if zh { "当前为源码开发构建，仍可检查 GitHub Releases、查看发行说明或下载安装包。" } else { "Running a local development build. You can check GitHub Releases, inspect notes, or download installers." }
+    } else if zh {
+        "通过 GitHub Releases（自动支持国内加速镜像与 SHA-256 校验）获取软件更新。"
+    } else {
+        "Fetches updates from GitHub Releases with CN mirror fallback and SHA-256 verification."
+    };
+
+    let rows = if markdown.is_empty() {
+        vec![json!({
+            "id": "updates-info",
+            "label": source_label,
+            "detail": hint,
+            "badge": channel_label
+        })]
+    } else {
+        vec![]
+    };
+
+    json!({
+        "type": "rich_section",
+        "section": {
+            "category": "updates",
+            "title": if zh { "软件更新" } else { "Software Updates" },
+            "subtitle": "GitHub Releases · B5-Software/Could-I-Be-Your-Partner",
+            "status": status_text,
+            "error": if !raw_err.is_empty() && !no_releases { raw_err } else { "" },
+            "kpis": [
+                {
+                    "label": if zh { "当前版本" } else { "Current Version" },
+                    "value": if cur_clean.is_empty() { "—".into() } else { format!("v{cur_clean}") },
+                    "sub": source_label
+                },
+                {
+                    "label": if zh { "最新版本" } else { "Latest Version" },
+                    "value": if latest_ver.is_empty() { "—".into() } else { format!("v{latest_ver}") },
+                    "sub": status_text,
+                    "tone": if update_available { "accent" } else { "" }
+                },
+                {
+                    "label": if zh { "上次检查" } else { "Last Checked" },
+                    "value": checked_text,
+                    "sub": channel_label
+                }
+            ],
+            "toolbar": toolbar,
+            "rows": rows,
+            "markdown": markdown
+        }
+    })
+}
+
 pub fn logs_rich_section(
     settings: &Value,
     status: &Value,
@@ -832,8 +1055,8 @@ pub fn rich_section_frame(
         "runtime" => {
             title = if zh { "后端引擎状态" } else { "Backend Engine Status" }.into();
             subtitle = format!(
-                "Rust ({}) · {}",
-                env!("CARGO_PKG_VERSION"),
+                "Rust (v{}) · {}",
+                app_version(repo_root),
                 if is_sealed_build() { "Sealed" } else { "Dev" }
             );
             rows.push(json!({
@@ -870,16 +1093,7 @@ pub fn rich_section_frame(
             }
         }
         "updates" => {
-            title = if zh { "版本与更新" } else { "Version & Updates" }.into();
-            subtitle = format!("cibyp-backend-rs v{}", env!("CARGO_PKG_VERSION"));
-            rows.push(json!({
-                "id": "current",
-                "label": if zh { "当前运行版本" } else { "Current Version" },
-                "sub": if is_sealed_build() { "Sealed Slim Release" } else { "Local Development Build" },
-                "value": format!("v{}", env!("CARGO_PKG_VERSION")),
-                "badge": "RUST",
-                "tone": "green"
-            }));
+            return updates_rich_section(settings, &json!({"phase": "idle", "currentVersion": app_version(repo_root)}), None, repo_root);
         }
         "webcontrol" => {
             title = if zh { "WebUI 控制服务" } else { "WebUI Control Server" }.into();

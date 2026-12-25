@@ -9,6 +9,7 @@ mod remote_v2;
 mod runtime_resources;
 mod switcher;
 mod terminal;
+mod updater;
 mod v3_bridge;
 mod v3_settings;
 
@@ -27,9 +28,9 @@ use cibyp_protocol::discovery::{
 use cibyp_protocol::disk::{
     DataPaths, add_knowledge, add_memory, atomic_write_json, clear_auto_memories,
     default_babe_relationship, delete_knowledge, delete_memory, delete_skill, edit_auto_memory,
-    load_auto_memories, load_babe_relationship, load_knowledge, load_memories, load_skills,
-    load_todos, mutate_todos, read_json_or, remove_auto_memory, save_babe_relationship,
-    save_skill, save_todos, update_knowledge, update_memory,
+    load_auto_memories, load_babe_relationship, load_bundled_skills, load_knowledge, load_memories,
+    load_skills, load_todos, mutate_todos, read_json_or, remove_auto_memory,
+    save_babe_relationship, save_skill, save_todos, update_knowledge, update_memory,
 };
 use cibyp_protocol::logging::{self, LogLevel};
 use cibyp_protocol::instance_lock::{LockAcquireResult, acquire_instance_lock};
@@ -228,6 +229,7 @@ struct ServerState {
     remote: Arc<RemoteV2State>,
     aria2: Arc<aria2::Aria2Manager>,
     terminals: Arc<terminal::TerminalManager>,
+    updater: Arc<updater::UpdateManager>,
     token: String,
     web_sessions: Mutex<HashMap<String, u64>>,
     web_password: Option<String>,
@@ -324,7 +326,7 @@ async fn handle_http(
                 "service": "cibyp-backend",
                 "protocol": 1,
                 "engine": "rust",
-                "version": env!("CARGO_PKG_VERSION"),
+                "version": updater::app_version(&state.repo_root),
                 "features": features_json("rust")
             }),
         ));
@@ -860,7 +862,7 @@ async fn dispatch_rpc(state: &Arc<ServerState>, method: &str, args: Vec<Value>) 
         }
         "chat:appearance" => {
             let s = state.runtime.get_settings().await;
-            json!({"result": avatars::avatar_data_frame(&s, &state.runtime.paths.user_data, &state.repo_root)})
+            json!({"result": avatars::chat_appearance(&s, &state.runtime.paths.user_data, &state.repo_root)})
         }
         "logs:request" => {
             let op = args.first().and_then(Value::as_str).unwrap_or("status");
@@ -1229,10 +1231,41 @@ async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -
             }
         }
         "skills:list" => json!({ "result": load_skills(&state.runtime.paths) }),
+        "skills:bundled" => json!({ "result": load_bundled_skills(&state.repo_root) }),
+        "skills:get" | "skill-editor:getSkill" => {
+            let id = args
+                .first()
+                .and_then(|v| v.as_str().or_else(|| v.get("id").and_then(Value::as_str)))
+                .unwrap_or("");
+            if let Some(user_sk) = load_skills(&state.runtime.paths)
+                .into_iter()
+                .find(|s| s["id"].as_str() == Some(id))
+            {
+                json!({ "result": { "ok": true, "skill": user_sk, "readonly": false } })
+            } else if let Some(bundled_sk) = load_bundled_skills(&state.repo_root)
+                .into_iter()
+                .find(|s| s["id"].as_str() == Some(id))
+            {
+                json!({ "result": { "ok": true, "skill": bundled_sk, "readonly": true } })
+            } else {
+                json!({ "result": { "ok": false, "error": format!("Skill not found: {id}") } })
+            }
+        }
         "skills:create" | "skills:update" => {
-            let payload = args.first().cloned().unwrap_or_else(|| json!({}));
+            let payload = if args.len() >= 2 && args[0].is_string() && args[1].is_object() {
+                let mut obj = args[1].clone();
+                if obj.get("id").and_then(Value::as_str).unwrap_or("").is_empty() {
+                    obj["id"] = args[0].clone();
+                }
+                obj
+            } else {
+                args.first().cloned().unwrap_or_else(|| json!({}))
+            };
             match save_skill(&state.runtime.paths, payload) {
-                Ok(skill) => json!({ "result": { "ok": true, "skill": skill } }),
+                Ok(skill) => {
+                    state.runtime.publish("skills:changed", json!({})).await;
+                    json!({ "result": { "ok": true, "skill": skill } })
+                }
                 Err(e) => json!({ "result": { "ok": false, "error": e } }),
             }
         }
@@ -1241,7 +1274,11 @@ async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -
                 .first()
                 .and_then(|v| v.as_str().or_else(|| v.get("id").and_then(Value::as_str)))
                 .unwrap_or("");
-            json!({ "result": { "ok": delete_skill(&state.runtime.paths, id) } })
+            let ok = delete_skill(&state.runtime.paths, id);
+            if ok {
+                state.runtime.publish("skills:changed", json!({})).await;
+            }
+            json!({ "result": { "ok": ok } })
         }
         "tools:list" => {
             let settings = state.runtime.get_settings().await;
@@ -1409,13 +1446,50 @@ async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -
             let gid = args.first().and_then(Value::as_str).unwrap_or("");
             json!({ "result": state.aria2.remove_result(gid).await })
         }
-        "avatar-frames:list" | "avatars:library" => {
-            json!({ "result": avatars::avatar_library_frame(&state.repo_root) })
+        "avatar-frames:list" => {
+            let s = state.runtime.get_settings().await;
+            json!({ "result": avatars::list_frame_catalog(&s, &state.runtime.paths.user_data, &state.repo_root) })
+        }
+        "avatar-frames:get" => {
+            let id = args
+                .first()
+                .and_then(|v| v.as_str().or_else(|| v.get("id").and_then(Value::as_str)))
+                .unwrap_or("");
+            match avatars::get_frame_svg(&state.runtime.paths.user_data, &state.repo_root, id) {
+                Ok(v) => json!({ "result": v }),
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
+        "avatar:encodeFile" => {
+            let file = args.first().and_then(Value::as_str).unwrap_or("");
+            match avatars::encode_avatar_file(file, &state.runtime.paths.user_data) {
+                Ok(v) => json!({ "result": v }),
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
+        "avatars:library" => {
+            let s = state.runtime.get_settings().await;
+            json!({ "result": avatars::avatar_library_frame(&s, &state.runtime.paths.user_data, &state.repo_root) })
         }
         "avatars:data" => {
             let s = state.runtime.get_settings().await;
             json!({ "result": avatars::avatar_data_frame(&s, &state.runtime.paths.user_data, &state.repo_root) })
         }
+        "updates:status" => json!({ "result": state.updater.status().await }),
+        "updates:check" => {
+            let s = state.runtime.get_settings().await;
+            json!({ "result": state.updater.check(&s, &state.runtime).await })
+        }
+        "updates:start" => {
+            let s = state.runtime.get_settings().await;
+            json!({ "result": state.updater.start_download(&s, &state.runtime).await })
+        }
+        "updates:install" => json!({ "result": state.updater.install().await }),
+        "updates:open-release" => {
+            let s = state.runtime.get_settings().await;
+            json!({ "result": state.updater.open_release_page(&s).await })
+        }
+        "app:getVersion" => json!({ "result": updater::app_version(&state.repo_root) }),
         "logs:request" => {
             let op = args.first().and_then(Value::as_str).unwrap_or("status");
             let payload = args.get(1).cloned().unwrap_or_else(|| json!({}));
@@ -1739,6 +1813,7 @@ async fn main() {
         paths.user_data.join("downloads"),
     );
     let terminals = terminal::TerminalManager::new();
+    let updater_mgr = updater::UpdateManager::new(cli.user_data.clone(), cli.repo_root.clone());
     clear_switch_pending(&cli.user_data);
     let handoff = if cli.mini {
         None
@@ -1780,6 +1855,7 @@ async fn main() {
         remote: Arc::clone(&remote),
         aria2: Arc::clone(&aria2_mgr),
         terminals: Arc::clone(&terminals),
+        updater: Arc::clone(&updater_mgr),
         token: token.clone(),
         web_sessions: Mutex::new(initial_sessions),
         web_password,
@@ -1805,6 +1881,7 @@ async fn main() {
                 remote: Arc::clone(&remote),
                 aria2: Arc::clone(&aria2_mgr),
                 terminals: Arc::clone(&terminals),
+                updater: Arc::clone(&updater_mgr),
                 token: token.clone(),
                 web_sessions: Mutex::new(state.web_sessions.lock().await.clone()),
                 web_password: state.web_password.clone(),

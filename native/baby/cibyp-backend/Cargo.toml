@@ -19,10 +19,12 @@ http.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 mime_guess.workspace = true
 percent-encoding.workspace = true
 rand.workspace = true
 reqwest.workspace = true
+resvg = { version = "0.45.1", default-features = false }
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -3,7 +3,7 @@
 //! Speaks the exact stdin/stdout JSONL frame contract of `src/gui-v3/bridge.cjs`
 //! directly against the shared `cibyp-backend-rs --desktop-owner` HTTP+WS server,
 //! eliminating `node.exe` completely when running on the Rust backend!
-use crate::{avatars, runtime_resources, v3_settings};
+use crate::{avatars, runtime_resources, updater, v3_settings};
 use cibyp_baby_core::tools::confine_path;
 use cibyp_protocol::capabilities::features_json;
 use cibyp_protocol::client::BackendClient;
@@ -323,6 +323,7 @@ struct Bridge {
     log_level: String,
     log_search: String,
     last_proxy_test: Option<Value>,
+    last_update_check: Option<Value>,
 }
 
 impl Bridge {
@@ -369,9 +370,20 @@ impl Bridge {
         emit(json!({"type": "onboarding_status", "completed": true}));
         emit(json!({
             "type": "about_data",
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": updater::app_version(&self.repo_root),
             "builtinsCount": cibyp_baby_core::tools::NATIVE_TOOL_NAMES.len()
         }));
+        if let Ok(upd_status) = self.ipc("updates:status", vec![]).await {
+            emit(json!({
+                "type": "updates_state",
+                "phase": upd_status["phase"],
+                "version": upd_status["version"],
+                "currentVersion": upd_status["currentVersion"],
+                "downloaded": upd_status["downloaded"],
+                "total": upd_status["total"],
+                "error": upd_status["error"]
+            }));
+        }
         Ok(())
     }
 
@@ -499,6 +511,41 @@ impl Bridge {
         Ok(())
     }
 
+    async fn emit_updates(&self) -> Result<(), String> {
+        let st = self
+            .ipc("updates:status", vec![])
+            .await
+            .unwrap_or_else(|_| json!({"phase": "idle"}));
+        emit(v3_settings::updates_rich_section(
+            &self.settings,
+            &st,
+            self.last_update_check.as_ref(),
+            &self.repo_root,
+        ));
+        emit(json!({
+            "type": "updates_state",
+            "phase": st["phase"],
+            "version": st["version"],
+            "currentVersion": st["currentVersion"],
+            "downloaded": st["downloaded"],
+            "total": st["total"],
+            "error": st["error"]
+        }));
+        Ok(())
+    }
+
+    async fn emit_avatar_library(&self) {
+        let settings = self.settings.clone();
+        let ud = self.user_data.clone();
+        let rr = self.repo_root.clone();
+        if let Ok(frame) =
+            tokio::task::spawn_blocking(move || avatars::avatar_library_frame(&settings, &ud, &rr))
+                .await
+        {
+            emit(frame);
+        }
+    }
+
     async fn emit_babe(&self) -> Result<(), String> {
         let rel = self.ipc("babe-relationship:get", vec![]).await?;
         let s = &self.settings;
@@ -618,21 +665,87 @@ impl Bridge {
     }
 
     async fn emit_skills(&self) -> Result<(), String> {
-        let raw = self.ipc("skills:list", vec![]).await?;
-        let items: Vec<Value> = raw
-            .as_array()
+        let user_raw = self
+            .ipc("skills:list", vec![])
+            .await
+            .unwrap_or_else(|_| json!([]));
+        let bundled_raw = self
+            .ipc("skills:bundled", vec![])
+            .await
+            .unwrap_or_else(|_| json!([]));
+        let user_list = user_raw.as_array().cloned().unwrap_or_default();
+        let bundled_list = bundled_raw.as_array().cloned().unwrap_or_default();
+
+        let user_names: std::collections::HashSet<String> = user_list
+            .iter()
+            .filter_map(|s| s["name"].as_str().map(str::to_owned))
+            .collect();
+        let bundled_names: std::collections::HashSet<String> = bundled_list
+            .iter()
+            .filter_map(|s| s["name"].as_str().map(str::to_owned))
+            .collect();
+
+        let mut merged: Vec<Value> = bundled_list
             .into_iter()
-            .flatten()
+            .filter(|b| {
+                b["name"]
+                    .as_str()
+                    .is_none_or(|n| !user_names.contains(n))
+            })
+            .collect();
+        merged.extend(user_list);
+
+        let is_script_file = |name: &str| {
+            let lower = name.to_ascii_lowercase();
+            [".js", ".mjs", ".cjs", ".py", ".sh", ".bash", ".zsh", ".ps1", ".bat", ".cmd"]
+                .iter()
+                .any(|ext| lower.ends_with(ext))
+        };
+
+        let items: Vec<Value> = merged
+            .iter()
             .map(|sk| {
+                let id = sk["id"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| sk["name"].as_str())
+                    .unwrap_or("");
+                let name = sk["name"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(id);
+                let desc: String = sk["description"]
+                    .as_str()
+                    .or_else(|| sk["desc"].as_str())
+                    .unwrap_or("")
+                    .chars()
+                    .take(200)
+                    .collect();
+                let bundled = sk["bundled"] == true;
+                let overrides_bundled = sk["overridesBundled"] == true
+                    || (!bundled && !name.is_empty() && bundled_names.contains(name));
+                let scripts_count = if let Some(arr) = sk["scripts"].as_array() {
+                    arr.iter()
+                        .filter(|f| {
+                            let fname = f
+                                .as_str()
+                                .or_else(|| f.get("name").and_then(Value::as_str))
+                                .unwrap_or("");
+                            is_script_file(fname)
+                        })
+                        .count()
+                } else {
+                    sk["scriptsCount"].as_u64().unwrap_or(0) as usize
+                };
                 json!({
-                    "id": text(sk, "id"),
-                    "name": sk["name"].as_str().unwrap_or_else(|| text(sk, "id")),
-                    "desc": sk["description"].as_str().or_else(|| sk["desc"].as_str()).unwrap_or(""),
+                    "id": id,
+                    "name": name,
+                    "desc": desc,
                     "enabled": sk["enabled"] != false,
-                    "bundled": sk["bundled"] == true,
-                    "overrides_bundled": false,
-                    "scripts_count": 0,
-                    "kind": sk["type"].as_str().unwrap_or("standard")
+                    "bundled": bundled,
+                    "overrides_bundled": overrides_bundled,
+                    "scripts_count": scripts_count,
+                    "kind": sk["type"].as_str().unwrap_or("")
                 })
             })
             .collect();
@@ -805,6 +918,26 @@ impl Bridge {
             }
             "babe-relationship:changed" => {
                 let _ = self.emit_babe().await;
+            }
+            "skills:changed" => {
+                let _ = self.emit_skills().await;
+            }
+            "updates:state" => {
+                emit(json!({
+                    "type": "updates_state",
+                    "phase": p["phase"],
+                    "version": p["version"],
+                    "currentVersion": p["currentVersion"],
+                    "downloaded": p["downloaded"],
+                    "total": p["total"],
+                    "error": p["error"]
+                }));
+                emit(v3_settings::updates_rich_section(
+                    &self.settings,
+                    p,
+                    self.last_update_check.as_ref(),
+                    &self.repo_root,
+                ));
             }
             "terminal:created" => {
                 emit(json!({"type": "terminal_created", "id": id_str(&p["id"])}));
@@ -1202,6 +1335,8 @@ impl Bridge {
                     self.emit_network().await?;
                 } else if cat == "app-data" {
                     self.emit_appdata().await?;
+                } else if cat == "updates" {
+                    self.emit_updates().await?;
                 } else {
                     emit(v3_settings::section_frame(cat, &self.settings));
                     emit(v3_settings::rich_section_frame(
@@ -1216,7 +1351,7 @@ impl Bridge {
                             &self.user_data,
                             &self.repo_root,
                         ));
-                        emit(avatars::avatar_library_frame(&self.repo_root));
+                        self.emit_avatar_library().await;
                     }
                     if cat == "babe" {
                         let _ = self.emit_babe().await;
@@ -1244,6 +1379,13 @@ impl Bridge {
                 } else if path.starts_with("proxy.") {
                     self.last_proxy_test = None;
                     let _ = self.emit_network().await;
+                } else if path.starts_with("updates.") {
+                    if let Ok(fresh) = self.client.rpc("getSettings", vec![]).await
+                        && fresh.is_object()
+                    {
+                        self.settings = fresh;
+                    }
+                    let _ = self.emit_updates().await;
                 }
             }
             "settings_section_action" => {
@@ -1307,6 +1449,34 @@ impl Bridge {
                         self.emit_appdata().await?;
                     }
                     ("app-data", "refresh") => self.emit_appdata().await?,
+                    ("updates", "updates-check") => {
+                        let res = self.ipc("updates:check", vec![]).await?;
+                        self.last_update_check = Some(res);
+                        if let Ok(fresh) = self.client.rpc("getSettings", vec![]).await
+                            && fresh.is_object()
+                        {
+                            self.settings = fresh;
+                        }
+                        self.emit_updates().await?;
+                    }
+                    ("updates", "updates-download") => {
+                        let _ = self.ipc("updates:start", vec![]).await?;
+                        self.emit_updates().await?;
+                    }
+                    ("updates", "updates-install") => {
+                        let res = self.ipc("updates:install", vec![]).await?;
+                        if res["ok"] == false {
+                            return Err(text(&res, "error").to_owned());
+                        }
+                        self.emit_updates().await?;
+                    }
+                    ("updates", "updates-open-release") => {
+                        let res = self.ipc("updates:open-release", vec![]).await?;
+                        if res["ok"] == false {
+                            return Err(text(&res, "error").to_owned());
+                        }
+                    }
+                    ("updates", "refresh") => self.emit_updates().await?,
                     ("llm", "model-default") => {
                         let current = self.client.rpc("getSettings", vec![]).await?;
                         let patch = v3_settings::setting_patch(
@@ -1498,8 +1668,8 @@ impl Bridge {
             "avatar_action" => {
                 let token = msg["token"].as_u64().unwrap_or(0);
                 let action = text(msg, "action");
-                match avatars::build_avatar_patch(msg) {
-                    Ok(patch) => {
+                match avatars::handle_avatar_action(msg, &self.settings, &self.user_data) {
+                    Ok(avatars::AvatarActionOutcome::SettingsPatch(patch)) => {
                         if patch.as_object().is_some_and(|m| !m.is_empty()) {
                             let updated = self.client.rpc("saveSettings", vec![patch]).await?;
                             if updated.is_object() {
@@ -1511,6 +1681,18 @@ impl Bridge {
                             &self.user_data,
                             &self.repo_root,
                         ));
+                        emit(json!({"type":"avatar_result","token":token,"action":action,"error":""}));
+                    }
+                    Ok(avatars::AvatarActionOutcome::RefreshLibrary) => {
+                        self.emit_avatar_library().await;
+                        emit(avatars::avatar_data_frame(
+                            &self.settings,
+                            &self.user_data,
+                            &self.repo_root,
+                        ));
+                        emit(json!({"type":"avatar_result","token":token,"action":action,"error":""}));
+                    }
+                    Ok(avatars::AvatarActionOutcome::Noop) => {
                         emit(json!({"type":"avatar_result","token":token,"action":action,"error":""}));
                     }
                     Err(e) => {
@@ -1865,9 +2047,19 @@ impl Bridge {
                 let mut items = Vec::new();
                 match kind {
                     "skill" => {
-                        let list = self.ipc("skills:list", vec![]).await?;
-                        for s in list.as_array().into_iter().flatten() {
+                        let user_list = self.ipc("skills:list", vec![]).await.unwrap_or_else(|_| json!([]));
+                        let bundled_list = self.ipc("skills:bundled", vec![]).await.unwrap_or_else(|_| json!([]));
+                        let mut seen = std::collections::HashSet::new();
+                        for s in user_list
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .chain(bundled_list.as_array().into_iter().flatten())
+                        {
                             let name = s["name"].as_str().unwrap_or("");
+                            if !seen.insert(name.to_owned()) {
+                                continue;
+                            }
                             if q.is_empty() || name.to_ascii_lowercase().contains(&q) {
                                 items.push(json!({"kind":"skill","id":s["id"],"label":name,"detail":s["description"]}));
                             }
@@ -1909,7 +2101,7 @@ impl Bridge {
             "about_load" => {
                 emit(json!({
                     "type": "about_data",
-                    "version": env!("CARGO_PKG_VERSION"),
+                    "version": updater::app_version(&self.repo_root),
                     "builtinsCount": cibyp_baby_core::tools::NATIVE_TOOL_NAMES.len()
                 }));
             }
@@ -1948,6 +2140,7 @@ async fn run(user_data: PathBuf, repo_root: PathBuf) -> Result<(), String> {
         log_level: "all".into(),
         log_search: String::new(),
         last_proxy_test: None,
+        last_update_check: None,
     };
     let mut stdin_lines = BufReader::new(tokio::io::stdin()).lines();
     let mut pid = owner_pid;

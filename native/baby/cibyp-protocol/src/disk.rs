@@ -49,7 +49,7 @@ impl DataPaths {
             knowledge_file: data_dir.join("knowledge.json"),
             babe_file: data_dir.join("babe-relationship.json"),
             avatars_dir: user_data.join("avatars"),
-            skills_dir: data_dir.join("skills"),
+            skills_dir: user_data.join("skills"),
             remote_dir: user_data.join("remote"),
             data_dir,
             workspaces_dir,
@@ -195,6 +195,11 @@ pub fn default_settings() -> Value {
         },
         "resources": {
             "mirror": "cn"
+        },
+        "updates": {
+            "autoCheckEnabled": true,
+            "autoDownload": false,
+            "channel": "stable"
         },
         "webControl": {
             "enabled": false,
@@ -427,18 +432,25 @@ pub fn add_memory(paths: &DataPaths, content: &str, category: &str) -> Result<Va
     Ok(entry)
 }
 
-pub fn load_skills(paths: &DataPaths) -> Vec<Value> {
-    let mut out = Vec::new();
-    let Ok(entries) = fs::read_dir(&paths.skills_dir) else {
-        return out;
+fn read_skills_from_dir(dir: &Path, seen: &mut std::collections::HashSet<String>, out: &mut Vec<Value>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
     };
     for entry in entries.flatten() {
         let p = entry.path();
         if p.extension().and_then(|s| s.to_str()) == Some("json")
             && let Ok(raw) = fs::read_to_string(&p)
-            && let Ok(val) = serde_json::from_str::<Value>(&raw)
+            && let Ok(mut val) = serde_json::from_str::<Value>(&raw)
         {
-            out.push(val);
+            if val.get("id").and_then(Value::as_str).unwrap_or("").is_empty()
+                && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+            {
+                val["id"] = json!(stem);
+            }
+            let id = val.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
+            if !id.is_empty() && seen.insert(id) {
+                out.push(val);
+            }
         } else if p.extension().and_then(|s| s.to_str()) == Some("md")
             && let Ok(raw) = fs::read_to_string(&p)
         {
@@ -447,13 +459,16 @@ pub fn load_skills(paths: &DataPaths) -> Vec<Value> {
                 .and_then(|s| s.to_str())
                 .unwrap_or("skill")
                 .to_owned();
-            out.push(json!({
-                "id": name,
-                "name": name,
-                "description": raw.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim(),
-                "content": raw,
-                "enabled": true
-            }));
+            if seen.insert(name.clone()) {
+                out.push(json!({
+                    "id": name,
+                    "name": name,
+                    "description": raw.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim(),
+                    "prompt": raw,
+                    "content": raw,
+                    "enabled": true
+                }));
+            }
         } else if p.is_dir() && p.join("SKILL.md").is_file()
             && let Ok(raw) = fs::read_to_string(p.join("SKILL.md"))
         {
@@ -462,17 +477,40 @@ pub fn load_skills(paths: &DataPaths) -> Vec<Value> {
                 .and_then(|s| s.to_str())
                 .unwrap_or("skill")
                 .to_owned();
-            out.push(json!({
-                "id": name,
-                "name": name,
-                "description": raw.lines().find(|l| !l.trim().is_empty() && !l.starts_with("---")).unwrap_or("").trim(),
-                "content": raw,
-                "enabled": true,
-                "type": "standard"
-            }));
+            if seen.insert(name.clone()) {
+                out.push(json!({
+                    "id": name,
+                    "name": name,
+                    "description": raw.lines().find(|l| !l.trim().is_empty() && !l.starts_with("---")).unwrap_or("").trim(),
+                    "prompt": raw,
+                    "content": raw,
+                    "enabled": true,
+                    "type": "standard"
+                }));
+            }
         }
     }
+}
+
+pub fn load_skills(paths: &DataPaths) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    // Primary desktop path (<userData>/skills, matching src/main/main.js)
+    read_skills_from_dir(&paths.skills_dir, &mut seen, &mut out);
+    // Legacy fallback (<userData>/data/skills) if distinct from primary
+    let legacy_dir = paths.data_dir.join("skills");
+    if legacy_dir != paths.skills_dir {
+        read_skills_from_dir(&legacy_dir, &mut seen, &mut out);
+    }
     out
+}
+
+pub fn load_bundled_skills(repo_root: &Path) -> Vec<Value> {
+    let val = read_json_or(
+        &repo_root.join("src/shared/generated/bundled-skills.json"),
+        json!([]),
+    );
+    val.as_array().cloned().unwrap_or_default()
 }
 
 pub fn save_skill(paths: &DataPaths, mut skill: Value) -> Result<Value, String> {
@@ -505,15 +543,18 @@ pub fn delete_skill(paths: &DataPaths, id: &str) -> bool {
         return false;
     };
     let mut removed = false;
-    for ext in ["json", "md"] {
-        let f = paths.skills_dir.join(format!("{clean}.{ext}"));
-        if f.exists() && fs::remove_file(f).is_ok() {
+    let dirs = [paths.skills_dir.clone(), paths.data_dir.join("skills")];
+    for base in dirs {
+        for ext in ["json", "md"] {
+            let f = base.join(format!("{clean}.{ext}"));
+            if f.exists() && fs::remove_file(f).is_ok() {
+                removed = true;
+            }
+        }
+        let dir = base.join(&clean);
+        if dir.is_dir() && fs::remove_dir_all(dir).is_ok() {
             removed = true;
         }
-    }
-    let dir = paths.skills_dir.join(&clean);
-    if dir.is_dir() && fs::remove_dir_all(dir).is_ok() {
-        removed = true;
     }
     removed
 }
