@@ -120,10 +120,7 @@ function collectAll() {
     // A TypeScript source shadows its legacy JS/CJS file (e.g. compatibility shim).
     if (ext === '.js' || ext === '.cjs') {
       const stem = abs.slice(0, -ext.length);
-      const twins =
-        ext === '.cjs'
-          ? [stem + '.cts']
-          : [stem + '.ts', stem + '.cts'];
+      const twins = ext === '.cjs' ? [stem + '.cts'] : [stem + '.ts', stem + '.cts'];
       if (twins.some((twin) => fs.existsSync(twin))) return;
     }
     copyEntries.push({
@@ -156,6 +153,10 @@ function collectAll() {
           ext,
         });
       } else if (ext !== '.map' && ext !== '.md' && ext !== '.d.ts') {
+        const stem = file.abs.slice(0, -ext.length);
+        const twins =
+          ext === '.cjs' ? [stem + '.cts'] : ext === '.js' ? [stem + '.ts', stem + '.cts'] : [];
+        if (twins.some((twin) => fs.existsSync(twin))) continue;
         const destAbs = path.join(BUILD_ROOT, file.rel);
         copyEntries.push({
           srcAbs: file.abs,
