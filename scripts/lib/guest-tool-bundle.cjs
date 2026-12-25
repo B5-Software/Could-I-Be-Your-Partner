@@ -38,7 +38,7 @@ function sdkMetadataPlugin() {
 
 async function buildGuestToolWorker(root) {
   return require('esbuild').build({
-    entryPoints: [path.join(root, 'src/main/vm/guest-tool-worker.js')],
+    entryPoints: [path.join(root, 'src/main/vm/guest-tool-worker.ts')],
     outfile: path.join(root, 'src/main/vm/generated/guest-tool-worker.cjs'),
     bundle: true,
     platform: 'node',

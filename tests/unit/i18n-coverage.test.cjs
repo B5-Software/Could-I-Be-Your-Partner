@@ -440,7 +440,7 @@ test('zero hardcoded UI Han string literals across V3 Rust, V3 bridge, TUI, rend
   // 5. Phase 6 core files (trays, vm-file-dialog, browser-service, web-control-service, CodeOSS ext)
   for (const file of [
     'src/main/core/native-tray.ts',
-    'src/main/vm/vm-file-dialog.js',
+    'src/main/vm/vm-file-dialog.ts',
     'src/main/browser-service.ts',
     'src/main/web-control-service.ts',
     'integrations/codeoss/extension/extension.js',

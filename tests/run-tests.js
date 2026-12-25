@@ -1493,21 +1493,19 @@ test('pcb-model: B 面镜像+旋转一致性（锁定当前约定，防止无意
 test('pcb-model: single-file + multi-file serialization roundtrip', () => {
   const doc = PCBModelT.Doc;
   doc.reset('RoundTrip', 50, 40, 2);
-  doc
-    .board()
-    .components.push({
-      id: 'cmp_1',
-      ref: 'U1',
-      value: 'X',
-      footprint: 'SOIC-8',
-      params: {},
-      x: 5,
-      y: 5,
-      rot: 90,
-      side: 'F',
-      locked: false,
-      padNets: { 1: 'VCC' },
-    });
+  doc.board().components.push({
+    id: 'cmp_1',
+    ref: 'U1',
+    value: 'X',
+    footprint: 'SOIC-8',
+    params: {},
+    x: 5,
+    y: 5,
+    rot: 90,
+    side: 'F',
+    locked: false,
+    padNets: { 1: 'VCC' },
+  });
   const single = JSON.parse(JSON.stringify(doc.toSingleFileJSON()));
   const multi = doc.toMultiFiles('rt');
   assert.strictEqual(multi.files.length, 2); // 1 sheet + 1 board
@@ -6049,7 +6047,7 @@ function runVmSandboxTests() {
   // ---- VM 图形栈：Wayland（sway/wayvnc/grim/wtype/wl-clipboard）与 X11 回退 ----
   test('VM 图形栈：Wayland 后端实现完整且保留 X11 回退（静态回归）', () => {
     const src = fs.readFileSync(
-      _path.join(__dirname, '..', 'src', 'main', 'vm', 'vm-graphics.js'),
+      _path.join(__dirname, '..', 'src', 'main', 'vm', 'vm-graphics.ts'),
       'utf8',
     );
     for (const needle of [
@@ -6546,7 +6544,7 @@ async function runDsPluginTests() {
 
   test('pluginManager：npm 12 安全限制（EALLOWGIT 重试 + 清洗 allow-scripts 环境）', () => {
     const content = fsLocal.readFileSync(
-      pathLocal.join(__dirname, '../src/main/ds-compat/plugin-manager.js'),
+      pathLocal.join(__dirname, '../src/main/ds-compat/plugin-manager.ts'),
       'utf-8',
     );
     assert.ok(
@@ -9026,7 +9024,7 @@ test('界面动效：主标签页切换动画可选 + 打包版本注入 git 哈
 
 test('插件启动兼容性重审：后台加载与卸载入口', () => {
   const pmContent = fs.readFileSync(
-    require('path').join(__dirname, '../src/main/ds-compat/plugin-manager.js'),
+    require('path').join(__dirname, '../src/main/ds-compat/plugin-manager.ts'),
     'utf-8',
   );
   const mainContent = readMainSource();
@@ -9042,7 +9040,7 @@ test('插件启动兼容性重审：后台加载与卸载入口', () => {
     pmContent.includes('_serialize') ||
       require('fs')
         .readFileSync(
-          require('path').join(__dirname, '../src/main/ds-compat/plugin-host.js'),
+          require('path').join(__dirname, '../src/main/ds-compat/plugin-host.ts'),
           'utf-8',
         )
         .includes('_serialize'),
@@ -9286,7 +9284,7 @@ test('pluginManager：清理 workspace:* 协议（npm EUNSUPPORTEDPROTOCOL）', 
   assert.deepStrictEqual(sanitizeWorkspaceSpecs(plain), []);
   assert.deepStrictEqual(plain, { dependencies: { a: '^1.0.0' } });
   const pmSrc = fs.readFileSync(
-    require('path').join(__dirname, '../src/main/ds-compat/plugin-manager.js'),
+    require('path').join(__dirname, '../src/main/ds-compat/plugin-manager.ts'),
     'utf-8',
   );
   assert.ok(
