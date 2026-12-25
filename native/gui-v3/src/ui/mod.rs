@@ -62,8 +62,8 @@ pub const WINDOW_TOOLS: &[(&str, &str, &str)] = &[
 ];
 
 fn render_gated_feature(p: &mut Canvas, s: &mut State, c: Colors, area: R, feature_label: &str) {
-    let cw = area.w.min(460).max(260);
-    let ch = 188;
+    let cw = area.w.min(540).max(280);
+    let ch = 196;
     let card = r(area.x + (area.w - cw) / 2, area.y + ((area.h - ch) / 2).max(24), cw, ch);
     p.panel(card, 10, c.line, c.surface);
     p.icon("shield-half", r(card.x + cw / 2 - 16, card.y + 20, 32, 32), c.muted);
@@ -76,7 +76,7 @@ fn render_gated_feature(p: &mut Canvas, s: &mut State, c: Colors, area: R, featu
         CENTER,
     );
     let body = crate::i18n::tf("backend.engine.unavailableBody", &[("feature", feature_label)]);
-    p.prose(r(card.x + 24, card.y + 88, cw - 48, 42), &body, 12, NORMAL, Some(c.sub));
+    p.prose(r(card.x + 28, card.y + 90, cw - 56, 22), &body, 12, NORMAL, Some(c.sub));
     let btn_label = tr("backend.engine.switchToNode");
     let bw = (p.width_of(btn_label, 13, MEDIUM) + 32).min(cw - 48).max(160);
     let btn = r(card.x + (cw - bw) / 2, card.y + ch - 46, bw, 32);

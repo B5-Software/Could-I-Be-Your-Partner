@@ -3,7 +3,7 @@
 //! Speaks the exact stdin/stdout JSONL frame contract of `src/gui-v3/bridge.cjs`
 //! directly against the shared `cibyp-backend-rs --desktop-owner` HTTP+WS server,
 //! eliminating `node.exe` completely when running on the Rust backend!
-use crate::v3_settings;
+use crate::{avatars, v3_settings};
 use cibyp_baby_core::tools::confine_path;
 use cibyp_protocol::capabilities::features_json;
 use cibyp_protocol::client::BackendClient;
@@ -30,8 +30,6 @@ async fn ensure_rust_owner(
     {
         return Ok((client, disc.pid));
     }
-    // If a Node -> Rust handoff is already in progress, wait briefly for the spawned owner
-    // to finish --wait-pid and publish backend.json before spawning a fallback instance.
     let pending = user_data.join("data").join(".engine-switch-pending.json");
     if pending.exists() || read_backend(user_data).is_some_and(|d| d.engine != "rust") {
         let wait_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(6);
@@ -80,6 +78,27 @@ fn text<'a>(data: &'a Value, key: &str) -> &'a str {
     data[key].as_str().unwrap_or_default()
 }
 
+fn id_str(v: &Value) -> String {
+    v.as_str()
+        .map(str::to_owned)
+        .or_else(|| v.as_u64().map(|n| n.to_string()))
+        .unwrap_or_default()
+}
+
+fn normalize_todos(raw: &Value) -> Vec<Value> {
+    raw.as_array()
+        .into_iter()
+        .flatten()
+        .map(|it| {
+            json!({
+                "id": id_str(&it["id"]),
+                "text": it["text"].as_str().or_else(|| it["title"].as_str()).unwrap_or(""),
+                "done": it["done"].as_bool().or_else(|| it["completed"].as_bool()).unwrap_or(false)
+            })
+        })
+        .collect()
+}
+
 fn stats_frame(view: &Value) -> Value {
     let ctx = &view["stats"]["context"];
     let mut stats = ctx["detail"].clone();
@@ -97,31 +116,81 @@ fn stats_frame(view: &Value) -> Value {
     stats
 }
 
+fn extract_msg_text(m: &Value) -> String {
+    m["content"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            m["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|part| part["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+}
+
 fn view_frame(view: &Value) -> Value {
-    let msgs: Vec<Value> = view["messages"].as_array().into_iter().flatten()
-        .filter(|m| m["role"] != "tool")
-        .map(|m| {
-            let content = m["content"].as_str().map(str::to_owned).unwrap_or_else(||
-                m["content"].as_array().into_iter().flatten().filter_map(|part|part["text"].as_str()).collect::<Vec<_>>().join("\n"));
-            json!({
-                "id":text(m,"id"), "role":text(m,"role"), "text":content, "reasoning":text(m,"reasoning")
-            })
-        }).collect();
+    let mut msgs = Vec::new();
+    for m in view["messages"].as_array().into_iter().flatten() {
+        let role = text(m, "role");
+        let content = extract_msg_text(m);
+        if role == "tool" {
+            let short: String = content.chars().take(240).collect();
+            msgs.push(json!({
+                "id": text(m, "id"),
+                "role": "tool",
+                "toolName": m["name"].as_str().unwrap_or("tool"),
+                "toolStatus": "done",
+                "text": short,
+                "detail": content,
+                "editable": false
+            }));
+        } else if role == "assistant"
+            && content.is_empty()
+            && text(m, "reasoning").is_empty()
+            && m["tool_calls"].as_array().is_some_and(|a| !a.is_empty())
+        {
+            continue;
+        } else {
+            msgs.push(json!({
+                "id": text(m, "id"),
+                "role": role,
+                "text": content,
+                "reasoning": text(m, "reasoning"),
+                "excluded": m["contextExcluded"] == true,
+                "editable": role == "user" || role == "assistant"
+            }));
+        }
+    }
     let stats = stats_frame(view);
     let pending = &view["pendingInteraction"];
     let prompt = pending.is_object().then(|| {
         json!({
-            "id":pending["id"],"kind":pending["kind"],"detail":pending.to_string()
+            "id": pending["id"],
+            "kind": pending["kind"],
+            "detail": pending.to_string()
         })
     });
     json!({
-        "type":"view","key":view["key"],"mode":view["mode"],"title":view["title"],
-        "busy":view["busy"],"temp":view["temporary"],"workspace":view["workspace"],
-        "model":view["model"],"effort":view["reasoningEffort"],
-        "approvalDefault":view["approvalDefault"],"approvalOverride":view["approvalOverride"],
-        "contextUsed":stats["used"].as_u64().unwrap_or_default().saturating_add(stats["reserve"].as_u64().unwrap_or_default()),
-        "contextMax":stats["max"].as_u64().unwrap_or_default(),"stats":stats,
-        "messages":msgs,"prompt":prompt,"online":true
+        "type": "view",
+        "key": view["key"],
+        "mode": view["mode"],
+        "title": view["title"],
+        "busy": view["busy"],
+        "temp": view["temporary"],
+        "workspace": view["workspace"],
+        "model": view["model"],
+        "effort": view["reasoningEffort"],
+        "approvalDefault": view["approvalDefault"],
+        "approvalOverride": view["approvalOverride"],
+        "contextUsed": stats["used"].as_u64().unwrap_or_default().saturating_add(stats["reserve"].as_u64().unwrap_or_default()),
+        "contextMax": stats["max"].as_u64().unwrap_or_default(),
+        "stats": stats,
+        "messages": msgs,
+        "prompt": prompt,
+        "online": true
     })
 }
 
@@ -174,6 +243,7 @@ fn code_tree(view: &Value, path: &str, reset: bool) -> Result<(), String> {
 struct Bridge {
     client: BackendClient,
     user_data: PathBuf,
+    repo_root: PathBuf,
     key: String,
     mode: String,
     settings: Value,
@@ -183,6 +253,11 @@ struct Bridge {
 }
 
 impl Bridge {
+    async fn ipc(&self, channel: &str, mut args: Vec<Value>) -> Result<Value, String> {
+        args.insert(0, json!(channel));
+        self.client.rpc("ipc:invoke", args).await
+    }
+
     async fn load_settings(&mut self) -> Result<(), String> {
         let settings = self.client.rpc("getSettings", vec![]).await?;
         if !settings.is_object() {
@@ -201,6 +276,25 @@ impl Bridge {
             &self.user_data,
         ));
         emit(v3_settings::section_frame("llm", s));
+        emit(v3_settings::rich_section_frame(
+            "llm",
+            s,
+            &self.user_data,
+            &self.repo_root,
+        ));
+        emit(avatars::avatar_data_frame(s, &self.user_data, &self.repo_root));
+        emit(json!({
+            "type": "tray_prefs",
+            "trayEnabled": s["trayEnabled"] != false,
+            "closeToTray": s["closeToTray"].as_str().unwrap_or("ask"),
+            "ownerTray": false
+        }));
+        emit(json!({"type": "onboarding_status", "completed": true}));
+        emit(json!({
+            "type": "about_data",
+            "version": env!("CARGO_PKG_VERSION"),
+            "builtinsCount": cibyp_baby_core::tools::NATIVE_TOOL_NAMES.len()
+        }));
         Ok(())
     }
 
@@ -280,6 +374,246 @@ impl Bridge {
         }
     }
 
+    async fn emit_babe(&self) -> Result<(), String> {
+        let rel = self.ipc("babe-relationship:get", vec![]).await?;
+        let s = &self.settings;
+        let name = s
+            .pointer("/babe/name")
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty())
+            .unwrap_or("Babe");
+        let persona = s
+            .pointer("/babe/personality")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let aff = rel.pointer("/metrics/affection").and_then(Value::as_f64).unwrap_or(35.0);
+        let trust = rel.pointer("/metrics/trust").and_then(Value::as_f64).unwrap_or(25.0);
+        let fam = rel.pointer("/metrics/familiarity").and_then(Value::as_f64).unwrap_or(15.0);
+        let stage = rel.get("stage").and_then(Value::as_str).unwrap_or("acquaintance");
+        let next_hint = match stage {
+            "strangers" => "Affection >= 25 for Acquaintance",
+            "acquaintance" => "Affection >= 45 for Close Friend",
+            "close_friend" => "Affection >= 65 for Intimate",
+            "intimate" => "Affection >= 85 for Soulmate",
+            _ => "Deepest bond reached",
+        };
+        emit(json!({
+            "type": "babe_data",
+            "name": name,
+            "persona": persona,
+            "stage": stage,
+            "mood": rel.get("mood").and_then(Value::as_str).unwrap_or("warm"),
+            "unavailable": false,
+            "paused": rel.get("enabled") == Some(&Value::Bool(false)),
+            "hideMetrics": s.pointer("/babe/hideMetrics").and_then(Value::as_bool).unwrap_or(false),
+            "affection": aff,
+            "trust": trust,
+            "familiarity": fam,
+            "revision": rel.get("revision").and_then(Value::as_u64).unwrap_or(1),
+            "daysTogether": rel.get("daysTogether").and_then(Value::as_u64).unwrap_or(1),
+            "nextStageHint": next_hint,
+            "milestones": rel.get("milestones").cloned().unwrap_or_else(|| json!([])),
+            "memories": rel.get("memories").cloned().unwrap_or_else(|| json!([]))
+        }));
+        Ok(())
+    }
+
+    async fn emit_memory(&self, query: &str) -> Result<(), String> {
+        let manual_raw = self.ipc("memory:search", vec![json!(query)]).await?;
+        let auto_raw = self.ipc("automatic-memory:list", vec![]).await?;
+        let q = query.to_ascii_lowercase();
+        let manual: Vec<Value> = manual_raw
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|m| {
+                let tags = m
+                    .get("tags")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .or_else(|| m.get("category").and_then(Value::as_str).map(str::to_owned))
+                    .unwrap_or_default();
+                json!({
+                    "id": text(m, "id"),
+                    "content": text(m, "content"),
+                    "tags": tags,
+                    "kind": "manual",
+                    "truncated": false
+                })
+            })
+            .collect();
+        let auto: Vec<Value> = auto_raw["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| {
+                q.is_empty()
+                    || text(m, "content").to_ascii_lowercase().contains(&q)
+            })
+            .map(|m| {
+                json!({
+                    "id": text(m, "id"),
+                    "content": text(m, "content"),
+                    "kind": m.get("kind").or_else(|| m.get("category")).and_then(Value::as_str).unwrap_or("fact"),
+                    "tags": "",
+                    "truncated": false
+                })
+            })
+            .collect();
+        emit(json!({
+            "type": "memory_data",
+            "revision": auto_raw.get("revision").and_then(Value::as_u64).unwrap_or(1),
+            "manual": manual,
+            "auto": auto
+        }));
+        Ok(())
+    }
+
+    async fn emit_knowledge(&self, query: &str) -> Result<(), String> {
+        let raw = self.ipc("knowledge:search", vec![json!(query)]).await?;
+        let items: Vec<Value> = raw
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|k| {
+                json!({
+                    "id": text(k, "id"),
+                    "title": text(k, "title"),
+                    "content": text(k, "content")
+                })
+            })
+            .collect();
+        emit(json!({"type": "knowledge_data", "items": items}));
+        Ok(())
+    }
+
+    async fn emit_skills(&self) -> Result<(), String> {
+        let raw = self.ipc("skills:list", vec![]).await?;
+        let items: Vec<Value> = raw
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|sk| {
+                json!({
+                    "id": text(sk, "id"),
+                    "name": sk["name"].as_str().unwrap_or_else(|| text(sk, "id")),
+                    "desc": sk["description"].as_str().or_else(|| sk["desc"].as_str()).unwrap_or(""),
+                    "enabled": sk["enabled"] != false,
+                    "bundled": sk["bundled"] == true,
+                    "overrides_bundled": false,
+                    "scripts_count": 0,
+                    "kind": sk["type"].as_str().unwrap_or("standard")
+                })
+            })
+            .collect();
+        emit(json!({"type": "skills_data", "items": items}));
+        Ok(())
+    }
+
+    async fn emit_tools(&self) -> Result<(), String> {
+        let raw = self.ipc("tools:list", vec![]).await?;
+        let items = raw.get("items").cloned().unwrap_or_else(|| json!([]));
+        let schema_tokens = items.to_string().len() / 4;
+        emit(json!({
+            "type": "tools_data",
+            "autoOptimize": raw["autoOptimize"] != false,
+            "permissions": {"ready": true, "accessibility": "host", "screen": "host"},
+            "auth": [false, false],
+            "toolCategories": raw.get("toolCategories").cloned().unwrap_or_else(|| json!([])),
+            "mcpCount": raw.get("mcpCount").and_then(Value::as_u64).unwrap_or(0),
+            "schemaTokens": schema_tokens,
+            "optimizationSummary": "Rust native tool registry",
+            "items": items
+        }));
+        Ok(())
+    }
+
+    async fn emit_terminals(&self) -> Result<(), String> {
+        let raw = self.ipc("terminal:list", vec![]).await?;
+        let items: Vec<Value> = raw["terminals"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|t| {
+                json!({
+                    "id": id_str(&t["id"]),
+                    "title": t["lastCommand"].as_str().or_else(|| t["shellName"].as_str()).unwrap_or("Shell"),
+                    "cwd": text(t, "cwd"),
+                    "shell": text(t, "shellName")
+                })
+            })
+            .collect();
+        emit(json!({"type": "terminal_data", "items": items}));
+        Ok(())
+    }
+
+    async fn emit_downloads(&self, start_first: bool) -> Result<(), String> {
+        if start_first {
+            let _ = self.ipc("aria2:start", vec![]).await;
+        }
+        let st = self.ipc("aria2:status", vec![]).await?;
+        let list = self.ipc("aria2:list-all", vec![]).await?;
+        let mut items = Vec::new();
+        let mut global_speed = 0u64;
+        for bucket in ["active", "waiting", "stopped"] {
+            for t in list[bucket].as_array().into_iter().flatten() {
+                let total = t["totalLength"]
+                    .as_str()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0);
+                let completed = t["completedLength"]
+                    .as_str()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0);
+                let speed = t["downloadSpeed"]
+                    .as_str()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0);
+                global_speed = global_speed.saturating_add(speed);
+                let path = t
+                    .pointer("/files/0/path")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let name = Path::new(path)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| t.pointer("/files/0/uris/0/uri").and_then(Value::as_str))
+                    .unwrap_or_else(|| text(t, "gid"));
+                let progress = if total > 0 {
+                    (completed as f32 / total as f32).clamp(0.0, 1.0)
+                } else if t["status"] == "complete" {
+                    1.0
+                } else {
+                    0.0
+                };
+                items.push(json!({
+                    "id": text(t, "gid"),
+                    "name": name,
+                    "status": text(t, "status"),
+                    "progress": progress,
+                    "completed": completed,
+                    "total": total,
+                    "speed": speed,
+                    "error": text(t, "errorMessage")
+                }));
+            }
+        }
+        emit(json!({
+            "type": "downloads_data",
+            "aria2Ready": st["ready"] == true,
+            "aria2Port": st["port"].as_u64().unwrap_or(0),
+            "globalSpeed": global_speed,
+            "items": items
+        }));
+        Ok(())
+    }
+
     async fn activate(&mut self, msg: &Value) -> Result<(), String> {
         let mode = match text(msg, "mode") {
             "code" | "babe" | "chat" => text(msg, "mode"),
@@ -322,6 +656,9 @@ impl Bridge {
         self.mode = text(&view, "mode").to_owned();
         self.show_view(&view);
         self.models().await?;
+        if self.mode == "babe" {
+            let _ = self.emit_babe().await;
+        }
         self.sidebar(reload).await
     }
 
@@ -338,6 +675,31 @@ impl Bridge {
             "backend:switching" => emit(
                 json!({"type":"note","text":format!("Switching to {} backend...",text(p,"to"))}),
             ),
+            "todo:state" => {
+                emit(json!({"type": "todo_data", "items": normalize_todos(&p["items"])}));
+            }
+            "babe-relationship:changed" => {
+                let _ = self.emit_babe().await;
+            }
+            "terminal:created" => {
+                emit(json!({"type": "terminal_created", "id": id_str(&p["id"])}));
+                let _ = self.emit_terminals().await;
+            }
+            "terminal:data" => {
+                emit(json!({
+                    "type": "terminal_chunk",
+                    "id": id_str(&p["id"]),
+                    "data": text(p, "data"),
+                    "endOffset": p["endOffset"].as_u64().unwrap_or(0)
+                }));
+            }
+            "terminal:exit" => {
+                emit(json!({
+                    "type": "terminal_exit",
+                    "id": id_str(&p["id"]),
+                    "exitCode": p["exitCode"].as_i64().unwrap_or(0)
+                }));
+            }
             "agent:session-event" => {
                 let kind = text(p, "type");
                 if p["key"] == self.key {
@@ -351,7 +713,8 @@ impl Bridge {
                             self.key.clear();
                             return self.activate(&json!({"op":"switch_mode"})).await;
                         }
-                        "message" | "status" | "stream-end" | "interaction" | "view-changed" => {
+                        "message" | "status" | "stream-end" | "interaction" | "view-changed"
+                        | "tool-call" | "tool-result" | "title" => {
                             let view = self.view(&self.key).await?;
                             self.show_view(&view);
                             if kind == "view-changed" {
@@ -363,9 +726,11 @@ impl Bridge {
                 }
                 if kind == "session-closed"
                     || kind == "status"
+                    || kind == "title"
                     || (kind == "session-created" && p["key"] != self.key)
                 {
-                    self.sidebar(kind == "session-closed").await?;
+                    self.sidebar(kind == "session-closed" || kind == "title")
+                        .await?;
                 }
             }
             _ => {}
@@ -379,6 +744,7 @@ impl Bridge {
         if !text(msg, "key").is_empty() && msg["key"] != key {
             return Err("Session changed".into());
         }
+        let zh = text(&self.settings, "language") == "zh-CN";
         match op {
             "open" | "new" | "switch_mode" | "history_open" => self.activate(msg).await?,
             "set_workspace" => {
@@ -404,7 +770,6 @@ impl Bridge {
                     }
                     open_directory(Path::new(text(&result, "hostPath")))?;
                 } else {
-                    // History rows can refer to a different, already existing project.
                     open_directory(Path::new(path))?;
                 }
             }
@@ -414,6 +779,108 @@ impl Bridge {
                     text(msg, "path"),
                     msg["resetRoot"] == true,
                 )?;
+            }
+            "code_read" => {
+                let view = self.view(&self.key).await?;
+                let target = confine_path(Path::new(text(&view, "workspace")), text(msg, "path"), false)?;
+                match std::fs::read(&target) {
+                    Ok(bytes) => {
+                        let truncated = bytes.len() > 512 * 1024;
+                        let slice = if truncated { &bytes[..512 * 1024] } else { &bytes };
+                        let content = String::from_utf8_lossy(slice).into_owned();
+                        emit(json!({"type":"code_file","path":target,"content":content,"truncated":truncated}));
+                    }
+                    Err(e) => emit(json!({"type":"code_file","path":target,"error":e.to_string()})),
+                }
+            }
+            "code_write" => {
+                let view = self.view(&self.key).await?;
+                let target = confine_path(Path::new(text(&view, "workspace")), text(msg, "path"), true)?;
+                if let Some(p) = target.parent() {
+                    let _ = std::fs::create_dir_all(p);
+                }
+                std::fs::write(&target, text(msg, "content")).map_err(|e| e.to_string())?;
+                emit(json!({"type":"record_saved","id":text(msg,"path")}));
+                emit(json!({"type":"code_file","path":target,"content":text(msg,"content")}));
+            }
+            "code_search" => {
+                let view = self.view(&self.key).await?;
+                let ws = Path::new(text(&view, "workspace"));
+                let q = text(msg, "query").to_ascii_lowercase();
+                let mut hits = Vec::new();
+                if !q.is_empty() && ws.is_dir() {
+                    for entry in walkdir::WalkDir::new(ws).max_depth(8).into_iter().flatten() {
+                        if hits.len() >= 100 || !entry.file_type().is_file() {
+                            continue;
+                        }
+                        let p = entry.path();
+                        if p.components().any(|c| matches!(c.as_os_str().to_str(), Some(".git" | "node_modules" | "target"))) {
+                            continue;
+                        }
+                        if let Ok(raw) = std::fs::read_to_string(p) {
+                            for (idx, line) in raw.lines().enumerate() {
+                                if line.to_ascii_lowercase().contains(&q) {
+                                    hits.push(json!({
+                                        "path": p.to_string_lossy(),
+                                        "line": idx + 1,
+                                        "text": line.trim().chars().take(160).collect::<String>()
+                                    }));
+                                    if hits.len() >= 100 {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                emit(json!({"type":"code_search_results","items":hits}));
+            }
+            "code_quick_search" => {
+                let view = self.view(&self.key).await?;
+                let ws = Path::new(text(&view, "workspace"));
+                let q = text(msg, "query").to_ascii_lowercase();
+                let mut results = Vec::new();
+                if ws.is_dir() {
+                    for entry in walkdir::WalkDir::new(ws).max_depth(8).into_iter().flatten() {
+                        if results.len() >= 80 || !entry.file_type().is_file() {
+                            continue;
+                        }
+                        let p = entry.path();
+                        if p.components().any(|c| matches!(c.as_os_str().to_str(), Some(".git" | "node_modules" | "target"))) {
+                            continue;
+                        }
+                        let s = p.to_string_lossy().into_owned();
+                        if q.is_empty() || s.to_ascii_lowercase().contains(&q) {
+                            results.push(s);
+                        }
+                    }
+                }
+                emit(json!({"type":"code_quick_results","items":results}));
+            }
+            "code_run" => {
+                let cmd_str = text(msg, "command");
+                let cwd = text(msg, "cwd");
+                if !cmd_str.is_empty() {
+                    let mut c = if cfg!(windows) {
+                        let mut x = Command::new("cmd.exe");
+                        x.args(["/C", cmd_str]);
+                        x
+                    } else {
+                        let mut x = Command::new("sh");
+                        x.args(["-lc", cmd_str]);
+                        x
+                    };
+                    if !cwd.is_empty() && Path::new(cwd).is_dir() {
+                        c.current_dir(cwd);
+                    }
+                    let out = c.output().map_err(|e| e.to_string())?;
+                    let combined = format!(
+                        "{}{}",
+                        String::from_utf8_lossy(&out.stdout),
+                        String::from_utf8_lossy(&out.stderr)
+                    );
+                    emit(json!({"type":"code_output","output":combined}));
+                }
             }
             "close_session" => {
                 self.client.rpc("close", vec![msg["id"].clone()]).await?;
@@ -428,6 +895,45 @@ impl Bridge {
                 self.client
                     .rpc("selectSessionModel", vec![key, msg["id"].clone()])
                     .await?;
+            }
+            "effort" => {
+                let effort = msg["effort"].as_str().unwrap_or("");
+                self.client
+                    .rpc("setSessionReasoning", vec![key, json!(effort)])
+                    .await?;
+                self.models().await?;
+            }
+            "approval" => {
+                let policy = msg.get("policy").cloned().unwrap_or(Value::Null);
+                self.client
+                    .rpc("setSessionApproval", vec![key, policy])
+                    .await?;
+            }
+            "session_title" => {
+                let id = if text(msg, "id").is_empty() {
+                    self.key.clone()
+                } else {
+                    text(msg, "id").to_owned()
+                };
+                self.client
+                    .rpc("renameSessionTitle", vec![json!(id), msg["title"].clone()])
+                    .await?;
+                self.sidebar(true).await?;
+            }
+            "clear_chat" => {
+                let res = self.client.rpc("clearSession", vec![key]).await?;
+                if res["ok"] == false {
+                    return Err(text(&res, "error").to_owned());
+                }
+            }
+            "compact" => {
+                let res = self.client.rpc("compactSession", vec![key]).await?;
+                if res["ok"] == false {
+                    return Err(text(&res, "error").to_owned());
+                }
+                if let Some(note) = res["message"].as_str() {
+                    emit(json!({"type":"note","text":note}));
+                }
             }
             "send" => {
                 self.client
@@ -451,6 +957,92 @@ impl Bridge {
                 }
                 emit(view_frame(&self.view(&self.key).await?));
             }
+            "msg_manager_load" => {
+                let rev = msg["revision"].as_u64().unwrap_or(0);
+                let view = self.view(&self.key).await?;
+                let items: Vec<Value> = view["messages"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|m| matches!(m["role"].as_str(), Some("user" | "assistant" | "tool")))
+                    .map(|m| {
+                        json!({
+                            "id": text(m, "id"),
+                            "role": text(m, "role"),
+                            "content": extract_msg_text(m).chars().take(240).collect::<String>(),
+                            "excluded": m["contextExcluded"] == true
+                        })
+                    })
+                    .collect();
+                emit(json!({
+                    "type": "msg_manager_data",
+                    "key": self.key,
+                    "revision": rev,
+                    "items": items
+                }));
+            }
+            "msg_manager_preview" => {
+                let rev = msg["revision"].as_u64().unwrap_or(0);
+                let mut ids: Vec<String> = msg["ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect();
+                if msg["fromHere"] == true
+                    && let Some(first_id) = ids.first().cloned()
+                {
+                    let view = self.view(&self.key).await?;
+                    let all_ids: Vec<String> = view["messages"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|m| m["id"].as_str().map(str::to_owned))
+                        .collect();
+                    if let Some(pos) = all_ids.iter().position(|x| x == &first_id) {
+                        ids = all_ids[pos..].to_vec();
+                    }
+                }
+                let scope = text(msg, "scope");
+                let plan = self
+                    .client
+                    .rpc(
+                        "getMessageEditPlan",
+                        vec![key, json!({"ids": ids, "scope": scope})],
+                    )
+                    .await?;
+                let cnt = plan["affectedCount"].as_u64().unwrap_or(ids.len() as u64);
+                emit(json!({
+                    "type": "msg_manager_preview",
+                    "key": self.key,
+                    "revision": rev,
+                    "ids": ids,
+                    "text": format!("Will update {cnt} message(s) (scope: {})", if scope.is_empty() { "both" } else { scope }),
+                    "warning": ""
+                }));
+            }
+            "msg_manager_apply" => {
+                let rev = msg["revision"].as_u64().unwrap_or(0);
+                let res = self
+                    .client
+                    .rpc(
+                        "editMessages",
+                        vec![key, json!({"ids": msg["ids"], "scope": msg["scope"]})],
+                    )
+                    .await?;
+                if res["ok"] == false {
+                    emit(json!({
+                        "type": "msg_manager_error",
+                        "key": self.key,
+                        "revision": rev,
+                        "text": text(&res, "error")
+                    }));
+                } else {
+                    emit(json!({"type": "msg_manager_saved", "key": self.key, "revision": rev}));
+                    let view = self.view(&self.key).await?;
+                    self.show_view(&view);
+                }
+            }
             "backend_switch" | "settings_set"
                 if op == "backend_switch" || msg["path"] == "runtime.backendEngine" =>
             {
@@ -468,59 +1060,655 @@ impl Bridge {
                 }
             }
             "settings_load" => self.refresh().await?,
-            "settings_section" => emit(v3_settings::section_frame(
-                text(msg, "category"),
-                &self.settings,
-            )),
-            "settings_set" | "settings_section_action" => {
-                let (path, value) = if op == "settings_set" {
-                    (text(msg, "path"), msg["value"].clone())
-                } else if msg["category"] == "llm" && msg["action"] == "model-default" {
-                    ("llm.activeEntryId", msg["target"].clone())
-                } else {
-                    return Err("Unsupported settings action".into());
-                };
+            "settings_section" => {
+                let cat = text(msg, "category");
+                emit(v3_settings::section_frame(cat, &self.settings));
+                emit(v3_settings::rich_section_frame(
+                    cat,
+                    &self.settings,
+                    &self.user_data,
+                    &self.repo_root,
+                ));
+                if matches!(cat, "ai" | "user" | "babe") {
+                    emit(avatars::avatar_data_frame(
+                        &self.settings,
+                        &self.user_data,
+                        &self.repo_root,
+                    ));
+                    emit(avatars::avatar_library_frame(&self.repo_root));
+                }
+                if cat == "babe" {
+                    let _ = self.emit_babe().await;
+                }
+            }
+            "settings_set" => {
+                let path = text(msg, "path");
                 let current = self.client.rpc("getSettings", vec![]).await?;
-                let patch = v3_settings::setting_patch(&current, path, value)?;
+                let patch = v3_settings::setting_patch(&current, path, msg["value"].clone())?;
                 self.client.rpc("saveSettings", vec![patch]).await?;
                 if msg["editor"] == true {
                     emit(json!({"type":"record_saved","id":path}));
                 }
             }
+            "settings_section_action" => {
+                let cat = text(msg, "category");
+                let act = text(msg, "action");
+                let target = text(msg, "target");
+                match (cat, act) {
+                    ("llm", "model-default") => {
+                        let current = self.client.rpc("getSettings", vec![]).await?;
+                        let patch = v3_settings::setting_patch(
+                            &current,
+                            "llm.activeEntryId",
+                            json!(target),
+                        )?;
+                        self.client.rpc("saveSettings", vec![patch]).await?;
+                    }
+                    ("llm", "pool-add") => {
+                        emit(v3_settings::open_pool_add_form(zh));
+                    }
+                    ("llm", "pool-delete") => {
+                        let current = self.client.rpc("getSettings", vec![]).await?;
+                        let mut pool = current["llm"]["pool"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default();
+                        pool.retain(|e| e["id"].as_str() != Some(target));
+                        self.client
+                            .rpc("saveSettings", vec![json!({"llm": {"pool": pool}})])
+                            .await?;
+                    }
+                    ("mcp", "mcp-add") => {
+                        emit(v3_settings::open_mcp_add_form(zh));
+                    }
+                    ("mcp", "mcp-delete") => {
+                        let current = self.client.rpc("getSettings", vec![]).await?;
+                        let mut servers = current["mcp"]["servers"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default();
+                        servers.retain(|s| s["name"].as_str() != Some(target));
+                        self.client
+                            .rpc("saveSettings", vec![json!({"mcp": {"servers": servers}})])
+                            .await?;
+                    }
+                    ("resources" | "voice-models", "rt-install") => {
+                        emit(json!({"type":"note","text":format!("Installing runtime component '{target}'...")}));
+                        let res = self
+                            .ipc("runtime-components:install", vec![json!(target)])
+                            .await?;
+                        if res["ok"] == false {
+                            return Err(text(&res, "error").to_owned());
+                        }
+                        emit(v3_settings::rich_section_frame(
+                            cat,
+                            &self.settings,
+                            &self.user_data,
+                            &self.repo_root,
+                        ));
+                    }
+                    ("resources" | "voice-models", "rt-uninstall") => {
+                        let res = self
+                            .ipc("runtime-components:uninstall", vec![json!(target)])
+                            .await?;
+                        if res["ok"] == false {
+                            return Err(text(&res, "error").to_owned());
+                        }
+                        emit(v3_settings::rich_section_frame(
+                            cat,
+                            &self.settings,
+                            &self.user_data,
+                            &self.repo_root,
+                        ));
+                    }
+                    _ => return Err(format!("Unsupported settings action: {cat}/{act}")),
+                }
+            }
+            "form_request" => {
+                let cat = text(msg, "category");
+                let act = text(msg, "action");
+                let target = text(msg, "target");
+                match (cat, act) {
+                    ("knowledge", "new") => emit(v3_settings::open_knowledge_form(zh, None)),
+                    ("knowledge", "edit") => {
+                        let list = self.ipc("knowledge:search", vec![json!("")]) .await?;
+                        let found = list
+                            .as_array()
+                            .and_then(|a| a.iter().find(|k| k["id"].as_str() == Some(target)));
+                        emit(v3_settings::open_knowledge_form(zh, found));
+                    }
+                    ("code", "new-file" | "new-folder") => {
+                        emit(v3_settings::open_code_create_form(zh, act, target));
+                    }
+                    _ => {}
+                }
+            }
+            "form_submit" => {
+                let cat = text(msg, "category");
+                let act = text(msg, "action");
+                let target = text(msg, "target");
+                let vals = &msg["values"];
+                match (cat, act) {
+                    ("llm", "pool-add") => {
+                        let model = text(vals, "model").trim();
+                        if model.is_empty() {
+                            emit(json!({"type":"form_result","error":"Model name is required"}));
+                            return Ok(());
+                        }
+                        let current = self.client.rpc("getSettings", vec![]).await?;
+                        let mut pool = current["llm"]["pool"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default();
+                        let id = format!("rs-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+                        let ctx_len = text(vals, "contextLength")
+                            .parse::<u64>()
+                            .unwrap_or(131072);
+                        pool.push(json!({
+                            "id": id,
+                            "label": if text(vals, "label").trim().is_empty() { model } else { text(vals, "label").trim() },
+                            "provider": if text(vals, "provider").trim().is_empty() { "openai-compat" } else { text(vals, "provider").trim() },
+                            "apiUrl": text(vals, "apiUrl").trim(),
+                            "apiKey": text(vals, "apiKey").trim(),
+                            "model": model,
+                            "contextLength": ctx_len
+                        }));
+                        self.client
+                            .rpc("saveSettings", vec![json!({"llm": {"pool": pool, "activeEntryId": id}})])
+                            .await?;
+                        emit(json!({"type":"form_result","close":true,"status":"Saved"}));
+                    }
+                    ("mcp", "mcp-add") => {
+                        let name = text(vals, "name").trim();
+                        let command = text(vals, "command").trim();
+                        if name.is_empty() || command.is_empty() {
+                            emit(json!({"type":"form_result","error":"Name and command are required"}));
+                            return Ok(());
+                        }
+                        let args_vec: Vec<&str> = text(vals, "args").split_whitespace().collect();
+                        let current = self.client.rpc("getSettings", vec![]).await?;
+                        let mut servers = current["mcp"]["servers"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default();
+                        servers.push(json!({"name": name, "command": command, "args": args_vec, "enabled": true}));
+                        self.client
+                            .rpc("saveSettings", vec![json!({"mcp": {"servers": servers}})])
+                            .await?;
+                        emit(json!({"type":"form_result","close":true,"status":"Saved"}));
+                    }
+                    ("knowledge", "new") => {
+                        self.ipc(
+                            "knowledge:add",
+                            vec![json!({"title": text(vals, "title"), "content": text(vals, "content")})],
+                        )
+                        .await?;
+                        emit(json!({"type":"form_result","close":true,"status":"Saved"}));
+                        self.emit_knowledge("").await?;
+                    }
+                    ("knowledge", "edit") => {
+                        self.ipc(
+                            "knowledge:update",
+                            vec![json!({"id": target, "title": text(vals, "title"), "content": text(vals, "content")})],
+                        )
+                        .await?;
+                        emit(json!({"type":"form_result","close":true,"status":"Saved"}));
+                        self.emit_knowledge("").await?;
+                    }
+                    ("code", "new-file" | "new-folder") => {
+                        let view = self.view(&self.key).await?;
+                        let ws = Path::new(text(&view, "workspace"));
+                        let name = text(vals, "name").trim();
+                        if name.is_empty() {
+                            emit(json!({"type":"form_result","error":"Name is required"}));
+                            return Ok(());
+                        }
+                        let base = if target.is_empty() {
+                            ws.to_path_buf()
+                        } else {
+                            PathBuf::from(target)
+                        };
+                        let full = confine_path(ws, &base.join(name).to_string_lossy(), true)?;
+                        if act == "new-folder" {
+                            std::fs::create_dir_all(&full).map_err(|e| e.to_string())?;
+                        } else {
+                            if let Some(p) = full.parent() {
+                                let _ = std::fs::create_dir_all(p);
+                            }
+                            std::fs::write(&full, "").map_err(|e| e.to_string())?;
+                        }
+                        emit(json!({"type":"form_result","close":true,"status":"Created"}));
+                        let _ = code_tree(&view, &base.to_string_lossy(), false);
+                    }
+                    _ => emit(json!({"type":"form_result","close":true})),
+                }
+            }
+            "avatar_action" => {
+                let token = msg["token"].as_u64().unwrap_or(0);
+                let action = text(msg, "action");
+                match avatars::build_avatar_patch(msg) {
+                    Ok(patch) => {
+                        if patch.as_object().is_some_and(|m| !m.is_empty()) {
+                            let updated = self.client.rpc("saveSettings", vec![patch]).await?;
+                            if updated.is_object() {
+                                self.settings = updated;
+                            }
+                        }
+                        emit(avatars::avatar_data_frame(
+                            &self.settings,
+                            &self.user_data,
+                            &self.repo_root,
+                        ));
+                        emit(json!({"type":"avatar_result","token":token,"action":action,"error":""}));
+                    }
+                    Err(e) => {
+                        emit(json!({"type":"avatar_result","token":token,"action":action,"error":e}));
+                    }
+                }
+            }
+            "babe_load" => self.emit_babe().await?,
+            "babe_proactive" => {
+                self.client
+                    .rpc("agentAction", vec![key, json!("proactiveSend")])
+                    .await?;
+            }
+            "babe_memory_add" => {
+                self.ipc(
+                    "babe-relationship:edit",
+                    vec![json!({"action": "add_memory", "content": msg["content"]})],
+                )
+                .await?;
+                self.emit_babe().await?;
+            }
+            "babe_memory_edit" => {
+                self.ipc(
+                    "babe-relationship:edit",
+                    vec![json!({"action": "edit_memory", "id": msg["id"], "content": msg["content"]})],
+                )
+                .await?;
+                self.emit_babe().await?;
+            }
+            "babe_memory_delete" => {
+                self.ipc(
+                    "babe-relationship:edit",
+                    vec![json!({"action": "delete_memory", "id": msg["id"]})],
+                )
+                .await?;
+                self.emit_babe().await?;
+            }
+            "babe_toggle_pause" => {
+                self.ipc(
+                    "babe-relationship:edit",
+                    vec![json!({"action": "toggle_pause"})],
+                )
+                .await?;
+                self.emit_babe().await?;
+            }
+            "babe_reset" => {
+                self.ipc("babe-relationship:edit", vec![json!({"action": "reset"})])
+                    .await?;
+                self.emit_babe().await?;
+            }
             "history_load" => {
                 let mode = msg["mode"].as_str().unwrap_or(&self.mode);
                 let rows = self.client.rpc("listHistory", vec![json!(mode)]).await?;
                 let query = text(msg, "query").to_lowercase();
-                let items:Vec<_> = rows.as_array().into_iter().flatten()
-                    .filter(|row|text(row,"title").to_lowercase().contains(&query))
-                    .map(|row| json!({
-                        "id":row["id"],"title":row["title"],"count":row["messageCount"],
-                        "updatedAt":row["updatedAt"].to_string(),"workspace":row["workspace"],"topics":row["topics"]
-                    })).collect();
+                let items: Vec<_> = rows
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|row| text(row, "title").to_lowercase().contains(&query))
+                    .map(|row| {
+                        json!({
+                            "id": row["id"],
+                            "title": row["title"],
+                            "count": row["messageCount"],
+                            "updatedAt": row["updatedAt"].to_string(),
+                            "workspace": row["workspace"],
+                            "topics": row["topics"]
+                        })
+                    })
+                    .collect();
                 emit(
                     json!({"type":"history_data","mode":mode,"total":items.len(),"items":items,"hasMore":false}),
                 );
             }
-            "todo_load" => {
-                let items = self.client.rpc("getTodos", vec![]).await?;
-                emit(json!({"type":"todo_data","items":items}));
-            }
-            "memory_load" => {
-                let items = self
-                    .client
+            "history_rename" => {
+                let mode = msg["mode"].as_str().unwrap_or(&self.mode);
+                self.client
                     .rpc(
-                        "ipc:invoke",
-                        vec![json!("memory:search"), msg["query"].clone()],
+                        "renameHistory",
+                        vec![json!(mode), msg["id"].clone(), msg["title"].clone()],
                     )
                     .await?;
-                emit(json!({"type":"memory_data","items":items}));
+                self.sidebar(true).await?;
             }
-            "skills_load" => {
-                let items = self
-                    .client
-                    .rpc("ipc:invoke", vec![json!("skills:list")])
+            "delete_history" => {
+                let mode = msg["mode"].as_str().unwrap_or(&self.mode);
+                self.client
+                    .rpc("deleteHistory", vec![json!(mode), msg["id"].clone()])
                     .await?;
-                emit(json!({"type":"skills_data","items":items}));
+                self.sidebar(true).await?;
+            }
+            "todo_load" => {
+                let items = self.client.rpc("getTodos", vec![]).await?;
+                emit(json!({"type":"todo_data","items":normalize_todos(&items)}));
+            }
+            "todo_add" => {
+                let res = self
+                    .ipc("todo:mutate", vec![json!({"action":"add","text":msg["text"]})])
+                    .await?;
+                emit(json!({"type":"todo_data","items":normalize_todos(&res["items"])}));
+            }
+            "todo_update" => {
+                let res = self
+                    .ipc("todo:mutate", vec![json!({"action":"update","id":msg["id"],"text":msg["text"]})])
+                    .await?;
+                emit(json!({"type":"todo_data","items":normalize_todos(&res["items"])}));
+            }
+            "todo_toggle" => {
+                let res = self
+                    .ipc("todo:mutate", vec![json!({"action":"toggle","id":msg["id"]})])
+                    .await?;
+                emit(json!({"type":"todo_data","items":normalize_todos(&res["items"])}));
+            }
+            "todo_delete" => {
+                let res = self
+                    .ipc("todo:mutate", vec![json!({"action":"delete","id":msg["id"]})])
+                    .await?;
+                emit(json!({"type":"todo_data","items":normalize_todos(&res["items"])}));
+            }
+            "todo_clear_done" => {
+                let res = self
+                    .ipc("todo:mutate", vec![json!({"action":"clearDone"})])
+                    .await?;
+                emit(json!({"type":"todo_data","items":normalize_todos(&res["items"])}));
+            }
+            "memory_load" => self.emit_memory(text(msg, "query")).await?,
+            "memory_add" => {
+                self.ipc(
+                    "memory:add",
+                    vec![json!({"content": msg["content"], "tags": msg["tags"]})],
+                )
+                .await?;
+                emit(json!({"type":"record_saved","id":text(msg,"id")}));
+                self.emit_memory(text(msg, "query")).await?;
+            }
+            "memory_edit" => {
+                if msg["auto"] == true {
+                    self.ipc(
+                        "automatic-memory:edit",
+                        vec![json!({"id": msg["id"], "content": msg["content"]})],
+                    )
+                    .await?;
+                } else {
+                    self.ipc(
+                        "memory:update",
+                        vec![json!({"id": msg["id"], "content": msg["content"], "tags": msg["tags"]})],
+                    )
+                    .await?;
+                }
+                emit(json!({"type":"record_saved","id":text(msg,"id")}));
+                self.emit_memory(text(msg, "query")).await?;
+            }
+            "memory_delete" => {
+                if msg["auto"] == true {
+                    self.ipc("automatic-memory:remove", vec![json!({"id": msg["id"]})])
+                        .await?;
+                } else {
+                    self.ipc("memory:delete", vec![msg["id"].clone()]).await?;
+                }
+                self.emit_memory(text(msg, "query")).await?;
+            }
+            "memory_clear_auto" => {
+                self.ipc("automatic-memory:clear", vec![]).await?;
+                self.emit_memory(text(msg, "query")).await?;
+            }
+            "knowledge_load" => self.emit_knowledge(text(msg, "query")).await?,
+            "knowledge_detail" => {
+                let id = text(msg, "id");
+                let list = self.ipc("knowledge:search", vec![json!("")]) .await?;
+                if let Some(found) = list
+                    .as_array()
+                    .and_then(|a| a.iter().find(|k| k["id"].as_str() == Some(id)))
+                {
+                    emit(json!({
+                        "type": "knowledge_detail",
+                        "id": id,
+                        "title": text(found, "title"),
+                        "text": text(found, "content")
+                    }));
+                }
+            }
+            "knowledge_add" => {
+                self.ipc(
+                    "knowledge:add",
+                    vec![json!({"title": msg["title"], "content": msg["content"]})],
+                )
+                .await?;
+                self.emit_knowledge(text(msg, "query")).await?;
+            }
+            "knowledge_delete" => {
+                self.ipc("knowledge:delete", vec![msg["id"].clone()]).await?;
+                self.emit_knowledge(text(msg, "query")).await?;
+            }
+            "knowledge_import" => {
+                for p in msg["paths"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    if let Ok(content) = std::fs::read_to_string(p) {
+                        let title = Path::new(p)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("Imported");
+                        let _ = self
+                            .ipc("knowledge:add", vec![json!({"title": title, "content": content})])
+                            .await;
+                    }
+                }
+                self.emit_knowledge(text(msg, "query")).await?;
+            }
+            "skills_load" => self.emit_skills().await?,
+            "skills_delete" => {
+                self.ipc("skills:delete", vec![msg["id"].clone()]).await?;
+                self.emit_skills().await?;
+            }
+            "skills_import" => {
+                for p in msg["paths"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    if let Ok(content) = std::fs::read_to_string(p) {
+                        let name = Path::new(p)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("skill");
+                        let _ = self
+                            .ipc(
+                                "skills:create",
+                                vec![json!({"name": name, "description": name, "content": content, "enabled": true})],
+                            )
+                            .await;
+                    }
+                }
+                self.emit_skills().await?;
+            }
+            "skill_save" => {
+                self.ipc("skills:update", vec![msg.clone()]).await?;
+                emit(json!({"type":"record_saved","id":text(msg,"id")}));
+                self.emit_skills().await?;
+            }
+            "tools_load" | "reoptimize_tools" => self.emit_tools().await?,
+            "tools_toggle" => {
+                let enabled = msg["enabled"] != false;
+                let mut map = serde_json::Map::new();
+                if let Some(name) = msg["name"].as_str() {
+                    map.insert(name.to_owned(), json!(enabled));
+                }
+                for name in msg["names"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    map.insert(name.to_owned(), json!(enabled));
+                }
+                if !map.is_empty() {
+                    self.client
+                        .rpc("saveSettings", vec![json!({"tools": Value::Object(map)})])
+                        .await?;
+                }
+                self.emit_tools().await?;
+            }
+            "tools_auto_optimize" => {
+                let enabled = msg["enabled"] != false;
+                self.client
+                    .rpc("saveSettings", vec![json!({"tools": {"autoOptimize": enabled}})])
+                    .await?;
+                self.emit_tools().await?;
+            }
+            "terminal_load" => self.emit_terminals().await?,
+            "terminal_make" => {
+                let res = self
+                    .ipc("terminal:make", vec![json!({"cwd": text(msg, "cwd")})])
+                    .await?;
+                if res["ok"] == false {
+                    return Err(text(&res, "error").to_owned());
+                }
+                emit(json!({"type":"terminal_created","id":id_str(&res["id"])}));
+                self.emit_terminals().await?;
+            }
+            "terminal_history" => {
+                let res = self
+                    .ipc("terminal:getHistory", vec![msg["id"].clone()])
+                    .await?;
+                emit(json!({
+                    "type": "terminal_history",
+                    "id": id_str(&msg["id"]),
+                    "history": text(&res, "history"),
+                    "endOffset": res["endOffset"].as_u64().unwrap_or(0)
+                }));
+            }
+            "terminal_write" => {
+                self.ipc("terminal:write", vec![msg["id"].clone(), msg["data"].clone()])
+                    .await?;
+            }
+            "terminal_resize" => {
+                let _ = self
+                    .ipc("terminal:resize", vec![msg["id"].clone(), msg["cols"].clone(), msg["rows"].clone()])
+                    .await;
+            }
+            "terminal_run" => {
+                let res = self
+                    .ipc("terminal:run", vec![msg["id"].clone(), msg["command"].clone()])
+                    .await?;
+                emit(json!({"type":"terminal_data","output":text(&res,"output")}));
+            }
+            "terminal_kill" => {
+                self.ipc("terminal:kill", vec![msg["id"].clone()]).await?;
+                self.emit_terminals().await?;
+            }
+            "terminal_shell_check" => {
+                emit(json!({
+                    "type": "terminal_shell",
+                    "location": "host",
+                    "text": if cfg!(windows) { "PowerShell (Host)" } else { "POSIX Shell (Host)" }
+                }));
+            }
+            "downloads_load" => self.emit_downloads(msg["start"] == true).await?,
+            "downloads_add" => {
+                let opts = json!({
+                    "out": text(msg, "filename"),
+                    "dir": text(msg, "dir")
+                });
+                let res = self
+                    .ipc("aria2:add-uri", vec![msg["url"].clone(), opts])
+                    .await?;
+                if res["ok"] == false {
+                    return Err(text(&res, "error").to_owned());
+                }
+                self.emit_downloads(false).await?;
+            }
+            "downloads_action" => {
+                let act = text(msg, "action");
+                let gid = text(msg, "id");
+                match act {
+                    "pause" => { let _ = self.ipc("aria2:pause", vec![json!(gid)]).await; }
+                    "resume" | "unpause" => { let _ = self.ipc("aria2:unpause", vec![json!(gid)]).await; }
+                    "cancel" => { let _ = self.ipc("aria2:cancel", vec![json!(gid)]).await; }
+                    "remove" => { let _ = self.ipc("aria2:remove-result", vec![json!(gid)]).await; }
+                    "clear_done" => {
+                        let list = self.ipc("aria2:list-all", vec![]).await?;
+                        for t in list["stopped"].as_array().into_iter().flatten() {
+                            if let Some(g) = t["gid"].as_str() {
+                                let _ = self.ipc("aria2:remove-result", vec![json!(g)]).await;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                self.emit_downloads(false).await?;
+            }
+            "chat_meta_load" => {
+                emit(json!({
+                    "type": "chat_meta",
+                    "budgetSummary": "",
+                    "noTarotBuild": false,
+                    "tarotVisible": false,
+                    "autoOptimizeTools": self.settings.pointer("/tools/autoOptimize").and_then(Value::as_bool).unwrap_or(true),
+                    "compactionStatus": ""
+                }));
+            }
+            "mentions_search" => {
+                let kind = text(msg, "kind");
+                let q = text(msg, "query").to_ascii_lowercase();
+                let mut items = Vec::new();
+                match kind {
+                    "skill" => {
+                        let list = self.ipc("skills:list", vec![]).await?;
+                        for s in list.as_array().into_iter().flatten() {
+                            let name = s["name"].as_str().unwrap_or("");
+                            if q.is_empty() || name.to_ascii_lowercase().contains(&q) {
+                                items.push(json!({"kind":"skill","id":s["id"],"label":name,"detail":s["description"]}));
+                            }
+                        }
+                    }
+                    "knowledge" => {
+                        let list = self.ipc("knowledge:search", vec![json!(q)]).await?;
+                        for k in list.as_array().into_iter().flatten() {
+                            items.push(json!({"kind":"knowledge","id":k["id"],"label":k["title"],"detail":""}));
+                        }
+                    }
+                    "tool" => {
+                        let raw = self.ipc("tools:list", vec![]).await?;
+                        for t in raw["items"].as_array().into_iter().flatten() {
+                            let name = t["name"].as_str().unwrap_or("");
+                            if q.is_empty() || name.to_ascii_lowercase().contains(&q) {
+                                items.push(json!({"kind":"tool","id":name,"label":name,"detail":t["desc"]}));
+                            }
+                        }
+                    }
+                    _ => {
+                        let ws = Path::new(text(msg, "workspace"));
+                        if ws.is_dir() {
+                            for entry in walkdir::WalkDir::new(ws).max_depth(4).into_iter().flatten() {
+                                if items.len() >= 30 || !entry.file_type().is_file() {
+                                    continue;
+                                }
+                                let rel = entry.path().strip_prefix(ws).unwrap_or(entry.path());
+                                let label = rel.to_string_lossy().into_owned();
+                                if q.is_empty() || label.to_ascii_lowercase().contains(&q) {
+                                    items.push(json!({"kind":"file","id":entry.path().to_string_lossy(),"label":label,"detail":""}));
+                                }
+                            }
+                        }
+                    }
+                }
+                emit(json!({"type":"mentions_data","items":items}));
+            }
+            "about_load" => {
+                emit(json!({
+                    "type": "about_data",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "builtinsCount": cibyp_baby_core::tools::NATIVE_TOOL_NAMES.len()
+                }));
+            }
+            "tray_prefs_save" => {
+                let patch = json!({
+                    "trayEnabled": msg["trayEnabled"] != false,
+                    "closeToTray": msg["closeToTray"].as_str().unwrap_or("ask")
+                });
+                self.client.rpc("saveSettings", vec![patch]).await?;
             }
             _ => {}
         }
@@ -539,6 +1727,7 @@ async fn run(user_data: PathBuf, repo_root: PathBuf) -> Result<(), String> {
     let mut bridge = Bridge {
         client,
         user_data,
+        repo_root,
         mode: "chat".into(),
         key: std::env::var("CIBYP_V3_SESSION").unwrap_or_default(),
         settings: Value::Null,

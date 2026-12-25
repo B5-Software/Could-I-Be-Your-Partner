@@ -1896,8 +1896,9 @@ impl App {
                 if self.s.prompt.is_none() {
                     self.composing_answer = None;
                 }
-                if TEMP.replace(self.s.temp) != self.s.temp || BUSY.get() != self.s.busy {
-                    BUSY.set(self.s.busy);
+                let temp_changed = TEMP.replace(self.s.temp) != self.s.temp;
+                let busy_changed = BUSY.replace(self.s.busy) != self.s.busy;
+                if reset || temp_changed || busy_changed {
                     invalidate(self.edit);
                 }
             }
@@ -2260,13 +2261,16 @@ impl App {
                         self.end_search();
                     }
                     if id == New { self.s.page = Page::for_mode(&self.s.mode); }
+                    let want_temp = id == Temp && !self.s.temp;
+                    self.s.temp = want_temp;
+                    TEMP.set(want_temp);
+                    invalidate(self.edit);
                     if self.s.preview {
-                        self.s.temp = id == Temp && !self.s.temp;
                         self.s.msgs.clear();
                         self.s.title = tr("ui.frontend.new").into();
                         self.s.key = "preview".into();
                     } else {
-                        self.send_raw(json!({"op":"new","temp":id==Temp&&!self.s.temp}));
+                        self.send_raw(json!({"op":"new","temp":want_temp}));
                     }
                     self.s.list_offset = 0;
                     self.s.list_scroll = 0;

@@ -3,14 +3,18 @@
 //! - `--probe`         : Fast health/version probe for engine switching
 //! - `--desktop-owner` : Desktop lightweight backend (backend.json + /api/rpc + /api/events + optional WebUI)
 //! - `--mini`          : Pure-Rust CIBYP-Mini headless daemon (mini.json + endpoint.json + Remote v2 + Micro devices)
+mod aria2;
+mod avatars;
 mod remote_v2;
 mod runtime_resources;
 mod switcher;
+mod terminal;
 mod v3_bridge;
 mod v3_settings;
 
 use bytes::Bytes;
 use cibyp_baby_core::agent::AgentRuntime;
+use cibyp_baby_core::tools::tool_catalog_items;
 use cibyp_protocol::capabilities::{
     CAPABILITIES_VERSION, capability_unavailable_error, feature_for_channel, feature_for_rpc,
     features_json,
@@ -20,7 +24,11 @@ use cibyp_protocol::discovery::{
     wait_for_pid_exit,
 };
 use cibyp_protocol::disk::{
-    DataPaths, atomic_write_json, load_memories, load_skills, load_todos, read_json_or, save_todos,
+    DataPaths, add_knowledge, add_memory, atomic_write_json, clear_auto_memories,
+    default_babe_relationship, delete_knowledge, delete_memory, delete_skill, edit_auto_memory,
+    load_auto_memories, load_babe_relationship, load_knowledge, load_memories, load_skills,
+    load_todos, mutate_todos, read_json_or, remove_auto_memory, save_babe_relationship,
+    save_skill, save_todos, update_knowledge, update_memory,
 };
 use cibyp_protocol::instance_lock::{LockAcquireResult, acquire_instance_lock};
 use cibyp_protocol::ws::{WsMessage, read_ws_frame, write_ws_frame, write_ws_text, ws_accept_key};
@@ -216,6 +224,8 @@ fn default_repo_root() -> PathBuf {
 struct ServerState {
     runtime: Arc<AgentRuntime>,
     remote: Arc<RemoteV2State>,
+    aria2: Arc<aria2::Aria2Manager>,
+    terminals: Arc<terminal::TerminalManager>,
     token: String,
     web_sessions: Mutex<HashMap<String, u64>>,
     web_password: Option<String>,
@@ -751,6 +761,105 @@ async fn dispatch_rpc(state: &Arc<ServerState>, method: &str, args: Vec<Value>) 
                 Err(error) => json!({"error":error}),
             }
         }
+        "setSessionReasoning" => {
+            let key = args.first().and_then(Value::as_str).unwrap_or_default();
+            let effort = args.get(1).and_then(Value::as_str).unwrap_or("");
+            match state.runtime.set_session_reasoning(key, effort).await {
+                Ok(value) => json!({"result":value}),
+                Err(error) => json!({"error":error}),
+            }
+        }
+        "setSessionApproval" => {
+            let key = args.first().and_then(Value::as_str).unwrap_or_default();
+            let policy = args.get(1).and_then(Value::as_str);
+            match state.runtime.set_session_approval(key, policy).await {
+                Ok(value) => json!({"result":value}),
+                Err(error) => json!({"error":error}),
+            }
+        }
+        "renameSessionTitle" => {
+            let key = args.first().and_then(Value::as_str).unwrap_or_default();
+            let title = args.get(1).and_then(Value::as_str).unwrap_or("");
+            match state.runtime.rename_session_title(key, title).await {
+                Ok(value) => json!({"result":value}),
+                Err(error) => json!({"error":error}),
+            }
+        }
+        "clearSession" => {
+            let key = args.first().and_then(Value::as_str).unwrap_or_default();
+            match state.runtime.clear_session(key).await {
+                Ok(value) => json!({"result":value}),
+                Err(error) => json!({"error":error}),
+            }
+        }
+        "compactSession" => {
+            let key = args.first().and_then(Value::as_str).unwrap_or_default();
+            match state.runtime.compact_session(key).await {
+                Ok(value) => json!({"result":value}),
+                Err(error) => json!({"error":error}),
+            }
+        }
+        "getMessageEditPlan" => {
+            let key = args.first().and_then(Value::as_str).unwrap_or_default();
+            let ids: Vec<String> = args
+                .get(1)
+                .and_then(|v| v.get("ids").or(Some(v)))
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+                .unwrap_or_default();
+            let scope = args
+                .get(1)
+                .and_then(|v| v.get("scope"))
+                .and_then(Value::as_str)
+                .unwrap_or("both");
+            match state.runtime.get_message_edit_plan(key, &ids, scope).await {
+                Ok(value) => json!({"result":value}),
+                Err(error) => json!({"error":error}),
+            }
+        }
+        "editMessages" => {
+            let key = args.first().and_then(Value::as_str).unwrap_or_default();
+            let ids: Vec<String> = args
+                .get(1)
+                .and_then(|v| v.get("ids").or(Some(v)))
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+                .unwrap_or_default();
+            let scope = args
+                .get(1)
+                .and_then(|v| v.get("scope"))
+                .and_then(Value::as_str)
+                .unwrap_or("both");
+            match state.runtime.edit_messages(key, &ids, scope).await {
+                Ok(value) => json!({"result":value}),
+                Err(error) => json!({"error":error}),
+            }
+        }
+        "agentAction" => {
+            let key = args.first().and_then(Value::as_str).unwrap_or_default();
+            let action = args
+                .get(1)
+                .and_then(|v| v.as_str().or_else(|| v.get("action").and_then(Value::as_str)))
+                .unwrap_or("");
+            match action {
+                "compact" => match state.runtime.compact_session(key).await {
+                    Ok(value) => json!({"result":value}),
+                    Err(error) => json!({"error":error}),
+                },
+                "proactiveSend" => {
+                    let prompt = "Send a warm, natural proactive check-in message in character based on our relationship and memories.".to_owned();
+                    match state.runtime.send_message(key, prompt).await {
+                        Ok(value) => json!({"result":value}),
+                        Err(error) => json!({"error":error}),
+                    }
+                }
+                _ => json!({"result":{"ok":true}}),
+            }
+        }
+        "chat:appearance" => {
+            let s = state.runtime.get_settings().await;
+            json!({"result": avatars::avatar_data_frame(&s, &state.runtime.paths.user_data, &state.repo_root)})
+        }
         "listSessions" => json!({ "result": state.runtime.list_sessions().await }),
         "getSession" | "getSessionDetails" => {
             let key = args.first().and_then(Value::as_str).unwrap_or("");
@@ -835,13 +944,18 @@ async fn dispatch_rpc(state: &Arc<ServerState>, method: &str, args: Vec<Value>) 
             let id = args.first().and_then(Value::as_str).unwrap_or("");
             let mut items = load_todos(&state.runtime.paths);
             for item in &mut items {
-                if item.get("id").and_then(Value::as_str) == Some(id) {
+                let cur_id = item
+                    .get("id")
+                    .map(|v| v.as_u64().map(|n| n.to_string()).unwrap_or_else(|| v.as_str().unwrap_or("").to_owned()))
+                    .unwrap_or_default();
+                if cur_id == id {
                     let cur = item.get("done").and_then(Value::as_bool).unwrap_or(false);
                     item["done"] = json!(!cur);
                     item["completed"] = json!(!cur);
                 }
             }
             let _ = save_todos(&state.runtime.paths, &items);
+            state.runtime.publish("todo:state", json!({"items": items})).await;
             json!({ "result": items })
         }
         "settings:catalog" => json!({ "result": v3_settings::catalog(&state.repo_root) }),
@@ -907,10 +1021,23 @@ async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -
         }
         "runtime:getLocation" => json!({ "result": { "location": "host", "engine": "rust" } }),
         "todo:get" => json!({ "result": load_todos(&state.runtime.paths) }),
+        "todo:mutate" => {
+            let req = args.first().cloned().unwrap_or_else(|| json!({}));
+            match mutate_todos(&state.runtime.paths, &req) {
+                Ok(res) => {
+                    state
+                        .runtime
+                        .publish("todo:state", json!({"items": res["items"]}))
+                        .await;
+                    json!({ "result": res })
+                }
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
         "memory:search" | "memory:get" => {
             let q = args
                 .first()
-                .and_then(Value::as_str)
+                .and_then(|v| v.as_str().or_else(|| v.get("query").and_then(Value::as_str)))
                 .unwrap_or("")
                 .to_ascii_lowercase();
             let items: Vec<Value> = load_memories(&state.runtime.paths)
@@ -924,7 +1051,315 @@ async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -
                 .collect();
             json!({ "result": items })
         }
+        "memory:add" => {
+            let content = args
+                .first()
+                .and_then(|v| v.as_str().or_else(|| v.get("content").and_then(Value::as_str)))
+                .unwrap_or("");
+            let cat = args
+                .first()
+                .and_then(|v| v.get("category").and_then(Value::as_str))
+                .or_else(|| args.get(1).and_then(Value::as_str))
+                .unwrap_or("general");
+            match add_memory(&state.runtime.paths, content, cat) {
+                Ok(mut entry) => {
+                    if let Some(tags) = args.first().and_then(|v| v.get("tags"))
+                        && let Some(id) = entry.get("id").and_then(Value::as_str).map(str::to_owned)
+                        && let Ok(updated) = update_memory(&state.runtime.paths, &id, &json!({"tags": tags}))
+                    {
+                        entry = updated;
+                    }
+                    json!({ "result": { "ok": true, "memory": entry } })
+                }
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
+        "memory:update" => {
+            let id = args
+                .first()
+                .and_then(|v| v.as_str().or_else(|| v.get("id").and_then(Value::as_str)))
+                .unwrap_or("");
+            let payload = if args.first().is_some_and(Value::is_object) {
+                args[0].clone()
+            } else {
+                args.get(1).cloned().unwrap_or_else(|| json!({}))
+            };
+            match update_memory(&state.runtime.paths, id, &payload) {
+                Ok(entry) => json!({ "result": { "ok": true, "memory": entry } }),
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
+        "memory:delete" => {
+            let id = args
+                .first()
+                .and_then(|v| v.as_str().or_else(|| v.get("id").and_then(Value::as_str)))
+                .unwrap_or("");
+            match delete_memory(&state.runtime.paths, id) {
+                Ok(ok) => json!({ "result": { "ok": ok } }),
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
+        "automatic-memory:list" => json!({ "result": load_auto_memories(&state.runtime.paths) }),
+        "automatic-memory:edit" => {
+            let id = args
+                .first()
+                .and_then(|v| v.get("id").and_then(Value::as_str).or_else(|| v.as_str()))
+                .unwrap_or("");
+            let content = args
+                .first()
+                .and_then(|v| v.get("content").and_then(Value::as_str))
+                .or_else(|| args.get(1).and_then(Value::as_str))
+                .unwrap_or("");
+            match edit_auto_memory(&state.runtime.paths, id, content) {
+                Ok(v) => json!({ "result": v }),
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
+        "automatic-memory:remove" => {
+            let id = args
+                .first()
+                .and_then(|v| v.get("id").and_then(Value::as_str).or_else(|| v.as_str()))
+                .unwrap_or("");
+            match remove_auto_memory(&state.runtime.paths, id) {
+                Ok(v) => json!({ "result": v }),
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
+        "automatic-memory:clear" => match clear_auto_memories(&state.runtime.paths) {
+            Ok(v) => json!({ "result": v }),
+            Err(e) => json!({ "result": { "ok": false, "error": e } }),
+        },
+        "knowledge:search" | "knowledge:list" => {
+            let q = args
+                .first()
+                .and_then(|v| v.as_str().or_else(|| v.get("query").and_then(Value::as_str)))
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let items: Vec<Value> = load_knowledge(&state.runtime.paths)
+                .into_iter()
+                .filter(|k| {
+                    q.is_empty()
+                        || k.get("title")
+                            .and_then(Value::as_str)
+                            .is_some_and(|t| t.to_ascii_lowercase().contains(&q))
+                        || k.get("content")
+                            .and_then(Value::as_str)
+                            .is_some_and(|c| c.to_ascii_lowercase().contains(&q))
+                })
+                .collect();
+            json!({ "result": items })
+        }
+        "knowledge:add" => {
+            let title = args
+                .first()
+                .and_then(|v| v.get("title").and_then(Value::as_str).or_else(|| v.as_str()))
+                .unwrap_or("Untitled");
+            let content = args
+                .first()
+                .and_then(|v| v.get("content").and_then(Value::as_str))
+                .or_else(|| args.get(1).and_then(Value::as_str))
+                .unwrap_or("");
+            match add_knowledge(&state.runtime.paths, title, content) {
+                Ok(entry) => json!({ "result": { "ok": true, "item": entry } }),
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
+        "knowledge:update" => {
+            let id = args
+                .first()
+                .and_then(|v| v.get("id").and_then(Value::as_str).or_else(|| v.as_str()))
+                .unwrap_or("");
+            let title = args.first().and_then(|v| v.get("title").and_then(Value::as_str));
+            let content = args.first().and_then(|v| v.get("content").and_then(Value::as_str));
+            match update_knowledge(&state.runtime.paths, id, title, content) {
+                Ok(entry) => json!({ "result": { "ok": true, "item": entry } }),
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
+        "knowledge:delete" => {
+            let id = args
+                .first()
+                .and_then(|v| v.get("id").and_then(Value::as_str).or_else(|| v.as_str()))
+                .unwrap_or("");
+            match delete_knowledge(&state.runtime.paths, id) {
+                Ok(ok) => json!({ "result": { "ok": ok } }),
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
         "skills:list" => json!({ "result": load_skills(&state.runtime.paths) }),
+        "skills:create" | "skills:update" => {
+            let payload = args.first().cloned().unwrap_or_else(|| json!({}));
+            match save_skill(&state.runtime.paths, payload) {
+                Ok(skill) => json!({ "result": { "ok": true, "skill": skill } }),
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
+        "skills:delete" => {
+            let id = args
+                .first()
+                .and_then(|v| v.as_str().or_else(|| v.get("id").and_then(Value::as_str)))
+                .unwrap_or("");
+            json!({ "result": { "ok": delete_skill(&state.runtime.paths, id) } })
+        }
+        "tools:list" => {
+            let settings = state.runtime.get_settings().await;
+            let mcp_tools = state.runtime.mcp.tool_schemas().await;
+            let (cats, items) = tool_catalog_items(&settings, &mcp_tools);
+            json!({
+                "result": {
+                    "ok": true,
+                    "toolCategories": cats,
+                    "items": items,
+                    "mcpCount": mcp_tools.len(),
+                    "autoOptimize": settings.pointer("/tools/autoOptimize").and_then(Value::as_bool).unwrap_or(true)
+                }
+            })
+        }
+        "babe-relationship:get" => json!({ "result": load_babe_relationship(&state.runtime.paths) }),
+        "babe-relationship:edit" => {
+            let req = args.first().cloned().unwrap_or_else(|| json!({}));
+            let op = req.get("action").or_else(|| req.get("op")).and_then(Value::as_str).unwrap_or("");
+            let mut rel = load_babe_relationship(&state.runtime.paths);
+            match op {
+                "reset" => {
+                    rel = default_babe_relationship();
+                }
+                "pause" | "toggle_pause" => {
+                    let next = req
+                        .get("paused")
+                        .and_then(Value::as_bool)
+                        .map(|p| !p)
+                        .unwrap_or_else(|| rel.get("enabled") == Some(&Value::Bool(false)));
+                    rel["enabled"] = json!(next);
+                }
+                "add_memory" => {
+                    let content = req.get("content").and_then(Value::as_str).unwrap_or("").trim();
+                    if !content.is_empty() {
+                        if !rel["memories"].is_array() {
+                            rel["memories"] = json!([]);
+                        }
+                        rel["memories"].as_array_mut().unwrap().push(json!({
+                            "id": uuid::Uuid::new_v4().to_string(),
+                            "content": content,
+                            "createdAt": now_ms()
+                        }));
+                    }
+                }
+                "edit_memory" => {
+                    let id = req.get("id").and_then(Value::as_str).unwrap_or("");
+                    let content = req.get("content").and_then(Value::as_str).unwrap_or("").trim();
+                    if let Some(arr) = rel["memories"].as_array_mut() {
+                        for m in arr.iter_mut() {
+                            if m.get("id").and_then(Value::as_str) == Some(id) {
+                                m["content"] = json!(content);
+                                m["updatedAt"] = json!(now_ms());
+                            }
+                        }
+                    }
+                }
+                "delete_memory" => {
+                    let id = req.get("id").and_then(Value::as_str).unwrap_or("");
+                    if let Some(arr) = rel["memories"].as_array_mut() {
+                        arr.retain(|m| m.get("id").and_then(Value::as_str) != Some(id));
+                    }
+                }
+                _ => {}
+            }
+            match save_babe_relationship(&state.runtime.paths, rel) {
+                Ok(saved) => {
+                    state.runtime.publish("babe-relationship:changed", json!({})).await;
+                    json!({ "result": saved })
+                }
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
+        "terminal:list" => json!({ "result": state.terminals.list().await }),
+        "terminal:make" | "terminal:create" => {
+            let cwd = args
+                .first()
+                .and_then(|v| v.as_str().or_else(|| v.get("cwd").and_then(Value::as_str)))
+                .unwrap_or("");
+            match state.terminals.create(cwd, &state.runtime).await {
+                Ok(v) => json!({ "result": v }),
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
+        "terminal:getHistory" => {
+            let id = args
+                .first()
+                .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()).or_else(|| v.get("id")?.as_u64()))
+                .unwrap_or(0);
+            json!({ "result": state.terminals.get_history(id).await })
+        }
+        "terminal:write" => {
+            let id = args
+                .first()
+                .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()).or_else(|| v.get("id")?.as_u64()))
+                .unwrap_or(0);
+            let data = args
+                .get(1)
+                .and_then(Value::as_str)
+                .or_else(|| args.first().and_then(|v| v.get("data").and_then(Value::as_str)))
+                .unwrap_or("");
+            match state.terminals.write(id, data).await {
+                Ok(v) => json!({ "result": v }),
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
+        "terminal:resize" => json!({ "result": { "ok": true } }),
+        "terminal:run" => {
+            let id = args
+                .first()
+                .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
+                .unwrap_or(0);
+            let cmd = args.get(1).and_then(Value::as_str).unwrap_or("");
+            match state.terminals.run(id, cmd).await {
+                Ok(v) => json!({ "result": v }),
+                Err(e) => json!({ "result": { "ok": false, "error": e } }),
+            }
+        }
+        "terminal:kill" => {
+            let id = args
+                .first()
+                .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()).or_else(|| v.get("id")?.as_u64()))
+                .unwrap_or(0);
+            json!({ "result": state.terminals.kill(id, &state.runtime).await })
+        }
+        "aria2:start" => json!({ "result": state.aria2.start().await }),
+        "aria2:status" => json!({ "result": state.aria2.status().await }),
+        "aria2:list-all" => json!({ "result": state.aria2.list_all().await }),
+        "aria2:add-uri" => {
+            let url = args.first().and_then(Value::as_str).unwrap_or("");
+            let opts = args.get(1).cloned().unwrap_or_else(|| json!({}));
+            let s = state.runtime.get_settings().await;
+            let proxy = (s.pointer("/proxy/enabled").and_then(Value::as_bool) == Some(true))
+                .then(|| s.pointer("/proxy/url").and_then(Value::as_str).map(str::to_owned))
+                .flatten();
+            json!({ "result": state.aria2.add_uri(url, &opts, proxy).await })
+        }
+        "aria2:pause" => {
+            let gid = args.first().and_then(Value::as_str).unwrap_or("");
+            json!({ "result": state.aria2.pause(gid).await })
+        }
+        "aria2:unpause" => {
+            let gid = args.first().and_then(Value::as_str).unwrap_or("");
+            json!({ "result": state.aria2.unpause(gid).await })
+        }
+        "aria2:cancel" => {
+            let gid = args.first().and_then(Value::as_str).unwrap_or("");
+            json!({ "result": state.aria2.cancel(gid).await })
+        }
+        "aria2:remove-result" => {
+            let gid = args.first().and_then(Value::as_str).unwrap_or("");
+            json!({ "result": state.aria2.remove_result(gid).await })
+        }
+        "avatar-frames:list" | "avatars:library" => {
+            json!({ "result": avatars::avatar_library_frame(&state.repo_root) })
+        }
+        "avatars:data" => {
+            let s = state.runtime.get_settings().await;
+            json!({ "result": avatars::avatar_data_frame(&s, &state.runtime.paths.user_data, &state.repo_root) })
+        }
         "mcp:listTools" => json!({ "result": { "tools": state.runtime.mcp.tool_schemas().await } }),
         "webControl:status" => {
             let ctx = state.switch_ctx.lock().await;
@@ -1198,6 +1633,11 @@ async fn main() {
         }
     };
     let remote = RemoteV2State::new(paths.remote_dir.clone());
+    let aria2_mgr = aria2::Aria2Manager::new(
+        cli.repo_root.clone(),
+        paths.user_data.join("downloads"),
+    );
+    let terminals = terminal::TerminalManager::new();
     clear_switch_pending(&cli.user_data);
     let handoff = if cli.mini {
         None
@@ -1237,6 +1677,8 @@ async fn main() {
     let state = Arc::new(ServerState {
         runtime: Arc::clone(&runtime),
         remote: Arc::clone(&remote),
+        aria2: Arc::clone(&aria2_mgr),
+        terminals: Arc::clone(&terminals),
         token: token.clone(),
         web_sessions: Mutex::new(initial_sessions),
         web_password,
@@ -1260,6 +1702,8 @@ async fn main() {
             let web_state = Arc::new(ServerState {
                 runtime: Arc::clone(&runtime),
                 remote: Arc::clone(&remote),
+                aria2: Arc::clone(&aria2_mgr),
+                terminals: Arc::clone(&terminals),
                 token: token.clone(),
                 web_sessions: Mutex::new(state.web_sessions.lock().await.clone()),
                 web_password: state.web_password.clone(),

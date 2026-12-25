@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Multi-session AgentRuntime (Chat / Code / Babe) with tool loop, approvals,
 //! hot-append steering, context compaction, history persistence, and external hardware tools.
-use crate::llm::{LlmConfig, StreamDelta, model_entries, project_active_model, stream_completion};
+use crate::llm::{
+    LlmConfig, StreamDelta, model_entries, project_active_model, reasoning_variants_for_model,
+    stream_completion,
+};
 use crate::mcp::McpManager;
 use crate::tools::{
     ToolContext, execute_native_tool, is_native_tool, needs_approval, tool_schemas,
@@ -9,13 +12,14 @@ use crate::tools::{
 use crate::workspaces::{self, Workspace};
 use cibyp_protocol::discovery::now_ms;
 use cibyp_protocol::disk::{
-    DataPaths, delete_history, list_history, load_history, load_settings, load_skills,
-    save_history, save_settings_patch, timestamp_ms,
+    DataPaths, add_auto_memory, babe_record_interaction, delete_history, list_history,
+    load_auto_memories, load_babe_relationship, load_history, load_knowledge, load_memories,
+    load_settings, load_skills, load_todos, save_history, save_settings_patch, timestamp_ms,
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use tokio::sync::{Mutex, broadcast, oneshot, watch};
@@ -59,6 +63,7 @@ pub struct SessionState {
     pub busy: bool,
     pub status: String,
     pub pool_entry_id: Option<String>,
+    pub reasoning_effort: Option<String>,
     pub approval_policy: Option<String>,
     pub messages: Vec<Value>,
     pub pending_hot: VecDeque<String>,
@@ -260,6 +265,7 @@ impl AgentRuntime {
             busy: false,
             status: "idle".into(),
             pool_entry_id: None,
+            reasoning_effort: None,
             approval_policy: None,
             messages: Vec::new(),
             pending_hot: VecDeque::new(),
@@ -356,17 +362,26 @@ impl AgentRuntime {
     }
 
     pub async fn get_view(&self, key: &str) -> Option<Value> {
-        let (mut view, cfg, workspace) = {
+        let (mut view, cfg, workspace, settings_snap) = {
             let settings = self.settings.lock().await;
             let sessions = self.sessions.lock().await;
             let s = sessions.get(key)?;
-            let cfg = LlmConfig::from_settings(&settings, s.pool_entry_id.as_deref());
-            (s.view_json(&cfg, &settings), cfg, s.workspace.path.clone())
+            let cfg = LlmConfig::from_settings_with_effort(
+                &settings,
+                s.pool_entry_id.as_deref(),
+                s.reasoning_effort.as_deref(),
+            );
+            (
+                s.view_json(&cfg, &settings),
+                cfg,
+                s.workspace.path.clone(),
+                settings.clone(),
+            )
         };
         // Estimate the same request window as run_agent_loop, including an empty draft.
         let mode = view["mode"].as_str()?;
         let estimate = |text: &str| text.len().div_ceil(4);
-        let system = estimate(&self.build_system_prompt(mode, &workspace));
+        let system = estimate(&self.build_system_prompt(mode, &workspace, &settings_snap));
         let tools = estimate(&Value::Array(self.request_tools(mode).await).to_string());
         let (mut chat, mut tool) = (0, 0);
         for message in compact_messages(view["messages"].as_array()?, 40) {
@@ -391,7 +406,12 @@ impl AgentRuntime {
         let settings = self.settings.lock().await;
         let sessions = self.sessions.lock().await;
         let s = sessions.get(key).ok_or("Unknown session")?;
-        let cfg = LlmConfig::from_settings(&settings, s.pool_entry_id.as_deref());
+        let base_cfg = LlmConfig::from_settings(&settings, s.pool_entry_id.as_deref());
+        let cfg = LlmConfig::from_settings_with_effort(
+            &settings,
+            s.pool_entry_id.as_deref(),
+            s.reasoning_effort.as_deref(),
+        );
         let llm = &settings["llm"];
         let entries: Vec<_> = model_entries(llm).map(|e| json!({
             "id": e["id"], "model": e["model"],
@@ -399,10 +419,210 @@ impl AgentRuntime {
             "provider": e["provider"].as_str().unwrap_or("openai-compat"),
             "default": e["id"] == llm["activeEntryId"]
         })).collect();
-        Ok(
-            json!({"busy":s.busy, "selected":cfg.entry_id, "model":cfg.model,
-            "effort":cfg.effort, "defaultEffort":cfg.effort, "variants":[], "entries":entries}),
+        let variants = reasoning_variants_for_model(&cfg.provider, &cfg.model);
+        Ok(json!({
+            "busy": s.busy,
+            "selected": cfg.entry_id,
+            "model": cfg.model,
+            "effort": cfg.effort,
+            "defaultEffort": base_cfg.effort,
+            "variants": variants,
+            "entries": entries
+        }))
+    }
+
+    pub async fn set_session_reasoning(&self, key: &str, effort: &str) -> Result<Value, String> {
+        let norm = effort.trim().to_ascii_lowercase();
+        let clean = match norm.as_str() {
+            "" | "default" => None,
+            "off" | "none" => Some("off".to_owned()),
+            "low" | "medium" | "high" | "xhigh" | "max" => Some(norm),
+            _ => return Err(format!("Unsupported reasoning effort: {effort}")),
+        };
+        {
+            let mut sessions = self.sessions.lock().await;
+            let s = sessions.get_mut(key).ok_or("Unknown session")?;
+            s.reasoning_effort = clean;
+            s.updated_at = now_ms();
+        }
+        self.publish(
+            "agent:session-event",
+            json!({"type": "view-changed", "key": key}),
         )
+        .await;
+        Ok(json!({"ok": true, "view": self.get_view(key).await}))
+    }
+
+    pub async fn set_session_approval(&self, key: &str, policy: Option<&str>) -> Result<Value, String> {
+        let clean = policy
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "default")
+            .map(str::to_owned);
+        {
+            let mut sessions = self.sessions.lock().await;
+            let s = sessions.get_mut(key).ok_or("Unknown session")?;
+            s.approval_policy = clean;
+            s.updated_at = now_ms();
+        }
+        self.publish(
+            "agent:session-event",
+            json!({"type": "view-changed", "key": key}),
+        )
+        .await;
+        Ok(json!({"ok": true, "view": self.get_view(key).await}))
+    }
+
+    pub async fn rename_session_title(&self, key: &str, title: &str) -> Result<Value, String> {
+        let clean = title.trim();
+        if clean.is_empty() {
+            return Err("Title is empty".into());
+        }
+        {
+            let mut sessions = self.sessions.lock().await;
+            let s = sessions.get_mut(key).ok_or("Unknown session")?;
+            s.title = clean.chars().take(80).collect();
+            s.updated_at = now_ms();
+        }
+        self.persist_session(key).await;
+        self.publish(
+            "agent:session-event",
+            json!({"type": "view-changed", "key": key}),
+        )
+        .await;
+        Ok(json!({"ok": true, "title": clean}))
+    }
+
+    pub async fn clear_session(&self, key: &str) -> Result<Value, String> {
+        {
+            let mut sessions = self.sessions.lock().await;
+            let s = sessions.get_mut(key).ok_or("Unknown session")?;
+            if s.busy {
+                return Ok(json!({"ok": false, "error": "Session is busy"}));
+            }
+            s.messages.clear();
+            s.pending_hot.clear();
+            s.updated_at = now_ms();
+        }
+        self.persist_session(key).await;
+        self.publish(
+            "agent:session-event",
+            json!({"type": "view-changed", "key": key}),
+        )
+        .await;
+        Ok(json!({"ok": true, "view": self.get_view(key).await}))
+    }
+
+    pub async fn compact_session(&self, key: &str) -> Result<Value, String> {
+        let removed = {
+            let mut sessions = self.sessions.lock().await;
+            let s = sessions.get_mut(key).ok_or("Unknown session")?;
+            if s.busy {
+                return Ok(json!({"ok": false, "error": "Session is busy"}));
+            }
+            if s.messages.len() <= 12 {
+                return Ok(json!({"ok": true, "message": "Context is already compact"}));
+            }
+            let keep_from = s.messages.len().saturating_sub(12);
+            let dropped = &s.messages[..keep_from];
+            let summary_lines: Vec<String> = dropped
+                .iter()
+                .filter(|m| matches!(m["role"].as_str(), Some("user" | "assistant")))
+                .filter_map(|m| {
+                    let role = m["role"].as_str()?;
+                    let txt = m["content"].as_str().unwrap_or("").trim();
+                    if txt.is_empty() {
+                        return None;
+                    }
+                    let short: String = txt.chars().take(160).collect();
+                    Some(format!("- {role}: {short}"))
+                })
+                .take(16)
+                .collect();
+            let tail = s.messages.split_off(keep_from);
+            s.messages.clear();
+            if !summary_lines.is_empty() {
+                s.messages.push(json!({
+                    "id": uuid::Uuid::new_v4().to_string(),
+                    "role": "system",
+                    "content": format!("[Compacted earlier context]\n{}", summary_lines.join("\n")),
+                    "timestamp": now_ms(),
+                }));
+            }
+            s.messages.extend(tail);
+            s.updated_at = now_ms();
+            keep_from
+        };
+        self.persist_session(key).await;
+        self.publish(
+            "agent:session-event",
+            json!({"type": "view-changed", "key": key}),
+        )
+        .await;
+        Ok(json!({"ok": true, "compacted": removed, "message": format!("Compacted {removed} earlier messages")}))
+    }
+
+    pub async fn get_message_edit_plan(
+        &self,
+        key: &str,
+        ids: &[String],
+        _scope: &str,
+    ) -> Result<Value, String> {
+        let sessions = self.sessions.lock().await;
+        let s = sessions.get(key).ok_or("Unknown session")?;
+        let id_set: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let selected = s
+            .messages
+            .iter()
+            .filter(|m| m.get("id").and_then(Value::as_str).is_some_and(|i| id_set.contains(i)))
+            .count();
+        let first_idx = s
+            .messages
+            .iter()
+            .position(|m| m.get("id").and_then(Value::as_str).is_some_and(|i| id_set.contains(i)))
+            .unwrap_or(s.messages.len());
+        Ok(json!({
+            "selectedCount": selected,
+            "affectedCount": selected,
+            "rawContextCount": s.messages.len(),
+            "preservedPrefixCount": first_idx,
+            "retainedInSummary": false
+        }))
+    }
+
+    pub async fn edit_messages(
+        &self,
+        key: &str,
+        ids: &[String],
+        scope: &str,
+    ) -> Result<Value, String> {
+        let id_set: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+        {
+            let mut sessions = self.sessions.lock().await;
+            let s = sessions.get_mut(key).ok_or("Unknown session")?;
+            if s.busy {
+                return Ok(json!({"ok": false, "error": "Stop the active task before editing messages"}));
+            }
+            if scope == "context" {
+                for m in &mut s.messages {
+                    if m.get("id").and_then(Value::as_str).is_some_and(|i| id_set.contains(i)) {
+                        let cur = m.get("contextExcluded").and_then(Value::as_bool).unwrap_or(false);
+                        m["contextExcluded"] = json!(!cur);
+                    }
+                }
+            } else {
+                s.messages.retain(|m| {
+                    !m.get("id").and_then(Value::as_str).is_some_and(|i| id_set.contains(i))
+                });
+            }
+            s.updated_at = now_ms();
+        }
+        self.persist_session(key).await;
+        self.publish(
+            "agent:session-event",
+            json!({"type": "view-changed", "key": key}),
+        )
+        .await;
+        Ok(json!({"ok": true, "view": self.get_view(key).await}))
     }
 
     pub async fn select_session_model(&self, key: &str, id: &str) -> Result<Value, String> {
@@ -532,6 +752,10 @@ impl AgentRuntime {
                 .pointer("/llmOverride/poolEntryId")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            reasoning_effort: doc
+                .pointer("/llmOverride/reasoningEffort")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             approval_policy: None,
             messages: msgs,
             pending_hot: VecDeque::new(),
@@ -576,6 +800,8 @@ impl AgentRuntime {
         if trimmed.is_empty() {
             return Err("Message is empty".into());
         }
+        let mut first_turn_title: Option<String> = None;
+        let mut capture_text: Option<(String, String)> = None;
         {
             let mut settings = self.settings.lock().await;
             let mut sessions = self.sessions.lock().await;
@@ -591,6 +817,10 @@ impl AgentRuntime {
                     s.workspace
                         .first_message(&self.paths, &mut settings, &s.title)?;
                 }
+                first_turn_title = Some(s.title.clone());
+            }
+            if !s.temporary {
+                capture_text = Some((s.mode.clone(), trimmed.clone()));
             }
             s.busy = true;
             s.status = "running".into();
@@ -604,6 +834,30 @@ impl AgentRuntime {
             s.updated_at = now_ms();
             let (tx, _rx) = watch::channel(false);
             s.cancel_tx = Some(tx);
+        }
+
+        if let Some((mode_name, user_text)) = capture_text {
+            let settings = self.get_settings().await;
+            if settings.pointer("/automaticMemory/enabled").and_then(Value::as_bool) != Some(false)
+                && settings.pointer("/automaticMemory/capture").and_then(Value::as_bool) != Some(false)
+            {
+                maybe_capture_auto_memory(&self.paths, &user_text);
+            }
+            if mode_name == "babe" && babe_record_interaction(&self.paths).is_ok() {
+                self.publish("babe-relationship:changed", json!({})).await;
+            }
+        }
+        if let Some(title) = first_turn_title {
+            self.publish(
+                "agent:session-event",
+                json!({"type": "title", "key": key, "title": title}),
+            )
+            .await;
+            self.publish(
+                "agent:session-event",
+                json!({"type": "view-changed", "key": key}),
+            )
+            .await;
         }
 
         self.publish(
@@ -621,6 +875,7 @@ impl AgentRuntime {
     }
 
     async fn request_tools(&self, mode: &str) -> Vec<Value> {
+        let settings = self.get_settings().await;
         let mut tools = tool_schemas(mode);
         tools.extend(self.mcp.tool_schemas().await);
         for ext in self.external_tools.lock().await.iter() {
@@ -633,7 +888,13 @@ impl AgentRuntime {
                 }
             }));
         }
-
+        if let Some(map) = settings.get("tools").and_then(Value::as_object) {
+            tools.retain(|t| {
+                t.pointer("/function/name")
+                    .and_then(Value::as_str)
+                    .is_none_or(|name| map.get(name).and_then(Value::as_bool) != Some(false))
+            });
+        }
         tools
     }
 
@@ -643,7 +904,8 @@ impl AgentRuntime {
 
         while turn < max_turns {
             turn += 1;
-            let (mode, workspace, pool_entry_id, approval_policy, cancel_rx, llm_messages) = {
+            let settings = self.get_settings().await;
+            let (mode, workspace, pool_entry_id, reasoning_effort, approval_policy, cancel_rx, llm_messages) = {
                 let sessions = self.sessions.lock().await;
                 let Some(s) = sessions.get(key) else {
                     return;
@@ -655,7 +917,7 @@ impl AgentRuntime {
                 if *cancel_rx.borrow() {
                     break;
                 }
-                let sys = self.build_system_prompt(&s.mode, &s.workspace.path);
+                let sys = self.build_system_prompt(&s.mode, &s.workspace.path, &settings);
                 let compacted = compact_messages(&s.messages, 40);
                 let mut msgs = vec![json!({"role": "system", "content": sys})];
                 msgs.extend(compacted);
@@ -663,14 +925,18 @@ impl AgentRuntime {
                     s.mode.clone(),
                     s.workspace.path.clone(),
                     s.pool_entry_id.clone(),
+                    s.reasoning_effort.clone(),
                     s.approval_policy.clone(),
                     cancel_rx,
                     msgs,
                 )
             };
 
-            let settings = self.get_settings().await;
-            let mut cfg = LlmConfig::from_settings(&settings, pool_entry_id.as_deref());
+            let mut cfg = LlmConfig::from_settings_with_effort(
+                &settings,
+                pool_entry_id.as_deref(),
+                reasoning_effort.as_deref(),
+            );
             cfg.bind_session(&mut *self.routing.lock().await, key);
             let tools = self.request_tools(&mode).await;
 
@@ -834,12 +1100,17 @@ impl AgentRuntime {
                     };
                     if !matches!(
                         tc.name.as_str(),
-                        "webFetch" | "webSearch" | "todoList" | "memory" | "skills"
+                        "webFetch" | "webSearch" | "todoList" | "memory" | "knowledge" | "skills"
                     ) && let Err(error) = self.prepare_workspace(key).await
                     {
                         json!({"ok":false,"error":error})
                     } else {
-                        execute_native_tool(&tc.name, &parsed_args, &ctx).await
+                        let out = execute_native_tool(&tc.name, &parsed_args, &ctx).await;
+                        if tc.name == "todoList" {
+                            self.publish("todo:state", json!({"items": load_todos(&self.paths)}))
+                                .await;
+                        }
+                        out
                     }
                 } else if tc.name.starts_with("mcp__") {
                     match self.mcp.call_tool(&tc.name, &parsed_args).await {
@@ -983,24 +1254,133 @@ impl AgentRuntime {
         }
     }
 
-    fn build_system_prompt(&self, mode: &str, workspace: &PathBuf) -> String {
+    fn build_system_prompt(&self, mode: &str, workspace: &Path, settings: &Value) -> String {
+        let ai_name = settings
+            .pointer("/aiPersona/name")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Partner");
+        let user_name = settings
+            .pointer("/userProfile/name")
+            .and_then(Value::as_str)
+            .unwrap_or("");
         let mut prompt = match mode {
             "code" => format!(
-                "You are CIBYP Code Agent running on the lightweight Rust backend. Workspace: {}. Be concise, accurate, and use tools safely.",
+                "You are {ai_name} (CIBYP Code Agent, Rust backend). Workspace: {}. Be concise, accurate, and use tools safely.",
                 workspace.display()
             ),
-            "babe" => "You are CIBYP Babe companion running on the lightweight Rust backend. Be warm, concise, and helpful.".into(),
-            _ => format!(
-                "You are CIBYP Assistant running on the lightweight Rust backend. Workspace: {}. Be helpful and concise.",
-                workspace.display()
-            ),
+            "babe" => {
+                let babe_name = settings
+                    .pointer("/babe/name")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("Babe");
+                let persona = settings
+                    .pointer("/babe/personality")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let rel = load_babe_relationship(&self.paths);
+                let stage = rel.get("stage").and_then(Value::as_str).unwrap_or("acquaintance");
+                let mood = rel.get("mood").and_then(Value::as_str).unwrap_or("warm");
+                let aff = rel.pointer("/metrics/affection").and_then(Value::as_f64).unwrap_or(35.0);
+                let mut bp = format!(
+                    "You are {babe_name}, a warm companion in CIBYP. Relationship stage: {stage}, mood: {mood}, affection: {aff:.0}/100."
+                );
+                if !persona.trim().is_empty() {
+                    bp.push_str("\nPersona: ");
+                    bp.push_str(persona.trim());
+                }
+                if let Some(mems) = rel.get("memories").and_then(Value::as_array)
+                    && !mems.is_empty()
+                {
+                    bp.push_str("\nShared memories:\n");
+                    for m in mems.iter().rev().take(8) {
+                        if let Some(c) = m.get("content").and_then(Value::as_str) {
+                            bp.push_str(&format!("- {c}\n"));
+                        }
+                    }
+                }
+                bp
+            }
+            _ => {
+                let persona = settings
+                    .pointer("/aiPersona/personality")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let mut cp = format!(
+                    "You are {ai_name} (CIBYP Assistant, Rust backend). Workspace: {}. Be helpful, thorough, and concise.",
+                    workspace.display()
+                );
+                if !persona.trim().is_empty() {
+                    cp.push_str("\nPersona: ");
+                    cp.push_str(persona.trim());
+                }
+                cp
+            }
         };
+        if !user_name.trim().is_empty() {
+            prompt.push_str(&format!("\nUser name: {}", user_name.trim()));
+        }
+
+        // Inject explicit memories + automatic memories
+        let manual_mems = load_memories(&self.paths);
+        let auto_enabled = settings
+            .pointer("/automaticMemory/enabled")
+            .and_then(Value::as_bool)
+            != Some(false);
+        let auto_mems = if auto_enabled {
+            load_auto_memories(&self.paths)["items"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if !manual_mems.is_empty() || !auto_mems.is_empty() {
+            prompt.push_str("\n\nUser memories:\n");
+            for m in manual_mems.iter().rev().take(12) {
+                if let Some(c) = m.get("content").and_then(Value::as_str) {
+                    prompt.push_str(&format!("- [Explicit] {c}\n"));
+                }
+            }
+            for m in auto_mems.iter().rev().take(12) {
+                if let Some(c) = m.get("content").and_then(Value::as_str) {
+                    prompt.push_str(&format!("- [Auto] {c}\n"));
+                }
+            }
+        }
+
+        // Inject knowledge base titles
+        let knowledge = load_knowledge(&self.paths);
+        if !knowledge.is_empty() {
+            prompt.push_str("\n\nKnowledge base notes (use `knowledge` tool to query full text):\n");
+            for k in knowledge.iter().rev().take(8) {
+                if let Some(t) = k.get("title").and_then(Value::as_str) {
+                    prompt.push_str(&format!("- {t}\n"));
+                }
+            }
+        }
+
+        // Inject enabled local skills
         let skills = load_skills(&self.paths);
-        if !skills.is_empty() {
-            prompt.push_str("\n\nAvailable local skills:\n");
-            for sk in skills.iter().take(6) {
+        let enabled_skills: Vec<&Value> = skills
+            .iter()
+            .filter(|s| s.get("enabled").and_then(Value::as_bool) != Some(false))
+            .collect();
+        if !enabled_skills.is_empty() {
+            prompt.push_str("\n\nActive skills:\n");
+            for sk in enabled_skills.iter().take(8) {
                 if let Some(name) = sk.get("name").and_then(Value::as_str) {
-                    prompt.push_str(&format!("- {name}\n"));
+                    let desc = sk
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    if desc.is_empty() {
+                        prompt.push_str(&format!("- {name}\n"));
+                    } else {
+                        let short: String = desc.chars().take(140).collect();
+                        prompt.push_str(&format!("- {name}: {short}\n"));
+                    }
                 }
             }
         }
@@ -1008,13 +1388,38 @@ impl AgentRuntime {
     }
 }
 
+fn maybe_capture_auto_memory(paths: &DataPaths, user_text: &str) {
+    let trimmed = user_text.trim();
+    if trimmed.len() < 4 || trimmed.len() > 260 {
+        return;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let triggers = [
+        "记住",
+        "我叫",
+        "我是",
+        "我喜欢",
+        "我不喜欢",
+        "以后都",
+        "默认用",
+        "remember that",
+        "my name is",
+        "i prefer ",
+        "i like ",
+        "please always ",
+    ];
+    if triggers.iter().any(|t| lower.contains(t) || trimmed.contains(t)) {
+        let _ = add_auto_memory(paths, trimmed, "preference");
+    }
+}
+
 fn compact_messages(messages: &[Value], max_keep: usize) -> Vec<Value> {
-    let slice = if messages.len() > max_keep {
-        &messages[messages.len() - max_keep..]
-    } else {
-        messages
-    };
-    slice
+    let filtered: Vec<&Value> = messages
+        .iter()
+        .filter(|m| m.get("contextExcluded").and_then(Value::as_bool) != Some(true))
+        .collect();
+    let start = filtered.len().saturating_sub(max_keep);
+    filtered[start..]
         .iter()
         .map(|m| {
             let role = m.get("role").and_then(Value::as_str).unwrap_or("user");

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Native sandboxed core tools (~15 tools) for the lightweight Rust backend.
 use crate::llm::build_http_client;
-use cibyp_protocol::disk::{DataPaths, add_memory, load_memories, load_skills, load_todos, save_memories, save_todos};
+use cibyp_protocol::disk::{
+    DataPaths, add_knowledge, add_memory, delete_knowledge, load_knowledge, load_memories,
+    load_skills, load_todos, save_memories, save_todos,
+};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::fs;
@@ -26,6 +29,7 @@ pub const NATIVE_TOOL_NAMES: &[&str] = &[
     "webSearch",
     "todoList",
     "memory",
+    "knowledge",
     "skills",
 ];
 
@@ -39,12 +43,72 @@ pub fn is_read_only_tool(name: &str, args: &Value) -> bool {
         | "webSearch" | "skills" => true,
         "str_replace_editor" => args.get("command").and_then(Value::as_str) == Some("view"),
         "todoList" => args.get("action").and_then(Value::as_str) == Some("list"),
-        "memory" => matches!(
+        "memory" | "knowledge" => matches!(
             args.get("action").and_then(Value::as_str),
             Some("search" | "list")
         ),
         _ => false,
     }
+}
+
+pub fn tool_catalog_items(settings: &Value, mcp_tools: &[Value]) -> (Vec<Value>, Vec<Value>) {
+    let cats = vec![
+        json!({"id": "file", "label": "Files"}),
+        json!({"id": "search", "label": "Search"}),
+        json!({"id": "terminal", "label": "Terminal"}),
+        json!({"id": "web", "label": "Web"}),
+        json!({"id": "memory", "label": "Memory & Knowledge"}),
+        json!({"id": "mcp", "label": "MCP"}),
+    ];
+    let disabled_map = settings.get("tools");
+    let is_enabled = |name: &str| {
+        disabled_map
+            .and_then(|m| m.get(name))
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    };
+    let mut items = Vec::new();
+    for t in tool_schemas("chat") {
+        let name = t.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
+        let desc = t.pointer("/function/description").and_then(Value::as_str).unwrap_or("");
+        let (category, sensitive) = match name {
+            "readFile" | "writeFile" | "editFile" | "createFile" | "deleteFile" | "listDirectory"
+            | "makeDirectory" | "moveFile" | "copyFile" => ("file", name == "deleteFile"),
+            "localSearch" | "searchInFiles" => ("search", false),
+            "runTerminalCommand" => ("terminal", true),
+            "webFetch" | "webSearch" => ("web", false),
+            _ => ("memory", false),
+        };
+        items.push(json!({
+            "name": name,
+            "desc": desc,
+            "category": category,
+            "pluginName": "",
+            "sensitive": sensitive,
+            "enabled": is_enabled(name),
+            "locked": false,
+            "compatTier": "rust-native",
+            "optimized": false
+        }));
+    }
+    for mt in mcp_tools {
+        let name = mt.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
+        let desc = mt.pointer("/function/description").and_then(Value::as_str).unwrap_or("");
+        if !name.is_empty() {
+            items.push(json!({
+                "name": name,
+                "desc": desc,
+                "category": "mcp",
+                "pluginName": "MCP",
+                "sensitive": true,
+                "enabled": is_enabled(name),
+                "locked": false,
+                "compatTier": "mcp",
+                "optimized": false
+            }));
+        }
+    }
+    (cats, items)
 }
 
 pub fn is_dangerous_command(cmd: &str) -> bool {
@@ -305,6 +369,17 @@ pub fn tool_schemas(mode: &str) -> Vec<Value> {
             },
             "required": ["action"]
         })),
+        schema("knowledge", "Search, list, add, or delete persistent knowledge base notes.", json!({
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["search", "list", "add", "delete"]},
+                "query": {"type": "string"},
+                "title": {"type": "string"},
+                "content": {"type": "string"},
+                "id": {"type": "string"}
+            },
+            "required": ["action"]
+        })),
         schema("skills", "List available local skills.", json!({
             "type": "object",
             "properties": {}
@@ -314,7 +389,7 @@ pub fn tool_schemas(mode: &str) -> Vec<Value> {
         list.retain(|t| {
             matches!(
                 t.pointer("/function/name").and_then(Value::as_str),
-                Some("todoList" | "memory" | "webFetch" | "webSearch" | "skills")
+                Some("todoList" | "memory" | "knowledge" | "webFetch" | "webSearch" | "skills")
             )
         });
     }
@@ -740,6 +815,36 @@ pub async fn execute_native_tool(name: &str, args: &Value, ctx: &ToolContext<'_>
                     json!({"ok": true})
                 }
                 _ => json!({"ok": false, "error": "Unknown memory action"}),
+            }
+        }
+        "knowledge" => {
+            let action = args.get("action").and_then(Value::as_str).unwrap_or("list");
+            match action {
+                "list" | "search" => {
+                    let q = args.get("query").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+                    let items: Vec<Value> = load_knowledge(ctx.paths)
+                        .into_iter()
+                        .filter(|k| {
+                            q.is_empty()
+                                || k.get("title").and_then(Value::as_str).is_some_and(|s| s.to_ascii_lowercase().contains(&q))
+                                || k.get("content").and_then(Value::as_str).is_some_and(|s| s.to_ascii_lowercase().contains(&q))
+                        })
+                        .collect();
+                    json!({"ok": true, "items": items})
+                }
+                "add" => {
+                    let title = args.get("title").and_then(Value::as_str).unwrap_or("Note");
+                    let content = args.get("content").and_then(Value::as_str).unwrap_or("");
+                    match add_knowledge(ctx.paths, title, content) {
+                        Ok(entry) => json!({"ok": true, "item": entry}),
+                        Err(e) => json!({"ok": false, "error": e}),
+                    }
+                }
+                "delete" => {
+                    let id = args.get("id").and_then(Value::as_str).unwrap_or("");
+                    json!({"ok": delete_knowledge(ctx.paths, id).unwrap_or(false)})
+                }
+                _ => json!({"ok": false, "error": "Unknown knowledge action"}),
             }
         }
         "skills" => json!({"ok": true, "skills": load_skills(ctx.paths)}),

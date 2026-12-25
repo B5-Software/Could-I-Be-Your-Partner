@@ -58,8 +58,54 @@ impl Canvas {
         if ink.is_some() { self.transcript.skip(text.len() + 1); }
         line.y - a.y
     }
+}
 
-    fn line_break(&mut self, rest: &str, width: i32, size: i32, weight: i32, mono: bool) -> usize {
+/// Characters forbidden at the start of a wrapped line (CJK Kinsoku Shori head rules).
+pub(super) fn is_kinsoku_head(ch: char) -> bool {
+    matches!(
+        ch,
+        '。' | '，' | '、' | '！' | '？' | '；' | '：' | '）' | '】' | '》' | '」' | '』' | '”'
+            | '’' | '〉' | '〕' | '］' | '｝' | '…' | '—' | '·' | '％' | '‰' | '℃' | '℉'
+            | '.' | ',' | '!' | '?' | ';' | ':' | ')' | ']' | '}' | '%'
+    )
+}
+
+/// Opening brackets/quotes forbidden at the end of a wrapped line (CJK Kinsoku Shori tail rules).
+pub(super) fn is_kinsoku_tail(ch: char) -> bool {
+    matches!(ch, '（' | '【' | '《' | '「' | '『' | '“' | '‘' | '〈' | '〔' | '［' | '｛' | '(' | '[' | '{')
+}
+
+/// Adjusts a candidate byte split `lo` inside `rest` to honor Kinsoku Shori rules
+/// so closing punctuation like `。` never orphans alone on a new line.
+pub(super) fn adjust_kinsoku_break(rest: &str, mut lo: usize) -> usize {
+    if lo == 0 || lo >= rest.len() {
+        return lo;
+    }
+    // Never strand a closing/trailing punctuation mark at the start of the next line:
+    // pull the preceding character onto the next line with it (up to 3 chars).
+    let mut pulled = 0usize;
+    while pulled < 3 && rest[lo..].chars().next().is_some_and(is_kinsoku_head) {
+        if let Some((prev_pos, _)) = rest[..lo].char_indices().next_back()
+            && prev_pos > 0
+        {
+            lo = prev_pos;
+            pulled += 1;
+        } else {
+            break;
+        }
+    }
+    // Never leave an opening bracket/quote stranded at the end of the current line.
+    while let Some((prev_pos, ch)) = rest[..lo].char_indices().next_back()
+        && is_kinsoku_tail(ch)
+        && prev_pos > 0
+    {
+        lo = prev_pos;
+    }
+    lo
+}
+
+impl Canvas {
+    pub(super) fn line_break(&mut self, rest: &str, width: i32, size: i32, weight: i32, mono: bool) -> usize {
         let sample = &rest[..rest.floor_char_boundary(2048)];
         let limit_px = self.scale(width).max(1);
         let lo = self.fit_chars_px(sample, limit_px, size, weight, mono);
@@ -72,7 +118,7 @@ impl Canvas {
         if rest[lo..].starts_with(char::is_whitespace) {
             return lo;
         }
-        // Keep Latin words intact where possible. Chinese and long paths may break anywhere.
+        // Keep Latin words intact where possible; honor CJK kinsoku shori punctuation rules.
         let line = &rest[..lo];
         if let Some((pos, _)) = line
             .char_indices()
@@ -83,178 +129,6 @@ impl Canvas {
         {
             return pos;
         }
-        lo
+        if mono { lo } else { adjust_kinsoku_break(rest, lo) }
     }
-}
-
-fn table_widths(p: &mut Canvas, rows: &[Vec<&str>], w: i32) -> Vec<i32> {
-    let count = rows.iter().map(Vec::len).max().unwrap_or(0);
-    let mut widths = vec![28; count];
-    for (i, row) in rows.iter().enumerate() {
-        let weight = if i == 0 { SEMIBOLD } else { NORMAL };
-        for (width, cell) in widths.iter_mut().zip(row) {
-            let text = clean_inline_md(cell);
-            let sample = &text[..text.floor_char_boundary(512)];
-            *width = (*width).max((p.width_of(sample, 13, weight) + 18).min(w));
-        }
-    }
-    let total: i32 = widths.iter().sum();
-    if total > w {
-        // Preserve short headings and share the remaining space among the wider columns.
-        let mut order: Vec<_> = (0..count).collect();
-        order.sort_unstable_by_key(|i| widths[*i]);
-        let mut left = w;
-        for (i, col) in order.into_iter().enumerate() {
-            widths[col] = widths[col].min(left / (count - i) as i32);
-            left -= widths[col];
-        }
-    }
-    widths
-}
-
-fn table(p: &mut Canvas, a: R, rows: &[Vec<&str>], palette: Option<Colors>) -> i32 {
-    let widths = table_widths(p, rows, a.w);
-    let w = widths.iter().sum();
-    let mut y = a.y;
-    for (i, row) in rows.iter().enumerate() {
-        let weight = if i == 0 { SEMIBOLD } else { NORMAL };
-        let cells: Vec<_> = row.iter().map(|cell| clean_inline_md(cell)).collect();
-        let h = widths
-            .iter()
-            .zip(&cells)
-            .map(|(&width, cell)| {
-                p.prose(r(0, 0, (width - 18).max(1), a.h), cell, 13, weight, None)
-            })
-            .max()
-            .unwrap_or(a.h)
-            + 15;
-        if let Some(c) = palette {
-            if i == 0 {
-                p.fill(r(a.x, y, w, h), c.surface);
-                p.fill(r(a.x, y, w, 1), c.line);
-            }
-            let mut x = a.x;
-            for (j, &width) in widths.iter().enumerate() {
-                p.fill(r(x, y, 1, h), c.line);
-                if width > 18
-                    && let Some(cell) = cells.get(j)
-                {
-                    p.prose(
-                        r(x + 9, y + 7, width - 18, a.h),
-                        cell,
-                        13,
-                        weight,
-                        Some(c.ink),
-                    );
-                }
-                else if let Some(cell) = cells.get(j) { p.transcript.skip(cell.len() + 1); }
-                x += width;
-            }
-            p.fill(r(x, y, 1, h), c.line);
-            p.fill(r(a.x, y + h - 1, w, 1), c.line);
-        }
-        y += h;
-    }
-    y - a.y
-}
-
-pub fn measure_markdown(p: &mut Canvas, text: &str, w: i32) -> i32 {
-    layout_markdown(p, r(0, 0, w, 23), text, None, None)
-}
-
-pub fn draw_markdown(p: &mut Canvas, x: i32, y: i32, w: i32, text: &str, c: Colors) {
-    layout_markdown(p, r(x, y, w, 23), text, Some(c), None);
-}
-
-/// The line height in `area.h` follows the selected interface density.
-pub fn layout_markdown(
-    p: &mut Canvas,
-    area: R,
-    text: &str,
-    palette: Option<Colors>,
-    mut code_copies: Option<&mut Vec<(R, String)>>,
-) -> i32 {
-    let (x, w, line) = (area.x, area.w, area.h);
-    let mut y = area.y + 6;
-    let ink = palette.map(|c| c.ink);
-    for block in split_markdown(text) {
-        match block {
-            MdBlock::Code(lang, code) => {
-                let width = (w - 24).max(40);
-                let ch = p.prose_face(r(0, 0, width, 18), code, 12, NORMAL, None, true).max(18);
-                let b = r(x, y + 2, w, ch + 36);
-                if let Some(c) = palette {
-                    let q = p.rect(b);
-                    if q.bottom > p.clip.top && q.top < p.clip.bottom {
-                        p.panel(b, 8, c.line, c.surface);
-                        p.text(
-                            r(x + 12, b.y + 4, w - 72, 18),
-                            if lang.is_empty() { "code" } else { lang },
-                            11,
-                            SEMIBOLD,
-                            c.muted,
-                            LEFT,
-                        );
-                        if let Some(copies) = code_copies.as_deref_mut() {
-                            let cb = r(b.right() - 56, b.y + 3, 46, 18);
-                            p.round(cb, 4, c.raised);
-                            p.text(cb, crate::i18n::tr("v3.ui.4edd1d00"), 10, MEDIUM, c.sub, CENTER);
-                            copies.push((cb, code.to_owned()));
-                        }
-                        p.prose_face(r(x + 12, b.y + 25, width, 18), code, 12, NORMAL, Some(c.ink), true);
-                    } else {
-                        p.transcript.skip(code.len() + 1);
-                    }
-                }
-                y += b.h + 10;
-            }
-            MdBlock::Rule => {
-                if let Some(c) = palette {
-                    p.transcript.skip(1);
-                    p.fill(r(x, y + 6, w, 1), c.line_light);
-                }
-                y += 14;
-            }
-            MdBlock::Table(rows) => {
-                y += 12;
-                y += table(p, r(x, y, w, line), &rows, palette) + 20;
-            }
-            MdBlock::Heading(h) => {
-                y += p.prose(r(x, y, w, line + 5), &clean_inline_md(h), 17, SEMIBOLD, ink) + 6;
-            }
-            MdBlock::Quote(q) => {
-                let h = p.prose(
-                    r(x + 14, y, w - 14, line),
-                    &clean_inline_md(q),
-                    14,
-                    NORMAL,
-                    palette.map(|c| c.sub),
-                );
-                if let Some(c) = palette {
-                    p.fill(r(x, y, 3, h), c.line);
-                }
-                y += h + 4;
-            }
-            MdBlock::Bullet(item) => {
-                if let Some(c) = palette {
-                    p.round(r(x + 6, y + line / 2 - 2, 4, 4), 2, c.ink);
-                }
-                y += p.prose(
-                    r(x + 21, y, w - 21, line),
-                    &clean_inline_md(item),
-                    14,
-                    NORMAL,
-                    ink,
-                ) + 3;
-            }
-            MdBlock::Para("") => {
-                if palette.is_some() { p.transcript.skip(1); }
-                y += 12;
-            }
-            MdBlock::Para(t) => {
-                y += p.prose(r(x, y, w, line), &clean_inline_md(t), 14, NORMAL, ink)
-            }
-        }
-    }
-    y - area.y + 6
 }

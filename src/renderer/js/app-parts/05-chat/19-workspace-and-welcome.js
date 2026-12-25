@@ -56,8 +56,10 @@
 
   // 统一的 Chat 欢迎消息渲染：根据生图模型配置与临时对话状态决定欢迎页内容
   function renderChatWelcome() {
-    const activeAg = sessionManager?.getActive('chat')?.agent || agent;
+    const activeSession = sessionManager?.getActive('chat');
+    const activeAg = activeSession?.agent || agent;
     const isTemp = activeAg?.ephemeral === true;
+    syncTempChatUI(activeSession);
     const imgConfigured = !!(activeAg?.settings?.imageGen?.apiUrl && activeAg?.settings?.imageGen?.model);
     const imgBtn = imgConfigured
       ? `<button class="quick-action-btn" data-prompt-key="ui.quickPrompt.generateImage"><i class="fa-solid fa-image"></i> ${escapeHtml(t('ui.chat.generateImage'))}</button>`

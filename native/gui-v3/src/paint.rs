@@ -14,7 +14,7 @@ mod prose;
 mod transcript;
 pub use transcript::TextSelection;
 mod text;
-pub use prose::{draw_markdown, layout_markdown, measure_markdown};
+pub use markdown::{draw_markdown, layout_markdown, measure_markdown};
 pub const LICENSE: &str = include_str!(concat!(env!("OUT_DIR"), "/tabler-license.txt"));
 pub type Ink = u32;
 
@@ -2439,120 +2439,6 @@ fn rounded_path(x: f32, y: f32, w: f32, h: f32, s: f32) -> Option<sk::Path> {
     v.close();
     v.finish()
 }
-
-pub enum MdBlock<'a> {
-    Para(&'a str),
-    Heading(&'a str),
-    Quote(&'a str),
-    Bullet(&'a str),
-    Rule,
-    Code(&'a str, &'a str),
-    Table(Vec<Vec<&'a str>>),
-}
-
-fn clean_inline_md(s: &str) -> String {
-    if !s.contains(['*', '`']) {
-        return s.to_owned();
-    }
-    let mut out = String::with_capacity(s.len());
-    let chars: Vec<char> = s.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        if i + 1 < chars.len() && chars[i] == '*' && chars[i + 1] == '*' {
-            i += 2;
-            continue;
-        }
-        if chars[i] == '`' {
-            i += 1;
-            continue;
-        }
-        out.push(chars[i]);
-        i += 1;
-    }
-    out
-}
-
-pub fn split_markdown(text: &str) -> Vec<MdBlock<'_>> {
-    let mut out = Vec::new();
-    let mut rest = text;
-    while !rest.is_empty() {
-        if let Some(pos) = rest.find("```") {
-            let before = rest[..pos].trim_matches('\n');
-            if !before.is_empty() {
-                push_text_blocks(&mut out, before);
-            }
-            let after_open = &rest[pos + 3..];
-            let (lang, body_start) = match after_open.find('\n') {
-                Some(nl) => (after_open[..nl].trim(), &after_open[nl + 1..]),
-                None => ("", after_open),
-            };
-            if let Some(end) = body_start.find("```") {
-                out.push(MdBlock::Code(lang, body_start[..end].trim_end_matches('\n')));
-                rest = body_start[end + 3..].trim_start_matches('\n');
-            } else {
-                out.push(MdBlock::Code(lang, body_start));
-                break;
-            }
-        } else {
-            push_text_blocks(&mut out, rest);
-            break;
-        }
-    }
-    out
-}
-
-fn parse_table_row(line: &str) -> Vec<&str> {
-    let inner = line.trim().trim_start_matches('|').trim_end_matches('|');
-    inner.split('|').map(str::trim).collect()
-}
-
-fn is_table_sep(line: &str) -> bool {
-    if !line.contains('|') {
-        return false;
-    }
-    let cells = parse_table_row(line);
-    !cells.is_empty()
-        && cells.iter().all(|c| {
-            let t = c.trim();
-            !t.is_empty() && t.contains('-') && t.bytes().all(|b| matches!(b, b'-' | b':' | b' '))
-        })
-}
-
-fn push_text_blocks<'a>(out: &mut Vec<MdBlock<'a>>, text: &'a str) {
-    let lines: Vec<&'a str> = text.split('\n').map(|l| l.trim_end_matches('\r')).collect();
-    let mut i = 0;
-    while i < lines.len() {
-        let trimmed = lines[i];
-        if trimmed.contains('|') && i + 1 < lines.len() && is_table_sep(lines[i + 1]) {
-            let mut rows = Vec::new();
-            rows.push(parse_table_row(trimmed));
-            i += 2;
-            while i < lines.len() && lines[i].contains('|') && !lines[i].trim().is_empty() {
-                rows.push(parse_table_row(lines[i]));
-                i += 1;
-            }
-            out.push(MdBlock::Table(rows));
-            continue;
-        }
-        if trimmed.trim() == "---" || trimmed.trim() == "***" {
-            out.push(MdBlock::Rule);
-        } else if let Some(h) = trimmed
-            .strip_prefix("### ")
-            .or_else(|| trimmed.strip_prefix("## "))
-            .or_else(|| trimmed.strip_prefix("# "))
-        {
-            out.push(MdBlock::Heading(h));
-        } else if let Some(q) = trimmed.strip_prefix("> ") {
-            out.push(MdBlock::Quote(q));
-        } else if let Some(b) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
-            out.push(MdBlock::Bullet(b));
-        } else {
-            out.push(MdBlock::Para(trimmed));
-        }
-        i += 1;
-    }
-}
-
 
 impl Drop for Canvas {
     fn drop(&mut self) {

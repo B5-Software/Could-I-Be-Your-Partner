@@ -178,6 +178,7 @@
 
       // 同步发送/停止按钮与状态显示（在流式气泡与增量事件恢复之后执行，避免多余思考指示器）
       syncSessionControls(mode, session);
+      if (mode === 'chat') window.CibypTempChat?.sync?.(session);
       updateContextProgress();
     } catch (e) {
       // 会话内容回放失败不应阻断激活流程，保证标签栏与页面状态仍能刷新

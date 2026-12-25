@@ -36,6 +36,34 @@ fn nonempty<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
+pub fn reasoning_variants_for_model(provider: &str, model: &str) -> Vec<Value> {
+    let m = model.to_ascii_lowercase();
+    let p = provider.to_ascii_lowercase();
+    let supports = m.starts_with("deepseek")
+        || m.starts_with("o1")
+        || m.starts_with("o3")
+        || m.starts_with("o4")
+        || m.starts_with("gpt-5")
+        || m.contains("claude")
+        || m.contains("gemini-2.5")
+        || m.contains("gemini-3")
+        || m.contains("qwen3")
+        || m.contains("reason")
+        || m.contains("thinking")
+        || p.contains("anthropic")
+        || p.contains("deepseek");
+    if !supports {
+        return Vec::new();
+    }
+    vec![
+        json!({"id": "off", "label": "Off"}),
+        json!({"id": "low", "label": "Low"}),
+        json!({"id": "medium", "label": "Medium"}),
+        json!({"id": "high", "label": "High"}),
+        json!({"id": "xhigh", "label": "Max"}),
+    ]
+}
+
 pub fn model_entries(llm: &Value) -> impl Iterator<Item = &Value> {
     llm.get("pool")
         .and_then(Value::as_array)
@@ -110,6 +138,14 @@ pub fn project_active_model(settings: &mut Value) {
 impl LlmConfig {
     /// Resolve the model, credentials and limits together, including for session overrides.
     pub fn from_settings(settings: &Value, entry_id: Option<&str>) -> Self {
+        Self::from_settings_with_effort(settings, entry_id, None)
+    }
+
+    pub fn from_settings_with_effort(
+        settings: &Value,
+        entry_id: Option<&str>,
+        effort_override: Option<&str>,
+    ) -> Self {
         let llm = settings.get("llm").unwrap_or(&Value::Null);
         let find = |id: &str| model_entries(llm).find(|e| e["id"] == id);
         let entry = entry_id
@@ -123,7 +159,10 @@ impl LlmConfig {
             .to_owned();
         let model = nonempty(source, "model").unwrap_or_default().to_owned();
         let entry_id = nonempty(source, "id").unwrap_or_default().to_owned();
-        let effort = nonempty(source, "effort")
+        let effort = effort_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| nonempty(source, "effort"))
             .or_else(|| nonempty(llm, "reasoningEffort"))
             .unwrap_or("off")
             .to_owned();
@@ -217,6 +256,9 @@ impl LlmConfig {
             .build()
             .map_err(|e| e.to_string())?;
         let mut headers = HeaderMap::new();
+        // Avoid gzip/brotli framing bugs on SSE streams from OpenAI-compatible proxies.
+        headers.insert("accept-encoding", HeaderValue::from_static("identity"));
+        headers.insert("accept", HeaderValue::from_static("text/event-stream, application/json"));
         if self.is_anthropic() {
             headers.insert("anthropic-version", HeaderValue::from_static("2023-06-01"));
         }
@@ -401,20 +443,42 @@ where
     };
 
     let mut last_err = String::new();
+    let mut force_http1 = false;
     for attempt in 0..3u32 {
         if *cancel.borrow() {
             return Err("Aborted".into());
         }
-        let req = cfg.request(&client, &body)?;
+        let active_client = if force_http1 {
+            http_builder(cfg.timeout_ms, cfg.proxy_url.as_deref())?
+                .http1_only()
+                .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                    if attempt.previous().len() < 10
+                        && attempt
+                            .previous()
+                            .first()
+                            .is_some_and(|url| url.origin() == attempt.url().origin())
+                    {
+                        attempt.follow()
+                    } else {
+                        attempt.stop()
+                    }
+                }))
+                .build()
+                .map_err(|e| e.to_string())?
+        } else {
+            client.clone()
+        };
+        let req = cfg.request(&active_client, &body)?;
 
         let resp = tokio::select! {
             _ = cancel.changed() => return Err("Aborted".into()),
-            r = client.execute(req) => r,
+            r = active_client.execute(req) => r,
         };
         let resp = match resp {
             Ok(r) => r,
             Err(e) => {
                 last_err = format!("LLM request failed: {e}");
+                force_http1 = true;
                 if attempt < 2 {
                     tokio::time::sleep(std::time::Duration::from_millis(400 * (1 << attempt)))
                         .await;
@@ -448,7 +512,16 @@ where
 
         // Support both SSE streaming and plain JSON responses (useful for mock/non-streaming gateways).
         if content_type.contains("application/json") && !content_type.contains("event-stream") {
-            let text = resp.text().await.map_err(|e| e.to_string())?;
+            let text = match resp.text().await {
+                Ok(t) => t,
+                Err(e) if attempt < 2 => {
+                    last_err = e.to_string();
+                    force_http1 = true;
+                    tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                    continue;
+                }
+                Err(e) => return Err(e.to_string()),
+            };
             let val: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
             return parse_non_streaming_response(&val, is_anthropic, &mut on_delta);
         }
@@ -460,8 +533,9 @@ where
         let mut usage = TokenUsage::default();
         let mut tool_acc: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
         let mut anthropic_block_to_idx: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut stream_decode_err: Option<String> = None;
 
-        loop {
+        'sse: loop {
             let next_chunk = tokio::select! {
                 _ = cancel.changed() => {
                     if *cancel.borrow() {
@@ -474,7 +548,18 @@ where
             let Some(chunk_res) = next_chunk else {
                 break;
             };
-            let chunk = chunk_res.map_err(|e| e.to_string())?;
+            let chunk = match chunk_res {
+                Ok(c) => c,
+                Err(e) => {
+                    // Many OpenAI-compatible proxies drop HTTP/2 or chunked EOF abruptly after [DONE]
+                    // or final content chunk. Keep completed turns; retry HTTP/1.1 if empty.
+                    if !content.is_empty() || !tool_acc.is_empty() {
+                        break;
+                    }
+                    stream_decode_err = Some(e.to_string());
+                    break;
+                }
+            };
             buf.push_str(&String::from_utf8_lossy(&chunk));
 
             while let Some(pos) = buf.find('\n') {
@@ -484,13 +569,17 @@ where
                     continue;
                 };
                 let data = data.trim();
-                if data.is_empty() || data == "[DONE]" {
+                if data.is_empty() {
                     continue;
+                }
+                if data == "[DONE]" {
+                    break 'sse;
                 }
                 let Ok(ev) = serde_json::from_str::<Value>(data) else {
                     continue;
                 };
                 if is_anthropic {
+                    let done = ev.get("type").and_then(Value::as_str) == Some("message_stop");
                     consume_anthropic_event(
                         &ev,
                         &mut content,
@@ -500,7 +589,11 @@ where
                         &mut anthropic_block_to_idx,
                         &mut on_delta,
                     );
+                    if done {
+                        break 'sse;
+                    }
                 } else {
+                    let done = ev.get("type").and_then(Value::as_str) == Some("response.completed");
                     consume_openai_event(
                         &ev,
                         &mut content,
@@ -509,8 +602,20 @@ where
                         &mut tool_acc,
                         &mut on_delta,
                     );
+                    if done {
+                        break 'sse;
+                    }
                 }
             }
+        }
+        if let Some(err) = stream_decode_err {
+            last_err = err;
+            force_http1 = true;
+            if attempt < 2 {
+                tokio::time::sleep(std::time::Duration::from_millis(350 * (1 << attempt))).await;
+                continue;
+            }
+            return Err(last_err);
         }
 
         let tool_calls = tool_acc
@@ -576,14 +681,29 @@ fn build_openai_body(cfg: &LlmConfig, messages: &[Value], tools: &[Value]) -> Va
         "stream": true,
         "stream_options": { "include_usage": true }
     });
-    if model.starts_with("deepseek-v4") {
+    if model.starts_with("deepseek") {
         match cfg.effort.as_str() {
-            "off" => body["thinking"] = json!({"type":"disabled"}),
+            "off" => body["thinking"] = json!({"type": "disabled"}),
             "low" | "medium" | "high" | "xhigh" | "max" => {
-                body["reasoning_effort"] = json!(cfg.effort)
+                body["reasoning_effort"] = json!(cfg.effort);
+                if !model.contains("reasoner") && !model.contains("-r1") {
+                    body["thinking"] = json!({"type": "enabled"});
+                }
             }
             _ => {}
         }
+    } else if matches!(cfg.effort.as_str(), "low" | "medium" | "high" | "xhigh" | "max")
+        && (model.starts_with("o1")
+            || model.starts_with("o3")
+            || model.starts_with("o4")
+            || model.starts_with("gpt-5")
+            || model.contains("thinking")
+            || model.contains("reason")
+            || model.contains("qwen3")
+            || model.contains("gemini-2.5")
+            || model.contains("gemini-3"))
+    {
+        body["reasoning_effort"] = json!(if cfg.effort == "max" { "high" } else { cfg.effort.as_str() });
     }
     if let Some(temp) = cfg.temperature {
         body["temperature"] = json!(temp);
@@ -602,6 +722,12 @@ fn build_responses_body(cfg: &LlmConfig, messages: &[Value], tools: &[Value]) ->
         "max_output_tokens": cfg.max_tokens,
         "stream": true
     });
+    if matches!(cfg.effort.as_str(), "low" | "medium" | "high" | "xhigh" | "max") {
+        body["reasoning"] = json!({
+            "effort": if cfg.effort == "max" { "high" } else { cfg.effort.as_str() },
+            "summary": "auto"
+        });
+    }
     if !tools.is_empty() {
         let converted: Vec<Value> = tools
             .iter()
@@ -679,6 +805,18 @@ fn build_anthropic_body(cfg: &LlmConfig, messages: &[Value], tools: &[Value]) ->
         "stream": true,
         "messages": conv,
     });
+    if matches!(cfg.effort.as_str(), "low" | "medium" | "high" | "xhigh" | "max") {
+        let budget: u32 = match cfg.effort.as_str() {
+            "low" => 2048,
+            "medium" => 6144,
+            "high" => 12288,
+            _ => 24576,
+        };
+        body["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
+        if cfg.max_tokens <= budget {
+            body["max_tokens"] = json!(budget + 4096);
+        }
+    }
     if !system_parts.is_empty() {
         body["system"] = json!(system_parts.join("\n\n"));
     }
@@ -726,6 +864,14 @@ fn consume_openai_event<F: FnMut(StreamDelta)>(
         {
             content.push_str(d);
             on_delta(StreamDelta::Content(d.to_owned()));
+        } else if matches!(
+            kind,
+            "response.reasoning_summary_text.delta" | "response.reasoning_text.delta"
+        ) && let Some(d) = ev.get("delta").and_then(Value::as_str)
+            && !d.is_empty()
+        {
+            reasoning.push_str(d);
+            on_delta(StreamDelta::Reasoning(d.to_owned()));
         } else if kind == "response.function_call_arguments.delta" {
             let idx = ev.get("output_index").and_then(Value::as_u64).unwrap_or(0) as usize;
             let entry = tool_acc.entry(idx).or_default();

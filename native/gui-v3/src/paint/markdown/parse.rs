@@ -53,15 +53,18 @@ fn options() -> Options {
         | Options::ENABLE_DEFINITION_LIST | Options::ENABLE_SUPERSCRIPT | Options::ENABLE_SUBSCRIPT
 }
 
-// Normalize the other common TeX delimiters without changing code examples,
-// dollar-delimited expressions, HTML, or escaped backslashes.
+// Normalize common TeX delimiters (`\(...\)`, `\[...\]`, and raw `\begin{...}...\end{...}`
+// math environments) without changing code examples, dollar-delimited expressions, HTML, or
+// escaped backslashes.
 fn delimited(input: &str) -> Cow<'_, str> {
-    if !input.contains(r"\(") && !input.contains(r"\[") { return Cow::Borrowed(input); }
+    if !input.contains(r"\(") && !input.contains(r"\[") && !input.contains(r"\begin{") {
+        return Cow::Borrowed(input);
+    }
     let mut protected = Parser::new_ext(input, options()).into_offset_iter().filter_map(|(ev, span)| {
         matches!(ev, Event::Code(_) | Event::Start(Tag::CodeBlock(_)) | Event::Html(_)
             | Event::InlineHtml(_) | Event::InlineMath(_) | Event::DisplayMath(_)).then_some(span)
     }).peekable();
-    let mut out = String::with_capacity(input.len());
+    let mut out = String::with_capacity(input.len() + 16);
     let mut cursor = 0;
     let mut start = 0;
     while let Some(offset) = input[cursor..].find('\\') {
@@ -71,6 +74,41 @@ fn delimited(input: &str) -> Cow<'_, str> {
         if let Some(r) = protected.peek() && r.start <= pos {
             cursor = r.end;
             continue;
+        }
+        if input[pos..].starts_with(r"\begin{") {
+            let after_open = pos + r"\begin{".len();
+            if let Some(brace_end) = input[after_open..].find('}') {
+                let env_name = &input[after_open..after_open + brace_end];
+                if matches!(
+                    env_name,
+                    "equation"
+                        | "equation*"
+                        | "align"
+                        | "align*"
+                        | "aligned"
+                        | "gather"
+                        | "gather*"
+                        | "cases"
+                        | "pmatrix"
+                        | "bmatrix"
+                        | "vmatrix"
+                        | "matrix"
+                ) {
+                    let close_tag = format!(r"\end{{{env_name}}}");
+                    let limit = protected.peek().map_or(input.len(), |r| r.start).max(pos);
+                    if let Some(rel_end) = input[pos..limit].find(&close_tag) {
+                        let block_end = pos + rel_end + close_tag.len();
+                        let expr = input[pos..block_end].trim();
+                        out.push_str(&input[start..pos]);
+                        out.push_str("$$");
+                        out.push_str(expr);
+                        out.push_str("$$");
+                        cursor = block_end;
+                        start = cursor;
+                        continue;
+                    }
+                }
+            }
         }
         let (close, math) = match input.as_bytes().get(cursor) {
             Some(b'\\') => { cursor += 1; continue; }

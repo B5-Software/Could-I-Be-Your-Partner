@@ -85,26 +85,9 @@ impl TextSelection {
     }
 }
 
-// Separators correspond exactly to the offsets consumed by the prose renderer.
-// Inline markup, code fences and copy controls are not part of the selection.
+// Separators correspond exactly to the offsets consumed by the rich Markdown renderer.
 fn plain_markdown(text: &str) -> String {
-    let mut out = String::new();
-    for (i, block) in split_markdown(text).into_iter().enumerate() {
-        if i > 0 { out.push('\n'); }
-        match block {
-            MdBlock::Para(t) | MdBlock::Heading(t) | MdBlock::Bullet(t) | MdBlock::Quote(t) => out.push_str(&clean_inline_md(t)),
-            MdBlock::Code(_, code) => out.push_str(code),
-            MdBlock::Rule => {}
-            MdBlock::Table(rows) => for (row, cells) in rows.iter().enumerate() {
-                if row > 0 { out.push('\n'); }
-                for (col, cell) in cells.iter().enumerate() {
-                    if col > 0 { out.push('\t'); }
-                    out.push_str(&clean_inline_md(cell));
-                }
-            },
-        }
-    }
-    out
+    markdown::plain_text(text)
 }
 
 #[derive(Default)]

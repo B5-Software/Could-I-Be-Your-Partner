@@ -449,7 +449,10 @@ export class FrontendShell {
       workspaceButton.querySelector('span')!.textContent =
         context.workspaceName || this.basename(context.workspace) || this.text('workspace');
       if (workspaceButton.hasAttribute('data-choose-chat-workspace')) {
-        const label = this.actions.translate('ui.workspace.chooseChat', t('ui.workspace.chooseChat'));
+        const label = this.actions.translate(
+          'ui.workspace.chooseChat',
+          t('ui.workspace.chooseChat'),
+        );
         workspaceButton.title = context.workspace ? label + ' · ' + context.workspace : label;
         workspaceButton.setAttribute('aria-label', workspaceButton.title);
       } else workspaceButton.title = context.workspace || this.text('chooseWorkspace');
@@ -987,13 +990,16 @@ export class FrontendShell {
     const choose = (value: Policy | null) => {
       close();
       if (this.actions.context().sessionKey !== context.sessionKey) return;
-      void this.actions.setApproval(value).then(() => this.refresh()).catch(this.actions.reportError);
+      void this.actions
+        .setApproval(value)
+        .then(() => this.refresh())
+        .catch(this.actions.reportError);
     };
     more.addEventListener('click', () => {
       close();
       this.actions.approvalSettings();
     });
-    const rows = (['ask', 'assist', 'full'] as const).map(policy => {
+    const rows = (['ask', 'assist', 'full'] as const).map((policy) => {
       const row = document.createElement('button');
       row.type = 'button';
       row.className = 'approval-choice';
@@ -1014,21 +1020,26 @@ export class FrontendShell {
       const reset = document.createElement('button');
       reset.type = 'button';
       reset.className = 'approval-menu-reset';
-      reset.textContent = t('ui.approval.reset') + ' · ' + t('ui.approval.' + (context.defaultPolicy || 'ask'));
+      reset.textContent =
+        t('ui.approval.reset') + ' · ' + t('ui.approval.' + (context.defaultPolicy || 'ask'));
       reset.addEventListener('click', () => choose(null));
       panel.append(reset);
     }
-    panel.addEventListener('keydown', event => {
+    panel.addEventListener('keydown', (event) => {
       const index = rows.indexOf(document.activeElement as HTMLButtonElement);
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
         close();
         anchor.focus();
-      } else if (index >= 0 && ['ArrowDown','ArrowUp','Home','End'].includes(event.key)) {
+      } else if (index >= 0 && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
         event.preventDefault();
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? 2 :
-          (index + (event.key === 'ArrowDown' ? 1 : 2)) % 3;
+        const next =
+          event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? 2
+              : (index + (event.key === 'ArrowDown' ? 1 : 2)) % 3;
         rows[next]?.focus();
       }
     });
@@ -1038,18 +1049,20 @@ export class FrontendShell {
     const bounds = panel.getBoundingClientRect();
     const top = rect.top - bounds.height - 6;
     panel.style.left = Math.max(8, Math.min(rect.left, innerWidth - bounds.width - 8)) + 'px';
-    panel.style.top = Math.max(8, top >= 8 ? top : Math.min(rect.bottom + 6, innerHeight - bounds.height - 8)) + 'px';
+    panel.style.top =
+      Math.max(8, top >= 8 ? top : Math.min(rect.bottom + 6, innerHeight - bounds.height - 8)) +
+      'px';
     const outside = (event: Event) => {
       const node = event.target as Node;
       if (!panel.contains(node) && !anchor.contains(node)) close();
     };
     const { signal } = listeners;
-    document.addEventListener('pointerdown', outside, {capture: true, signal});
-    document.addEventListener('focusin', outside, {signal});
-    window.addEventListener('resize', close, {signal});
-    window.addEventListener('cibyp:page-changed', close, {signal});
-    window.addEventListener('languagechange', close, {signal});
-    rows.find(row => row.tabIndex === 0)?.focus({preventScroll: true});
+    document.addEventListener('pointerdown', outside, { capture: true, signal });
+    document.addEventListener('focusin', outside, { signal });
+    window.addEventListener('resize', close, { signal });
+    window.addEventListener('cibyp:page-changed', close, { signal });
+    window.addEventListener('languagechange', close, { signal });
+    rows.find((row) => row.tabIndex === 0)?.focus({ preventScroll: true });
   }
 
   private installComposerMetadata(): void {
@@ -1187,7 +1200,11 @@ export class FrontendShell {
       this.welcomeBrand.remove();
       return;
     }
-    if (this.welcomeBrand.parentElement !== welcome) welcome.prepend(this.welcomeBrand);
+    if (welcome.classList.contains('welcome-message-temporary')) {
+      this.welcomeBrand.remove();
+    } else if (this.welcomeBrand.parentElement !== welcome) {
+      welcome.prepend(this.welcomeBrand);
+    }
     const quick = welcome.querySelector<HTMLElement>('.quick-actions');
     if (!quick) return;
     this.welcomeActions?.remove();
