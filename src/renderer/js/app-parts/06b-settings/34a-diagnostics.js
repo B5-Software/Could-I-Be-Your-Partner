@@ -38,6 +38,7 @@
       Tab: t('ui.debug.renderer'),
       GPU: 'GPU',
       Utility: t('ui.debug.utility'),
+      Backend: 'CIBYP',
     });
 
     function drawTable() {

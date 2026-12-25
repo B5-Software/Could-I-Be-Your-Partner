@@ -656,6 +656,7 @@ async fn dispatch_rpc(state: &Arc<ServerState>, method: &str, args: Vec<Value>) 
                 "features": features_json("rust")
             }
         }),
+        "backend:metrics" => json!({ "result": sample_process_metrics() }),
         "backend:switchEngine" => {
             let target = args
                 .first()
@@ -863,24 +864,49 @@ async fn dispatch_rpc(state: &Arc<ServerState>, method: &str, args: Vec<Value>) 
                 .and_then(|v| v.as_str().or_else(|| v.get("action").and_then(Value::as_str)))
                 .unwrap_or("");
             match action {
+                "loadFromHistory" => {
+                    let conv = args
+                        .get(2)
+                        .and_then(|v| v.as_array().and_then(|a| a.first()).or(Some(v)))
+                        .cloned()
+                        .unwrap_or(Value::Null);
+                    match state.runtime.load_session_from_history(key, &conv).await {
+                        Ok(view) => json!({"result": {"ok": true, "result": {"ok": true}, "view": view}}),
+                        Err(error) => json!({"error": error}),
+                    }
+                }
+                "saveToHistory" => match state.runtime.persist_session_now(key).await {
+                    Ok(view) => json!({"result": {"ok": true, "result": {"ok": true}, "view": view}}),
+                    Err(error) => json!({"error": error}),
+                },
+                "clearContextOnly" => match state.runtime.clear_session_context(key).await {
+                    Ok(view) => json!({"result": {"ok": true, "result": {"ok": true}, "view": view}}),
+                    Err(error) => json!({"error": error}),
+                },
                 "compact" | "compactNow" => {
                     let focus = args
                         .get(2)
                         .and_then(|v| v.as_array()?.first()?.as_str().or_else(|| v.as_str()))
                         .unwrap_or("");
                     match state.runtime.compact_session_with_focus(key, focus).await {
-                        Ok(value) => json!({"result": {"ok": value["ok"] != false, "result": value}}),
-                        Err(error) => json!({"error":error}),
+                        Ok(value) => {
+                            let view = state.runtime.get_view(key).await;
+                            json!({"result": {"ok": value["ok"] != false, "result": value, "view": view}})
+                        }
+                        Err(error) => json!({"error": error}),
                     }
                 }
                 "proactiveSend" => {
                     let prompt = "Send a warm, natural proactive check-in message in character based on our relationship and memories.".to_owned();
                     match state.runtime.send_message(key, prompt).await {
-                        Ok(value) => json!({"result":value}),
-                        Err(error) => json!({"error":error}),
+                        Ok(value) => {
+                            let view = state.runtime.get_view(key).await;
+                            json!({"result": {"ok": true, "result": value, "view": view}})
+                        }
+                        Err(error) => json!({"error": error}),
                     }
                 }
-                _ => json!({"result":{"ok":true}}),
+                _ => json!({"result": {"ok": true}}),
             }
         }
         "chat:appearance" => {
@@ -1707,18 +1733,34 @@ async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -
         }
         "code:listHistory" => {
             let ws = args.first().and_then(Value::as_str).unwrap_or("");
-            let rows: Vec<Value> = state
-                .runtime
-                .list_history_rows("code")
-                .into_iter()
-                .filter(|r| {
-                    ws.is_empty()
-                        || r.get("workspace")
-                            .and_then(Value::as_str)
-                            .map(|w| w.is_empty() || w.eq_ignore_ascii_case(ws))
-                            .unwrap_or(true)
-                })
-                .collect();
+            let mut by_id: HashMap<String, Value> = HashMap::new();
+            for r in state.runtime.list_history_rows("code") {
+                let matches_ws = ws.is_empty()
+                    || r.get("workspace")
+                        .and_then(Value::as_str)
+                        .map(|w| w.is_empty() || w.eq_ignore_ascii_case(ws))
+                        .unwrap_or(true);
+                if matches_ws
+                    && let Some(id) = r.get("id").and_then(Value::as_str)
+                {
+                    by_id.insert(id.to_owned(), r);
+                }
+            }
+            if !ws.is_empty() {
+                let ws_dir = Path::new(ws).join(".cibyp-code-history");
+                for r in cibyp_protocol::disk::list_history_in_dir(&ws_dir, "code") {
+                    if let Some(id) = r.get("id").and_then(Value::as_str) {
+                        by_id.insert(id.to_owned(), r);
+                    }
+                }
+            }
+            let mut rows: Vec<Value> = by_id.into_values().collect();
+            rows.sort_by(|a, b| {
+                b["updatedAt"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    .cmp(&a["updatedAt"].as_u64().unwrap_or(0))
+            });
             json!({ "result": { "ok": true, "history": rows } })
         }
         "code:listHistoryRoots" => {
@@ -1733,8 +1775,18 @@ async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -
             json!({ "result": { "ok": true, "roots": roots.into_iter().collect::<Vec<_>>() } })
         }
         "code:loadHistory" => {
+            let ws = args.first().and_then(Value::as_str).unwrap_or("");
             let id = args.get(1).and_then(Value::as_str).unwrap_or("");
-            match state.runtime.get_history_doc("code", id) {
+            let doc = if !ws.is_empty() {
+                cibyp_protocol::disk::load_history_in_dir(
+                    &Path::new(ws).join(".cibyp-code-history"),
+                    id,
+                )
+            } else {
+                None
+            }
+            .or_else(|| state.runtime.get_history_doc("code", id));
+            match doc {
                 Some(doc) => json!({ "result": { "ok": true, "data": doc } }),
                 None => json!({ "result": { "ok": false, "error": "History not found" } }),
             }
@@ -1753,15 +1805,32 @@ async fn dispatch_ipc(state: &Arc<ServerState>, channel: &str, args: &[Value]) -
                 }
                 let now = chrono::Utc::now().to_rfc3339();
                 doc["updatedAt"] = json!(now);
-                match cibyp_protocol::disk::save_history(&state.runtime.paths, "code", id, &doc) {
+                let save_res = if !ws.is_empty() && Path::new(ws).is_dir() {
+                    cibyp_protocol::disk::save_history_in_dir(
+                        &Path::new(ws).join(".cibyp-code-history"),
+                        id,
+                        &doc,
+                    )
+                } else {
+                    cibyp_protocol::disk::save_history(&state.runtime.paths, "code", id, &doc)
+                };
+                match save_res {
                     Ok(()) => json!({ "result": { "ok": true } }),
                     Err(e) => json!({ "result": { "ok": false, "error": e } }),
                 }
             }
         }
         "code:deleteHistory" => {
+            let ws = args.first().and_then(Value::as_str).unwrap_or("");
             let id = args.get(1).and_then(Value::as_str).unwrap_or("");
-            json!({ "result": { "ok": state.runtime.delete_history_doc("code", id) } })
+            let mut ok = state.runtime.delete_history_doc("code", id);
+            if !ws.is_empty() {
+                ok = cibyp_protocol::disk::delete_history_in_dir(
+                    &Path::new(ws).join(".cibyp-code-history"),
+                    id,
+                ) || ok;
+            }
+            json!({ "result": { "ok": ok } })
         }
         "logs:request" => {
             let op = args.first().and_then(Value::as_str).unwrap_or("status");
@@ -2480,5 +2549,125 @@ async fn handle_appdata_request(state: &Arc<ServerState>, op: &str, payload: &Va
             json!({ "ok": true, "freedBytes": freed, "removedFiles": removed })
         }
         _ => json!({ "ok": false, "error": format!("Unsupported appdata operation: {op}") }),
+    }
+}
+
+fn sample_process_metrics() -> Value {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct ProcessMemoryCountersEx {
+            cb: u32,
+            page_fault_count: u32,
+            peak_working_set_size: usize,
+            working_set_size: usize,
+            quota_peak_paged_pool_usage: usize,
+            quota_paged_pool_usage: usize,
+            quota_peak_non_paged_pool_usage: usize,
+            quota_non_paged_pool_usage: usize,
+            pagefile_usage: usize,
+            peak_pagefile_usage: usize,
+            private_usage: usize,
+        }
+        #[repr(C)]
+        #[derive(Default)]
+        struct FileTime {
+            low: u32,
+            high: u32,
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> isize;
+            fn K32GetProcessMemoryInfo(
+                process: isize,
+                counters: *mut ProcessMemoryCountersEx,
+                cb: u32,
+            ) -> i32;
+            fn GetProcessTimes(
+                process: isize,
+                creation: *mut FileTime,
+                exit: *mut FileTime,
+                kernel: *mut FileTime,
+                user: *mut FileTime,
+            ) -> i32;
+        }
+        static PREV_CPU: std::sync::OnceLock<std::sync::Mutex<(std::time::Instant, u64)>> =
+            std::sync::OnceLock::new();
+
+        let mut mem = ProcessMemoryCountersEx {
+            cb: std::mem::size_of::<ProcessMemoryCountersEx>() as u32,
+            page_fault_count: 0,
+            peak_working_set_size: 0,
+            working_set_size: 0,
+            quota_peak_paged_pool_usage: 0,
+            quota_paged_pool_usage: 0,
+            quota_peak_non_paged_pool_usage: 0,
+            quota_non_paged_pool_usage: 0,
+            pagefile_usage: 0,
+            peak_pagefile_usage: 0,
+            private_usage: 0,
+        };
+        let (mut memory_kib, mut peak_kib) = (0u64, 0u64);
+        let mut cpu_pct = 0.0f64;
+        unsafe {
+            let h = GetCurrentProcess();
+            if K32GetProcessMemoryInfo(h, &mut mem, mem.cb) != 0 {
+                let bytes = if mem.private_usage > 0 {
+                    mem.private_usage
+                } else {
+                    mem.working_set_size
+                };
+                memory_kib = (bytes as u64) / 1024;
+                peak_kib = (mem.peak_working_set_size as u64) / 1024;
+                if peak_kib < memory_kib {
+                    peak_kib = memory_kib;
+                }
+            }
+            let (mut c, mut e, mut k, mut u) = (
+                FileTime::default(),
+                FileTime::default(),
+                FileTime::default(),
+                FileTime::default(),
+            );
+            if GetProcessTimes(h, &mut c, &mut e, &mut k, &mut u) != 0 {
+                let k100 = ((k.high as u64) << 32) | (k.low as u64);
+                let u100 = ((u.high as u64) << 32) | (u.low as u64);
+                let total_100ns = k100.saturating_add(u100);
+                let now = std::time::Instant::now();
+                let cell = PREV_CPU.get_or_init(|| std::sync::Mutex::new((now, total_100ns)));
+                if let Ok(mut prev) = cell.lock() {
+                    let elapsed_100ns = now.duration_since(prev.0).as_nanos() as f64 / 100.0;
+                    if elapsed_100ns >= 1000.0 {
+                        let delta = total_100ns.saturating_sub(prev.1) as f64;
+                        cpu_pct = ((delta / elapsed_100ns) * 100.0).max(0.0);
+                        *prev = (now, total_100ns);
+                    }
+                }
+            }
+        }
+        json!({
+            "pid": std::process::id(),
+            "type": "Backend",
+            "name": "Rust Backend",
+            "cpu": (cpu_pct * 100.0).round() / 100.0,
+            "memory": memory_kib,
+            "peak": peak_kib,
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let rss_kib = std::fs::read_to_string("/proc/self/statm")
+            .ok()
+            .and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok())
+            .map(|pages| pages.saturating_mul(4))
+            .unwrap_or(0);
+        json!({
+            "pid": std::process::id(),
+            "type": "Backend",
+            "name": "Rust Backend",
+            "cpu": 0.0,
+            "memory": rss_kib,
+            "peak": rss_kib,
+        })
     }
 }

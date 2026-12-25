@@ -25,7 +25,7 @@
   async function connectRemote(url,password,code) {
     const button=document.getElementById('btn-remote-connect');
     const status=document.getElementById('remote-status');
-    button.disabled=true; status.textContent=remoteText(t('js.01connectionmode.3be40552'));
+    button.disabled=true; status.textContent=t('ui.remote.connecting');
     try {
       if(location.protocol !== 'file:' && !window.cibypDesktop) { location.assign(new URL(url).origin); return; }
       const result=await window.api.backendRemoteConnect({url,password,code});
@@ -45,4 +45,10 @@
   document.querySelector('#remote-conn-banner .remote-conn-dismiss')?.addEventListener('click',()=>document.getElementById('remote-conn-banner').classList.add('hidden'));
   const remoteState=await window.api.backendRemoteStatus();
   if(remoteState?.connected) { remoteBaseUrl=remoteState.url;setRemoteBadge(remoteBaseUrl); }
-  window.api.onBackendConnection?.(state=>setRemoteBanner(state.connected?'connected':'reconnecting',remoteText(state.connected?t('js.01connectionmode.70abd19d'):t('js.01connectionmode.cd2ccdbb'))));
+  window.api.onBackendConnection?.(state => {
+    if (!remoteBaseUrl) return;
+    setRemoteBanner(
+      state.connected ? 'connected' : 'reconnecting',
+      t(state.connected ? 'ui.remote.connected' : 'ui.remote.reconnecting'),
+    );
+  });

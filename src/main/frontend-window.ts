@@ -570,16 +570,49 @@ async function startFrontend(
         const usePrivate =
           metrics.length > 0 && metrics.every((m) => Number.isFinite(m.memory.privateBytes));
         const mainRenderer = event.sender.getOSProcessId();
+        const processes = metrics.map(({ pid, type, name, cpu, memory }) => ({
+          pid,
+          type: pid === mainRenderer ? 'MainWindow' : type,
+          name: name || '',
+          cpu: Math.max(0, cpu.percentCPUUsage || 0),
+          memory: usePrivate ? (memory.privateBytes as number) : memory.workingSetSize,
+          peak: memory.peakWorkingSetSize,
+        }));
+        try {
+          const backendMetric = await Promise.race([
+            requestBackend<{
+              pid?: number;
+              type?: string;
+              name?: string;
+              cpu?: number;
+              memory?: number;
+              peak?: number;
+            }>('backend:metrics').catch(() => null),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 400)),
+          ]);
+          if (
+            backendMetric &&
+            typeof backendMetric.pid === 'number' &&
+            backendMetric.pid > 0 &&
+            !processes.some((p) => p.pid === backendMetric.pid)
+          ) {
+            processes.push({
+              pid: backendMetric.pid,
+              type: backendMetric.type || 'Backend',
+              name:
+                backendMetric.name ||
+                (currentAddress.engine === 'rust' ? 'Rust Backend' : 'Node Backend'),
+              cpu: Math.max(0, Number(backendMetric.cpu) || 0),
+              memory: Math.max(0, Number(backendMetric.memory) || 0),
+              peak: Math.max(0, Number(backendMetric.peak) || Number(backendMetric.memory) || 0),
+            });
+          }
+        } catch {
+          /* best effort */
+        }
         return {
           privateMemory: usePrivate,
-          processes: metrics.map(({ pid, type, name, cpu, memory }) => ({
-            pid,
-            type: pid === mainRenderer ? 'MainWindow' : type,
-            name: name || '',
-            cpu: Math.max(0, cpu.percentCPUUsage || 0),
-            memory: usePrivate ? (memory.privateBytes as number) : memory.workingSetSize,
-            peak: memory.peakWorkingSetSize,
-          })),
+          processes,
         };
       }
       return { ok: true, pid: process.pid, ownerPid: currentAddress.pid };

@@ -2681,7 +2681,7 @@ async fn run(user_data: PathBuf, repo_root: PathBuf) -> Result<(), String> {
                     let Ok(msg) = serde_json::from_str::<Value>(&raw) else {continue};
                     let op = text(&msg,"op");
                     if op == "quit" {
-                        if msg["force"] == true || msg["shutdownOwner"] == true {
+                        if msg["shutdownOwner"] == true {
                             let _ = bridge.client.rpc("backend:shutdown",vec![]).await;
                         }
                         return Ok(());

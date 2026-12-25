@@ -175,6 +175,15 @@ impl SessionState {
         let mut view = self.summary_json(cfg);
         view["session"] = view.clone();
         view["messages"] = json!(self.ctx.history_messages);
+        view["workingMessages"] = json!(self.ctx.messages);
+        view["systemPrompt"] = self.ctx.system_prompt.clone().unwrap_or(Value::Null);
+        if self.pool_entry_id.is_some() || self.reasoning_effort.is_some() {
+            view["llmOverride"] = json!({
+                "poolEntryId": self.pool_entry_id,
+                "model": cfg.model,
+                "reasoningEffort": self.reasoning_effort,
+            });
+        }
         view["pendingInteraction"] = json!(pending);
         view["pendingHotMessages"] = Value::Array(hot);
         view["minimalMode"] = json!(self.minimal_mode);
@@ -1073,6 +1082,242 @@ impl AgentRuntime {
         let summary = state.summary_json(&cfg);
         sessions.insert(key, state);
         Ok(summary)
+    }
+
+    /// Loads a persisted history document into an existing session in-place (used by V1/V2
+    /// `Agent.prototype.loadFromHistory` via `agentAction(key, 'loadFromHistory', [conv])`).
+    pub async fn load_session_from_history(&self, key: &str, conv: &Value) -> Result<Value, String> {
+        let mode = {
+            let sessions = self.sessions.lock().await;
+            let s = sessions.get(key).ok_or("Unknown session")?;
+            if s.busy {
+                return Err("Wait for the current task before loading history".into());
+            }
+            s.mode.clone()
+        };
+
+        let doc = if let Some(id_str) = conv.as_str() {
+            load_history(&self.paths, &mode, id_str)
+                .ok_or_else(|| "History not found".to_owned())?
+        } else if conv.is_object() {
+            let mut merged = conv.clone();
+            let has_messages = merged.get("messages").and_then(Value::as_array).is_some();
+            let needs_ctx = merged.get("workingContext").is_none()
+                && merged.get("contextRef").and_then(Value::as_str).is_some();
+            if (!has_messages || needs_ctx)
+                && let Some(id_str) = merged
+                    .get("id")
+                    .or_else(|| merged.get("historyId"))
+                    .or_else(|| merged.get("conversationId"))
+                    .and_then(Value::as_str)
+            {
+                let disk_doc = load_history(&self.paths, &mode, id_str).or_else(|| {
+                    if mode == "code" {
+                        let ws = merged
+                            .get("workspacePath")
+                            .or_else(|| merged.get("codeWorkspacePath"))
+                            .or_else(|| merged.get("workspace"))
+                            .and_then(Value::as_str)?;
+                        cibyp_protocol::disk::load_history_in_dir(
+                            &Path::new(ws).join(".cibyp-code-history"),
+                            id_str,
+                        )
+                    } else {
+                        None
+                    }
+                });
+                if let Some(disk) = disk_doc {
+                    if !has_messages {
+                        merged = disk;
+                    } else if needs_ctx
+                        && let Some(wc) = disk.get("workingContext")
+                        && let Some(obj) = merged.as_object_mut()
+                    {
+                        obj.remove("contextRef");
+                        obj.insert("workingContext".into(), wc.clone());
+                    }
+                }
+            }
+            merged
+        } else {
+            return Err("Invalid conversation payload".into());
+        };
+
+        let msgs = doc
+            .get("messages")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let hist_id = doc
+            .get("id")
+            .or_else(|| doc.get("historyId"))
+            .or_else(|| doc.get("conversationId"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned);
+        let title = doc
+            .get("title")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned);
+        let pool_entry_id = doc
+            .pointer("/llmOverride/poolEntryId")
+            .or_else(|| doc.get("poolEntryId"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let reasoning_effort = doc
+            .pointer("/llmOverride/reasoningEffort")
+            .or_else(|| doc.get("reasoningEffort"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let approval_policy = doc
+            .get("approvalOverride")
+            .or_else(|| doc.get("approvalPolicy"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && *s != "default")
+            .map(str::to_owned);
+        let minimal_mode = doc
+            .get("minimal")
+            .or_else(|| doc.get("minimalMode"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let working_ms = doc.get("workingMs").and_then(Value::as_u64).unwrap_or(0);
+        let last_run_ms = doc.get("lastRunMs").and_then(Value::as_u64).unwrap_or(0);
+        let usage = doc
+            .get("usage")
+            .and_then(|u| {
+                if !u.is_object() {
+                    return None;
+                }
+                Some(TokenUsage {
+                    prompt_tokens: u
+                        .get("prompt")
+                        .or_else(|| u.get("promptTokens"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0),
+                    completion_tokens: u
+                        .get("completion")
+                        .or_else(|| u.get("completionTokens"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0),
+                    total_tokens: u
+                        .get("total")
+                        .or_else(|| u.get("totalTokens"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0),
+                    cached_tokens: u
+                        .get("cached")
+                        .or_else(|| u.get("cachedTokens"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0),
+                    cache_creation_tokens: u
+                        .get("cacheCreation")
+                        .or_else(|| u.get("cacheCreationTokens"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0),
+                })
+            })
+            .unwrap_or_default();
+        let has_ws_hint = doc
+            .get("workspacePath")
+            .or_else(|| doc.get("codeWorkspacePath"))
+            .or_else(|| doc.get("workspace"))
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty());
+
+        {
+            let mut settings = self.settings.lock().await;
+            let limits = TokenLimits::resolve(&settings, pool_entry_id.as_deref(), None);
+            let resolved_ws = if has_ws_hint {
+                Workspace::resolve(&self.paths, &mut settings, &mode, &doc, true).ok()
+            } else {
+                None
+            };
+            let mut sessions = self.sessions.lock().await;
+            let s = sessions.get_mut(key).ok_or("Unknown session")?;
+            if s.busy {
+                return Err("Wait for the current task before loading history".into());
+            }
+            if let Some(id) = hist_id {
+                s.history_id = id;
+            }
+            if let Some(t) = title {
+                s.title = t;
+            }
+            if let Some(ws) = resolved_ws {
+                s.workspace = ws;
+            }
+            if let Some(ws_name) = doc
+                .get("workspaceName")
+                .and_then(Value::as_str)
+                .filter(|n| !n.trim().is_empty())
+            {
+                s.workspace.name = ws_name.to_owned();
+            }
+            s.temporary = false;
+            s.minimal_mode = minimal_mode;
+            s.pool_entry_id = pool_entry_id;
+            s.reasoning_effort = reasoning_effort;
+            s.approval_policy = approval_policy;
+            s.working_ms = working_ms;
+            s.last_run_ms = last_run_ms;
+            s.session_usage = usage;
+            s.session_usage_by_model.clear();
+            s.pending_hot.clear();
+            s.status = match doc.get("status").and_then(Value::as_str).unwrap_or("idle") {
+                "stopped" | "interrupted" | "error" | "crashed" | "done" => {
+                    doc["status"].as_str().unwrap_or("idle").to_owned()
+                }
+                _ => "idle".to_owned(),
+            };
+            let now = now_ms();
+            s.created_at = timestamp_ms(&doc["createdAt"]).unwrap_or(now);
+            s.updated_at = timestamp_ms(&doc["updatedAt"])
+                .or_else(|| doc.get("ts").and_then(Value::as_u64))
+                .unwrap_or(now);
+            let mut ctx = ContextManager::new(limits.context_tokens, limits.output_tokens);
+            ctx.load_from_history(msgs, doc.get("workingContext"));
+            s.ctx = ctx;
+        }
+
+        self.publish(
+            "agent:session-event",
+            json!({"type": "view-changed", "key": key}),
+        )
+        .await;
+        self.get_view(key)
+            .await
+            .ok_or_else(|| "Unknown session".to_owned())
+    }
+
+    pub async fn persist_session_now(&self, key: &str) -> Result<Value, String> {
+        self.persist_session(key).await;
+        self.get_view(key)
+            .await
+            .ok_or_else(|| "Unknown session".to_owned())
+    }
+
+    pub async fn clear_session_context(&self, key: &str) -> Result<Value, String> {
+        {
+            let mut sessions = self.sessions.lock().await;
+            let s = sessions.get_mut(key).ok_or("Unknown session")?;
+            if s.busy {
+                return Err("Session is busy".into());
+            }
+            s.ctx.clear_working_context();
+            s.updated_at = now_ms();
+        }
+        self.persist_session(key).await;
+        self.publish(
+            "agent:session-event",
+            json!({"type": "view-changed", "key": key}),
+        )
+        .await;
+        self.get_view(key)
+            .await
+            .ok_or_else(|| "Unknown session".to_owned())
     }
 
     /// Exports all active live sessions (including exact frozen `systemPrompt`, `workingContext` v2,

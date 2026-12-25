@@ -290,6 +290,8 @@ function createBackendDispatch({
     quantDirectory && existsSync(join(quantDirectory, 'coinbase-orders.json'));
   let restartReservation: symbol | undefined;
   let tradingRisk: TradingRiskLike | undefined;
+  let lastMetricsSample: { at: number; cpu: NodeJS.CpuUsage } | null = null;
+  let peakRssKiB = 0;
   const assertNewRisk = (kind?: unknown, walletOperation?: unknown, change?: unknown): void => {
     if (restartReservation) throw Error('TRADING_RESTART_RESERVED');
     if (kind && storageDir) getTradingRisk().assert(walletOperation, change);
@@ -646,6 +648,28 @@ function createBackendDispatch({
         backendEngine: activeEngine,
         availableEngines: resolveAvailableEngines(),
         features: featuresForEngine(activeEngine),
+      };
+    }
+    if (method === 'backend:metrics') {
+      const now = Date.now();
+      const curCpu = process.cpuUsage();
+      let cpuPct = 0;
+      if (lastMetricsSample) {
+        const elapsedMs = Math.max(1, now - lastMetricsSample.at);
+        const deltaUs =
+          curCpu.user - lastMetricsSample.cpu.user + (curCpu.system - lastMetricsSample.cpu.system);
+        cpuPct = Math.max(0, (deltaUs / (elapsedMs * 1000)) * 100);
+      }
+      lastMetricsSample = { at: now, cpu: curCpu };
+      const rssKiB = Math.round(process.memoryUsage().rss / 1024);
+      if (rssKiB > peakRssKiB) peakRssKiB = rssKiB;
+      return {
+        pid: process.pid,
+        type: 'Backend',
+        name: 'Node Backend',
+        cpu: Number(cpuPct.toFixed(2)),
+        memory: rssKiB,
+        peak: peakRssKiB,
       };
     }
     if (method === 'backend:switchEngine') {

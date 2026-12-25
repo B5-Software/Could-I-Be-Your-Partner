@@ -299,8 +299,48 @@ pub fn timestamp_ms(value: &Value) -> Option<u64> {
     })
 }
 
-pub fn list_history(paths: &DataPaths, mode: &str) -> Vec<Value> {
-    let dir = history_dir_for_mode(paths, mode);
+fn hydrate_context_ref(file_path: &Path, doc: &mut Value) {
+    let Some(obj) = doc.as_object_mut() else {
+        return;
+    };
+    if obj.get("workingContext").is_some_and(Value::is_object) {
+        return;
+    }
+    let Some(ctx_ref) = obj
+        .get("contextRef")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return;
+    };
+    let clean_ref = ctx_ref.trim();
+    if clean_ref.is_empty()
+        || !clean_ref
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || c == '-')
+    {
+        return;
+    }
+    let Some(parent) = file_path.parent() else {
+        return;
+    };
+    let Some(stem) = file_path.file_stem().and_then(|s| s.to_str()) else {
+        return;
+    };
+    let ctx_path = parent
+        .join(".contexts")
+        .join(stem)
+        .join(format!("{clean_ref}.ctx"));
+    if let Ok(raw) = fs::read_to_string(&ctx_path)
+        && let Ok(state) = serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}'))
+        && state.is_object()
+    {
+        obj.remove("contextRef");
+        obj.insert("workingContext".into(), state);
+    }
+}
+
+pub fn list_history_in_dir(dir: &Path, mode: &str) -> Vec<Value> {
     let mut rows = Vec::new();
     let Ok(entries) = fs::read_dir(dir) else {
         return rows;
@@ -320,13 +360,19 @@ pub fn list_history(paths: &DataPaths, mode: &str) -> Vec<Value> {
         let Ok(raw) = fs::read_to_string(&path) else {
             continue;
         };
-        let Ok(doc) = serde_json::from_str::<Value>(&raw) else {
+        let Ok(doc) = serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}')) else {
             continue;
         };
         let doc_mode = doc
             .get("mode")
             .and_then(Value::as_str)
-            .unwrap_or(if mode == "babe" { "babe" } else { "chat" });
+            .unwrap_or(if mode == "babe" {
+                "babe"
+            } else if mode == "code" {
+                "code"
+            } else {
+                "chat"
+            });
         if !mode.is_empty() && mode != "all" && doc_mode != mode {
             continue;
         }
@@ -342,6 +388,7 @@ pub fn list_history(paths: &DataPaths, mode: &str) -> Vec<Value> {
             .unwrap_or("New Chat")
             .to_owned();
         let updated_at = timestamp_ms(&doc["updatedAt"])
+            .or_else(|| doc.get("ts").and_then(Value::as_u64))
             .or_else(|| timestamp_ms(&doc["createdAt"]))
             .unwrap_or(0);
         let msg_count = doc
@@ -353,10 +400,12 @@ pub fn list_history(paths: &DataPaths, mode: &str) -> Vec<Value> {
             "id": id,
             "title": title,
             "mode": doc_mode,
-            "workspace": doc.get("workspacePath").or_else(||doc.get("workspace")).and_then(Value::as_str).unwrap_or(""),
+            "workspace": doc.get("workspacePath").or_else(|| doc.get("workspace")).and_then(Value::as_str).unwrap_or(""),
+            "ts": updated_at,
             "updatedAt": updated_at,
             "createdAt": timestamp_ms(&doc["createdAt"]).unwrap_or(updated_at),
             "messageCount": msg_count,
+            "workingMs": doc.get("workingMs").and_then(Value::as_u64).unwrap_or(0),
             "topics": doc.get("topics").cloned().unwrap_or_else(|| json!([])),
         }));
     }
@@ -369,25 +418,45 @@ pub fn list_history(paths: &DataPaths, mode: &str) -> Vec<Value> {
     rows
 }
 
-pub fn load_history(paths: &DataPaths, mode: &str, id: &str) -> Option<Value> {
-    let clean = sanitize_id(id)?;
-    let path = history_dir_for_mode(paths, mode).join(format!("{clean}.json"));
-    let raw = fs::read_to_string(&path).ok()?;
-    serde_json::from_str(&raw).ok()
+pub fn list_history(paths: &DataPaths, mode: &str) -> Vec<Value> {
+    list_history_in_dir(history_dir_for_mode(paths, mode), mode)
 }
 
-pub fn save_history(paths: &DataPaths, mode: &str, id: &str, doc: &Value) -> Result<(), String> {
+pub fn load_history_in_dir(dir: &Path, id: &str) -> Option<Value> {
+    let clean = sanitize_id(id)?;
+    let path = dir.join(format!("{clean}.json"));
+    let raw = fs::read_to_string(&path).ok()?;
+    let mut doc = serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}')).ok()?;
+    hydrate_context_ref(&path, &mut doc);
+    Some(doc)
+}
+
+pub fn load_history(paths: &DataPaths, mode: &str, id: &str) -> Option<Value> {
+    load_history_in_dir(history_dir_for_mode(paths, mode), id)
+}
+
+pub fn save_history_in_dir(dir: &Path, id: &str, doc: &Value) -> Result<(), String> {
     let clean = sanitize_id(id).ok_or_else(|| "Invalid history id".to_owned())?;
-    let path = history_dir_for_mode(paths, mode).join(format!("{clean}.json"));
+    let path = dir.join(format!("{clean}.json"));
     atomic_write_json(&path, doc)
 }
 
-pub fn delete_history(paths: &DataPaths, mode: &str, id: &str) -> bool {
+pub fn save_history(paths: &DataPaths, mode: &str, id: &str, doc: &Value) -> Result<(), String> {
+    save_history_in_dir(history_dir_for_mode(paths, mode), id, doc)
+}
+
+pub fn delete_history_in_dir(dir: &Path, id: &str) -> bool {
     let Some(clean) = sanitize_id(id) else {
         return false;
     };
-    let path = history_dir_for_mode(paths, mode).join(format!("{clean}.json"));
-    fs::remove_file(path).is_ok()
+    let path = dir.join(format!("{clean}.json"));
+    let removed = fs::remove_file(&path).is_ok();
+    let _ = fs::remove_dir_all(dir.join(".contexts").join(&clean));
+    removed
+}
+
+pub fn delete_history(paths: &DataPaths, mode: &str, id: &str) -> bool {
+    delete_history_in_dir(history_dir_for_mode(paths, mode), id)
 }
 
 /// Loads `todos.json` in exact `TodoService` v1 schema:
