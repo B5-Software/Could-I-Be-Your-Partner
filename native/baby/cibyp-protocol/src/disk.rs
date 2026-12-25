@@ -6,6 +6,88 @@ use serde_json::{Map, Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Canonical per-platform userData directory shared by Electron, Node, and all Rust binaries.
+/// Honors `CIBYP_USER_DATA`, `.cibyp-data-dir.json` relocation pointer, and legacy product name fallback:
+/// - Windows: `%APPDATA%\could-i-be-your-partner`
+/// - macOS:   `~/Library/Application Support/could-i-be-your-partner`
+/// - Linux:   `$XDG_CONFIG_HOME/could-i-be-your-partner` (or `~/.config/could-i-be-your-partner`)
+pub fn default_user_data_dir() -> PathBuf {
+    if let Ok(ud) = std::env::var("CIBYP_USER_DATA")
+        && !ud.trim().is_empty()
+    {
+        return PathBuf::from(ud);
+    }
+
+    let base: Option<PathBuf> = {
+        #[cfg(windows)]
+        {
+            std::env::var("APPDATA")
+                .ok()
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::env::var("HOME")
+                .ok()
+                .filter(|s| !s.is_empty())
+                .map(|h| PathBuf::from(h).join("Library").join("Application Support"))
+        }
+        #[cfg(all(not(windows), not(target_os = "macos")))]
+        {
+            std::env::var("XDG_CONFIG_HOME")
+                .ok()
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var("HOME")
+                        .ok()
+                        .filter(|s| !s.is_empty())
+                        .map(|h| PathBuf::from(h).join(".config"))
+                })
+        }
+    };
+
+    if let Some(root) = base {
+        let primary = root.join("could-i-be-your-partner");
+        let ptr_file = primary.join(".cibyp-data-dir.json");
+        if let Ok(raw) = fs::read_to_string(&ptr_file)
+            && let Ok(v) = serde_json::from_str::<Value>(&raw)
+            && let Some(dir) = v
+                .get("dir")
+                .or_else(|| v.get("userDataDir"))
+                .and_then(Value::as_str)
+            && !dir.is_empty()
+        {
+            return PathBuf::from(dir);
+        }
+        let alt = root.join("Could I Be Your Partner");
+        for cand in [&primary, &alt] {
+            if cand.join("data").join("settings.json").is_file()
+                || cand.join("settings.json").is_file()
+            {
+                return cand.clone();
+            }
+        }
+        if primary.exists() {
+            return primary;
+        }
+        if alt.exists() {
+            return alt;
+        }
+        return primary;
+    }
+
+    #[cfg(windows)]
+    {
+        PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into())).join("CIBYP")
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from(".").join("could-i-be-your-partner")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct DataPaths {
     pub mini: bool,

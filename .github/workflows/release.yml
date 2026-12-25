@@ -247,6 +247,8 @@ jobs:
             dist/cibyp-slim-*.tar.gz
             dist/cibyp-slim-*.json
             dist/cibyp-setup-*.exe
+            dist/cibyp-setup-*.dmg
+            dist/cibyp-setup-*.deb
           if-no-files-found: error
 
       - name: Build full offline Electron installer (${{ matrix.name }})

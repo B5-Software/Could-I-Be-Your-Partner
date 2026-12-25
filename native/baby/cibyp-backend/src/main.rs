@@ -72,6 +72,7 @@ struct CliArgs {
     port: u16,
     token: String,
     web: bool,
+    open_browser: bool,
     web_host: String,
     web_port: u16,
 }
@@ -84,17 +85,14 @@ fn parse_args() -> CliArgs {
     let mut verify_node = None;
     let mut mini = false;
     let mut v3_bridge = false;
-    let mut user_data = std::env::var("CIBYP_USER_DATA")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(default_user_data);
+    let mut user_data = cibyp_protocol::disk::default_user_data_dir();
     let mut repo_root = default_repo_root();
     let mut wait_pid = 0u32;
     let mut host = "127.0.0.1".to_owned();
     let mut port = 0u16;
     let mut token = String::new();
     let mut web = false;
+    let mut open_browser = false;
     let mut web_host = "127.0.0.1".to_owned();
     let mut web_port = 3456u16;
 
@@ -115,6 +113,10 @@ fn parse_args() -> CliArgs {
             "--v3-bridge" => v3_bridge = true,
             "--desktop-owner" => mini = false,
             "--web" => web = true,
+            "--open-browser" => {
+                web = true;
+                open_browser = true;
+            }
             "--user-data" | "--data-dir" if i + 1 < args.len() => {
                 i += 1;
                 user_data = PathBuf::from(&args[i]);
@@ -165,50 +167,9 @@ fn parse_args() -> CliArgs {
         port,
         token,
         web,
+        open_browser,
         web_host,
         web_port,
-    }
-}
-
-fn default_user_data() -> PathBuf {
-    #[cfg(windows)]
-    {
-        if let Ok(app) = std::env::var("APPDATA") {
-            let primary = PathBuf::from(&app).join("could-i-be-your-partner");
-            let ptr_file = primary.join(".cibyp-data-dir.json");
-            if let Ok(raw) = std::fs::read_to_string(&ptr_file)
-                && let Ok(v) = serde_json::from_str::<Value>(&raw)
-                && let Some(dir) = v
-                    .get("dir")
-                    .or_else(|| v.get("userDataDir"))
-                    .and_then(Value::as_str)
-                && !dir.is_empty()
-            {
-                return PathBuf::from(dir);
-            }
-            let alt = PathBuf::from(&app).join("Could I Be Your Partner");
-            for cand in [&primary, &alt] {
-                if cand.join("data").join("settings.json").is_file()
-                    || cand.join("settings.json").is_file()
-                {
-                    return cand.clone();
-                }
-            }
-            if primary.exists() {
-                return primary;
-            }
-            if alt.exists() {
-                return alt;
-            }
-            return primary;
-        }
-        PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into())).join("CIBYP")
-    }
-    #[cfg(not(windows))]
-    {
-        PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
-            .join(".config")
-            .join("could-i-be-your-partner")
     }
 }
 
@@ -216,7 +177,13 @@ fn default_repo_root() -> PathBuf {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        for rel in ["app", "../app.asar.unpacked", "../..", "../../.."] {
+        for rel in [
+            "app",
+            "../Resources/app",
+            "../app.asar.unpacked",
+            "../..",
+            "../../..",
+        ] {
             let cand = dir.join(rel);
             if cand.join("integrity-manifest.json").is_file()
                 || cand.join("src").join("renderer").exists()
@@ -227,6 +194,38 @@ fn default_repo_root() -> PathBuf {
         }
     }
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+fn open_url_in_os_browser(url: &str) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("cmd.exe")
+            .args(["/C", "start", "", url])
+            .creation_flags(0x08000000)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open")
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open")
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
 }
 
 struct ServerState {
@@ -2310,30 +2309,43 @@ async fn main() {
             .await;
     }
 
-    // Optional separate WebUI HTTP server on preserved port (e.g., 3456)
+    // Optional separate WebUI HTTP server on preserved port (e.g., 3456), falling back to an
+    // ephemeral loopback port if the default port is busy so desktop WebUI never fails to open.
     let mut web_task = None;
-    if start_web
-        && !cli.mini
-        && let Ok(web_listener) = TcpListener::bind((web_host.as_str(), web_port)).await
-    {
-        let web_state = Arc::new(ServerState {
-            runtime: Arc::clone(&runtime),
-            remote: Arc::clone(&remote),
-            aria2: Arc::clone(&aria2_mgr),
-            terminals: Arc::clone(&terminals),
-            updater: Arc::clone(&updater_mgr),
-            token: token.clone(),
-            web_sessions: Mutex::new(state.web_sessions.lock().await.clone()),
-            web_password: state.web_password.clone(),
-            switch_ctx: Mutex::new(state.switch_ctx.lock().await.clone()),
-            shutdown_tx: shutdown_tx.clone(),
-            serve_ui: true,
-            repo_root: cli.repo_root.clone(),
-        });
-        let rx_web = shutdown_rx.clone();
-        web_task = Some(tokio::spawn(async move {
-            run_listener(web_listener, web_state, rx_web).await;
-        }));
+    if start_web && !cli.mini {
+        let bound = match TcpListener::bind((web_host.as_str(), web_port)).await {
+            Ok(l) => Ok(l),
+            Err(_) if web_port != 0 => TcpListener::bind((web_host.as_str(), 0)).await,
+            Err(e) => Err(e),
+        };
+        if let Ok(web_listener) = bound {
+            let actual_port = web_listener.local_addr().map(|a| a.port()).unwrap_or(web_port);
+            state.switch_ctx.lock().await.web_port = actual_port;
+            let web_url = format!("http://{web_host}:{actual_port}");
+            let web_state = Arc::new(ServerState {
+                runtime: Arc::clone(&runtime),
+                remote: Arc::clone(&remote),
+                aria2: Arc::clone(&aria2_mgr),
+                terminals: Arc::clone(&terminals),
+                updater: Arc::clone(&updater_mgr),
+                token: token.clone(),
+                web_sessions: Mutex::new(state.web_sessions.lock().await.clone()),
+                web_password: state.web_password.clone(),
+                switch_ctx: Mutex::new(state.switch_ctx.lock().await.clone()),
+                shutdown_tx: shutdown_tx.clone(),
+                serve_ui: true,
+                repo_root: cli.repo_root.clone(),
+            });
+            let rx_web = shutdown_rx.clone();
+            web_task = Some(tokio::spawn(async move {
+                run_listener(web_listener, web_state, rx_web).await;
+            }));
+            logging::info("boot", format!("webui listening at {web_url}"));
+            eprintln!("[cibyp-backend-rs] webui listening at {web_url}");
+            if cli.open_browser {
+                open_url_in_os_browser(&web_url);
+            }
+        }
     }
 
     let _discovery_guard = if cli.mini {

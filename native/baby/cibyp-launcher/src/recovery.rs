@@ -217,9 +217,183 @@ pub fn run_recovery_ui(ctx: &RecoveryContext<'_>) -> RecoveryAction {
 #[cfg(not(windows))]
 mod tty_ui {
     use super::*;
-    use std::io::{self, BufRead, Write};
+    use std::io::{self, BufRead, IsTerminal, Write};
+
+    #[cfg(target_os = "macos")]
+    fn escape_applescript(input: &str) -> String {
+        input
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n")
+    }
+
+    #[cfg(target_os = "macos")]
+    fn show_macos_gui_dialog(ctx: &RecoveryContext<'_>) -> Option<RecoveryAction> {
+        let mut status_note = String::new();
+        loop {
+            let mut prompt = build_summary_text(ctx);
+            if !status_note.is_empty() {
+                prompt.push_str("\n\nLast action: ");
+                prompt.push_str(&status_note);
+            }
+            let escaped = escape_applescript(&prompt);
+            let script = format!(
+                concat!(
+                    "set choice to choose from list {{",
+                    "\"1. Safe Mode Launch (Rust Backend)\", ",
+                    "\"2. Reset Custom CSS & Network Proxy\", ",
+                    "\"3. Verify Integrity & Repair Runtime Cache\", ",
+                    "\"4. Open Logs Folder\", ",
+                    "\"5. Retry Normal Launch\", ",
+                    "\"6. Exit\"",
+                    "}} with title \"Could I Be Your Partner — Recovery\" ",
+                    "with prompt \"{escaped}\" ",
+                    "default items {{\"1. Safe Mode Launch (Rust Backend)\"}}\n",
+                    "if choice is false then return \"CANCEL\"\n",
+                    "return item 1 of choice"
+                )
+            );
+            let out = Command::new("/usr/bin/osascript")
+                .args(["-e", &script])
+                .output()
+                .ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            let sel = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            if sel.starts_with("1.") {
+                let _ = action_prepare_safe_mode(ctx.user_data, ctx.caps.has_gui_v3);
+                return Some(RecoveryAction::SafeModeLaunch);
+            } else if sel.starts_with("2.") {
+                status_note = action_reset_css_and_proxy(ctx.user_data)
+                    .unwrap_or_else(|e| format!("Error: {e}"));
+            } else if sel.starts_with("3.") {
+                status_note = action_verify_and_repair(ctx.user_data, ctx.app_root)
+                    .unwrap_or_else(|e| format!("Error: {e}"));
+            } else if sel.starts_with("4.") {
+                status_note = action_open_logs_dir(ctx.user_data)
+                    .unwrap_or_else(|e| format!("Error: {e}"));
+            } else if sel.starts_with("5.") {
+                let mut guard = BootGuardState::load(ctx.user_data);
+                guard.reset_failures();
+                let _ = guard.save(ctx.user_data);
+                return Some(RecoveryAction::RetryNormal);
+            } else {
+                return Some(RecoveryAction::Exit);
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn show_linux_gui_dialog(ctx: &RecoveryContext<'_>) -> Option<RecoveryAction> {
+        let has_display = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
+            || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        if !has_display {
+            return None;
+        }
+        let mut status_note = String::new();
+        loop {
+            let mut prompt = build_summary_text(ctx);
+            if !status_note.is_empty() {
+                prompt.push_str("\n\nLast action: ");
+                prompt.push_str(&status_note);
+            }
+            let zenity_out = Command::new("zenity")
+                .args([
+                    "--list",
+                    "--title=Could I Be Your Partner — Recovery",
+                    &format!("--text={prompt}"),
+                    "--width=560",
+                    "--height=380",
+                    "--column=ID",
+                    "--column=Action",
+                    "1",
+                    "Safe Mode Launch (Rust Backend)",
+                    "2",
+                    "Reset Custom CSS & Network Proxy",
+                    "3",
+                    "Verify Integrity & Repair Runtime Cache",
+                    "4",
+                    "Open Logs Folder",
+                    "5",
+                    "Retry Normal Launch",
+                    "6",
+                    "Exit",
+                ])
+                .output();
+            let chosen = match zenity_out {
+                Ok(out) if out.status.success() => {
+                    Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+                }
+                Ok(_) => return Some(RecoveryAction::Exit),
+                Err(_) => {
+                    let kd_out = Command::new("kdialog")
+                        .args([
+                            "--title",
+                            "Could I Be Your Partner — Recovery",
+                            "--menu",
+                            &prompt,
+                            "1",
+                            "Safe Mode Launch (Rust Backend)",
+                            "2",
+                            "Reset Custom CSS & Network Proxy",
+                            "3",
+                            "Verify Integrity & Repair Runtime Cache",
+                            "4",
+                            "Open Logs Folder",
+                            "5",
+                            "Retry Normal Launch",
+                            "6",
+                            "Exit",
+                        ])
+                        .output()
+                        .ok()?;
+                    if !kd_out.status.success() {
+                        return Some(RecoveryAction::Exit);
+                    }
+                    Some(String::from_utf8_lossy(&kd_out.stdout).trim().to_owned())
+                }
+            }?;
+            match chosen.as_str() {
+                "1" => {
+                    let _ = action_prepare_safe_mode(ctx.user_data, ctx.caps.has_gui_v3);
+                    return Some(RecoveryAction::SafeModeLaunch);
+                }
+                "2" => {
+                    status_note = action_reset_css_and_proxy(ctx.user_data)
+                        .unwrap_or_else(|e| format!("Error: {e}"));
+                }
+                "3" => {
+                    status_note = action_verify_and_repair(ctx.user_data, ctx.app_root)
+                        .unwrap_or_else(|e| format!("Error: {e}"));
+                }
+                "4" => {
+                    status_note = action_open_logs_dir(ctx.user_data)
+                        .unwrap_or_else(|e| format!("Error: {e}"));
+                }
+                "5" => {
+                    let mut guard = BootGuardState::load(ctx.user_data);
+                    guard.reset_failures();
+                    let _ = guard.save(ctx.user_data);
+                    return Some(RecoveryAction::RetryNormal);
+                }
+                _ => return Some(RecoveryAction::Exit),
+            }
+        }
+    }
 
     pub fn show_recovery_menu(ctx: &RecoveryContext<'_>) -> RecoveryAction {
+        if !io::stdin().is_terminal() {
+            #[cfg(target_os = "macos")]
+            if let Some(action) = show_macos_gui_dialog(ctx) {
+                return action;
+            }
+            #[cfg(not(target_os = "macos"))]
+            if let Some(action) = show_linux_gui_dialog(ctx) {
+                return action;
+            }
+        }
+
         let mut status_note = String::new();
         loop {
             eprintln!("\n============================================================");

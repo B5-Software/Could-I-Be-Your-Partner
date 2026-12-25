@@ -98,7 +98,7 @@ function parseArgs(argv) {
       opts.skipBuildBundle = true;
     } else if (arg === '--skip-archive') {
       opts.skipArchive = true;
-    } else if (arg === '--no-nsis' || arg === '--skip-nsis') {
+    } else if (arg === '--no-nsis' || arg === '--skip-nsis' || arg === '--no-installer') {
       opts.skipNsis = true;
     } else if (arg === '--locked') {
       opts.locked = true;
@@ -391,6 +391,324 @@ function buildWindowsNsisInstaller(stageRoot, outFile, { version, arch }) {
   };
 }
 
+function writeLinuxPortableDesktopHelper(stageRoot) {
+  const scriptPath = path.join(stageRoot, 'install-desktop.sh');
+  const script = `#!/usr/bin/env sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Installs user-level desktop menu shortcuts (including Recovery) and ~/.local/bin symlinks.
+set -eu
+DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+APP_DIR="\${XDG_DATA_HOME:-\$HOME/.local/share}/applications"
+BIN_DIR="\$HOME/.local/bin"
+ICON_PATH="\$DIR/app/assets/icons/icons/256x256.png"
+mkdir -p "\$APP_DIR" "\$BIN_DIR"
+ln -sf "\$DIR/cibyp" "\$BIN_DIR/cibyp"
+ln -sf "\$DIR/cibyp-tui-rs" "\$BIN_DIR/cibyp-tui"
+cat > "\$APP_DIR/cibyp.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Could I Be Your Partner
+Comment=Could I Be Your Partner
+Exec="\$DIR/cibyp" %U
+Icon=\$ICON_PATH
+Terminal=false
+Categories=Utility;Development;
+StartupWMClass=could-i-be-your-partner
+EOF
+cat > "\$APP_DIR/cibyp-recovery.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Could I Be Your Partner (Recovery)
+Comment=Boot Guard and Recovery Mode
+Exec="\$DIR/cibyp" --recovery
+Icon=\$ICON_PATH
+Terminal=false
+Categories=Utility;System;
+EOF
+chmod 755 "\$APP_DIR/cibyp.desktop" "\$APP_DIR/cibyp-recovery.desktop"
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "\$APP_DIR" || true
+echo "[cibyp] Installed desktop entries in \$APP_DIR and CLI links in \$BIN_DIR"
+`;
+  fs.writeFileSync(scriptPath, script, { encoding: 'utf8', mode: 0o755 });
+}
+
+function buildMacosDmgInstaller(stageRoot, outFile, { version, arch }) {
+  if (process.platform !== 'darwin') {
+    console.warn('[package-slim] Non-macOS host; skipping macOS .dmg installer build');
+    return null;
+  }
+  const hdiutil = spawnSync('/usr/bin/hdiutil', ['help'], { encoding: 'utf8', timeout: 5000 });
+  if (hdiutil.error || hdiutil.status !== 0) {
+    console.warn('[package-slim] hdiutil not found; skipping macOS .dmg build');
+    return null;
+  }
+
+  const dmgWork = path.join(path.dirname(stageRoot), `.dmg-work-${arch}-${process.pid}`);
+  const appBundle = path.join(dmgWork, 'Could I Be Your Partner.app');
+  const contentsDir = path.join(appBundle, 'Contents');
+  const macosDir = path.join(contentsDir, 'MacOS');
+  const resourcesDir = path.join(contentsDir, 'Resources');
+
+  fs.rmSync(dmgWork, { recursive: true, force: true });
+  fs.mkdirSync(macosDir, { recursive: true });
+  fs.mkdirSync(resourcesDir, { recursive: true });
+
+  try {
+    for (const bin of ['cibyp', 'cibyp-backend-rs', 'cibyp-tui-rs']) {
+      const src = path.join(stageRoot, bin);
+      if (fs.existsSync(src)) {
+        const dst = path.join(macosDir, bin);
+        fs.copyFileSync(src, dst);
+        fs.chmodSync(dst, 0o755);
+      }
+    }
+    copyFilteredDir(path.join(stageRoot, 'app'), path.join(resourcesDir, 'app'));
+    fs.copyFileSync(
+      path.join(stageRoot, 'slim-manifest.json'),
+      path.join(resourcesDir, 'slim-manifest.json'),
+    );
+    for (const helper of ['native-tray', 'wallet-signer', 'quant-engine']) {
+      const src = path.join(stageRoot, helper);
+      if (fs.existsSync(src)) {
+        copyFilteredDir(src, path.join(resourcesDir, helper));
+      }
+    }
+    const icnsSrc = path.join(PROJECT_ROOT, 'assets/icons/icons/icon.icns');
+    if (fs.existsSync(icnsSrc)) {
+      fs.copyFileSync(icnsSrc, path.join(resourcesDir, 'icon.icns'));
+    }
+
+    const shortVer = String(version).split('-')[0] || '2.0.0';
+    const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleDisplayName</key><string>Could I Be Your Partner</string>
+  <key>CFBundleExecutable</key><string>cibyp</string>
+  <key>CFBundleIconFile</key><string>icon.icns</string>
+  <key>CFBundleIdentifier</key><string>org.b5-software.cibyp</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>Could I Be Your Partner</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${shortVer}</string>
+  <key>CFBundleVersion</key><string>${version}</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSLocalNetworkUsageDescription</key><string>Connect to local WebUI and Remote devices on the local network.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Provide voice input and local wake-word processing.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Automate supported desktop workflows when explicitly authorized.</string>
+</dict>
+</plist>
+`;
+    fs.writeFileSync(path.join(contentsDir, 'Info.plist'), plist, 'utf8');
+
+    // Ad-hoc sign so Apple Silicon (arm64) executes all bundled Mach-O binaries cleanly.
+    const signRes = spawnSync(
+      '/usr/bin/codesign',
+      ['--force', '--deep', '--sign', '-', '--timestamp=none', appBundle],
+      { encoding: 'utf8', timeout: 120000 },
+    );
+    if (signRes.error || signRes.status !== 0) {
+      throw new Error(
+        `macOS ad-hoc codesign failed: ${signRes.stderr || signRes.error?.message || signRes.status}`,
+      );
+    }
+
+    fs.symlinkSync('/Applications', path.join(dmgWork, 'Applications'));
+    fs.rmSync(outFile, { force: true });
+    console.log(`[package-slim] Building lightweight macOS DMG: ${path.basename(outFile)}`);
+    const dmgRes = spawnSync(
+      '/usr/bin/hdiutil',
+      [
+        'create',
+        '-volname',
+        `Could I Be Your Partner ${version}`,
+        '-srcfolder',
+        dmgWork,
+        '-ov',
+        '-format',
+        'UDZO',
+        outFile,
+      ],
+      { encoding: 'utf8', timeout: 10 * 60 * 1000 },
+    );
+    if (dmgRes.error || dmgRes.status !== 0) {
+      throw new Error(
+        `hdiutil create failed: ${dmgRes.stderr || dmgRes.stdout || dmgRes.error?.message || dmgRes.status}`,
+      );
+    }
+    const size = fs.statSync(outFile).size;
+    const sha256 = sha256File(outFile);
+    console.log(
+      `[package-slim] Created ${path.basename(outFile)} (${(size / 1024 / 1024).toFixed(2)} MiB, sha256=${sha256.slice(0, 12)})`,
+    );
+    return {
+      file: path.basename(outFile),
+      size,
+      sha256,
+      format: 'dmg',
+    };
+  } finally {
+    fs.rmSync(dmgWork, { recursive: true, force: true });
+  }
+}
+
+function buildLinuxDebInstaller(stageRoot, outFile, { version, arch }) {
+  if (process.platform !== 'linux') {
+    console.warn('[package-slim] Non-Linux host; skipping Linux .deb installer build');
+    return null;
+  }
+  const dpkgCheck = spawnSync('dpkg-deb', ['--version'], { encoding: 'utf8', timeout: 5000 });
+  if (dpkgCheck.error || dpkgCheck.status !== 0) {
+    console.warn('[package-slim] dpkg-deb not found; skipping Linux .deb installer build');
+    return null;
+  }
+
+  const debArch = arch === 'x64' ? 'amd64' : arch === 'arm64' ? 'arm64' : arch;
+  // Debian version: replace leading prerelease `-` with `~` so 2.0.0~alpha.1 sorts before 2.0.0.
+  const debVersion = String(version).replace(/-/, '~');
+  const debWork = path.join(path.dirname(stageRoot), `.deb-work-${arch}-${process.pid}`);
+  const optDir = path.join(debWork, 'opt/cibyp');
+  const binDir = path.join(debWork, 'usr/bin');
+  const appsDir = path.join(debWork, 'usr/share/applications');
+  const debianDir = path.join(debWork, 'DEBIAN');
+
+  fs.rmSync(debWork, { recursive: true, force: true });
+  fs.mkdirSync(optDir, { recursive: true });
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.mkdirSync(appsDir, { recursive: true });
+  fs.mkdirSync(debianDir, { recursive: true });
+
+  try {
+    copyFilteredDir(stageRoot, optDir);
+    for (const bin of ['cibyp', 'cibyp-backend-rs', 'cibyp-tui-rs', 'install-desktop.sh']) {
+      const target = path.join(optDir, bin);
+      if (fs.existsSync(target)) fs.chmodSync(target, 0o755);
+    }
+
+    const wrappers = {
+      cibyp: '#!/usr/bin/env sh\nexec /opt/cibyp/cibyp "$@"\n',
+      'cibyp-tui': '#!/usr/bin/env sh\nexec /opt/cibyp/cibyp-tui-rs "$@"\n',
+      'cibyp-code': '#!/usr/bin/env sh\nexec /opt/cibyp/cibyp-tui-rs --mode=code "$@"\n',
+      'cibyp-webui':
+        '#!/usr/bin/env sh\nexec /opt/cibyp/cibyp-backend-rs --desktop-owner --web --root /opt/cibyp/app "$@"\n',
+    };
+    for (const [name, body] of Object.entries(wrappers)) {
+      fs.writeFileSync(path.join(binDir, name), body, { encoding: 'utf8', mode: 0o755 });
+    }
+
+    for (const sz of ['128x128', '256x256', '512x512']) {
+      const srcIcon = path.join(PROJECT_ROOT, `assets/icons/icons/${sz}.png`);
+      if (fs.existsSync(srcIcon)) {
+        const dstDir = path.join(debWork, `usr/share/icons/hicolor/${sz}/apps`);
+        fs.mkdirSync(dstDir, { recursive: true });
+        fs.copyFileSync(srcIcon, path.join(dstDir, 'cibyp.png'));
+      }
+    }
+
+    fs.writeFileSync(
+      path.join(appsDir, 'cibyp.desktop'),
+      `[Desktop Entry]
+Type=Application
+Name=Could I Be Your Partner
+Comment=Rust-first AI Agent desktop and terminal workspace
+Exec=/usr/bin/cibyp %U
+Icon=cibyp
+Terminal=false
+Categories=Utility;Development;
+StartupWMClass=could-i-be-your-partner
+`,
+      { encoding: 'utf8', mode: 0o644 },
+    );
+    fs.writeFileSync(
+      path.join(appsDir, 'cibyp-recovery.desktop'),
+      `[Desktop Entry]
+Type=Application
+Name=Could I Be Your Partner (Recovery)
+Comment=Boot Guard and Recovery Mode for CIBYP
+Exec=/usr/bin/cibyp --recovery
+Icon=cibyp
+Terminal=false
+Categories=Utility;System;
+`,
+      { encoding: 'utf8', mode: 0o644 },
+    );
+
+    let totalBytes = 0;
+    const walkSize = (dir) => {
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, ent.name);
+        if (ent.isDirectory()) walkSize(p);
+        else if (ent.isFile()) totalBytes += fs.statSync(p).size;
+      }
+    };
+    walkSize(optDir);
+    const installedKb = Math.max(1024, Math.ceil(totalBytes / 1024));
+
+    fs.writeFileSync(
+      path.join(debianDir, 'control'),
+      `Package: could-i-be-your-partner
+Version: ${debVersion}
+Section: utils
+Priority: optional
+Architecture: ${debArch}
+Installed-Size: ${installedKb}
+Maintainer: B5-Software <b5-software@users.noreply.github.com>
+Homepage: https://github.com/B5-Software/Could-I-Be-Your-Partner
+Description: Could I Be Your Partner (Rust-first lightweight edition)
+ Pure-Rust Boot Guard, Recovery, backend, TUI and WebUI workspace with
+ tamper-evident source sealing and on-demand verified Node/Electron runtimes.
+`,
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(debianDir, 'postinst'),
+      `#!/bin/sh
+set -e
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database /usr/share/applications || true
+command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q /usr/share/icons/hicolor || true
+`,
+      { encoding: 'utf8', mode: 0o755 },
+    );
+    fs.writeFileSync(
+      path.join(debianDir, 'postrm'),
+      `#!/bin/sh
+set -e
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database /usr/share/applications || true
+command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q /usr/share/icons/hicolor || true
+`,
+      { encoding: 'utf8', mode: 0o755 },
+    );
+
+    fs.rmSync(outFile, { force: true });
+    console.log(`[package-slim] Building lightweight Linux DEB: ${path.basename(outFile)}`);
+    const debRes = spawnSync(
+      'dpkg-deb',
+      ['--build', '--root-owner-group', '-Zxz', debWork, outFile],
+      { encoding: 'utf8', timeout: 10 * 60 * 1000 },
+    );
+    if (debRes.error || debRes.status !== 0) {
+      throw new Error(
+        `dpkg-deb failed: ${debRes.stderr || debRes.stdout || debRes.error?.message || debRes.status}`,
+      );
+    }
+    const size = fs.statSync(outFile).size;
+    const sha256 = sha256File(outFile);
+    console.log(
+      `[package-slim] Created ${path.basename(outFile)} (${(size / 1024 / 1024).toFixed(2)} MiB, sha256=${sha256.slice(0, 12)})`,
+    );
+    return {
+      file: path.basename(outFile),
+      size,
+      sha256,
+      format: 'deb',
+    };
+  } finally {
+    fs.rmSync(debWork, { recursive: true, force: true });
+  }
+}
+
 async function packageSlim(rawOpts = {}) {
   const opts = {
     platform: rawOpts.platform || process.platform,
@@ -468,11 +786,32 @@ async function packageSlim(rawOpts = {}) {
     const dst = path.join(stageRoot, dstName);
     fs.copyFileSync(src, dst);
     if (opts.platform !== 'win32') fs.chmodSync(dst, 0o755);
+    if (opts.platform === 'darwin' && process.platform === 'darwin') {
+      // Ad-hoc sign standalone Mach-O binaries before archiving so Apple Silicon
+      // executes extracted slim tarballs (e.g. via npm launcher) cleanly.
+      const sign = spawnSync(
+        '/usr/bin/codesign',
+        ['--force', '--sign', '-', '--timestamp=none', dst],
+        {
+          encoding: 'utf8',
+          timeout: 30000,
+        },
+      );
+      if (sign.error || sign.status !== 0) {
+        throw new Error(
+          `macOS codesign failed for ${dstName}: ${sign.stderr || sign.error?.message || sign.status}`,
+        );
+      }
+    }
     copiedBinaries[spec.outBase] = {
       file: dstName,
       size: fs.statSync(dst).size,
       sha256: sha256File(dst),
     };
+  }
+
+  if (opts.platform === 'linux') {
+    writeLinuxPortableDesktopHelper(stageRoot);
   }
 
   // Build sealed Windows native GUI V3 (cibyp-gui.exe)
@@ -630,14 +969,32 @@ async function packageSlim(rawOpts = {}) {
       `[package-slim] Created ${fileName} (${(archiveSize / 1024 / 1024).toFixed(2)} MiB, sha256=${archiveSha.slice(0, 12)})`,
     );
 
-    if (opts.platform === 'win32' && !opts.skipNsis) {
-      const setupName = `cibyp-setup-${pkg.version}-win-${opts.arch}.exe`;
-      const setupPath = path.join(opts.outDir, setupName);
-      installerMeta = buildWindowsNsisInstaller(stageRoot, setupPath, {
-        version: pkg.version,
-        arch: opts.arch,
-      });
-      if (installerMeta) installerFile = setupPath;
+    if (!opts.skipNsis) {
+      if (opts.platform === 'win32') {
+        const setupName = `cibyp-setup-${pkg.version}-win-${opts.arch}.exe`;
+        const setupPath = path.join(opts.outDir, setupName);
+        installerMeta = buildWindowsNsisInstaller(stageRoot, setupPath, {
+          version: pkg.version,
+          arch: opts.arch,
+        });
+        if (installerMeta) installerFile = setupPath;
+      } else if (opts.platform === 'darwin') {
+        const setupName = `cibyp-setup-${pkg.version}-mac-${opts.arch}.dmg`;
+        const setupPath = path.join(opts.outDir, setupName);
+        installerMeta = buildMacosDmgInstaller(stageRoot, setupPath, {
+          version: pkg.version,
+          arch: opts.arch,
+        });
+        if (installerMeta) installerFile = setupPath;
+      } else if (opts.platform === 'linux') {
+        const setupName = `cibyp-setup-${pkg.version}-linux-${opts.arch}.deb`;
+        const setupPath = path.join(opts.outDir, setupName);
+        installerMeta = buildLinuxDebInstaller(stageRoot, setupPath, {
+          version: pkg.version,
+          arch: opts.arch,
+        });
+        if (installerMeta) installerFile = setupPath;
+      }
     }
 
     metadata = {
@@ -686,4 +1043,5 @@ module.exports = {
   packageSlim,
   stageNodeSourceTree,
   assertNoNodeOrElectronBinaries,
+  writeLinuxPortableDesktopHelper,
 };

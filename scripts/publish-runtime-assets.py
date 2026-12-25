@@ -111,7 +111,7 @@ for platform in platforms:
                 for entry in bundle.infolist():
                     name = pathlib.PurePosixPath(entry.filename).name
                     is_slim = name.startswith('cibyp-slim-') and name.endswith(('.zip', '.tar.gz', '.json'))
-                    is_setup = name.startswith('cibyp-setup-') and name.endswith('.exe')
+                    is_setup = name.startswith('cibyp-setup-') and name.endswith(('.exe', '.dmg', '.deb'))
                     if not (is_slim or is_setup):
                         continue
                     if '\\' in name or entry.is_dir():

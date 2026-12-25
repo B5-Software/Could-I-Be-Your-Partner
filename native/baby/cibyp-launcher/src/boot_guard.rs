@@ -104,6 +104,7 @@ pub struct LaunchRequest {
     pub tui_mode: bool,
     pub code_mode: bool,
     pub web_mode: bool,
+    pub is_tty: bool,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -111,7 +112,7 @@ pub struct LaunchRequest {
 pub struct LaunchPlan {
     pub open_recovery: bool,
     pub recovery_reason: String,
-    pub frontend: String, // "v3" | "v2" | "v1" | "tui" | "web"
+    pub frontend: String, // "v3" | "v2" | "v1" | "tui" | "web" | "web-desktop"
     pub engine: String,   // "rust" | "node"
     pub safe_mode: bool,
     pub fallback_applied: bool,
@@ -162,7 +163,7 @@ pub fn decide_launch_plan(
         return LaunchPlan {
             open_recovery: true,
             recovery_reason: "Requested via --recovery flag".into(),
-            frontend: safe_frontend(caps),
+            frontend: safe_frontend(caps, req.is_tty),
             engine: "rust".into(),
             safe_mode: true,
             fallback_applied: false,
@@ -174,7 +175,7 @@ pub fn decide_launch_plan(
         return LaunchPlan {
             open_recovery: true,
             recovery_reason: "Shift key held during startup".into(),
-            frontend: safe_frontend(caps),
+            frontend: safe_frontend(caps, req.is_tty),
             engine: "rust".into(),
             safe_mode: true,
             fallback_applied: false,
@@ -191,7 +192,7 @@ pub fn decide_launch_plan(
             } else if req.web_mode {
                 "web".into()
             } else {
-                safe_frontend(caps)
+                safe_frontend(caps, req.is_tty)
             },
             engine: "rust".into(),
             safe_mode: true,
@@ -216,7 +217,7 @@ pub fn decide_launch_plan(
                     &guard.last_error
                 }
             ),
-            frontend: safe_frontend(caps),
+            frontend: safe_frontend(caps, req.is_tty),
             engine: "rust".into(),
             safe_mode: true,
             fallback_applied: true,
@@ -268,12 +269,12 @@ pub fn decide_launch_plan(
         }
     }
 
-    // 2. Frontend fallback: Electron V1/V2 -> V3 (Windows) or TUI (non-Windows) when unavailable/crashed.
+    // 2. Frontend fallback: Electron V1/V2 -> V3 (Windows) or WebUI/TUI (macOS/Linux) when unavailable/crashed.
     if matches!(desired_fe.as_str(), "v1" | "v2") {
         let prev_electron_crash = guard.consecutive_failures >= 1
             && matches!(guard.last_target_frontend.as_str(), "v1" | "v2");
         if !electron_ready || prev_electron_crash {
-            let next = safe_frontend(caps);
+            let next = safe_frontend(caps, req.is_tty);
             reasons.push(if prev_electron_crash {
                 format!("Previous Electron ({desired_fe}) startup crashed; falling back to {next}")
             } else {
@@ -285,10 +286,15 @@ pub fn decide_launch_plan(
         let next = if electron_ready {
             "v2".to_owned()
         } else {
-            "tui".to_owned()
+            safe_frontend(caps, req.is_tty)
         };
         reasons.push(format!("Native GUI V3 binary not present; using {next}"));
         desired_fe = next;
+    } else if desired_fe == "tui" && !req.tui_mode && !req.code_mode && !req.is_tty && caps.has_rust_backend {
+        // Double-clicked from Finder / Applications / Linux .desktop without an attached terminal:
+        // launch the pure-Rust desktop WebUI and open it in the system browser instead of silently exiting.
+        desired_fe = "web-desktop".to_owned();
+        reasons.push("No interactive terminal attached; launching pure-Rust desktop WebUI".into());
     }
 
     // 3. If sealed source tree integrity failed and user explicitly asked for Node+Electron with no Rust fallback, open Recovery.
@@ -315,9 +321,11 @@ pub fn decide_launch_plan(
     }
 }
 
-fn safe_frontend(caps: &AvailableCapabilities) -> String {
+fn safe_frontend(caps: &AvailableCapabilities, is_tty: bool) -> String {
     if caps.has_gui_v3 {
         "v3".to_owned()
+    } else if !is_tty && caps.has_rust_backend {
+        "web-desktop".to_owned()
     } else {
         "tui".to_owned()
     }
@@ -404,12 +412,25 @@ mod tests {
     }
 
     #[test]
-    fn mac_or_linux_without_gui_v3_falls_back_to_tui() {
+    fn mac_or_linux_without_gui_v3_uses_tui_in_tty_and_web_desktop_from_gui() {
         let mut caps = full_rust_caps();
         caps.has_gui_v3 = false;
-        let plan = decide_launch_plan(&LaunchRequest::default(), &BootGuardState::fresh(), &caps, "v2", "node");
-        assert!(!plan.open_recovery);
-        assert_eq!(plan.frontend, "tui");
-        assert_eq!(plan.engine, "rust");
+        let tty_req = LaunchRequest {
+            is_tty: true,
+            ..LaunchRequest::default()
+        };
+        let tty_plan = decide_launch_plan(&tty_req, &BootGuardState::fresh(), &caps, "v2", "node");
+        assert!(!tty_plan.open_recovery);
+        assert_eq!(tty_plan.frontend, "tui");
+        assert_eq!(tty_plan.engine, "rust");
+
+        let gui_req = LaunchRequest {
+            is_tty: false,
+            ..LaunchRequest::default()
+        };
+        let gui_plan = decide_launch_plan(&gui_req, &BootGuardState::fresh(), &caps, "v2", "node");
+        assert!(!gui_plan.open_recovery);
+        assert_eq!(gui_plan.frontend, "web-desktop");
+        assert_eq!(gui_plan.engine, "rust");
     }
 }

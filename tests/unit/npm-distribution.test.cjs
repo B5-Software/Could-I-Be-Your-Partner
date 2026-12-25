@@ -385,4 +385,72 @@ test('slim manifest runtimes launch native Rust binaries and reclaim stale owner
     path.basename(winPayload.recoveryShortcut),
     'Could I Be Your Partner (Recovery).lnk',
   );
+
+  // 3. macOS and Linux slim desktop registration (native .app launcher + Linux recovery .desktop)
+  const unixManifest = {
+    v: 2,
+    kind: 'slim-rust-first',
+    version: '2.0.0-alpha.1',
+    targets: {
+      'darwin-arm64': {
+        file: 'cibyp-slim-2.0.0-alpha.1-mac-arm64.tar.gz',
+        sha256: 'b'.repeat(64),
+        size: 256,
+        binaries: {
+          cibyp: { file: 'cibyp' },
+          'cibyp-backend-rs': { file: 'cibyp-backend-rs' },
+          'cibyp-tui-rs': { file: 'cibyp-tui-rs' },
+        },
+      },
+      'linux-x64': {
+        file: 'cibyp-slim-2.0.0-alpha.1-linux-x64.tar.gz',
+        sha256: 'c'.repeat(64),
+        size: 256,
+        binaries: {
+          cibyp: { file: 'cibyp' },
+          'cibyp-backend-rs': { file: 'cibyp-backend-rs' },
+          'cibyp-tui-rs': { file: 'cibyp-tui-rs' },
+        },
+      },
+    },
+  };
+  const macAsset = selectTarget(unixManifest, 'darwin', 'arm64');
+  const macRt = path.join(root, 'mac-rt');
+  await fs.mkdir(path.join(macRt, macAsset.appDir, 'assets/icons/icons'), { recursive: true });
+  await fs.writeFile(inside(macRt, macAsset.launcher), 'mac-bin');
+  await fs.writeFile(
+    path.join(macRt, macAsset.appDir, 'assets/icons/icons/icon.icns'),
+    'icns-data',
+  );
+  const macApp = await registerDesktop(
+    { directory: macRt, asset: macAsset },
+    {
+      platform: 'darwin',
+      env: { CIBYP_CACHE_DIR: root, CIBYP_DESKTOP_DIR: path.join(root, 'MacApps') },
+      home: root,
+      run: async () => {},
+    },
+  );
+  assert.equal(
+    await fs.readFile(path.join(macApp, 'Contents/Resources/icon.icns'), 'utf8'),
+    'icns-data',
+  );
+  assert.match(await fs.readFile(path.join(macApp, 'Contents/MacOS/CIBYP'), 'utf8'), /cibyp/);
+
+  const linuxAsset = selectTarget(unixManifest, 'linux', 'x64');
+  const linuxRt = path.join(root, 'linux-rt');
+  await fs.mkdir(path.join(linuxRt, linuxAsset.folder), { recursive: true });
+  await fs.writeFile(inside(linuxRt, linuxAsset.launcher), 'linux-bin');
+  const linuxDesktop = await registerDesktop(
+    { directory: linuxRt, asset: linuxAsset },
+    {
+      platform: 'linux',
+      env: { CIBYP_CACHE_DIR: root, XDG_DATA_HOME: path.join(root, 'xdg') },
+      home: root,
+      run: async () => {},
+    },
+  );
+  assert.match(await fs.readFile(linuxDesktop, 'utf8'), /Exec=.*cibyp.*%U/);
+  const linuxRecovery = path.join(path.dirname(linuxDesktop), 'cibyp-recovery.desktop');
+  assert.match(await fs.readFile(linuxRecovery, 'utf8'), /--recovery/);
 });

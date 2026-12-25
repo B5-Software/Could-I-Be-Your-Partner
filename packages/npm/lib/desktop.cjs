@@ -169,7 +169,7 @@ async function registerDesktop(
       if (isSlim) {
         const slimIcon = path.join(
           inside(runtime.directory, runtime.asset.appDir),
-          'assets/icons/icon.icns',
+          'assets/icons/icons/icon.icns',
         );
         await fs
           .copyFile(slimIcon, path.join(temporary, 'Contents/Resources/icon.icns'))
@@ -258,6 +258,17 @@ async function registerDesktop(
       await fs.rename(temporary, shortcut);
     } finally {
       await fs.unlink(temporary).catch(() => {});
+    }
+    if (isSlim) {
+      const recoveryShortcut = path.join(applications, 'cibyp-recovery.desktop');
+      const recoveryEntry = `[Desktop Entry]\nType=Application\nName=${productName} (Recovery)\nComment=Boot Guard and Recovery Mode\nExec=${desktopQuote(executable)} --recovery\nIcon=${icon}\nTerminal=false\nCategories=Utility;System;\nX-CIBYP-Managed=npm\n`;
+      const recTmp = recoveryShortcut + '.tmp-' + process.pid;
+      try {
+        await fs.writeFile(recTmp, recoveryEntry, { mode: 0o755 });
+        await fs.rename(recTmp, recoveryShortcut);
+      } finally {
+        await fs.unlink(recTmp).catch(() => {});
+      }
     }
     await run('update-desktop-database', [applications], { timeout: 15000 }).catch(() => {});
     return shortcut;

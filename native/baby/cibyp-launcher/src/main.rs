@@ -21,6 +21,7 @@ use cibyp_protocol::integrity::{
 use recovery::{RecoveryAction, RecoveryContext, run_recovery_ui};
 use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
@@ -54,11 +55,7 @@ fn parse_cli(args: &[String]) -> CliOptions {
     let mut web = false;
     let mut frontend = None;
     let mut engine = None;
-    let mut user_data = std::env::var("CIBYP_USER_DATA")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(default_user_data);
+    let mut user_data = cibyp_protocol::disk::default_user_data_dir();
     let mut app_root = default_app_root();
     let mut passthrough = Vec::new();
 
@@ -128,60 +125,17 @@ fn parse_cli(args: &[String]) -> CliOptions {
     }
 }
 
-fn default_user_data() -> PathBuf {
-    #[cfg(windows)]
-    {
-        if let Ok(app) = std::env::var("APPDATA") {
-            let primary = PathBuf::from(&app).join("could-i-be-your-partner");
-            let ptr_file = primary.join(".cibyp-data-dir.json");
-            if let Ok(raw) = fs::read_to_string(&ptr_file)
-                && let Ok(v) = serde_json::from_str::<Value>(&raw)
-                && let Some(dir) = v
-                    .get("dir")
-                    .or_else(|| v.get("userDataDir"))
-                    .and_then(Value::as_str)
-                && !dir.is_empty()
-            {
-                return PathBuf::from(dir);
-            }
-            let alt = PathBuf::from(&app).join("Could I Be Your Partner");
-            for cand in [&primary, &alt] {
-                if cand.join("data").join("settings.json").is_file()
-                    || cand.join("settings.json").is_file()
-                {
-                    return cand.clone();
-                }
-            }
-            if primary.exists() {
-                return primary;
-            }
-            if alt.exists() {
-                return alt;
-            }
-            return primary;
-        }
-        PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into())).join("CIBYP")
-    }
-    #[cfg(target_os = "macos")]
-    {
-        PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
-            .join("Library")
-            .join("Application Support")
-            .join("could-i-be-your-partner")
-    }
-    #[cfg(all(not(windows), not(target_os = "macos")))]
-    {
-        PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
-            .join(".config")
-            .join("could-i-be-your-partner")
-    }
-}
-
 fn default_app_root() -> PathBuf {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        for rel in ["app", "../app.asar.unpacked", "../..", "../../.."] {
+        for rel in [
+            "app",
+            "../Resources/app",
+            "../app.asar.unpacked",
+            "../..",
+            "../../..",
+        ] {
             let cand = dir.join(rel);
             if cand.join("integrity-manifest.json").is_file()
                 || cand.join("package.json").is_file()
@@ -442,8 +396,10 @@ fn spawn_plan(
             }
             c
         }
-        "web" => {
-            if plan.engine == "node"
+        "web" | "web-desktop" => {
+            let open_browser = plan.frontend == "web-desktop";
+            if !open_browser
+                && plan.engine == "node"
                 && let Some(ref node) = bins.node_bin
             {
                 let mut c = Command::new(node);
@@ -479,10 +435,17 @@ fn spawn_plan(
                     .arg("--user-data")
                     .arg(&cli.user_data)
                     .arg("--root")
-                    .arg(&cli.app_root)
-                    .stdin(Stdio::inherit())
-                    .stdout(Stdio::inherit())
-                    .stderr(Stdio::inherit());
+                    .arg(&cli.app_root);
+                if open_browser {
+                    c.arg("--open-browser")
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(stderr_stdio);
+                } else {
+                    c.stdin(Stdio::inherit())
+                        .stdout(Stdio::inherit())
+                        .stderr(Stdio::inherit());
+                }
                 for arg in &cli.passthrough {
                     c.arg(arg);
                 }
@@ -585,6 +548,7 @@ fn main() {
     let (caps, bins) = probe_capabilities(&cli.user_data, &cli.app_root);
     let mut guard = BootGuardState::load(&cli.user_data);
     let (pref_fe, pref_eng) = read_user_preferences(&cli.user_data);
+    let is_tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     let req = LaunchRequest {
         cli_frontend: cli.frontend.clone(),
         cli_engine: cli.engine.clone(),
@@ -594,6 +558,7 @@ fn main() {
         tui_mode: cli.tui,
         code_mode: cli.code,
         web_mode: cli.web,
+        is_tty,
     };
     let mut plan = decide_launch_plan(&req, &guard, &caps, &pref_fe, &pref_eng);
 
@@ -628,6 +593,7 @@ fn main() {
                 let (caps2, bins2) = probe_capabilities(&cli.user_data, &cli.app_root);
                 let safe_req = LaunchRequest {
                     safe_mode: true,
+                    is_tty,
                     ..LaunchRequest::default()
                 };
                 let guard2 = BootGuardState::load(&cli.user_data);
@@ -645,6 +611,7 @@ fn main() {
                     tui_mode: cli.tui,
                     code_mode: cli.code,
                     web_mode: cli.web,
+                    is_tty,
                     ..LaunchRequest::default()
                 };
                 plan = decide_launch_plan(&retry_req, &guard, &caps2, &fe2, &eng2);
@@ -669,6 +636,7 @@ fn main() {
                 // Immediate safe fallback once before escalating to Recovery.
                 let safe_req = LaunchRequest {
                     safe_mode: true,
+                    is_tty,
                     ..LaunchRequest::default()
                 };
                 let safe_plan = decide_launch_plan(&safe_req, &guard, &caps, "v3", "rust");

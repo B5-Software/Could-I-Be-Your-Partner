@@ -202,6 +202,15 @@ fn select_platform_asset(assets: &[Value]) -> Option<Value> {
         }).cloned();
     }
     if cfg!(target_os = "macos") {
+        if let Some(a) = assets.iter().find(|a| {
+            let n = a["name"].as_str().unwrap_or("").to_ascii_lowercase();
+            n.starts_with("cibyp-setup-")
+                && (n.contains("mac") || n.contains("darwin"))
+                && matches_arch(&n)
+                && n.ends_with(".dmg")
+        }) {
+            return Some(a.clone());
+        }
         if prefer_slim
             && let Some(a) = assets.iter().find(|a| {
                 let n = a["name"].as_str().unwrap_or("").to_ascii_lowercase();
@@ -225,6 +234,26 @@ fn select_platform_asset(assets: &[Value]) -> Option<Value> {
                     && (n.contains("mac") || n.contains("darwin") || !n.contains("win"))
             })
             .cloned();
+    }
+    if let Some(a) = assets.iter().find(|a| {
+        let n = a["name"].as_str().unwrap_or("").to_ascii_lowercase();
+        n.starts_with("cibyp-setup-")
+            && n.contains("linux")
+            && matches_arch(&n)
+            && n.ends_with(".deb")
+    }) {
+        return Some(a.clone());
+    }
+    if prefer_slim
+        && let Some(a) = assets.iter().find(|a| {
+            let n = a["name"].as_str().unwrap_or("").to_ascii_lowercase();
+            n.contains("slim")
+                && n.contains("linux")
+                && matches_arch(&n)
+                && n.ends_with(".tar.gz")
+        })
+    {
+        return Some(a.clone());
     }
     assets
         .iter()

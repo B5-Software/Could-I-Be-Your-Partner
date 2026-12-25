@@ -17,11 +17,7 @@ struct Cli {
 
 fn parse_cli() -> Cli {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut user_data = std::env::var("CIBYP_USER_DATA")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(default_user_data);
+    let mut user_data = cibyp_protocol::disk::default_user_data_dir();
     let mut mode = "chat".to_owned();
     let mut url = String::new();
     let mut token = String::new();
@@ -54,25 +50,6 @@ fn parse_cli() -> Cli {
         mode,
         url,
         token,
-    }
-}
-
-fn default_user_data() -> PathBuf {
-    #[cfg(windows)]
-    {
-        if let Ok(app) = std::env::var("APPDATA") {
-            let p = PathBuf::from(app).join("could-i-be-your-partner");
-            if p.exists() {
-                return p;
-            }
-        }
-        PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into())).join("CIBYP")
-    }
-    #[cfg(not(windows))]
-    {
-        PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
-            .join(".config")
-            .join("could-i-be-your-partner")
     }
 }
 

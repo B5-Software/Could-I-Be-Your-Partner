@@ -16,7 +16,10 @@ const {
   sanitizeChildEnv,
   sha256File,
 } = require('../../scripts/lib/source-integrity.cjs');
-const { assertNoNodeOrElectronBinaries } = require('../../scripts/package-slim.cjs');
+const {
+  assertNoNodeOrElectronBinaries,
+  writeLinuxPortableDesktopHelper,
+} = require('../../scripts/package-slim.cjs');
 const {
   COMPONENT_CATALOG,
   resolveVerifiedManagedRuntime,
@@ -298,6 +301,14 @@ test('Slim packager boundary check rejects any Node or Electron binary inside st
     const fakeElectron = path.join(dir, 'electron.exe');
     fs.writeFileSync(fakeElectron, 'forbidden');
     assert.throws(() => assertNoNodeOrElectronBinaries(dir), /forbidden Node\/Electron/);
+    fs.rmSync(fakeElectron);
+
+    // Verify Linux portable desktop helper generates normal + Recovery entries
+    writeLinuxPortableDesktopHelper(dir);
+    const helper = fs.readFileSync(path.join(dir, 'install-desktop.sh'), 'utf8');
+    assert.match(helper, /cibyp\.desktop/);
+    assert.match(helper, /cibyp-recovery\.desktop/);
+    assert.match(helper, /--recovery/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
