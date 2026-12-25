@@ -2,11 +2,11 @@
 'use strict';
 
 const { CasSession, sample3d } = require('../shared/cas');
-const { sample2d } = require('../shared/cas/scene');
+const { sample2d } = require('../shared/cas/scene.cjs');
 
 const string = (v) => String(v ?? '');
-const num = (v, fallback) => Number.isFinite(v) ? v : fallback;
-const rows = (v) => Array.isArray(v) ? v.filter((item) => item && typeof item === 'object') : [];
+const num = (v, fallback) => (Number.isFinite(v) ? v : fallback);
+const rows = (v) => (Array.isArray(v) ? v.filter((item) => item && typeof item === 'object') : []);
 
 // One base64 buffer per solid keeps large meshes out of serde_json::Value's
 // nested arrays. Each face is a count followed by that many xyz triples.
@@ -38,9 +38,14 @@ function scene(snapshot) {
   const scope = session.getNumericScope();
   const objects = rows(snapshot.objects).map((obj) => {
     const entry = {
-      id: string(obj.id), label: string(obj.label || obj.expr || obj.id), kind: string(obj.kind),
-      color: string(obj.color), visible: obj.visible !== false, dashed: !!obj.dashed,
-      width: num(obj.lineWidth, 2.2), alpha: num(obj.fillAlpha, 0.18),
+      id: string(obj.id),
+      label: string(obj.label || obj.expr || obj.id),
+      kind: string(obj.kind),
+      color: string(obj.color),
+      visible: obj.visible !== false,
+      dashed: !!obj.dashed,
+      width: num(obj.lineWidth, 2.2),
+      alpha: num(obj.fillAlpha, 0.18),
     };
     if (entry.visible) {
       try {
@@ -53,17 +58,24 @@ function scene(snapshot) {
     return entry;
   });
   return {
-    history: rows(snapshot.history).reverse().map((h) => ({
-      id: string(h.id), input: string(h.input), exact: string(h.exact ?? h.error),
-      latex: string(h.latex), numeric: typeof h.numeric === 'object' ? '' : string(h.numeric),
-      steps: Array.isArray(h.steps) ? h.steps.map(string) : [],
-    })),
+    history: rows(snapshot.history)
+      .reverse()
+      .map((h) => ({
+        id: string(h.id),
+        input: string(h.input),
+        exact: string(h.exact ?? h.error),
+        latex: string(h.latex),
+        numeric: typeof h.numeric === 'object' ? '' : string(h.numeric),
+        steps: Array.isArray(h.steps) ? h.steps.map(string) : [],
+      })),
     variables: [
       ...Object.entries(snapshot.vars || {}).map(([name, value]) => name + ' = ' + value),
-      ...Object.entries(snapshot.funcs || {}).map(([name, def]) =>
-        name + '(' + (def.params || []).join(', ') + ') = ' + def.body),
+      ...Object.entries(snapshot.funcs || {}).map(
+        ([name, def]) => name + '(' + (def.params || []).join(', ') + ') = ' + def.body,
+      ),
     ],
-    objects, sliders: rows(snapshot.sliders),
+    objects,
+    sliders: rows(snapshot.sliders),
     bounds: [v2.xMin, v2.xMax, v2.yMin, v2.yMax],
     space: [v3.xMin, v3.xMax, v3.yMin, v3.yMax, v3.yaw, v3.pitch, v3.zoom],
   };
@@ -101,7 +113,11 @@ async function handleCas(op, msg, ipc, write, state, workspace) {
         res = await ipc('cas:slider', msg.slider);
         break;
       case 'clear':
-        res = await ipc('cas:scene', action, { clearHistory: !!msg.history, clearVars: !!msg.history, keepScene: !!msg.history });
+        res = await ipc('cas:scene', action, {
+          clearHistory: !!msg.history,
+          clearVars: !!msg.history,
+          keepScene: !!msg.history,
+        });
         break;
       case 'delete':
       case 'style':
@@ -115,15 +131,18 @@ async function handleCas(op, msg, ipc, write, state, workspace) {
       case 'save':
       case 'export': {
         const dir = msg.workspace || workspace || '';
-        res = action === 'save' ? await ipc('cas:save', dir, msg.fileName)
-          : await ipc('cas:export', dir, { format: msg.format, view: msg.view });
+        res =
+          action === 'save'
+            ? await ipc('cas:save', dir, msg.fileName)
+            : await ipc('cas:export', dir, { format: msg.format, view: msg.view });
         if (res?.ok) {
           write({ type: 'cas_state', action, path: res.path });
           return true;
         }
         break;
       }
-      default: return false;
+      default:
+        return false;
     }
     if (!res?.ok) throw Error(res?.error || 'CAS ' + action);
     // A local IPC event normally contains the authoritative, complete scene.

@@ -34,7 +34,7 @@ const frames = Object.fromEntries(
 );
 require('esbuild')
   .build({
-    entryPoints: [path.join(root, 'src/agent/node-host.js')],
+    entryPoints: [path.join(root, 'src/agent/node-host.ts')],
     outfile: path.join(out, 'core.cjs'),
     bundle: true,
     platform: 'node',
