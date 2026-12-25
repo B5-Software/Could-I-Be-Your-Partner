@@ -16,6 +16,42 @@ const ROOT = path.resolve(__dirname, '..');
 const SRC_ROOT = path.join(ROOT, 'src');
 const BUILD_ROOT = path.join(ROOT, 'build', 'backend');
 const HOOK_KEY = Symbol.for('cibyp.tsBackendResolveHook');
+const SHIM_MARKERS = [
+  'Transitional CommonJS redirect to the compiled TypeScript source.',
+  'CommonJS compatibility entry for unmigrated JS modules that require repo-paths.',
+];
+const shimCache = new Map();
+
+function isShim(filePath) {
+  if (shimCache.has(filePath)) return shimCache.get(filePath);
+  let result = false;
+  try {
+    if (fs.statSync(filePath).size < 1024) {
+      const text = fs.readFileSync(filePath, 'utf8');
+      result = SHIM_MARKERS.some((marker) => text.includes(marker));
+    }
+  } catch {
+    result = false;
+  }
+  shimCache.set(filePath, result);
+  return result;
+}
+
+function mapBuildToSource(filePath) {
+  if (!filePath.startsWith(BUILD_ROOT + path.sep)) return null;
+  const rel = path.relative(BUILD_ROOT, filePath);
+  const srcPath =
+    rel === 'bin' || rel.startsWith('bin' + path.sep)
+      ? path.join(ROOT, rel)
+      : path.join(SRC_ROOT, rel);
+  try {
+    if (!fs.statSync(srcPath).isFile()) return null;
+  } catch {
+    return null;
+  }
+  if (isShim(srcPath)) return null;
+  return srcPath;
+}
 
 function mapToBuild(filePath) {
   const resolved = path.resolve(filePath);
@@ -44,7 +80,8 @@ function install() {
   };
   Module._resolveFilename = function patchedResolveFilename(request, parent, isMain, options) {
     try {
-      return original.call(this, request, parent, isMain, options);
+      const resolved = original.call(this, request, parent, isMain, options);
+      return mapBuildToSource(resolved) || resolved;
     } catch (error) {
       if (
         typeof request === 'string' &&
@@ -55,7 +92,7 @@ function install() {
         const base = path.resolve(path.dirname(parent.filename), request);
         for (const candidate of candidatesFor(base)) {
           const mapped = mapToBuild(candidate);
-          if (mapped) return mapped;
+          if (mapped) return mapBuildToSource(mapped) || mapped;
         }
       }
       throw error;
@@ -65,4 +102,4 @@ function install() {
 
 install();
 
-module.exports = { install, mapToBuild };
+module.exports = { install, mapToBuild, mapBuildToSource };

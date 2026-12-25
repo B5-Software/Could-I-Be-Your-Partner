@@ -41,10 +41,7 @@ function walkFiles(dir, pred, out = []) {
 }
 
 function stripJsComments(source) {
-  return source.replace(
-    /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
-    (m) => m.replace(/[^\n]/g, ' '),
-  );
+  return source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
 }
 
 function stripRustComments(source) {
@@ -150,16 +147,33 @@ function collectAstHanLiterals(source, opts = {}) {
   const hits = [];
   function walk(node, parent) {
     if (!node || typeof node !== 'object') return;
-    if (allowConsole && node.type === 'CallExpression' && node.callee?.type === 'MemberExpression') {
+    if (
+      allowConsole &&
+      node.type === 'CallExpression' &&
+      node.callee?.type === 'MemberExpression'
+    ) {
       const obj = node.callee.object;
       if (obj?.type === 'Identifier' && obj.name === 'console') return;
     }
     if (node.type === 'Literal' && typeof node.value === 'string' && HAN.test(node.value)) {
       if (skippedOperands.has(node.value)) return;
-      if (parent?.type === 'BinaryExpression' && ['===', '!==', '==', '!='].includes(parent.operator) && skippedOperands.has('CMP:' + node.value)) return;
-      if (parent?.type === 'CallExpression' && parent.callee?.type === 'MemberExpression' && skippedOperands.has('STRMETHOD:' + node.value)) return;
+      if (
+        parent?.type === 'BinaryExpression' &&
+        ['===', '!==', '==', '!='].includes(parent.operator) &&
+        skippedOperands.has('CMP:' + node.value)
+      )
+        return;
+      if (
+        parent?.type === 'CallExpression' &&
+        parent.callee?.type === 'MemberExpression' &&
+        skippedOperands.has('STRMETHOD:' + node.value)
+      )
+        return;
       hits.push(node.value);
-    } else if (node.type === 'TemplateLiteral' && node.quasis.some((q) => HAN.test(q.value.cooked || ''))) {
+    } else if (
+      node.type === 'TemplateLiteral' &&
+      node.quasis.some((q) => HAN.test(q.value.cooked || ''))
+    ) {
       hits.push(code.slice(node.start, node.end).slice(0, 80));
     }
     for (const [k, v] of Object.entries(node)) {
@@ -195,7 +209,8 @@ test('canonical locales maintain 100% sorted key parity, non-empty strings, matc
     const expected = placeholders(dictionaries['zh-CN'][k]);
     for (const lang of ['en', 'de']) {
       const actual = placeholders(dictionaries[lang][k]);
-      if (actual !== expected) errors.push(`placeholders [${lang}] ${k}: {${expected}} != {${actual}}`);
+      if (actual !== expected)
+        errors.push(`placeholders [${lang}] ${k}: {${expected}} != {${actual}}`);
       if (!AUTONYM_ALLOW.has(k) && HAN.test(dictionaries[lang][k])) {
         errors.push(`stray Han [${lang}] ${k}: ${dictionaries[lang][k]}`);
       }
@@ -206,11 +221,17 @@ test('canonical locales maintain 100% sorted key parity, non-empty strings, matc
 
 test('legacy i18n mechanisms and deleted label files are completely removed', () => {
   const core = fs.readFileSync('src/renderer/js/i18n.js', 'utf8');
-  for (const forbidden of ['_textMap', 'I18N_SELECTOR_MAP', 'MutationObserver', 'i18nApplyTextMap']) {
+  for (const forbidden of [
+    '_textMap',
+    'I18N_SELECTOR_MAP',
+    'MutationObserver',
+    'i18nApplyTextMap',
+  ]) {
     assert.ok(!core.includes(forbidden), `src/renderer/js/i18n.js must not contain ${forbidden}`);
   }
   const refs = [];
-  const pattern = /[\w-]+-labels\.json|wallet-status\.json|src\/gui-v3\/translations\.json|gui-v3-i18n\.json/;
+  const pattern =
+    /[\w-]+-labels\.json|wallet-status\.json|src\/gui-v3\/translations\.json|gui-v3-i18n\.json/;
   for (const root of ['src', 'scripts', 'integrations']) {
     for (const file of walkFiles(root, (f) => /\.(c?js|ts|rs|json)$/.test(f))) {
       if (file === 'scripts/lib/settings-catalog.cjs') continue; // unlinks legacy gui-v3-i18n.json if present
@@ -233,8 +254,7 @@ test('every renderer page has zero hardcoded Chinese labels and all data-i18n* k
         node.type === 'text' ? node.data.trim() : '',
         ...['title', 'placeholder', 'aria-label'].map((key) => node.attribs?.[key] || ''),
       ];
-      for (const text of texts)
-        if (HAN.test(text)) missing.push(['hardcoded-html', file, text]);
+      for (const text of texts) if (HAN.test(text)) missing.push(['hardcoded-html', file, text]);
       for (const [attribute, key] of Object.entries(node.attribs || {}))
         if (/^data-i18n(?:-title|-placeholder|-aria-label|-html|-alt)?$/.test(attribute))
           for (const language of LANGS)
@@ -259,18 +279,30 @@ test('literal localization keys resolve in all locales across renderer, V3, TUI,
 
   // Renderer app-parts, js, core TS
   const jsFiles = [
-    ...walkFiles('src/renderer/js', (f) => f.endsWith('.js') && !f.endsWith('/app.js') && !f.includes('/i18n/')),
+    ...walkFiles(
+      'src/renderer/js',
+      (f) => f.endsWith('.js') && !f.endsWith('/app.js') && !f.includes('/i18n/'),
+    ),
     ...walkFiles('src/renderer/core', (f) => f.endsWith('.ts')),
   ];
   for (const file of jsFiles) {
     const src = stripJsComments(fs.readFileSync(file, 'utf8'));
-    for (const [, key] of src.matchAll(/\b(?:t|_i18nT)\(\s*['"]([a-z][\w.-]*\.[\w.-]+)['"]\s*[,)]/g)) {
-      if (/^(?:html|js|ui|v3|panel|core|eda|cad|game|oskey|page|tray|tui|tool|agent|common|main|ext)\./.test(key)) {
+    for (const [, key] of src.matchAll(
+      /\b(?:t|_i18nT)\(\s*['"]([a-z][\w.-]*\.[\w.-]+)['"]\s*[,)]/g,
+    )) {
+      if (
+        /^(?:html|js|ui|v3|panel|core|eda|cad|game|oskey|page|tray|tui|tool|agent|common|main|ext)\./.test(
+          key,
+        )
+      ) {
         check(key, file);
       }
     }
   }
-  const overview = fs.readFileSync('src/renderer/js/app-parts/06b-settings/00-settings-overview.js', 'utf8');
+  const overview = fs.readFileSync(
+    'src/renderer/js/app-parts/06b-settings/00-settings-overview.js',
+    'utf8',
+  );
   const tabsMatch = overview.match(/const SETTINGS_TABS = (\[[\s\S]*?\]);/);
   assert.ok(tabsMatch, 'SETTINGS_TABS array should exist');
   for (const id of JSON.parse(tabsMatch[1])) {
@@ -291,22 +323,28 @@ test('literal localization keys resolve in all locales across renderer, V3, TUI,
     ...walkFiles('src/tui', (f) => f.endsWith('.js')),
   ]) {
     const src = stripJsComments(fs.readFileSync(file, 'utf8'));
-    for (const [, key] of src.matchAll(/\b(?:t|__i18nT|translate)\(\s*(?:[^,]+,\s*)?['"]((?:v3|ui|tui|panel|common|tray|agent|tool)\.[\w.-]*[\w])['"]\s*[,)]/g)) {
+    for (const [, key] of src.matchAll(
+      /\b(?:t|__i18nT|translate)\(\s*(?:[^,]+,\s*)?['"]((?:v3|ui|tui|panel|common|tray|agent|tool)\.[\w.-]*[\w])['"]\s*[,)]/g,
+    )) {
       check(key, file);
     }
   }
 
   // Main process
-  for (const file of walkFiles('src/main', (f) => f.endsWith('.js'))) {
+  for (const file of walkFiles('src/main', (f) => /\.(?:js|ts|cts)$/.test(f))) {
     const src = stripJsComments(fs.readFileSync(file, 'utf8'));
-    for (const [, key] of src.matchAll(/\b(?:mainT|_t)\(\s*['"]((?:main|ui|tray|panel)\.[\w.-]*[\w])['"]\s*[,)]/g)) {
+    for (const [, key] of src.matchAll(
+      /\b(?:mainT|_t)\(\s*['"]((?:main|ui|tray|panel)\.[\w.-]*[\w])['"]\s*[,)]/g,
+    )) {
       check(key, file);
     }
     if (file === 'src/main/browser-service.js') {
-      for (const [, key] of src.matchAll(/\b_bt\(\s*['"]([\w-]+)['"]/g)) check('main.browser.' + key, file);
+      for (const [, key] of src.matchAll(/\b_bt\(\s*['"]([\w-]+)['"]/g))
+        check('main.browser.' + key, file);
     }
     if (file === 'src/main/web-control-service.js') {
-      for (const [, key] of src.matchAll(/\bthis\._t\(\s*['"]([\w-]+)['"]/g)) check('main.webui.' + key, file);
+      for (const [, key] of src.matchAll(/\bthis\._t\(\s*['"]([\w-]+)['"]/g))
+        check('main.webui.' + key, file);
     }
   }
 
@@ -384,7 +422,10 @@ test('zero hardcoded UI Han string literals across V3 Rust, V3 bridge, TUI, rend
     'CMP:已取消',
     'STRMETHOD:模型池',
   ]);
-  for (const file of walkFiles('src/renderer/js', (f) => f.endsWith('.js') && !f.includes('/i18n/'))) {
+  for (const file of walkFiles(
+    'src/renderer/js',
+    (f) => f.endsWith('.js') && !f.includes('/i18n/'),
+  )) {
     if (JS_ALLOWLIST.has(file)) continue;
     const found = collectAstHanLiterals(fs.readFileSync(file, 'utf8'), {
       skippedOperands: SKIPPED_OPERANDS,
@@ -394,19 +435,22 @@ test('zero hardcoded UI Han string literals across V3 Rust, V3 bridge, TUI, rend
 
   // 5. Phase 6 core files (trays, vm-file-dialog, browser-service, web-control-service, CodeOSS ext)
   for (const file of [
-    'src/main/core/native-tray.js',
+    'src/main/core/native-tray.ts',
     'src/main/vm/vm-file-dialog.js',
     'src/main/browser-service.js',
     'src/main/web-control-service.js',
     'integrations/codeoss/extension/extension.js',
   ]) {
-    const found = collectAstHanLiterals(fs.readFileSync(file, 'utf8'));
+    const found = collectAstHanLiterals(fs.readFileSync(file, 'utf8'), {
+      isTypeScript: file.endsWith('.ts') || file.endsWith('.cts'),
+    });
     for (const h of found) hits.push([file, h.slice(0, 60)]);
   }
   const trayM = stripJsComments(fs.readFileSync('native/macos-tray/tray.m', 'utf8'));
   if (HAN.test(trayM)) hits.push(['native/macos-tray/tray.m', 'contains Han literal']);
   const extPkg = fs.readFileSync('integrations/codeoss/extension/package.json', 'utf8');
-  if (HAN.test(extPkg)) hits.push(['integrations/codeoss/extension/package.json', 'contains Han literal']);
+  if (HAN.test(extPkg))
+    hits.push(['integrations/codeoss/extension/package.json', 'contains Han literal']);
 
   assert.deepEqual(hits, []);
 });

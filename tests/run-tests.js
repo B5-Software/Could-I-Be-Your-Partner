@@ -563,7 +563,7 @@ const sessionIndexContent = fs.readFileSync(require('path').join(__dirname, '../
 
 test('scoped abort helpers should be exported and wired', () => {
   assert.strictEqual(typeof llmRetry.abortRequests, 'function');
-  const terminalContent = fs.readFileSync(require('path').join(__dirname, '../src/main/terminal-service.js'), 'utf-8');
+  const terminalContent = fs.readFileSync(require('path').join(__dirname, '../src/main/terminal-service.ts'), 'utf-8');
   assert.ok(terminalContent.includes("ipcMain.handle('agent:abort'"), 'terminal service should register agent:abort');
   assert.ok(sessionPreloadContent.includes('agentAbort'), 'preload should expose agentAbort');
 });
@@ -675,7 +675,7 @@ test('main process should handle file operations', () => {
 });
 
 test('main process should handle terminal operations', () => {
-  const terminalContent = fs.readFileSync(require('path').join(__dirname, '../src/main/terminal-service.js'), 'utf-8');
+  const terminalContent = fs.readFileSync(require('path').join(__dirname, '../src/main/terminal-service.ts'), 'utf-8');
   assert.ok(terminalContent.includes("terminal:make"));
   assert.ok(terminalContent.includes("terminal:run"));
   assert.ok(terminalContent.includes("terminal:kill"));
@@ -695,18 +695,18 @@ test('main process should handle image generation', () => {
 });
 
 test('ocr handler should define languages as string', () => {
-  const ocrContent = fs.readFileSync(require('path').join(__dirname, '../src/main/ocr.js'), 'utf-8');
+  const ocrContent = fs.readFileSync(require('path').join(__dirname, '../src/main/ocr.ts'), 'utf-8');
   assert.ok(ocrContent.includes("const languages = 'chi_sim+eng'"));
 });
 
 test('ocr handler should create worker with languages and langPath', () => {
-  const ocrContent = fs.readFileSync(require('path').join(__dirname, '../src/main/ocr.js'), 'utf-8');
+  const ocrContent = fs.readFileSync(require('path').join(__dirname, '../src/main/ocr.ts'), 'utf-8');
   assert.ok(ocrContent.includes('createWorker(languages, OEM.LSTM_ONLY'));
   assert.ok(ocrContent.includes('langPath'));
 });
 
 test('ocr handler should disable gzip for local traineddata files', () => {
-  const ocrContent = fs.readFileSync(require('path').join(__dirname, '../src/main/ocr.js'), 'utf-8');
+  const ocrContent = fs.readFileSync(require('path').join(__dirname, '../src/main/ocr.ts'), 'utf-8');
   assert.ok(ocrContent.includes('gzip: false'));
 });
 
@@ -5770,7 +5770,7 @@ test('Agent 自动化工具集：定义/路由/指导按需获取（不注入系
   const agentJs = fs.readFileSync(require('path').join(__dirname, '../src/renderer/js/agent.js'), 'utf-8');
   const mainContent = readMainSource();
   const preloadContent = readPreloadSource();
-  const guideJs = fs.readFileSync(require('path').join(__dirname, '../src/main/automation/guide.js'), 'utf-8');
+  const guideJs = fs.readFileSync(require('path').join(__dirname, '../src/main/automation/guide.ts'), 'utf-8');
   assert.ok(toolsDef.includes("name: 'automation'"), 'tools-def 应有统一 automation 工具');
   for (const act of ['list', 'getGuide', 'create', 'toggle', 'run', 'test', 'delete']) {
     assert.ok(toolsDef.includes(`'${act}'`), `automation 应支持动作 ${act}`);
