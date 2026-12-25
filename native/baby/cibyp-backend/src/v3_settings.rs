@@ -1031,6 +1031,186 @@ pub fn appdata_rich_section(settings: &Value, inspect: &Value) -> Value {
     })
 }
 
+pub fn resources_rich_section(settings: &Value, rt_status: &Value) -> Value {
+    let lang = settings["language"].as_str().unwrap_or("zh-CN");
+    let zh = lang == "zh-CN";
+    let comps = rt_status["components"].as_array().cloned().unwrap_or_default();
+    let mut rows = Vec::new();
+    for c in comps {
+        let id = c["id"].as_str().unwrap_or("");
+        let installed = c["installed"] == true;
+        let downloading = c["downloading"] == true;
+        let ver = c["version"].as_str().unwrap_or("");
+        let label = match id {
+            "node" => format!(
+                "Node.js {ver} ({})",
+                if zh {
+                    "完整后端运行时与依赖"
+                } else {
+                    "Full Backend Runtime & Dependencies"
+                }
+            ),
+            "electron" => format!(
+                "Electron {ver} ({})",
+                if zh {
+                    "V1/V2 桌面界面运行时"
+                } else {
+                    "Full Desktop GUI Runtime"
+                }
+            ),
+            "ui-fonts" => if zh {
+                "中文字体扩展包（思源黑体 / 思源宋体 / 霞鹜文楷）"
+            } else {
+                "CJK UI Font Pack (Noto Sans/Serif SC, LXGW WenKai)"
+            }
+            .into(),
+            other => other.to_owned(),
+        };
+        let prog_val = c.get("progress").and_then(Value::as_f64).map(|f| f as f32);
+        let phase = c["phase"].as_str().unwrap_or("");
+        let detail = if downloading {
+            let pd = c["progressDetail"].as_str().unwrap_or("");
+            match phase {
+                "starting" => if zh {
+                    "正在准备下载并连接镜像源..."
+                } else {
+                    "Preparing download..."
+                }
+                .to_owned(),
+                "verifying" => if zh {
+                    "正在校验文件 SHA-256 完整性..."
+                } else {
+                    "Verifying SHA-256 integrity..."
+                }
+                .to_owned(),
+                "extracting" => if zh {
+                    "正在解压运行环境..."
+                } else {
+                    "Extracting runtime archive..."
+                }
+                .to_owned(),
+                "hydrating" => if zh {
+                    if pd.is_empty() {
+                        "正在安装并校验 Node 生产依赖（首次约 30 秒）...".to_owned()
+                    } else {
+                        format!("正在安装并校验 Node 生产依赖 · {pd}")
+                    }
+                } else if pd.is_empty() {
+                    "Installing verified Node dependencies...".to_owned()
+                } else {
+                    format!("Installing Node dependencies · {pd}")
+                },
+                _ if !pd.is_empty() => format!("{} {pd}", if zh { "下载中" } else { "Downloading" }),
+                _ => if zh { "正在连接下载源..." } else { "Connecting..." }.to_owned(),
+            }
+        } else if installed {
+            c["path"].as_str().unwrap_or("Installed").to_owned()
+        } else if !c["error"].as_str().unwrap_or("").is_empty() {
+            c["error"].as_str().unwrap_or("").to_owned()
+        } else if id == "node" && c["binaryInstalled"] == true && c["depsInstalled"] == false {
+            if zh {
+                "Node 主程序已安装，生产依赖尚未补齐，请点击「补齐安装」完成初始化"
+            } else {
+                "Node binary installed, production dependencies pending — click Install to complete setup"
+            }
+            .into()
+        } else if zh {
+            "按需下载并校验 SHA-256，支持国内加速镜像".into()
+        } else {
+            "SHA-256 verified on-demand download".into()
+        };
+        let badge = if downloading {
+            let pct = (prog_val.unwrap_or(0.02) * 100.0).round().clamp(1.0, 99.0) as i32;
+            match phase {
+                "hydrating" => {
+                    if zh {
+                        format!("安装依赖 {pct}%")
+                    } else {
+                        format!("Deps {pct}%")
+                    }
+                }
+                "extracting" => {
+                    if zh {
+                        format!("解压中 {pct}%")
+                    } else {
+                        format!("Extracting {pct}%")
+                    }
+                }
+                "verifying" => {
+                    if zh {
+                        format!("校验中 {pct}%")
+                    } else {
+                        format!("Verifying {pct}%")
+                    }
+                }
+                _ => format!("{pct}%"),
+            }
+        } else if installed {
+            if zh { "已安装" } else { "INSTALLED" }.into()
+        } else {
+            if zh { "未安装" } else { "AVAILABLE" }.into()
+        };
+        let tone = if downloading {
+            "accent"
+        } else if installed {
+            "green"
+        } else {
+            ""
+        };
+        let install_btn_label = if id == "node" && c["binaryInstalled"] == true && !installed {
+            if zh { "补齐依赖" } else { "Complete Setup" }
+        } else if zh {
+            "下载安装"
+        } else {
+            "Install"
+        };
+        let mut row = json!({
+            "id": id,
+            "label": label,
+            "detail": detail,
+            "badge": badge,
+            "tone": tone,
+            "actions": [
+                if downloading {
+                    json!({
+                        "action": "refresh",
+                        "target": id,
+                        "label": if phase == "hydrating" {
+                            if zh { "安装依赖中..." } else { "Installing deps..." }
+                        } else if zh {
+                            "下载中..."
+                        } else {
+                            "Installing..."
+                        },
+                        "disabled": true
+                    })
+                } else if installed {
+                    json!({"action": "rt-uninstall", "target": id, "label": if zh { "卸载" } else { "Remove" }, "danger": true})
+                } else {
+                    json!({"action": "rt-install", "target": id, "label": install_btn_label, "primary": true})
+                }
+            ]
+        });
+        if downloading {
+            row["progress"] = json!(prog_val.unwrap_or(0.02).clamp(0.01, 1.0));
+        }
+        rows.push(row);
+    }
+
+    json!({
+        "type": "rich_section",
+        "section": {
+            "category": "resources",
+            "title": if zh { "运行时组件与资源下载" } else { "Runtime Resources & Downloads" },
+            "subtitle": if zh { "支持 SHA-256 校验与国内高速镜像，下载进度实时自动刷新" } else { "SHA-256 verified on-demand downloads with live progress" },
+            "toolbar": [
+                {"action": "refresh", "target": "", "label": if zh { "刷新状态" } else { "Refresh" }, "icon": "refresh"}
+            ],
+            "rows": rows
+        }
+    })
+}
+
 pub fn rich_section_frame(
     category: &str,
     settings: &Value,
@@ -1093,76 +1273,8 @@ pub fn rich_section_frame(
             }
         }
         "resources" => {
-            title = if zh { "运行时组件与资源下载" } else { "Runtime Resources & Downloads" }.into();
-            subtitle = if zh { "支持 SHA-256 校验与国内高速镜像，下载进度实时更新" } else { "SHA-256 verified on-demand downloads with live progress" }.into();
             let rt_status = runtime_resources::component_status_json(user_data, repo_root);
-            let comps = rt_status["components"].as_array().cloned().unwrap_or_default();
-            for c in comps {
-                let id = c["id"].as_str().unwrap_or("");
-                let installed = c["installed"] == true;
-                let downloading = c["downloading"] == true;
-                let ver = c["version"].as_str().unwrap_or("");
-                let label = match id {
-                    "node" => format!("Node.js {ver} ({})", if zh { "完整后端运行时" } else { "Full Backend Runtime" }),
-                    "electron" => format!("Electron {ver} ({})", if zh { "V1/V2 桌面界面运行时" } else { "Full Desktop GUI Runtime" }),
-                    "ui-fonts" => if zh { "中文字体扩展包 (思源黑体 / 思源宋体 / 霞鹜文楷)" } else { "CJK UI Font Pack (Noto Sans/Serif SC, LXGW WenKai)" }.into(),
-                    other => other.to_owned(),
-                };
-                let prog_val = c.get("progress").and_then(Value::as_f64).map(|f| f as f32);
-                let phase = c["phase"].as_str().unwrap_or("");
-                let detail = if downloading {
-                    let pd = c["progressDetail"].as_str().unwrap_or("");
-                    match phase {
-                        "verifying" => if zh { "正在校验 SHA-256..." } else { "Verifying SHA-256..." }.to_owned(),
-                        "extracting" => if zh { "正在解压安装包..." } else { "Extracting archive..." }.to_owned(),
-                        _ if !pd.is_empty() => format!("{} {pd}", if zh { "下载中" } else { "Downloading" }),
-                        _ => if zh { "正在连接下载源..." } else { "Connecting..." }.to_owned(),
-                    }
-                } else if installed {
-                    c["path"].as_str().unwrap_or("Installed").to_owned()
-                } else if !c["error"].as_str().unwrap_or("").is_empty() {
-                    c["error"].as_str().unwrap_or("").to_owned()
-                } else if zh {
-                    "按需下载并校验 SHA-256，支持国内加速镜像".into()
-                } else {
-                    "SHA-256 verified on-demand download".into()
-                };
-                let badge = if downloading {
-                    let pct = (prog_val.unwrap_or(0.0) * 100.0).round() as i32;
-                    format!("{pct}%")
-                } else if installed {
-                    if zh { "已安装" } else { "INSTALLED" }.into()
-                } else {
-                    if zh { "未安装" } else { "AVAILABLE" }.into()
-                };
-                let tone = if downloading {
-                    "accent"
-                } else if installed {
-                    "green"
-                } else {
-                    ""
-                };
-                let mut row = json!({
-                    "id": id,
-                    "label": label,
-                    "detail": detail,
-                    "badge": badge,
-                    "tone": tone,
-                    "actions": [
-                        if downloading {
-                            json!({"action": "refresh", "target": id, "label": if zh { "下载中..." } else { "Installing..." }, "disabled": true})
-                        } else if installed {
-                            json!({"action": "rt-uninstall", "target": id, "label": if zh { "卸载" } else { "Remove" }, "danger": true})
-                        } else {
-                            json!({"action": "rt-install", "target": id, "label": if zh { "下载安装" } else { "Install" }, "primary": true})
-                        }
-                    ]
-                });
-                if downloading {
-                    row["progress"] = json!(prog_val.unwrap_or(0.02).clamp(0.01, 1.0));
-                }
-                rows.push(row);
-            }
+            return resources_rich_section(settings, &rt_status);
         }
         "context" => {
             let limits = TokenLimits::resolve(settings, None, None);

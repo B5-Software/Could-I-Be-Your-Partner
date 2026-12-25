@@ -329,8 +329,8 @@ pub async fn install_runtime_component(
                         downloaded: 0,
                         total: 0,
                         speed_bps: 0,
-                        progress: 0.90,
-                        detail: "Verifying SHA-256...".into(),
+                        progress: if kind == "node" { 0.72 } else { 0.90 },
+                        detail: "SHA-256...".into(),
                     },
                     runtime,
                 )
@@ -375,8 +375,8 @@ pub async fn install_runtime_component(
             downloaded: 0,
             total: 0,
             speed_bps: 0,
-            progress: 0.94,
-            detail: "Extracting verified archive...".into(),
+            progress: if kind == "node" { 0.78 } else { 0.94 },
+            detail: "Extracting...".into(),
         },
         runtime,
     )
@@ -625,8 +625,8 @@ pub async fn ensure_node_deps_hydrated(
             downloaded: 0,
             total: 0,
             speed_bps: 0,
-            progress: 0.95,
-            detail: "Installing verified Node production dependencies (npm ci --omit=dev --ignore-scripts)...".into(),
+            progress: 0.82,
+            detail: "npm ci (0s)".into(),
         },
         runtime,
     )
@@ -635,6 +635,35 @@ pub async fn ensure_node_deps_hydrated(
     let mut hydrated = false;
     let mut last_err = String::new();
     let (http_proxy, https_proxy, _, _) = proxy.effective_summary();
+    let (tick_stop_tx, mut tick_stop_rx) = tokio::sync::watch::channel(false);
+    let tick_rt = runtime.cloned();
+    let tick_task = tokio::spawn(async move {
+        let started = tokio::time::Instant::now();
+        let mut step = 0u32;
+        loop {
+            tokio::select! {
+                _ = tick_stop_rx.changed() => break,
+                _ = tokio::time::sleep(std::time::Duration::from_millis(1200)) => {
+                    step = step.saturating_add(1);
+                    let elapsed = started.elapsed().as_secs();
+                    let prog = (0.83 + (step as f32) * 0.008).min(0.97);
+                    update_progress(
+                        "node",
+                        ComponentProgress {
+                            phase: "hydrating".into(),
+                            downloaded: 0,
+                            total: 0,
+                            speed_bps: 0,
+                            progress: prog,
+                            detail: format!("{elapsed}s"),
+                        },
+                        tick_rt.as_ref(),
+                    )
+                    .await;
+                }
+            }
+        }
+    });
 
     for reg in registries {
         let staging_c = staging.clone();
@@ -698,6 +727,9 @@ pub async fn ensure_node_deps_hydrated(
             }
         }
     }
+
+    let _ = tick_stop_tx.send(true);
+    let _ = tick_task.await;
 
     if !hydrated || !staging.join("node_modules").is_dir() {
         let _ = fs::remove_dir_all(&staging);
@@ -994,6 +1026,7 @@ async fn download_to_file_with_progress(
                     speed as f64 / 1_048_576.0
                 )
             };
+            let scale = if kind == "node" { 0.68 } else { 0.88 };
             update_progress(
                 kind,
                 ComponentProgress {
@@ -1001,7 +1034,7 @@ async fn download_to_file_with_progress(
                     downloaded: got,
                     total,
                     speed_bps: speed,
-                    progress: (dl_frac * 0.88).max(0.02),
+                    progress: (dl_frac * scale).max(0.02),
                     detail,
                 },
                 runtime,

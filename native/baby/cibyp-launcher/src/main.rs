@@ -358,10 +358,14 @@ fn spawn_plan(
             sanitize_command_env(&mut c, sealed);
             c.current_dir(&cli.app_root)
                 .env("CIBYP_USER_DATA", &cli.user_data)
-                .env("CIBYP_BACKEND_ENGINE", &plan.engine)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(stderr_stdio);
+            if plan.safe_mode || plan.fallback_applied || cli.engine.is_some() {
+                c.env("CIBYP_BACKEND_ENGINE", &plan.engine);
+            } else {
+                c.env_remove("CIBYP_BACKEND_ENGINE");
+            }
             if plan.safe_mode {
                 c.env("CIBYP_SAFE_MODE", "1");
             }

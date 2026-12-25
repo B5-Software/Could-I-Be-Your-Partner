@@ -60,6 +60,7 @@ impl App {
         if let Ok(exe) = std::env::current_exe()
             && let Some(exe_dir) = exe.parent()
         {
+            roots.push(exe_dir.join("resources").join("app"));
             roots.push(exe_dir.join("app"));
             roots.push(exe_dir.join("../app.asar.unpacked"));
             roots.push(exe_dir.to_path_buf());

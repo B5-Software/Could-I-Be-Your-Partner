@@ -9,7 +9,10 @@ use cibyp_baby_core::tools::confine_path;
 use cibyp_protocol::capabilities::features_json;
 use cibyp_protocol::client::BackendClient;
 use cibyp_protocol::discovery::read_backend;
-use cibyp_protocol::integrity::{is_sealed_build, verify_source_tree};
+use cibyp_protocol::integrity::{
+    apply_verified_node_deps_env, is_sealed_build, resolve_verified_node_deps,
+    sanitize_command_env, verify_source_tree,
+};
 use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -646,11 +649,105 @@ fn open_directory(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn launch_electron_frontend(user_data: &Path, repo_root: &Path, frontend: &str) -> Result<(), String> {
-    if is_sealed_build() {
-        verify_source_tree(repo_root, None)?;
+fn component_display_name(id: &str, zh: bool) -> &'static str {
+    match id {
+        "node" => {
+            if zh {
+                "Node.js 完整后端运行时"
+            } else {
+                "Node.js Full Backend Runtime"
+            }
+        }
+        "electron" => {
+            if zh {
+                "Electron V1/V2 桌面界面"
+            } else {
+                "Electron V1/V2 Desktop Runtime"
+            }
+        }
+        "ui-fonts" => {
+            if zh {
+                "中文字体扩展包"
+            } else {
+                "CJK UI Font Pack"
+            }
+        }
+        _ => "Runtime Component",
     }
-    let managed = runtime_resources::resolve_verified_component_binary(user_data, repo_root, "electron")?;
+}
+
+fn humanize_switch_error(code: &str, raw_err: &str, zh: bool) -> String {
+    if code == "NODE_DEPS_NOT_INSTALLED" || raw_err.contains("NODE_DEPS_NOT_INSTALLED") {
+        return if zh {
+            "Node.js 生产依赖尚未安装完成。请前往「设置 → 资源下载」点击 Node.js 旁的「补齐依赖」，等待初始化完成后再切换至完整 Node 后端。".into()
+        } else {
+            "Node.js runtime dependencies are not set up yet. Open Settings -> Resources and click Complete Setup next to Node.js, then switch again.".into()
+        };
+    }
+    if code == "NODE_RUNTIME_NOT_INSTALLED"
+        || code == "RUNTIME_NOT_INSTALLED"
+        || raw_err.contains("NODE_RUNTIME_NOT_INSTALLED")
+    {
+        return if zh {
+            "尚未安装完整 Node.js 运行环境。请先前往「设置 → 资源下载」下载并安装 Node.js，再切换至完整 Node 后端。".into()
+        } else {
+            "The Node.js runtime is not installed yet. Open Settings -> Resources to install Node.js, then switch to the full Node backend.".into()
+        };
+    }
+    if code == "INTEGRITY_VIOLATION"
+        || raw_err.contains("INTEGRITY_VIOLATION")
+        || raw_err.contains("RUNTIME_TAMPERED")
+    {
+        return if zh {
+            "检测到程序文件或运行时校验未通过，为保护系统安全已阻止切换。请重新安装应用或在「设置 → 资源下载」重新下载对应组件。".into()
+        } else {
+            "Program or runtime integrity verification failed, so switching was blocked for safety. Reinstall the app or re-download the runtime in Settings -> Resources.".into()
+        };
+    }
+    if code == "RUNTIME_DOWNLOAD_FAILED" {
+        if !raw_err.trim().is_empty() && (!zh || !raw_err.is_ascii()) {
+            return raw_err.to_owned();
+        }
+        return if zh {
+            "下载或初始化 Node.js 运行环境失败，请检查网络连接或切换下载镜像后重试。".into()
+        } else {
+            "Failed to download or initialize the Node.js runtime. Please check your network or try another mirror.".into()
+        };
+    }
+    if !raw_err.trim().is_empty() {
+        return raw_err.to_owned();
+    }
+    if zh {
+        "切换后端失败，请检查运行环境配置后重试。".into()
+    } else {
+        "Failed to switch backend engine. Please check your runtime setup and try again.".into()
+    }
+}
+
+fn launch_electron_frontend(
+    user_data: &Path,
+    repo_root: &Path,
+    frontend: &str,
+    zh: bool,
+) -> Result<(), String> {
+    if is_sealed_build() {
+        verify_source_tree(repo_root, None).map_err(|_| {
+            if zh {
+                "程序文件完整性校验未通过，无法启动 V1/V2 桌面界面。请重新安装应用。".to_owned()
+            } else {
+                "Program source integrity verification failed; cannot launch Electron frontend.".to_owned()
+            }
+        })?;
+    }
+    let managed =
+        runtime_resources::resolve_verified_component_binary(user_data, repo_root, "electron")
+            .map_err(|_| {
+                if zh {
+                    "已安装的 Electron 组件校验未通过，请前往「设置 → 资源下载」重新下载安装。".to_owned()
+                } else {
+                    "The installed Electron component failed verification. Reinstall it from Settings -> Resources.".to_owned()
+                }
+            })?;
     let mut packaged_exe = false;
     let electron_bin = if let Some(bin) = managed {
         bin
@@ -677,20 +774,57 @@ fn launch_electron_frontend(user_data: &Path, repo_root: &Path, frontend: &str) 
                 packaged_exe = true;
                 p
             } else {
-                return Err(
-                    "Electron frontend runtime is not installed yet. Install Electron from Settings -> Resources, or stay on GUI V3."
-                        .into(),
-                );
+                return Err(if zh {
+                    "尚未安装 Electron 桌面界面组件。请先前往「设置 → 资源下载」安装 Electron 后再切换至 V1/V2 界面。".into()
+                } else {
+                    "Electron frontend runtime is not installed yet. Install Electron from Settings -> Resources first.".into()
+                });
             }
         }
     } else {
-        return Err(
-            "Electron frontend runtime is not installed yet. Install Electron from Settings -> Resources, or stay on GUI V3."
-                .into(),
-        );
+        return Err(if zh {
+            "尚未安装 Electron 桌面界面组件。请先前往「设置 → 资源下载」安装 Electron 后再切换至 V1/V2 界面。".into()
+        } else {
+            "Electron frontend runtime is not installed yet. Install Electron from Settings -> Resources first.".into()
+        });
+    };
+
+    let node_deps = if packaged_exe {
+        None
+    } else {
+        match resolve_verified_node_deps(user_data, repo_root) {
+            Ok(Some(dir)) => Some(dir),
+            Ok(None) => {
+                return Err(if zh {
+                    "Node.js 运行依赖尚未安装完成。请先在「设置 → 资源下载」点击 Node.js 旁的「补齐依赖」后再切换至 V1/V2 界面。".into()
+                } else {
+                    "Node.js runtime dependencies are not set up yet. Complete Node.js setup in Settings -> Resources before switching to V1/V2.".into()
+                });
+            }
+            Err(_) => {
+                return Err(if zh {
+                    "Node.js 运行依赖校验未通过，请前往「设置 → 资源下载」重新安装 Node.js 后再试。".into()
+                } else {
+                    "Node.js runtime dependencies failed verification. Reinstall Node.js from Settings -> Resources.".into()
+                });
+            }
+        }
     };
 
     let mut cmd = Command::new(&electron_bin);
+    sanitize_command_env(&mut cmd, is_sealed_build());
+    if let Some(ref deps) = node_deps {
+        apply_verified_node_deps_env(&mut cmd, repo_root, deps);
+    }
+    if let Some(parent) = repo_root.parent()
+        && repo_root.file_name().and_then(|s| s.to_str()) == Some("app")
+        && (parent.file_name().and_then(|s| s.to_str()) == Some("resources")
+            || parent.join("aria2").is_dir()
+            || parent.join("cibyp-backend-rs.exe").is_file()
+            || parent.join("cibyp-backend-rs").is_file())
+    {
+        cmd.env("CIBYP_PACKAGED_RESOURCES", parent);
+    }
     if !packaged_exe {
         cmd.arg(repo_root);
     }
@@ -698,9 +832,6 @@ fn launch_electron_frontend(user_data: &Path, repo_root: &Path, frontend: &str) 
         .arg(format!("--frontend={frontend}"))
         .env("CIBYP_USER_DATA", user_data)
         .env("CIBYP_FRONTEND", frontend)
-        .env_remove("ELECTRON_RUN_AS_NODE")
-        .env_remove("NODE_OPTIONS")
-        .env_remove("NODE_PATH")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -709,8 +840,13 @@ fn launch_electron_frontend(user_data: &Path, repo_root: &Path, frontend: &str) 
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x00000008); // DETACHED_PROCESS so Electron GUI runs independently
     }
-    cmd.spawn()
-        .map_err(|e| format!("Failed to launch {frontend} Electron frontend: {e}"))?;
+    cmd.spawn().map_err(|e| {
+        if zh {
+            format!("启动 {} 桌面界面失败：{e}", frontend.to_ascii_uppercase())
+        } else {
+            format!("Failed to launch {frontend} Electron frontend: {e}")
+        }
+    })?;
     Ok(())
 }
 
@@ -758,6 +894,7 @@ struct Bridge {
     usage_tab: String,
     switching_to: Option<String>,
     last_tool_view_at: Option<std::time::Instant>,
+    component_progress: std::collections::HashMap<String, Value>,
 }
 
 impl Bridge {
@@ -1289,6 +1426,45 @@ impl Bridge {
         Ok(())
     }
 
+    async fn emit_resources(&self) -> Result<(), String> {
+        let mut status = self
+            .ipc("runtime-components:list", vec![])
+            .await
+            .unwrap_or_else(|_| {
+                runtime_resources::component_status_json(&self.user_data, &self.repo_root)
+            });
+        if let Some(arr) = status.get_mut("components").and_then(Value::as_array_mut) {
+            for c in arr.iter_mut() {
+                let id = c["id"].as_str().unwrap_or("");
+                if let Some(live) = self.component_progress.get(id) {
+                    c["downloading"] = json!(true);
+                    if let Some(phase) = live.get("phase").and_then(Value::as_str) {
+                        c["phase"] = json!(phase);
+                    }
+                    if let Some(prog) = live.get("progress").and_then(Value::as_f64) {
+                        c["progress"] = json!(prog);
+                    }
+                    if let Some(detail) = live.get("detail").and_then(Value::as_str)
+                        && !detail.is_empty()
+                    {
+                        c["progressDetail"] = json!(detail);
+                    }
+                    if let Some(dl) = live.get("downloaded").and_then(Value::as_u64) {
+                        c["downloaded"] = json!(dl);
+                    }
+                    if let Some(tot) = live.get("total").and_then(Value::as_u64) {
+                        c["total"] = json!(tot);
+                    }
+                    if let Some(spd) = live.get("speedBps").and_then(Value::as_u64) {
+                        c["speedBps"] = json!(spd);
+                    }
+                }
+            }
+        }
+        emit(v3_settings::resources_rich_section(&self.settings, &status));
+        Ok(())
+    }
+
     async fn activate(&mut self, msg: &Value) -> Result<(), String> {
         let mode = match text(msg, "mode") {
             "code" | "babe" | "chat" => text(msg, "mode"),
@@ -1355,7 +1531,19 @@ impl Bridge {
                 if !target.is_empty() {
                     self.switching_to = Some(target.clone());
                 }
-                emit(json!({"type":"note","text":format!("Switching to {} backend...", target.to_uppercase())}));
+                let zh = self.settings["language"].as_str().unwrap_or("zh-CN") == "zh-CN";
+                let msg_text = if zh {
+                    if target == "node" {
+                        "正在切换至完整 Node 后端并保持会话连接，请稍候...".to_owned()
+                    } else if target == "rust" {
+                        "正在切换至 Rust 轻量后端，请稍候...".to_owned()
+                    } else {
+                        "正在切换后端核心引擎，请稍候...".to_owned()
+                    }
+                } else {
+                    format!("Switching to {} backend...", target.to_uppercase())
+                };
+                emit(json!({"type":"note","text":msg_text}));
             }
             "todo:state" => {
                 emit(json!({"type": "todo_data", "items": normalize_todos(&p["items"])}));
@@ -1366,19 +1554,50 @@ impl Bridge {
             "skills:changed" => {
                 let _ = self.emit_skills().await;
             }
-            "runtime-components:progress" | "resources:components:progress" => {
-                emit(v3_settings::rich_section_frame(
-                    "resources",
-                    &self.settings,
-                    &self.user_data,
-                    &self.repo_root,
-                ));
-                if text(p, "componentId") == "ui-fonts" && text(p, "phase") == "done" {
+            "runtime-components:progress" => {
+                let comp_id = text(p, "componentId");
+                let comp_id = if comp_id.is_empty() { text(p, "id") } else { comp_id };
+                let phase = text(p, "phase");
+                if !comp_id.is_empty() {
+                    if matches!(phase, "done" | "error") {
+                        self.component_progress.remove(comp_id);
+                    } else {
+                        self.component_progress.insert(comp_id.to_owned(), p.clone());
+                    }
+                }
+                let _ = self.emit_resources().await;
+                let zh = self.settings["language"].as_str().unwrap_or("zh-CN") == "zh-CN";
+                if phase == "done" && !comp_id.is_empty() {
+                    let name = component_display_name(comp_id, zh);
+                    let note = if zh {
+                        format!("{name} 已下载并安装完成")
+                    } else {
+                        format!("{name} installed successfully")
+                    };
+                    emit(json!({"type":"note","text":note}));
+                } else if phase == "error" && !comp_id.is_empty() {
+                    let name = component_display_name(comp_id, zh);
+                    let detail = text(p, "detail");
+                    let err_msg = if zh {
+                        if detail.is_empty() {
+                            format!("{name} 下载或安装失败，请检查网络或切换镜像源后重试")
+                        } else {
+                            format!("{name} 安装失败：{detail}")
+                        }
+                    } else if detail.is_empty() {
+                        format!("Failed to install {name}")
+                    } else {
+                        format!("Failed to install {name}: {detail}")
+                    };
+                    emit(json!({"type":"error","text":err_msg}));
+                }
+                if comp_id == "ui-fonts" && phase == "done" {
                     let mut fc = v3_settings::appearance(&self.settings, &self.user_data);
                     fc["type"] = json!("fonts_changed");
                     emit(fc);
                 }
             }
+            "resources:components:progress" => {}
             "updates:state" => {
                 emit(json!({
                     "type": "updates_state",
@@ -1882,7 +2101,11 @@ impl Bridge {
                         }));
                         return Ok(());
                     }
-                    return Err(text(&res, "error").to_owned());
+                    return Err(humanize_switch_error(
+                        text(&res, "code"),
+                        text(&res, "error"),
+                        zh,
+                    ));
                 }
                 if res["switched"] == true {
                     self.switching_to = Some(target.to_owned());
@@ -1900,6 +2123,9 @@ impl Bridge {
                     self.emit_network().await?;
                 } else if cat == "app-data" {
                     self.emit_appdata().await?;
+                } else if cat == "resources" {
+                    emit(v3_settings::section_frame("resources", &self.settings));
+                    self.emit_resources().await?;
                 } else if cat == "updates" {
                     self.emit_updates().await?;
                 } else if cat == "usage" {
@@ -1943,8 +2169,13 @@ impl Bridge {
                     && let Some(fe) = msg["value"].as_str()
                     && matches!(fe, "v1" | "v2")
                 {
-                    emit(json!({"type":"note","key":self.key,"text":format!("Launching {} frontend...", fe.to_ascii_uppercase())}));
-                    launch_electron_frontend(&self.user_data, &self.repo_root, fe)?;
+                    let launch_note = if zh {
+                        format!("正在启动 {} 桌面界面，请稍候...", fe.to_ascii_uppercase())
+                    } else {
+                        format!("Launching {} frontend...", fe.to_ascii_uppercase())
+                    };
+                    emit(json!({"type":"note","key":self.key,"text":launch_note}));
+                    launch_electron_frontend(&self.user_data, &self.repo_root, fe, zh)?;
                     emit(json!({"type":"frontend_switched","frontend":fe}));
                 }
                 if path.starts_with("fonts.") || path == "language" {
@@ -2104,20 +2335,48 @@ impl Bridge {
                             .rpc("saveSettings", vec![json!({"mcp": {"servers": servers}})])
                             .await?;
                     }
+                    ("resources" | "voice-models", "refresh") => {
+                        self.emit_resources().await?;
+                    }
                     ("resources" | "voice-models", "rt-install") => {
-                        emit(json!({"type":"note","text":format!("Installing runtime component '{target}'...")}));
+                        let name = component_display_name(target, zh);
+                        let start_note = if zh {
+                            format!("正在开始下载并安装 {name}，请稍候...")
+                        } else {
+                            format!("Starting download for {name}...")
+                        };
+                        emit(json!({"type":"note","text":start_note}));
+                        self.component_progress.insert(
+                            target.to_owned(),
+                            json!({
+                                "id": target,
+                                "componentId": target,
+                                "phase": "starting",
+                                "progress": 0.02,
+                                "detail": ""
+                            }),
+                        );
+                        let _ = self.emit_resources().await;
                         let res = self
                             .ipc("runtime-components:install", vec![json!({"id": target, "background": true})])
-                            .await?;
-                        if res["ok"] == false {
-                            return Err(text(&res, "error").to_owned());
+                            .await;
+                        match res {
+                            Ok(val) if val["ok"] != false => {}
+                            Ok(val) => {
+                                self.component_progress.remove(target);
+                                let _ = self.emit_resources().await;
+                                return Err(humanize_switch_error(
+                                    text(&val, "code"),
+                                    text(&val, "error"),
+                                    zh,
+                                ));
+                            }
+                            Err(e) => {
+                                self.component_progress.remove(target);
+                                let _ = self.emit_resources().await;
+                                return Err(e);
+                            }
                         }
-                        emit(v3_settings::rich_section_frame(
-                            "resources",
-                            &self.settings,
-                            &self.user_data,
-                            &self.repo_root,
-                        ));
                     }
                     ("usage", "tab") => {
                         self.usage_tab = target.to_owned();
@@ -2264,18 +2523,14 @@ impl Bridge {
                         emit(v3_settings::budget_rich_section(&self.settings, &self.user_data));
                     }
                     ("resources" | "voice-models", "rt-uninstall") => {
+                        self.component_progress.remove(target);
                         let res = self
                             .ipc("runtime-components:uninstall", vec![json!(target)])
                             .await?;
                         if res["ok"] == false {
                             return Err(text(&res, "error").to_owned());
                         }
-                        emit(v3_settings::rich_section_frame(
-                            cat,
-                            &self.settings,
-                            &self.user_data,
-                            &self.repo_root,
-                        ));
+                        self.emit_resources().await?;
                     }
                     _ => return Err(format!("Unsupported settings action: {cat}/{act}")),
                 }
@@ -3001,6 +3256,7 @@ async fn run(user_data: PathBuf, repo_root: PathBuf) -> Result<(), String> {
         usage_tab: "daily".into(),
         switching_to: None,
         last_tool_view_at: None,
+        component_progress: std::collections::HashMap::new(),
     };
     let mut stdin_lines = BufReader::new(tokio::io::stdin()).lines();
     let mut pid = owner_pid;

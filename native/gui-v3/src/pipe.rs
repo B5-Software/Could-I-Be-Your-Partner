@@ -26,15 +26,25 @@ pub struct Pipe {
     pub child: std::process::Child,
 }
 
-fn preferred_backend_engine() -> String {
-    if let Ok(env_eng) = std::env::var("CIBYP_BACKEND_ENGINE") {
-        let lower = env_eng.trim().to_ascii_lowercase();
-        if matches!(lower.as_str(), "rust" | "rs" | "baby") {
-            return "rust".into();
-        }
-        if matches!(lower.as_str(), "node" | "nodejs" | "full") {
-            return "node".into();
-        }
+fn normalize_engine_str(raw: &str) -> Option<&'static str> {
+    let lower = raw.trim().to_ascii_lowercase();
+    if matches!(lower.as_str(), "rust" | "rs" | "baby") {
+        Some("rust")
+    } else if matches!(lower.as_str(), "node" | "nodejs" | "full") {
+        Some("node")
+    } else {
+        None
+    }
+}
+
+fn preferred_backend_engine(engine_override: Option<&str>) -> String {
+    if let Some(ov) = engine_override.and_then(normalize_engine_str) {
+        return ov.into();
+    }
+    if let Ok(env_eng) = std::env::var("CIBYP_BACKEND_ENGINE")
+        && let Some(norm) = normalize_engine_str(&env_eng)
+    {
+        return norm.into();
     }
     let user_data = assets::resolve_user_data_dir();
     for cand in [
@@ -44,12 +54,9 @@ fn preferred_backend_engine() -> String {
         if let Ok(raw) = std::fs::read_to_string(&cand)
             && let Ok(parsed) = serde_json::from_str::<Value>(&raw)
             && let Some(eng) = parsed.pointer("/runtime/backendEngine").and_then(Value::as_str)
+            && let Some(norm) = normalize_engine_str(eng)
         {
-            let lower = eng.trim().to_ascii_lowercase();
-            if matches!(lower.as_str(), "rust" | "rs" | "baby") {
-                return "rust".into();
-            }
-            return "node".into();
+            return norm.into();
         }
     }
     "node".into()
@@ -150,32 +157,49 @@ fn build_rust_bridge_cmd(
 }
 
 fn open_bridge_stderr(log_dir: Option<&Path>) -> std::io::Result<Stdio> {
-    match log_dir {
-        Some(profile) => Ok(Stdio::from(
-            OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(profile.join("v3-backend.log"))?,
-        )),
-        None => Ok(Stdio::null()),
+    let path = match log_dir {
+        Some(profile) => profile.join("v3-backend.log"),
+        None => {
+            let logs = assets::resolve_user_data_dir().join("logs");
+            let _ = std::fs::create_dir_all(&logs);
+            let p = logs.join("v3-backend.log");
+            if let Ok(meta) = std::fs::metadata(&p)
+                && meta.len() > 512 * 1024
+            {
+                let _ = std::fs::remove_file(&p);
+            }
+            p
+        }
+    };
+    match OpenOptions::new().create(true).append(true).open(path) {
+        Ok(file) => Ok(Stdio::from(file)),
+        Err(_) => Ok(Stdio::null()),
     }
 }
 
 impl Pipe {
-    pub fn connect(window: HWND, session: &str, index_only: bool, log_dir: Option<&Path>) -> std::io::Result<Self> {
+    pub fn connect(
+        window: HWND,
+        session: &str,
+        index_only: bool,
+        log_dir: Option<&Path>,
+        engine_override: Option<&str>,
+    ) -> std::io::Result<Self> {
         let destination = window as usize;
-        let root = assets::root()?;
+        let root = assets::strip_verbatim_prefix(&assets::root()?);
         let stderr = open_bridge_stderr(log_dir)?;
         let sealed = option_env!("CIBYP_INTEGRITY_ROOT_SHA256").is_some();
         let node = assets::find_node(&root);
-        let node_deps = assets::find_verified_node_deps(&root);
+        let node_deps =
+            assets::find_verified_node_deps(&root).map(|p| assets::strip_verbatim_prefix(&p));
         let node_available = !node.is_empty()
             && (is_regular_non_reparse_file(Path::new(&node)) || !sealed)
             && node_deps.is_some();
         let rs_bin = find_rust_backend_binary(&root, sealed);
         // The index-only reader belongs to Node. A Rust profile needs the live
         // bridge even in the hidden startup test, so it exercises the real handshake.
-        let mut use_rust = preferred_backend_engine() == "rust" || (!index_only && !node_available);
+        let mut use_rust =
+            preferred_backend_engine(engine_override) == "rust" || (!index_only && !node_available);
         if !use_rust && sealed && let Some(ref rs_check) = rs_bin {
             let mut check_cmd = Command::new(rs_check);
             sanitize_node_env(&mut check_cmd, true);
@@ -189,7 +213,7 @@ impl Pipe {
                 .arg(assets::resolve_user_data_dir())
                 .creation_flags(0x08000000)
                 .stdout(Stdio::null())
-                .stderr(Stdio::null());
+                .stderr(open_bridge_stderr(log_dir).unwrap_or_else(|_| Stdio::null()));
             let ok = check_cmd.status().is_ok_and(|s| s.success());
             if !ok {
                 // Auto-fallback to sealed Rust bridge instead of hard-crashing V3 UI on Node tamper/missing runtime.
@@ -216,6 +240,7 @@ impl Pipe {
             }
             let mut c = Command::new(&node);
             sanitize_node_env(&mut c, sealed);
+            c.env("CIBYP_USER_DATA", assets::resolve_user_data_dir());
             if let Some(ref nm_dir) = node_deps
                 && nm_dir != &root.join("node_modules")
             {
@@ -239,12 +264,8 @@ impl Pipe {
                 .stderr(stderr);
             c
         };
-        if let Ok(exe) = std::env::current_exe()
-            && let Some(exe_dir) = exe.parent()
-            && let Ok(unpacked) = exe_dir.join("../app.asar.unpacked").canonicalize()
-            && root == unpacked
-            && std::env::var_os("CIBYP_PACKAGED_RESOURCES").is_none()
-            && let Some(res_dir) = exe_dir.parent()
+        if std::env::var_os("CIBYP_PACKAGED_RESOURCES").is_none()
+            && let Some(res_dir) = assets::packaged_resources_dir(&root)
         {
             cmd.env("CIBYP_PACKAGED_RESOURCES", res_dir);
         }

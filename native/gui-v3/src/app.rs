@@ -63,6 +63,7 @@ pub struct App {
     ime: crate::ime::NativeIme,
     canvas: Option<Canvas>,
     pipe: Option<Pipe>,
+    engine_override: Option<String>,
     surfaces: HashMap<String, Child>,
     last_input: R,
     last_search: R,
@@ -299,6 +300,7 @@ impl App {
             ime,
             canvas: None,
             pipe: None,
+            engine_override: None,
             surfaces: HashMap::new(),
             last_input: R::default(),
             last_search: R::default(),
@@ -369,7 +371,13 @@ impl App {
         } else {
             None
         };
-        match Pipe::connect(self.hwnd, &self.s.key, self.hidden, log_dir) {
+        match Pipe::connect(
+            self.hwnd,
+            &self.s.key,
+            self.hidden,
+            log_dir,
+            self.engine_override.as_deref(),
+        ) {
             Ok(p) => self.pipe = Some(p),
             Err(e) => {
                 self.s.offline = true;
@@ -1723,6 +1731,16 @@ impl App {
             let is_game_invite = f.kind == "game_invite";
             let is_onboarding_status = f.kind == "onboarding_status";
             if f.kind == "backend_switch_reconnect" {
+                let target_engine = f
+                    .extra
+                    .get("engine")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                if target_engine.is_some() {
+                    self.engine_override = target_engine;
+                }
                 self.s.note.clear();
                 self.s.note_is_error = false;
                 self.s.setting_switch_busy = None;

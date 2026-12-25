@@ -43,9 +43,10 @@ impl Link {
         test_dir: Option<&Path>,
     ) -> std::io::Result<Self> {
         let destination = hwnd as usize;
-        let exe = std::env::current_exe()?;
-        let exe_dir = exe.parent().unwrap();
-        let node = assets::find_node(root);
+        let clean_root = assets::strip_verbatim_prefix(root);
+        let node = assets::find_node(&clean_root);
+        let node_deps =
+            assets::find_verified_node_deps(&clean_root).map(|p| assets::strip_verbatim_prefix(&p));
         let log = match test_dir {
             Some(profile) => Stdio::from(
                 OpenOptions::new()
@@ -57,22 +58,30 @@ impl Link {
         };
         let mut process = Command::new(node);
         process
-            .current_dir(root)
+            .current_dir(&clean_root)
             .arg("--optimize-for-size")
             .arg("--no-sparkplug")
             .arg("src/gui-v3/desktop.cjs")
             .arg("--surface")
             .arg(page)
+            .env("CIBYP_USER_DATA", assets::resolve_user_data_dir())
             .env_remove("ELECTRON_RUN_AS_NODE")
+            .env_remove("NODE_OPTIONS")
+            .env_remove("NODE_PATH")
+            .env_remove("CIBYP_VERIFIED_NODE_MODULES")
             .env_remove("CIBYP_V3_SESSION")
             .creation_flags(0x08000000)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(log);
-        if let Ok(unpacked) = exe_dir.join("../app.asar.unpacked").canonicalize()
-            && root == unpacked
-            && std::env::var_os("CIBYP_PACKAGED_RESOURCES").is_none()
-            && let Some(res_dir) = exe_dir.parent()
+        if let Some(ref nm_dir) = node_deps
+            && nm_dir != &clean_root.join("node_modules")
+        {
+            process.env("NODE_PATH", nm_dir);
+            process.env("CIBYP_VERIFIED_NODE_MODULES", nm_dir);
+        }
+        if std::env::var_os("CIBYP_PACKAGED_RESOURCES").is_none()
+            && let Some(res_dir) = assets::packaged_resources_dir(&clean_root)
         {
             process.env("CIBYP_PACKAGED_RESOURCES", res_dir);
         }

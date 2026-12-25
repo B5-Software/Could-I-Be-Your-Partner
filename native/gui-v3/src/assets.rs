@@ -74,19 +74,57 @@ pub fn trusted_codeoss(url: &str, allowed_origin: &str) -> bool {
         })
 }
 
+pub fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
 pub fn root() -> std::io::Result<PathBuf> {
     let exe = std::env::current_exe()?;
     let exe_dir = exe.parent().unwrap();
-    let standalone = exe_dir.join("app");
-    let unpacked = exe_dir.join("../app.asar.unpacked");
-    let root = if standalone.join("src/gui-v3/bridge.cjs").is_file() {
-        standalone
-    } else if unpacked.join("src/gui-v3/bridge.cjs").is_file() {
-        unpacked
-    } else {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-    };
+    let candidates = [
+        exe_dir.join("resources").join("app"),
+        exe_dir.join("app"),
+        exe_dir.join("../app.asar.unpacked"),
+        exe_dir.join("../app"),
+    ];
+    let root = candidates
+        .into_iter()
+        .find(|cand| cand.join("src/gui-v3/bridge.cjs").is_file())
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
     root.canonicalize()
+}
+
+pub fn packaged_resources_dir(root: &Path) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let exe_dir = exe.parent()?;
+    let clean_root = strip_verbatim_prefix(root);
+    let slim_app = exe_dir.join("resources").join("app");
+    if let Ok(c) = slim_app.canonicalize()
+        && strip_verbatim_prefix(&c) == clean_root
+    {
+        return Some(strip_verbatim_prefix(&exe_dir.join("resources")));
+    }
+    let direct_app = exe_dir.join("app");
+    if let Ok(c) = direct_app.canonicalize()
+        && strip_verbatim_prefix(&c) == clean_root
+    {
+        return Some(strip_verbatim_prefix(exe_dir));
+    }
+    let unpacked = exe_dir.join("../app.asar.unpacked");
+    if let Ok(c) = unpacked.canonicalize()
+        && strip_verbatim_prefix(&c) == clean_root
+        && let Some(res_dir) = exe_dir.parent()
+    {
+        return Some(strip_verbatim_prefix(res_dir));
+    }
+    None
 }
 
 pub fn resolve_user_data_dir() -> PathBuf {

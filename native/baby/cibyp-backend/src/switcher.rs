@@ -112,23 +112,45 @@ pub async fn perform_rust_to_node_switch(
         });
     }
 
+    let s_lang = runtime.get_settings().await;
+    let zh = s_lang["language"].as_str().unwrap_or("zh-CN") == "zh-CN";
+
     // 0. Hard security gate: verify source tree integrity AND verified Node runtime BEFORE switching!
     if !ctx.is_mini
-        && let Err(e) = verify_source_tree(&ctx.repo_root, None)
+        && let Err(_e) = verify_source_tree(&ctx.repo_root, None)
     {
         return json!({
             "ok": false,
             "code": "INTEGRITY_VIOLATION",
-            "error": format!("Refusing to launch Node backend: {e}")
+            "error": if zh {
+                "检测到程序文件完整性校验未通过，为保护系统安全已阻止启动 Node 后端。请重新安装应用后再试。"
+            } else {
+                "Program source integrity verification failed, so switching to the Node backend was blocked for safety. Please reinstall the application and try again."
+            }
         });
     }
     let node_bin = match find_verified_node_executable(&ctx.user_data, &ctx.repo_root) {
         Ok(b) => b,
         Err(e) => {
+            if e.starts_with("NODE_RUNTIME_NOT_INSTALLED") {
+                return json!({
+                    "ok": false,
+                    "code": "NODE_RUNTIME_NOT_INSTALLED",
+                    "error": if zh {
+                        "尚未安装完整 Node.js 运行环境。请先前往「设置 → 资源下载」下载并安装 Node.js，再切换至完整 Node 后端。"
+                    } else {
+                        "The Node.js runtime is not installed yet. Open Settings -> Resources to install Node.js, then switch to the full Node backend."
+                    }
+                });
+            }
             return json!({
                 "ok": false,
-                "code": if e.starts_with("NODE_RUNTIME_NOT_INSTALLED") { "RUNTIME_NOT_INSTALLED" } else { "INTEGRITY_VIOLATION" },
-                "error": e
+                "code": "INTEGRITY_VIOLATION",
+                "error": if zh {
+                    "检测到已安装的 Node.js 运行时校验未通过，请前往「设置 → 资源下载」重新下载安装后再试。"
+                } else {
+                    "The installed Node.js runtime failed integrity verification. Please reinstall it from Settings -> Resources and try again."
+                }
             });
         }
     };
@@ -140,15 +162,23 @@ pub async fn perform_rust_to_node_switch(
             Ok(None) => {
                 return json!({
                     "ok": false,
-                    "code": "RUNTIME_NOT_INSTALLED",
-                    "error": "NODE_DEPS_NOT_INSTALLED: Node.js production dependencies are not hydrated yet. Reinstall or hydrate the Node runtime component from Settings -> Runtime Components first."
+                    "code": "NODE_DEPS_NOT_INSTALLED",
+                    "error": if zh {
+                        "Node.js 生产依赖尚未安装完成。请前往「设置 → 资源下载」点击 Node.js 旁的「补齐依赖」，等待初始化完成后再切换至完整 Node 后端。"
+                    } else {
+                        "Node.js runtime dependencies are not set up yet. Open Settings -> Resources and click Complete Setup next to Node.js, then switch again."
+                    }
                 });
             }
-            Err(e) => {
+            Err(_e) => {
                 return json!({
                     "ok": false,
                     "code": "INTEGRITY_VIOLATION",
-                    "error": e
+                    "error": if zh {
+                        "Node.js 运行时依赖校验未通过，请前往「设置 → 资源下载」重新安装 Node.js 运行环境后再试。"
+                    } else {
+                        "Node.js runtime dependencies failed integrity verification. Please reinstall Node.js from Settings -> Resources and try again."
+                    }
                 });
             }
         }
@@ -160,7 +190,11 @@ pub async fn perform_rust_to_node_switch(
             "ok": false,
             "code": "RESOURCE_BUSY",
             "busyCount": busy,
-            "error": format!("Active tasks ({busy}) are still running; pass force=true to interrupt and switch.")
+            "error": if zh {
+                format!("当前有 {busy} 个任务正在运行，请等待完成或确认强制中断后再切换后端。")
+            } else {
+                format!("{busy} active task(s) are still running; confirm interrupting them to switch backends.")
+            }
         });
     }
     if force && busy > 0 {
@@ -241,6 +275,15 @@ pub async fn perform_rust_to_node_switch(
     sanitize_command_env(&mut cmd, is_sealed_build());
     if let Some(ref nm_dir) = node_deps_dir {
         apply_verified_node_deps_env(&mut cmd, &ctx.repo_root, nm_dir);
+    }
+    if let Some(parent) = ctx.repo_root.parent()
+        && ctx.repo_root.file_name().and_then(|s| s.to_str()) == Some("app")
+        && (parent.file_name().and_then(|s| s.to_str()) == Some("resources")
+            || parent.join("aria2").is_dir()
+            || parent.join("cibyp-backend-rs.exe").is_file()
+            || parent.join("cibyp-backend-rs").is_file())
+    {
+        cmd.env("CIBYP_PACKAGED_RESOURCES", parent);
     }
     if ctx.is_mini {
         let cli_entry = ctx.repo_root.join("bin").join("cibyp-mini.cjs");
@@ -326,6 +369,7 @@ pub async fn ensure_node_installed_and_switch(
     trigger_shutdown: Arc<dyn Fn(i32) + Send + Sync>,
 ) -> Value {
     let s = runtime.get_settings().await;
+    let zh = s["language"].as_str().unwrap_or("zh-CN") == "zh-CN";
     let mirror = s
         .pointer("/resources/mirror")
         .and_then(Value::as_str)
@@ -347,7 +391,11 @@ pub async fn ensure_node_installed_and_switch(
             return json!({
                 "ok": false,
                 "code": "RUNTIME_DOWNLOAD_FAILED",
-                "error": dl_err
+                "error": if zh {
+                    format!("下载或安装 Node.js 运行环境失败，请检查网络连接或切换下载镜像后重试（{dl_err}）")
+                } else {
+                    format!("Failed to download or install Node.js runtime ({dl_err})")
+                }
             });
         }
     } else if !ctx.is_mini
@@ -362,7 +410,11 @@ pub async fn ensure_node_installed_and_switch(
         return json!({
             "ok": false,
             "code": "RUNTIME_DOWNLOAD_FAILED",
-            "error": dep_err
+            "error": if zh {
+                format!("初始化 Node.js 生产依赖失败，请检查网络或切换镜像源后重试（{dep_err}）")
+            } else {
+                format!("Failed to initialize Node.js dependencies ({dep_err})")
+            }
         });
     }
     perform_rust_to_node_switch(ctx, runtime, "node", true, web_sessions, trigger_shutdown).await

@@ -69,6 +69,7 @@ interface SectionExtra {
   checkResult?: UpdateCheckResult | null;
   override?: Record<string, unknown>;
   desktop?: unknown;
+  panelsState?: { componentProgress?: Map<string, any> };
   translate?: unknown;
   query?: string;
   [key: string]: unknown;
@@ -1121,32 +1122,54 @@ async function sectionData(
             ),
           ],
         })),
-        ...(comp?.components || []).map((c: ComponentInfo) => ({
-          id: `c:${c.id}`,
-          label: __i18nT('v3.bridgeFmt.bea8b8d0', { p0: safeStr(c.label || c.name || c.id) }),
-          detail: c.downloading
-            ? __i18nT('v3.bridge.65188d08')
-            : c.installed
-              ? __i18nT('panel.environment.installed')
-              : __i18nT('v3.bridge.6f7dc945'),
-          badge: c.installed ? __i18nT('panel.environment.installed') : '',
-          tone: c.installed ? 'green' : '',
-          actions: [
-            btn(
-              c.downloading
-                ? __i18nT('ui.tui.cancel')
-                : c.installed
-                  ? __i18nT('ui.mcp.remove')
-                  : __i18nT('v3.bridge.2b9d0131'),
-              c.downloading
-                ? 'component-cancel'
-                : c.installed
-                  ? 'component-delete'
-                  : 'component-download',
-              c.id,
-            ),
-          ],
-        })),
+        ...(comp?.components || []).map((c: ComponentInfo) => {
+          const live = c.id ? extra.panelsState?.componentProgress?.get?.(c.id) : undefined;
+          const downloading = Boolean(c.downloading || live);
+          const rawPct =
+            typeof live?.percent === 'number'
+              ? live.percent / 100
+              : typeof live?.progress === 'number'
+                ? live.progress > 1
+                  ? live.progress / 100
+                  : live.progress
+                : undefined;
+          const pctLabel =
+            downloading && typeof rawPct === 'number'
+              ? `${Math.max(1, Math.min(99, Math.round(rawPct * 100)))}%`
+              : '';
+          const liveDetail = live?.detail ? String(live.detail) : '';
+          return {
+            id: `c:${c.id}`,
+            label: __i18nT('v3.bridgeFmt.bea8b8d0', { p0: safeStr(c.label || c.name || c.id) }),
+            detail: downloading
+              ? liveDetail || __i18nT('v3.bridge.65188d08')
+              : c.installed
+                ? __i18nT('panel.environment.installed')
+                : __i18nT('v3.bridge.6f7dc945'),
+            badge: downloading
+              ? pctLabel || __i18nT('v3.bridge.65188d08')
+              : c.installed
+                ? __i18nT('panel.environment.installed')
+                : '',
+            tone: downloading ? 'accent' : c.installed ? 'green' : '',
+            ...(downloading ? { progress: Math.max(0.02, Math.min(1, rawPct ?? 0.05)) } : {}),
+            actions: [
+              btn(
+                downloading
+                  ? __i18nT('ui.tui.cancel')
+                  : c.installed
+                    ? __i18nT('ui.mcp.remove')
+                    : __i18nT('v3.bridge.2b9d0131'),
+                downloading
+                  ? 'component-cancel'
+                  : c.installed
+                    ? 'component-delete'
+                    : 'component-download',
+                c.id,
+              ),
+            ],
+          };
+        }),
       ];
       if (lean) {
         rows.push({

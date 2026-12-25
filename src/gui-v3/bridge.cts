@@ -2534,6 +2534,7 @@ function makeBridge(
           }
           const section = await sectionData(call, category, opts, {
             desktop: extra.desktop,
+            panelsState,
             snapshot,
             checkResult,
             language: getLanguage(),
@@ -2911,12 +2912,25 @@ async function main() {
       write({ type: 'splash_vm', channel, data: payload });
     }
     if (channel === 'settings:changed') write({ type: 'settings_dirty' });
-    if (
-      channel === 'resources:components:progress' &&
-      payload?.componentId === 'ui-fonts' &&
-      payload.phase === 'done'
-    )
-      write({ type: 'fonts_changed' });
+    if (channel === 'resources:components:progress' || channel === 'runtime-components:progress') {
+      const compId = String(payload?.componentId || payload?.id || '');
+      const phase = String(payload?.phase || '');
+      if (compId) {
+        if (phase === 'done' || phase === 'error') {
+          panelsState.componentProgress?.delete(compId);
+        } else {
+          if (!panelsState.componentProgress) panelsState.componentProgress = new Map();
+          panelsState.componentProgress.set(compId, payload);
+        }
+      }
+      const now = Date.now();
+      const terminal = phase === 'done' || phase === 'error';
+      if (terminal || now - (panelsState.lastResourcesRefresh || 0) >= 250) {
+        panelsState.lastResourcesRefresh = now;
+        void bridge?.command({ op: 'settings_section', category: 'resources' });
+      }
+      if (compId === 'ui-fonts' && phase === 'done') write({ type: 'fonts_changed' });
+    }
     if (channel === 'skills:changed') void bridge?.command({ op: 'skills_load' });
     if (channel === 'automation:changed') void bridge?.command({ op: 'automation_load' });
     if (channel === 'babe-relationship:changed') void bridge?.command({ op: 'babe_load' });

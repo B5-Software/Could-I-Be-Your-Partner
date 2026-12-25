@@ -3,7 +3,10 @@
 
 const fs = require('node:fs') as typeof import('node:fs');
 const path = require('node:path') as typeof import('node:path');
-const { APP_ROOT } = require('../../shared/repo-paths') as { APP_ROOT: string };
+const { APP_ROOT, ACTIVE_NODE_MODULES_DIR } = require('../../shared/repo-paths') as {
+  APP_ROOT: string;
+  ACTIVE_NODE_MODULES_DIR: string;
+};
 const { spawn } = require('node:child_process');
 const { createAppPaths } = require('../../tui/electron-shim') as {
   createAppPaths(): { userData: string };
@@ -244,18 +247,32 @@ async function launchFrontend(
   });
   if (!electronBin) {
     throw new Error(
-      'Electron frontend runtime is not installed yet. Install the Electron runtime component from Settings -> Runtime Components, or use GUI V3.',
+      '尚未安装 Electron 桌面界面组件。请先前往「设置 → 资源下载」安装 Electron 后再切换至 V1/V2 界面（或继续使用 V3 原生界面）。',
     );
   }
   const forwarded = stripLauncherFlags(args);
-  const spawnArgs = resources
-    ? ['--frontend-only', `--frontend=${effectiveFrontend}`, ...forwarded]
-    : [root, '--frontend-only', `--frontend=${effectiveFrontend}`, ...forwarded];
+  const electronBase = path.basename(electronBin).toLowerCase();
+  const isStandaloneElectron =
+    electronBase === 'electron' ||
+    electronBase === 'electron.exe' ||
+    electronBin.includes(`${path.sep}components${path.sep}electron${path.sep}`);
+  const spawnArgs =
+    resources && !isStandaloneElectron
+      ? ['--frontend-only', `--frontend=${effectiveFrontend}`, ...forwarded]
+      : [root, '--frontend-only', `--frontend=${effectiveFrontend}`, ...forwarded];
   const env: Record<string, string | undefined> = {
     ...integrity.sanitizeChildEnv(process.env, { sealed: isSealedInstall }),
     CIBYP_USER_DATA: targetUserData,
     CIBYP_FRONTEND: effectiveFrontend,
   };
+  if (
+    ACTIVE_NODE_MODULES_DIR &&
+    ACTIVE_NODE_MODULES_DIR !== path.join(root, 'node_modules') &&
+    fs.existsSync(ACTIVE_NODE_MODULES_DIR)
+  ) {
+    env.NODE_PATH = ACTIVE_NODE_MODULES_DIR;
+    env.CIBYP_VERIFIED_NODE_MODULES = ACTIVE_NODE_MODULES_DIR;
+  }
   if (resources) env.CIBYP_PACKAGED_RESOURCES = resources;
 
   const child = spawnProcess(electronBin, spawnArgs, {

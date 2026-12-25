@@ -19,6 +19,8 @@ interface PanelsState {
   invites: Map<string, any>;
   canvas: { svg: string; count: number; objects: any[] };
   sheet: { sheet: string; cells: string[][] };
+  componentProgress: Map<string, any>;
+  lastResourcesRefresh: number;
 }
 
 function createPanelsState(): PanelsState {
@@ -29,6 +31,8 @@ function createPanelsState(): PanelsState {
       sheet: 'Sheet1',
       cells: Array.from({ length: 24 }, () => Array(10).fill('') as string[]),
     },
+    componentProgress: new Map(),
+    lastResourcesRefresh: 0,
   };
 }
 
