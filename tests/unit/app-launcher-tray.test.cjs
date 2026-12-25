@@ -255,7 +255,7 @@ test('native-tray resolves win32/darwin binaries, labels, and JSONL round-trip',
 test('gui-v3 modules never load electron', () => {
   const dir = path.resolve(__dirname, '../../src/gui-v3');
   for (const file of fs.readdirSync(dir)) {
-    if (!file.endsWith('.cjs') && !file.endsWith('.js')) continue;
+    if (!file.endsWith('.cts') && !file.endsWith('.ts')) continue;
     const text = fs.readFileSync(path.join(dir, file), 'utf8');
     assert.doesNotMatch(text, /require\(['"]electron['"]\)/, file);
   }
@@ -442,7 +442,7 @@ test('CIBYP-CAD display labels contain no CIPYP-CAD typo across zh/en/de and V3'
 test('main process guards async native tray startup and broadcasts tray:state to V3 bridge', () => {
   const root = path.resolve(__dirname, '../..');
   const mainSrc = fs.readFileSync(path.join(root, 'src/main/main.ts'), 'utf8');
-  const bridgeSrc = fs.readFileSync(path.join(root, 'src/gui-v3/bridge.cjs'), 'utf8');
+  const bridgeSrc = fs.readFileSync(path.join(root, 'src/gui-v3/bridge.cts'), 'utf8');
   assert.match(mainSrc, /let nativeTrayStarting = false;/);
   assert.match(mainSrc, /eventBus\?\.publish\('tray:state'/);
   assert.match(

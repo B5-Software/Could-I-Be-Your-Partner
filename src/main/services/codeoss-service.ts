@@ -312,19 +312,20 @@ const { t: _t } = require('../../shared/i18n.cjs') as {
 
 const fs = require('node:fs') as typeof import('node:fs');
 const path = require('node:path') as typeof import('node:path');
-const { assetsPath } = require('../../shared/repo-paths') as {
+const { assetsPath, APP_ROOT } = require('../../shared/repo-paths') as {
+  APP_ROOT: string;
   assetsPath: (...segments: string[]) => string;
 };
 const crypto = require('node:crypto') as typeof import('node:crypto');
 const { pathToFileURL, fileURLToPath } = require('node:url') as typeof import('node:url');
 const { app, BrowserWindow, WebContentsView, protocol, nativeTheme, session, ipcMain } =
   require('electron') as ElectronModuleLike;
-const lock = require('../../../integrations/codeoss/runtime-lock.json') as {
+const lock = require(path.join(APP_ROOT, 'integrations/codeoss/runtime-lock.json')) as {
   commit: string;
   version: string;
   vscodeVersion: string;
 };
-const { workbenchColors } = require('../../../integrations/codeoss/theme.cjs') as {
+const { workbenchColors } = require(path.join(APP_ROOT, 'integrations/codeoss/theme.cjs')) as {
   workbenchColors: (data: unknown) => Record<string, string>;
 };
 const { VmFs } = require('../vm/vm-fs') as {

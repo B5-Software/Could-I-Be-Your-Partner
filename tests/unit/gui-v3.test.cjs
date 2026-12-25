@@ -24,13 +24,24 @@ test('V3 uses the V2 category help, readable controls, units and per-script font
   const field = (key) => fields.find((f) => f.path === key);
   assert.equal(field('autoApproveSensitive'), undefined);
   assert.equal(field('approval.defaultPolicy').value, 'ask');
-  assert.deepEqual(field('approval.defaultPolicy').options.map(o => o.value), ['ask', 'assist', 'full']);
+  assert.deepEqual(
+    field('approval.defaultPolicy').options.map((o) => o.value),
+    ['ask', 'assist', 'full'],
+  );
   assert.match(field('approval.reviewer').help, /独立上下文/);
   assert.equal(field('approval.reviewer').value, 'llm');
-  assert.deepEqual(field('agent.toolCallStrategy').options.map(o => o.value), ['balanced','parallel','sequential']);
+  assert.deepEqual(
+    field('agent.toolCallStrategy').options.map((o) => o.value),
+    ['balanced', 'parallel', 'sequential'],
+  );
   assert.equal(field('agent.toolCallStrategy').value, 'balanced');
   assert.equal(field('contextCompaction.limitSummaryTokens').value, 'false');
-  for (const key of ['semanticSummary', 'pruneToolResults', 'decisionPruning', 'truncateOnOverflow']) {
+  for (const key of [
+    'semanticSummary',
+    'pruneToolResults',
+    'decisionPruning',
+    'truncateOnOverflow',
+  ]) {
     const row = field('contextCompaction.' + key);
     assert.equal(row.category, 'context');
     assert.equal(row.value, String(key === 'semanticSummary'));
@@ -99,10 +110,10 @@ test('V2 and V3 share localized overview limits without translating a model name
     );
     for (const n of [50000, 100, 3, 7])
       assert.ok(values.budget.includes(number.format(n)), values.budget);
-      if (lang !== 'zh-CN')
-        for (const [key, value] of Object.entries(values)) {
-          if (key !== 'llm') assert.doesNotMatch(value, /[\p{Script=Han}{}]/u);
-        }
+    if (lang !== 'zh-CN')
+      for (const [key, value] of Object.entries(values)) {
+        if (key !== 'llm') assert.doesNotMatch(value, /[\p{Script=Han}{}]/u);
+      }
   }
   require('../../src/shared/i18n.cjs').setLanguage('zh-CN');
 });
@@ -1075,7 +1086,9 @@ test('rust V3 UI contains no workbench escape hatches or stubs and all static IP
   }
   const bridgeDir = path.resolve(__dirname, '../../src/gui-v3');
   const missing = [];
-  for (const file of fsSync.readdirSync(bridgeDir).filter((f) => f.endsWith('.cjs'))) {
+  for (const file of fsSync
+    .readdirSync(bridgeDir)
+    .filter((f) => f.endsWith('.cts') || f.endsWith('.ts'))) {
     const src = fsSync.readFileSync(path.join(bridgeDir, file), 'utf8');
     for (const re of [/\bipc\(\s*'([^']+)'/g, /call\(\s*'ipc:invoke'\s*,\s*'([^']+)'/g]) {
       let m;
@@ -1243,7 +1256,10 @@ test('V3 IME loads V2 dictionaries only on input and persists only completed sel
     const latin = await invoke('prefix', { mode, prefix: 'a', token });
     assert.ok(latin.keyboard.pages > 1, mode);
     assert.equal((await invoke('next', { mode, token })).keyboard.page, 1);
-    assert.deepEqual((await invoke('previous', { mode, token })).keyboard.words, latin.keyboard.words);
+    assert.deepEqual(
+      (await invoke('previous', { mode, token })).keyboard.words,
+      latin.keyboard.words,
+    );
   }
   assert.equal((await invoke('clear_db')).count, 0);
   keyboard.shutdown();
@@ -1458,7 +1474,15 @@ test('chat select initializes session and emits session_models, and home include
               { id: 'off', label: '关闭' },
               { id: 'high', label: '高' },
             ],
-            entries: [{ id: 'e1', label: 'Model One', model: 'm1', provider: 'openai-compat', default: true }],
+            entries: [
+              {
+                id: 'e1',
+                label: 'Model One',
+                model: 'm1',
+                provider: 'openai-compat',
+                default: true,
+              },
+            ],
           };
         }
         return {};
@@ -1485,7 +1509,11 @@ test('updates section handles no releases found without wiping section into load
     async (method, channel) => {
       if (method === 'getSettings') return { updates: { channel: 'stable' } };
       if (method === 'ipc:invoke' && channel === 'updates:status') {
-        return { phase: 'idle', currentVersion: '1.10.0-alpha.11', installation: { source: 'development' } };
+        return {
+          phase: 'idle',
+          currentVersion: '1.10.0-alpha.11',
+          installation: { source: 'development' },
+        };
       }
       if (method === 'ipc:invoke' && channel === 'updates:check') {
         return { ok: false, current: '1.10.0-alpha.11', error: 'no releases found' };
@@ -1494,7 +1522,11 @@ test('updates section handles no releases found without wiping section into load
     },
     (f) => frames.push(f),
   );
-  await bridge.command({ op: 'settings_section_action', category: 'updates', action: 'updates-check' });
+  await bridge.command({
+    op: 'settings_section_action',
+    category: 'updates',
+    action: 'updates-check',
+  });
   const rich = frames.find((f) => f.type === 'rich_section')?.section;
   assert.ok(rich);
   assert.equal(rich.title, '软件更新');
@@ -1537,7 +1569,12 @@ test('rows emit structured attachments without embedding arrow lines and keep at
         content: '这是什么',
         metadata: {
           attachments: [
-            { name: 'BondInk-2.1.3-x64.img.gz', path: 'C:/tmp/BondInk-2.1.3-x64.img.gz', size: 204800, isImage: false },
+            {
+              name: 'BondInk-2.1.3-x64.img.gz',
+              path: 'C:/tmp/BondInk-2.1.3-x64.img.gz',
+              size: 204800,
+              isImage: false,
+            },
           ],
         },
       },
@@ -1560,7 +1597,12 @@ test('rows emit structured attachments without embedding arrow lines and keep at
   assert.equal(result[0].text, '这是什么');
   assert.ok(!result[0].text.includes('↳'));
   assert.deepEqual(result[0].attachments, [
-    { name: 'BondInk-2.1.3-x64.img.gz', path: 'C:/tmp/BondInk-2.1.3-x64.img.gz', size: 204800, isImage: false },
+    {
+      name: 'BondInk-2.1.3-x64.img.gz',
+      path: 'C:/tmp/BondInk-2.1.3-x64.img.gz',
+      size: 204800,
+      isImage: false,
+    },
   ]);
   assert.equal(result[0].images, undefined);
   assert.equal(result[1].text, '');
@@ -1594,7 +1636,13 @@ test('makeBridge renders real-time tool-call events and deduplicates once persis
   await bridge.command({ op: 'new' });
   frames.length = 0;
 
-  bridge.event({ type: 'tool-call', key: 'v3:live', name: 'runSubAgent', status: 'running', callId: 'sub-1' });
+  bridge.event({
+    type: 'tool-call',
+    key: 'v3:live',
+    name: 'runSubAgent',
+    status: 'running',
+    callId: 'sub-1',
+  });
   bridge.event({
     type: 'tool-call',
     key: 'v3:live',
@@ -1626,27 +1674,34 @@ test('makeBridge renders real-time tool-call events and deduplicates once persis
 });
 
 test('V3 reads array todos, accepts shared revisions and ignores obsolete loads', async () => {
-  let data = [{id:7, text:'shared', done:false}];
+  let data = [{ id: 7, text: 'shared', done: false }];
   const frames = [];
-  const bridge = makeBridge(async method => {
-    assert.equal(method, 'getTodos');
-    return data;
-  }, frame => frames.push(frame), 'v3:shared-todos');
-  await bridge.command({op:'todo_load'});
-  assert.deepEqual(frames.at(-1).items, [{id:'7',text:'shared',done:false}]);
+  const bridge = makeBridge(
+    async (method) => {
+      assert.equal(method, 'getTodos');
+      return data;
+    },
+    (frame) => frames.push(frame),
+    'v3:shared-todos',
+  );
+  await bridge.command({ op: 'todo_load' });
+  assert.deepEqual(frames.at(-1).items, [{ id: '7', text: 'shared', done: false }]);
   const deferred = Promise.withResolvers();
   data = deferred.promise;
-  const loading = bridge.command({op:'todo_load'});
-  bridge.event({type:'todo', items:[{id:7,text:'shared',done:true}]});
+  const loading = bridge.command({ op: 'todo_load' });
+  bridge.event({ type: 'todo', items: [{ id: 7, text: 'shared', done: true }] });
   deferred.resolve([]);
   await loading;
-  assert.deepEqual(frames.at(-1).items, [{id:'7',text:'shared',done:true}]);
+  assert.deepEqual(frames.at(-1).items, [{ id: '7', text: 'shared', done: true }]);
 });
 
 test('V3 separates a short current run from a long cumulative session and hides legacy hot-input markers', () => {
   const { sessionStats } = require('../../src/gui-v3/session-stats.cjs');
   const started = Date.now() - 5200;
-  const stats = sessionStats({ busy: true }, { workingMs: 7_200_000, workStartAt: started, runStartedAt: started });
+  const stats = sessionStats(
+    { busy: true },
+    { workingMs: 7_200_000, workStartAt: started, runStartedAt: started },
+  );
   assert.equal(stats.working_ms - stats.run_ms, 7_200_000);
   assert.equal(stats.ticking, true);
   assert.ok(stats.run_ms >= 5200 && stats.run_ms < 6500);
@@ -1654,76 +1709,138 @@ test('V3 separates a short current run from a long cumulative session and hides 
   assert.equal(idle.working_ms, 7_205_000);
   assert.equal(idle.run_ms, 5000);
   assert.equal(idle.ticking, false);
-  const messages = rows({messages:[
-    {role:'user',content:'【用户追加消息】现在咋样了'},
-    {role:'user',content:'【用户追加消息】test',metadata:{displayContent:'literal test'}},
-    {role:'assistant',content:'【用户追加消息】literal'},
-  ]});
-  assert.deepEqual(messages.map(m => m.text), ['现在咋样了','literal test','【用户追加消息】literal']);
+  const messages = rows({
+    messages: [
+      { role: 'user', content: '【用户追加消息】现在咋样了' },
+      {
+        role: 'user',
+        content: '【用户追加消息】test',
+        metadata: { displayContent: 'literal test' },
+      },
+      { role: 'assistant', content: '【用户追加消息】literal' },
+    ],
+  });
+  assert.deepEqual(
+    messages.map((m) => m.text),
+    ['现在咋样了', 'literal test', '【用户追加消息】literal'],
+  );
 });
 
 test('native message editing binds history IDs, counts hidden tool pairs and refreshes only after commit', async () => {
   const { planMessageEdit } = require('../../src/main/services/message-edit');
   let messages = [
     { role: 'user', content: 'first', metadata: { messageId: 'user' } },
-    { role: 'assistant', content: '', tool_calls: [{id:'call'}], metadata: {messageId:'owner'} },
-    { role: 'tool', content: 'result', tool_call_id:'call', metadata: {messageId:'reply'} },
-    { role: 'user', content: '【用户追加消息】hello', metadata: {messageId:'hot'} },
-    { role: 'assistant', content: 'ok', metadata: {messageId:'answer'} },
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ id: 'call' }],
+      metadata: { messageId: 'owner' },
+    },
+    { role: 'tool', content: 'result', tool_call_id: 'call', metadata: { messageId: 'reply' } },
+    { role: 'user', content: '【用户追加消息】hello', metadata: { messageId: 'hot' } },
+    { role: 'assistant', content: 'ok', metadata: { messageId: 'answer' } },
   ];
-  const history = {getHistoryMessages:()=>messages, get messages() {return messages}};
+  const history = {
+    getHistoryMessages: () => messages,
+    get messages() {
+      return messages;
+    },
+  };
   let edits = 0;
-  const frames = [], view = () => ({ session: {key:'t',mode:'chat'}, messages });
-  const bridge = makeBridge(async (method, key, ids, scope) => {
-    if (method === 'getView') return view();
-    if (method === 'listSessions' || method === 'listHistory') return [];
-    if (method === 'getMessageEditPlan') return planMessageEdit(history, ids, scope);
-    if (method === 'editMessages') {
-      const plan = planMessageEdit(history, ids, scope);
-      edits++;
-      if (scope === 'context') {
-        for (const m of messages) if (plan.ids.includes(m.metadata.messageId)) m.metadata.contextExcluded = true;
-      } else messages = messages.filter(m => !plan.ids.includes(m.metadata.messageId));
-      return {ok:true, view:view()};
-    }
-    return {};
-  }, f => frames.push(f), 't');
-  await bridge.command({op:'new'});
-  const chat = () => frames.findLast(f=>f.type==='view');
+  const frames = [],
+    view = () => ({ session: { key: 't', mode: 'chat' }, messages });
+  const bridge = makeBridge(
+    async (method, key, ids, scope) => {
+      if (method === 'getView') return view();
+      if (method === 'listSessions' || method === 'listHistory') return [];
+      if (method === 'getMessageEditPlan') return planMessageEdit(history, ids, scope);
+      if (method === 'editMessages') {
+        const plan = planMessageEdit(history, ids, scope);
+        edits++;
+        if (scope === 'context') {
+          for (const m of messages)
+            if (plan.ids.includes(m.metadata.messageId)) m.metadata.contextExcluded = true;
+        } else messages = messages.filter((m) => !plan.ids.includes(m.metadata.messageId));
+        return { ok: true, view: view() };
+      }
+      return {};
+    },
+    (f) => frames.push(f),
+    't',
+  );
+  await bridge.command({ op: 'new' });
+  const chat = () => frames.findLast((f) => f.type === 'view');
   const key = chat().key;
-  assert.deepEqual(chat().messages.filter(m=>m.editable).map(m=>m.id), ['user','reply','hot','answer']);
-  assert.equal(rows({pendingHotMessages:[{text:'draft'}]})[0].editable, undefined);
-  await bridge.command({op:'msg_manager_load',key,revision:1});
+  assert.deepEqual(
+    chat()
+      .messages.filter((m) => m.editable)
+      .map((m) => m.id),
+    ['user', 'reply', 'hot', 'answer'],
+  );
+  assert.equal(rows({ pendingHotMessages: [{ text: 'draft' }] })[0].editable, undefined);
+  await bridge.command({ op: 'msg_manager_load', key, revision: 1 });
   const list = frames.at(-1).items;
-  assert.equal(list.length,5);
+  assert.equal(list.length, 5);
   assert.equal(list[3].content, 'hello');
-  await bridge.command({op:'msg_manager_preview',key,revision:2,ids:['reply'],scope:'context'});
+  await bridge.command({
+    op: 'msg_manager_preview',
+    key,
+    revision: 2,
+    ids: ['reply'],
+    scope: 'context',
+  });
   assert.equal(frames.at(-1).revision, 2);
-  assert.match(frames.at(-1).text,/1\D+2\D+2\D+1/);
-  await bridge.command({op:'msg_manager_apply',key,revision:2,ids:['reply'],scope:'context'});
-  assert.equal(chat().messages.find(m=>m.id==='reply').excluded,true);
-  await bridge.command({op:'msg_manager_preview',key,revision:3,ids:['user'],scope:'both',fromHere:true});
+  assert.match(frames.at(-1).text, /1\D+2\D+2\D+1/);
+  await bridge.command({
+    op: 'msg_manager_apply',
+    key,
+    revision: 2,
+    ids: ['reply'],
+    scope: 'context',
+  });
+  assert.equal(chat().messages.find((m) => m.id === 'reply').excluded, true);
+  await bridge.command({
+    op: 'msg_manager_preview',
+    key,
+    revision: 3,
+    ids: ['user'],
+    scope: 'both',
+    fromHere: true,
+  });
   const ids = frames.at(-1).ids;
-  assert.deepEqual(ids,['user','owner','reply','hot','answer']);
-  await bridge.command({op:'msg_manager_apply',key:key+'old',revision:3,ids,scope:'both'});
+  assert.deepEqual(ids, ['user', 'owner', 'reply', 'hot', 'answer']);
+  await bridge.command({
+    op: 'msg_manager_apply',
+    key: key + 'old',
+    revision: 3,
+    ids,
+    scope: 'both',
+  });
   assert.equal(frames.at(-1).type, 'msg_manager_error');
-  assert.equal(edits,1);
-  await bridge.command({op:'msg_manager_apply',key,revision:3,ids,scope:'both'});
-  assert.equal(frames.at(-1).type,'msg_manager_saved');
-  assert.deepEqual(chat().messages,[]);
+  assert.equal(edits, 1);
+  await bridge.command({ op: 'msg_manager_apply', key, revision: 3, ids, scope: 'both' });
+  assert.equal(frames.at(-1).type, 'msg_manager_saved');
+  assert.deepEqual(chat().messages, []);
 });
 
 test('native desktop invitations wait for the correct answer, launch once and cancel with their session', async () => {
-  const { handleDesktopToolCall, handlePanelsOp, createPanelsState, cancelGames } = require('../../src/gui-v3/panels-bridge.cjs');
+  const {
+    handleDesktopToolCall,
+    handlePanelsOp,
+    createPanelsState,
+    cancelGames,
+  } = require('../../src/gui-v3/panels-bridge.cjs');
   const tools = require('../../src/main/core/desktop-tools')({ handle() {} }, () => null);
   const endpoint = require('../../src/main/core/desktop-endpoint')({ desktopTools: tools });
-  const frames = [], panelsState = createPanelsState();
-  const write = f => frames.push(f);
+  const frames = [],
+    panelsState = createPanelsState();
+  const write = (f) => frames.push(f);
   const ctx = { panelsState, write, getKey: () => 'v3:fixture', getMode: () => 'chat' };
   const host = endpoint.connect((channel, call) => {
     assert.equal(channel, 'window:toolCall');
-    Promise.resolve(handleDesktopToolCall(call, write, panelsState)).then(
-      result => desktop('result', call.id, result));
+    Promise.resolve(handleDesktopToolCall(call, write, panelsState)).then((result) =>
+      desktop('result', call.id, result),
+    );
   });
   const desktop = (...args) => host.request('window:toolHost', ...args);
   desktop('ready');
@@ -1738,7 +1855,11 @@ test('native desktop invitations wait for the correct answer, launch once and ca
   assert.equal(frames[0].agentCount, 3);
   await handlePanelsOp('game_response', { id: 'not-this-game', accepted: true }, ctx);
   assert.equal(panelsState.invites.size, 2);
-  await handlePanelsOp('game_response', { id: frames[0].id, accepted: true, launched: true, agentCount: 4 }, ctx);
+  await handlePanelsOp(
+    'game_response',
+    { id: frames[0].id, accepted: true, launched: true, agentCount: 4 },
+    ctx,
+  );
   assert.deepEqual(await first, { ok: true, accepted: true, launched: true, agentCount: 4 });
   assert.equal(frames[1].name, 'flyingflower');
   await handlePanelsOp('game_response', { id: frames[1].id, accepted: false }, ctx);

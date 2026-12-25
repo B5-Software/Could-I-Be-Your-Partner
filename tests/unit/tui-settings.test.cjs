@@ -25,7 +25,14 @@ const { COMMANDS } = require(path.join(root, 'src/tui/commands.js'));
 
 function collectKeys() {
   const keys = new Set();
-  for (const file of ['app.js', 'views.js', 'commands.js', 'config.js', 'questionnaire.js', 'transcript-search.js']) {
+  for (const file of [
+    'app.ts',
+    'views.ts',
+    'commands.ts',
+    'config.ts',
+    'questionnaire.ts',
+    'transcript-search.ts',
+  ]) {
     const src = fs.readFileSync(path.join(root, 'src/tui', file), 'utf8');
     for (const m of src.matchAll(/\bt\(\s*'(ui\.tui\.[A-Za-z0-9_.]+)'/g)) keys.add(m[1]);
     // 派生键：t('ui.tui.cmd.' + cmd.name) 等
@@ -85,10 +92,7 @@ test('t()：纯 KV 查词（zh-CN/en/de），缺键返回 key，支持全局词�
 
   // 占位符填充
   setLanguage('en');
-  assert.equal(
-    t('ui.tui.switchedToSession', { title: 'X' }),
-    'switched to session X',
-  );
+  assert.equal(t('ui.tui.switchedToSession', { title: 'X' }), 'switched to session X');
 
   // 全局词典兜底（GUI 共用键）
   setGlobalTranslator((key) => (key === 'ui.shared.x' ? 'GLOBAL' : key));

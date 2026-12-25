@@ -1451,7 +1451,9 @@
   });
   ipcMain.handle(
     'codeoss:version',
-    () => require('../../integrations/codeoss/runtime-lock.json').vscodeVersion,
+    () =>
+      require(require('node:path').join(APP_ROOT, 'integrations/codeoss/runtime-lock.json'))
+        .vscodeVersion,
   );
   ipcMain.handle('codeoss:changes', (_, action = 'list', id) =>
     codeOSSService.request('ide.changes', { action, id }),
@@ -3357,17 +3359,15 @@
   async function syncOwnerAgents() {
     if (!agentRuntime) return;
     await pluginManager.syncAgents(
-      agentRuntime
-        .listSessions()
-        .map((s: any) => ({
-          key: agentRuntime.sessions.get(s.key)?.agent.messagingId || s.key,
-          runtimeKey: s.key,
-          id: s.conversationId || s.key,
-          mode: s.mode,
-          title: s.title,
-          cwd: s.workspacePath,
-          status: s.status,
-        })),
+      agentRuntime.listSessions().map((s: any) => ({
+        key: agentRuntime.sessions.get(s.key)?.agent.messagingId || s.key,
+        runtimeKey: s.key,
+        id: s.conversationId || s.key,
+        mode: s.mode,
+        title: s.title,
+        cwd: s.workspacePath,
+        status: s.status,
+      })),
     );
   }
   ipcMain.handle('ds:agentsSync', async (_, entries) => {

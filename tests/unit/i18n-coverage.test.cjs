@@ -323,8 +323,8 @@ test('literal localization keys resolve in all locales across renderer, V3, TUI,
 
   // V3 Bridge & TUI
   for (const file of [
-    ...walkFiles('src/gui-v3', (f) => f.endsWith('.cjs')),
-    ...walkFiles('src/tui', (f) => f.endsWith('.js')),
+    ...walkFiles('src/gui-v3', (f) => f.endsWith('.cts') || f.endsWith('.ts')),
+    ...walkFiles('src/tui', (f) => f.endsWith('.ts')),
   ]) {
     const src = stripJsComments(fs.readFileSync(file, 'utf8'));
     for (const [, key] of src.matchAll(
@@ -390,10 +390,10 @@ test('zero hardcoded UI Han string literals across V3 Rust, V3 bridge, TUI, rend
 
   // 2. V3 bridge & TUI
   for (const file of [
-    ...walkFiles('src/gui-v3', (f) => f.endsWith('.cjs')),
-    ...walkFiles('src/tui', (f) => f.endsWith('.js')),
+    ...walkFiles('src/gui-v3', (f) => f.endsWith('.cts') || f.endsWith('.ts')),
+    ...walkFiles('src/tui', (f) => f.endsWith('.ts')),
   ]) {
-    const found = collectAstHanLiterals(fs.readFileSync(file, 'utf8'));
+    const found = collectAstHanLiterals(fs.readFileSync(file, 'utf8'), { isTypeScript: true });
     for (const h of found) hits.push([file, h.slice(0, 60)]);
   }
 
