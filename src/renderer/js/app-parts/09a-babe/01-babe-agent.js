@@ -74,7 +74,7 @@
         else if (type === 'present-file' && sessionManager) {
           const session = sessionManager.getByAgent(ag);
           if (session) sessionManager.bufferUiEvent(session, { type: 'present-file', data });
-          sendAppNotification('present', 'Agent 向您呈递文件', data?.title || data?.filename || '请查看文件内容');
+          sendAppNotification('present', t('js.02agentcallbacks.5cf7faa4'), data?.title || data?.filename || t('js.02agentcallbacks.8c450424'));
         }
         return;
       }
@@ -190,7 +190,7 @@
           break;
         case 'present-file':
           addFilePresentCard(data);
-          sendAppNotification('present', 'Agent 向您呈递文件', data?.title || data?.filename || '请查看文件内容');
+          sendAppNotification('present', t('js.02agentcallbacks.5cf7faa4'), data?.title || data?.filename || t('js.02agentcallbacks.8c450424'));
           break;
         case 'relationship-change':
           renderBabeRelationship(data);

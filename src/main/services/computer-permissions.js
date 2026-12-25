@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 
 function createComputerPermissions({
   platform,
@@ -58,7 +59,7 @@ function createComputerPermissions({
       appName: app.getName(),
       restartMayBeRequired: screen !== 'granted' || accessibility !== 'granted',
       guidance:
-        '在系统设置 → 隐私与安全性中，为当前运行的应用开启「辅助功能」及「屏幕与系统音频录制」。开发模式需授权 Electron；安装版需授权 CIBYP。修改后重新检测，系统尚未刷新时退出并重启应用。',
+        _t('main.service.computer.macPermHint'),
     };
   }
   function check(kind) {
@@ -69,7 +70,7 @@ function createComputerPermissions({
         ok: false,
         code: 'computer_backend_unavailable',
         error:
-          'macOS 原生控制模块未就绪。开发环境运行 npm run build:computer；安装版请使用包含该模块的新版本。',
+          _t('main.service.computer.macModuleMissing'),
         permissions: current,
       };
     if (

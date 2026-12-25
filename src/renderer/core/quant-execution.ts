@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-import labels from '../../shared/quant-execution-labels.json';
+import { panelGetter, t as i18nT } from './i18n';
 import {
   executionAmount,
   executionPercent,
@@ -18,7 +18,7 @@ import {
 } from '../../shared/quant-execution-types';
 import { walletStatus } from './wallet-panel';
 import { attachFormWizard, closeIconSvg, wizardLocale, wizardText } from './wizard-dialog';
-type Key = keyof typeof labels.zh;
+type Key = string;
 type Options = {
   id: string;
   venue: string;
@@ -33,9 +33,8 @@ const esc = (value: unknown) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
   );
 export function openLiveExecution(options: Options): HTMLDialogElement {
-  const language = () =>
-    options.language().startsWith('de') ? 'de' : options.language().startsWith('en') ? 'en' : 'zh';
-  const t = (key: Key) => labels[language()][key];
+  const language = () => options.language();
+  const t = panelGetter('quantExecution', options.language());
   const status = (value: string) => walletStatus(options.language(), value);
   const button = (key: Key, action: string, extra = '') =>
     '<button type="button" data-le="' + action + '" ' + extra + '>' + esc(t(key)) + '</button>';
@@ -55,7 +54,7 @@ export function openLiveExecution(options: Options): HTMLDialogElement {
       ? ['Funds & side', 'Schedule & slices', 'Protection & review']
       : wizLocale === 'de'
         ? ['Mittel & Seite', 'Zeitplan & Tranchen', 'Schutz & Prüfung']
-        : ['资金与方向', '拆单与调度', '触发保护与核对'];
+        : [i18nT('core.quantexecution.ac91d402'), i18nT('core.quantexecution.ea9b5d15'), i18nT('core.quantexecution.61db15ae')];
   const dialog = document.createElement('dialog');
   dialog.className = 'quant-dialog le-dialog';
   dialog.innerHTML =

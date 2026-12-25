@@ -1,14 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
 
-const express = require('express');
-const expressWs = require('express-ws');
 const crypto = require('node:crypto');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const bcrypt = require('bcryptjs');
-const { TOTP, Secret } = require('otpauth');
 const wire = require('../../shared/wire-values');
 
 const ROOT = path.resolve(__dirname, '../../..');
@@ -103,18 +99,37 @@ class BackendServer {
   }
 
   trimRequests() {
-    const expireBefore = Date.now() - 600000;
+    const now = Date.now();
+    const expireBefore = now - 600000;
+    const replyExpireBefore = now - 60000;
     for (const [id, entry] of this.requests) {
       if (entry.pending) continue;
       if (entry.finishedAt < expireBefore || this.requests.size > 512) {
         this.requestBytes -= entry.bytes || 0;
         this.requests.delete(id);
-      } else if (this.requestBytes > RPC_CACHE_BYTES && entry.reply !== undefined) {
+      } else if (
+        entry.reply !== undefined &&
+        (this.requestBytes > RPC_CACHE_BYTES || entry.finishedAt < replyExpireBefore)
+      ) {
         this.requestBytes -= entry.bytes;
         entry.bytes = 0;
         entry.reply = undefined;
       }
     }
+  }
+
+  ensureSessionSweep() {
+    if (this.sessionSweep || !this.server) return;
+    this.sessionSweep = setInterval(() => {
+      this.trimRequests();
+      const now = Date.now();
+      for (const [token, session] of this.sessions) if (session.expires < now) this.revoke(token);
+      if (this.sessions.size === 0 && this.requests.size === 0) {
+        clearInterval(this.sessionSweep);
+        this.sessionSweep = null;
+      }
+    }, 30000);
+    this.sessionSweep.unref();
   }
 
   revoke(token) {
@@ -158,18 +173,28 @@ class BackendServer {
     // Raw model transport is internal; clients receive the normalized Agent
     // callbacks instead. Do not retain two copies of each streamed token.
     if (/^llm:/.test(channel)) return;
+    // Skip serialization and replay buffering until HTTP/WS routes are mounted.
+    if (!this.wss) {
+      ++this.sequence;
+      return;
+    }
     let encoded;
     try {
       encoded = JSON.stringify({ sequence: ++this.sequence, channel, payload }, wire.replacer);
     } catch {
       return;
     }
-    if (!/^(?:voice:tts-|voice:hotkey-toggle$|voicebar:wake-hit$|voice-capture:control$)/.test(channel)) {
-      this.events.push({ sequence: this.sequence, encoded });
-      this.eventBytes += Buffer.byteLength(encoded);
+    if (
+      !/^(?:voice:tts-|voice:hotkey-toggle$|voicebar:wake-hit$|voice-capture:control$)/.test(
+        channel,
+      )
+    ) {
+      const bytes = Buffer.byteLength(encoded);
+      this.events.push({ sequence: this.sequence, encoded, bytes });
+      this.eventBytes += bytes;
     }
     while (this.events.length > 2048 || this.eventBytes > 4 * 1024 * 1024)
-      this.eventBytes -= Buffer.byteLength(this.events.shift().encoded);
+      this.eventBytes -= this.events.shift().bytes;
     for (const ws of this.clients) {
       if (ws.readyState !== 1) continue;
       if (!ws.authorize()) {
@@ -181,19 +206,11 @@ class BackendServer {
     }
   }
 
-  async start({ host = '127.0.0.1', port = 0 } = {}) {
-    if (this.server) return this.address;
+  installRoutes(server) {
+    const express = require('express');
+    const expressWs = require('express-ws');
     const app = express();
-    const server = http.createServer(
-      {
-        headersTimeout: 10000,
-        requestTimeout: 300000,
-        keepAliveTimeout: 5000,
-        connectionsCheckingInterval: 5000,
-      },
-      app,
-    );
-    server.maxConnections = 256;
+    server.on('request', app);
     const ws = expressWs(app, server, {
       wsOptions: { maxPayload: 65536, perMessageDeflate: false },
     });
@@ -370,8 +387,9 @@ class BackendServer {
             typeof password === 'string' &&
             password.length < 4096 &&
             !!config.passwordHash &&
-            (await bcrypt.compare(password, config.passwordHash));
+            (await require('bcryptjs').compare(password, config.passwordHash));
           if (valid && config.enable2FA) {
+            const { TOTP, Secret } = require('otpauth');
             valid =
               new TOTP({
                 secret: Secret.fromBase32(config.totpSecret),
@@ -393,6 +411,7 @@ class BackendServer {
         for (const [key, value] of this.sessions) if (value.expires < Date.now()) this.revoke(key);
         if (this.sessions.size >= 128) this.revoke(this.sessions.keys().next().value);
         this.sessions.set(token, { expires: Date.now() + 86400000 });
+        this.ensureSessionSweep();
         this.attempts.delete(req.socket.remoteAddress);
         res.setHeader(
           'Set-Cookie',
@@ -468,7 +487,9 @@ class BackendServer {
             .json({ error: 'Previous request was processed; reply unavailable' });
         let entry = prior;
         if (!entry) {
-          if ([...this.requests.values()].filter((value) => value.pending).length >= 64)
+          let pendingCount = 0;
+          for (const value of this.requests.values()) if (value.pending) pendingCount++;
+          if (pendingCount >= 64)
             return res.status(429).json({ error: 'Too many pending requests' });
           const sequence = this.sequence;
           entry = { signature, pending: true };
@@ -497,6 +518,7 @@ class BackendServer {
               return reply;
             });
           this.requests.set(requestKey, entry);
+          this.ensureSessionSweep();
           this.trimRequests();
         }
         const reply = entry.pending ? await entry.promise : entry.reply;
@@ -647,11 +669,15 @@ class BackendServer {
       app.get('/login', async (_req, res, next) => {
         try {
           const settings = await this.dispatch({ method: 'getSettings' });
+          const { getPrefixSlice, normalizeLanguage } = require('../../shared/i18n.cjs');
+          const lang = normalizeLanguage(settings.language);
+          const slice = getPrefixSlice('page.webuiLogin');
           const preferences = {
             theme: settings.theme,
-            language: settings.language,
+            language: lang,
             animations: settings.animations !== false,
             enable2FA: !!this.config.enable2FA,
+            translations: slice[lang] || slice.en,
           };
           const html = fs
             .readFileSync(path.join(ROOT, 'src/renderer/pages/webui-login.html'), 'utf8')
@@ -747,9 +773,12 @@ class BackendServer {
           !['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(req.socket.remoteAddress) ||
           !this.ownerCredential(bearerToken(req)) ||
           (this.desktopSockets?.clients.size || 0) >= 16
-        ) return socket.destroy();
+        )
+          return socket.destroy();
         this.desktopSockets ??= new (require('ws').WebSocketServer)({
-          noServer: true, maxPayload: 24 * 1024 * 1024, perMessageDeflate: false,
+          noServer: true,
+          maxPayload: 24 * 1024 * 1024,
+          perMessageDeflate: false,
         });
         return this.desktopSockets.handleUpgrade(req, socket, head, this.desktop.accept);
       }
@@ -792,16 +821,36 @@ class BackendServer {
         return socket.destroy();
       for (const handler of handlers) handler.call(server, req, socket, head);
     });
+  }
+
+  async start({ host = '127.0.0.1', port = 0, deferRoutes = false } = {}) {
+    if (this.server) return this.address;
+    const server = http.createServer({
+      headersTimeout: 10000,
+      requestTimeout: 300000,
+      keepAliveTimeout: 5000,
+      connectionsCheckingInterval: 5000,
+    });
+    server.maxConnections = 256;
+    if (deferRoutes && !this.ui && host === '127.0.0.1') {
+      // Embedded frontends use dispatch directly. Register both HTTP and upgrade
+      // handlers synchronously before Node starts parsing the first local socket.
+      server.prependOnceListener('connection', (socket) => {
+        try {
+          this.installRoutes(server);
+        } catch (error) {
+          socket.destroy();
+          server.close();
+          console.error('Backend route initialization failed', error);
+        }
+      });
+    } else this.installRoutes(server);
     await new Promise((resolve, reject) => {
       server.listen(port, host, resolve);
       server.once('error', reject);
       this.server = server;
     });
-    this.sessionSweep = setInterval(() => {
-      const now = Date.now();
-      for (const [token, session] of this.sessions) if (session.expires < now) this.revoke(token);
-    }, 30000);
-    this.sessionSweep.unref();
+    if (this.sessions.size > 0 || this.requests.size > 0) this.ensureSessionSweep();
     this.address = {
       host,
       port: this.server.address().port,
@@ -818,6 +867,7 @@ class BackendServer {
   async stop() {
     this.unsubscribe?.();
     clearInterval(this.sessionSweep);
+    this.sessionSweep = null;
     for (const socket of this.wss?.clients || []) socket.terminate();
     for (const socket of this.desktopSockets?.clients || []) socket.terminate();
     this.desktopSockets?.close();

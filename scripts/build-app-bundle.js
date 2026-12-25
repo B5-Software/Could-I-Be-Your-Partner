@@ -10,6 +10,8 @@ const root = path.resolve(__dirname, '..');
 const partsDirectory = path.join(root, 'src/renderer/js/app-parts');
 
 async function buildApp() {
+  if (process.platform === 'win32') require('./lib/ime-index.cjs').prepareImeIndex(root);
+  require('./lib/i18n-build.cjs').buildI18nArtifacts(root);
   require('./lib/settings-catalog.cjs').buildSettingsCatalog(root);
   require('./generate-interface-icons.cjs');
   const widgetWorker = await esbuild.build({
@@ -31,9 +33,6 @@ async function buildApp() {
       ';',
     'import builtinAvatarFrames from ' +
       JSON.stringify(path.join(root, 'src/shared/avatar-frames.json')) +
-      ';',
-    'import updateRestartLabels from ' +
-      JSON.stringify(path.join(root, 'src/shared/update-restart-labels.json')) +
       ';',
     'import { mountInteractiveWidget } from ' +
       JSON.stringify(path.join(root, 'src/renderer/core/interactive-widget.ts')) +
@@ -147,6 +146,11 @@ async function buildApp() {
     platform: 'browser',
     format: 'iife',
     target: 'chrome120',
+    define: {
+      CIBYP_BROWSER_DIALOG_LABELS: JSON.stringify(
+        require('../src/shared/i18n.cjs').getPrefixSlice('ui.vmFileDialog'),
+      ),
+    },
   });
   await esbuild.build({
     entryPoints: [path.join(preloadDirectory, 'preload.js')],
@@ -220,6 +224,11 @@ async function buildApp() {
     format: 'cjs',
     target: 'node22',
     external: ['vscode'],
+    define: {
+      CIBYP_CODEOSS_EXT_LABELS: JSON.stringify(
+        require('../src/shared/i18n.cjs').getPrefixSlice('ext.codeoss'),
+      ),
+    },
   });
   await require('./lib/guest-tool-bundle.cjs').buildGuestToolWorker(root);
   console.log(

@@ -14,7 +14,6 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { app, shell, screen, desktopCapturer, nativeImage, systemPreferences } = require('electron');
-const { recognizeImageDetailed } = require('./ocr');
 const { createMacComputer } = require('./services/macos-computer');
 const { createComputerPermissions } = require('./services/computer-permissions');
 const { toDesktopPoint } = require('./services/computer-coordinates');
@@ -561,6 +560,7 @@ function _uiaToElements(tree) {
 
 async function _ocrToElements(workspacePath, options = {}) {
   const capture = await _captureScreen(workspacePath, options);
+  const { recognizeImageDetailed } = require('./ocr');
   const result = await recognizeImageDetailed(capture.path, { engine: options.engine });
   const scaleX = result.resized && result.width ? capture.width / result.width : 1;
   const scaleY = result.resized && result.height ? capture.height / result.height : 1;

@@ -49,7 +49,7 @@
         WebUIMirror.pushDomEvent({ type: 'dom_replace', container: '#page-' + destination, html: loadedPage.innerHTML });
       }).catch(error => {
         console.error('[navigation] Failed to load ' + destination, error);
-        if (loadedPage.classList.contains('active')) showToast('页面加载失败，请重新打开重试', 'error');
+        if (loadedPage.classList.contains('active')) showToast(t('js.15pagenavigation.ef9a2e8b'), 'error');
       }).finally(() => navigationLoads.delete(destination));
       navigationLoads.set(name, task);
     }

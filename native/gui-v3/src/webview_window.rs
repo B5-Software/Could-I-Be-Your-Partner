@@ -59,7 +59,7 @@ pub struct SurfaceSpec {
 const SPECS: &[SurfaceSpec] = &[
     SurfaceSpec {
         page: "skill-editor",
-        title: "Skill 编辑器",
+        title: "v3.window.skillEditor",
         width: 1180,
         height: 820,
         min_width: 880,
@@ -70,7 +70,7 @@ const SPECS: &[SurfaceSpec] = &[
     },
     SurfaceSpec {
         page: "automation-editor",
-        title: "自动化任务编辑器",
+        title: "v3.window.automationTaskEditor",
         width: 1240,
         height: 860,
         min_width: 960,
@@ -81,7 +81,7 @@ const SPECS: &[SurfaceSpec] = &[
     },
     SurfaceSpec {
         page: "sanguosha",
-        title: "三国杀",
+        title: "v3.window.sanguosha",
         width: 1100,
         height: 750,
         min_width: 900,
@@ -92,7 +92,7 @@ const SPECS: &[SurfaceSpec] = &[
     },
     SurfaceSpec {
         page: "flyingflower",
-        title: "飞花令",
+        title: "v3.window.flyingflower",
         width: 1000,
         height: 720,
         min_width: 800,
@@ -103,7 +103,7 @@ const SPECS: &[SurfaceSpec] = &[
     },
     SurfaceSpec {
         page: "undercover",
-        title: "谁是卧底",
+        title: "v3.window.undercover",
         width: 1000,
         height: 720,
         min_width: 800,
@@ -114,7 +114,7 @@ const SPECS: &[SurfaceSpec] = &[
     },
     SurfaceSpec {
         page: "idiom",
-        title: "成语接龙",
+        title: "v3.window.idiom",
         width: 1000,
         height: 720,
         min_width: 800,
@@ -125,7 +125,7 @@ const SPECS: &[SurfaceSpec] = &[
     },
     SurfaceSpec {
         page: "guesscharacter",
-        title: "猜人物",
+        title: "v3.window.guesscharacter",
         width: 1000,
         height: 720,
         min_width: 800,
@@ -136,7 +136,7 @@ const SPECS: &[SurfaceSpec] = &[
     },
     SurfaceSpec {
         page: "cipypcad",
-        title: "CIPYP-CAD",
+        title: "CIBYP-CAD",
         width: 1280,
         height: 800,
         min_width: 900,
@@ -180,7 +180,7 @@ const SPECS: &[SurfaceSpec] = &[
     },
     SurfaceSpec {
         page: "voice-bar",
-        title: "语音控制条",
+        title: "v3.window.voiceBar",
         width: 360,
         height: 68,
         min_width: 300,
@@ -836,7 +836,7 @@ pub fn run_surface(
         CreateWindowExW(
             ex_style,
             class_name.as_ptr(),
-            wide(spec.title).as_ptr(),
+            wide(crate::i18n::tr(spec.title)).as_ptr(),
             style,
             if is_test {
                 -24000
@@ -862,7 +862,16 @@ pub fn run_surface(
         }
         return Err(std::io::Error::last_os_error().into());
     }
+    let mut owned_icons = Vec::new();
     unsafe {
+        if !is_test {
+            let (big, own_big) = crate::app::create_app_icon(GetSystemMetrics(SM_CXICON).clamp(32, 64) as usize);
+            let (small, own_small) = crate::app::create_app_icon(GetSystemMetrics(SM_CXSMICON).clamp(16, 32) as usize);
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG as _, big as _);
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL as _, small as _);
+            if own_big { owned_icons.push(big); }
+            if own_small { owned_icons.push(small); }
+        }
         let dark = query.contains("dark=1") as u32;
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -935,6 +944,9 @@ pub fn run_surface(
     SURFACE.with(|cell| cell.borrow_mut().take());
     drop(host);
     unsafe {
+        for icon in owned_icons {
+            DestroyIcon(icon);
+        }
         CoUninitialize();
     }
     Ok(())

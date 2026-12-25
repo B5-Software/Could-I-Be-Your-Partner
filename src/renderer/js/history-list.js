@@ -306,11 +306,11 @@
     const btnTitle = document.createElement('button');
     btnTitle.type = 'button';
     btnTitle.dataset.f = 'title';
-    btnTitle.textContent = '标题';
+    btnTitle.textContent = t('v3.ui.748d7dc7');
     const btnContent = document.createElement('button');
     btnContent.type = 'button';
     btnContent.dataset.f = 'content';
-    btnContent.textContent = '内容';
+    btnContent.textContent = t('ui.modal.content');
     modeWrap.append(btnTitle, btnContent);
 
     const pagerWrap = document.createElement('span');
@@ -318,14 +318,14 @@
     const btnPrev = document.createElement('button');
     btnPrev.type = 'button';
     btnPrev.dataset.p = 'prev';
-    btnPrev.title = '上一组';
+    btnPrev.title = t('js.historylist.4a19fd38');
     btnPrev.textContent = '‹';
     const pageInfo = document.createElement('span');
     pageInfo.className = 'hs-page-info';
     const btnNext = document.createElement('button');
     btnNext.type = 'button';
     btnNext.dataset.p = 'next';
-    btnNext.title = '下一组';
+    btnNext.title = t('js.historylist.ac0218f2');
     btnNext.textContent = '›';
     pagerWrap.append(btnPrev, pageInfo, btnNext);
     bar.appendChild(modeWrap);
@@ -351,7 +351,7 @@
 
     function updateCount() {
       if (!countEl) return;
-      countEl.textContent = query ? `${total} 条` : '';
+      countEl.textContent = query ? t('js.historylist.2a23e842', { p0: total }) : '';
     }
 
     function delegate() {
@@ -366,11 +366,11 @@
     }
 
     function renderEmpty(message) {
-      listEl.innerHTML = `<div class="empty-state"><i class="fa-solid fa-magnifying-glass"></i><p>${escapeHtml(message || '没有匹配的历史记录')}</p></div>`;
+      listEl.innerHTML = `<div class="empty-state"><i class="fa-solid fa-magnifying-glass"></i><p>${escapeHtml(message || t('js.historylist.dd3fdf09'))}</p></div>`;
     }
 
     function renderBusy() {
-      listEl.innerHTML = '<div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i><p>正在搜索内容…</p></div>';
+      listEl.innerHTML = t('js.historylist.fbe08ffc');
     }
 
     function render() {
@@ -382,7 +382,7 @@
         return;
       }
       if (!items.length) {
-        renderEmpty(field === 'content' ? '没有匹配的内容' : '没有匹配的标题');
+        renderEmpty(field === 'content' ? t('js.historylist.51c77281') : t('js.historylist.45863b9d'));
       } else {
         const html = items.map(it => (field === 'content' && typeof config.renderContentItem === 'function')
           ? config.renderContentItem(it)
@@ -413,7 +413,7 @@
         return;
       }
       if (!window.api || typeof window.api.historySearch !== 'function') {
-        renderEmpty('当前版本不支持内容搜索');
+        renderEmpty(t('js.historylist.38d2bcf6'));
         return;
       }
       renderBusy();
@@ -428,14 +428,14 @@
         });
         if (seq !== requestSeq) return;
         if (!res || !res.ok) {
-          renderEmpty((res && res.error) || '搜索失败');
+          renderEmpty((res && res.error) || t('core.liteeditor.b9786d51'));
           return;
         }
         total = Number(res.total) || 0;
         items = Array.isArray(res.results) ? res.results : [];
       } catch (e) {
         if (seq !== requestSeq) return;
-        renderEmpty('搜索失败：' + (e && e.message ? e.message : e));
+        renderEmpty(t('js.historylist.5c1d60ae') + (e && e.message ? e.message : e));
         return;
       }
       render();

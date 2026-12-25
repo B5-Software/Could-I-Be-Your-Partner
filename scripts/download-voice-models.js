@@ -386,7 +386,7 @@ function downloadModel(m) {
 // 语音模型默认**不下载**（不随安装包分发，改由应用内「设置 → 资源下载」手动下载）。
 // 仅在显式传入 --voice 时下载到 assets/voice-models（维护者本地/离线打包用）。
 const DOWNLOAD_VOICE = process.argv.includes('--voice');
-const DOWNLOAD_ALL_FONTS = process.argv.includes('--all-fonts');
+const DOWNLOAD_ALL_FONTS = process.platform === 'win32' || process.argv.includes('--all-fonts');
 const BUNDLED_FONT_NAMES = new Set(['inter', 'source-sans-3', 'noto-sans']);
 
 function main() {
@@ -405,7 +405,7 @@ function main() {
   } else {
     console.log('[voice-models] 跳过语音模型（不再随包分发；应用内「设置 → 资源下载」手动下载）');
   }
-  // UI 字体：默认仅下载轻量化拉丁字体（约 3.4MB），CJK 大字体按需在应用内高速下载
+  // V3 uses private GDI faces and must have the same fonts as V2, including offline.
   const targetFonts = DOWNLOAD_ALL_FONTS ? FONTS : FONTS.filter(f => BUNDLED_FONT_NAMES.has(f.name));
   console.log(`[ui-fonts] 开始下载 UI 字体（${targetFonts.length}/${FONTS.length}，目标: ${FONT_OUT}）`);
   ensureDir(FONT_OUT);

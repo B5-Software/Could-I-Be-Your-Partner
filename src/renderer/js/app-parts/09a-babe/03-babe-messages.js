@@ -15,7 +15,7 @@
       <div class="babe-msg-body">
         <div class="reasoning-section" style="display:none;">
           <div class="reasoning-header" onclick="this.parentElement.classList.toggle('collapsed')">
-            <i class="fa-solid fa-brain"></i><span>TA 的心声</span>
+            <i class="fa-solid fa-brain"></i><span>TA${t('js.03babemessages.6bf6b6b2')}</span>
             <i class="fa-solid fa-chevron-down reasoning-toggle-icon"></i>
           </div>
           <div class="reasoning-content markdown-body"></div>
@@ -79,7 +79,7 @@
     msgsEl.appendChild(msg);
     if (markdown) window.VirtualScroller.observeBody(msg, content);
     renderMessageAttachments(msg.querySelector('.babe-msg-body'), attachments);
-    if (contextExcluded) { const badge = document.createElement('small'); badge.className = 'message-context-excluded'; badge.textContent = t('ui.messageEdit.excluded','已移出上下文'); msg.querySelector('.babe-msg-body').append(badge); }
+    if (contextExcluded) { const badge = document.createElement('small'); badge.className = 'message-context-excluded'; badge.textContent = t('ui.messageEdit.excluded'); msg.querySelector('.babe-msg-body').append(badge); }
     if (role === 'assistant') renderMessageReasoning(msg.querySelector('.babe-msg-body'), reasoningDisplay);
     window.CibypMessages?.bind(msg, {mode:'babe', role, content});
     scrollChatToBottom(msgsEl);
@@ -95,9 +95,9 @@
     if (data.toolName || data.name) div.dataset.toolName = data.toolName || data.name;
     if (data.callId) div.dataset.callId = data.callId;
     const argsStr = data.args ? JSON.stringify(data.args, null, 2).slice(0, 500) : '';
-    div.innerHTML = `<div class="tool-call-header"><i class="fa-solid fa-wrench"></i> <span>${escapeHtml(i18nGetToolDesc(data.name, data.name || t('ui.tools.unknown', '工具')))}</span></div>` +
+    div.innerHTML = `<div class="tool-call-header"><i class="fa-solid fa-wrench"></i> <span>${escapeHtml(i18nGetToolDesc(data.name, data.name || t('ui.tools.unknown')))}</span></div>` +
       (argsStr ? `<pre class="tool-call-args">${escapeHtml(argsStr)}</pre>` : '') +
-      `<div class="tool-call-status"><i class="fa-solid fa-spinner fa-spin"></i> ${escapeHtml(t('ui.tools.running', '执行中…'))}</div>`;
+      `<div class="tool-call-status"><i class="fa-solid fa-spinner fa-spin"></i> ${escapeHtml(t('ui.tools.running'))}</div>`;
     wireToolDisclosure(div, data.toolName || data.name, data.args);
     rememberInteractiveData(div, data.name, data.args);
     msgsEl.appendChild(div);
@@ -129,7 +129,7 @@
     const ok = data.result?.ok !== false;
     markToolCard(targetCard, !ok);
     statusEl.innerHTML = (ok ? '<i class="fa-solid fa-check"></i> ' : '<i class="fa-solid fa-xmark"></i> ') +
-      escapeHtml(ok ? t('ui.tools.completed', '完成') : t('ui.tools.failed', '失败')) +
+      escapeHtml(ok ? t('ui.tools.completed') : t('ui.tools.failed')) +
       (resultStr ? `<pre class="tool-call-result">${escapeHtml(resultStr.slice(0, 800))}</pre>` : '');
     // 增量推送：更新 Babe 工具调用卡片结果到 WebUI
     if (targetCard.id) {
@@ -161,7 +161,7 @@
     div.id = 'babe-aff-change-' + Date.now();
     const icon = delta > 0 ? 'fa-heart' : 'fa-heart-crack';
     const sign = delta > 0 ? '+' : '';
-    div.innerHTML = `<i class="fa-solid ${icon}"></i> 好感度 ${sign}${delta} → ${newValue}`;
+    div.innerHTML = `<i class="fa-solid ${icon}"></i> ${t('v3.ui.faec75a8')} ${sign}${delta} → ${newValue}`;
     msgsEl.appendChild(div);
     // 增量推送：好感度变化提示追加到 WebUI
     WebUIMirror.pushDomEvent({ type: 'dom_append', container: '#babe-chat-messages', html: div.outerHTML });

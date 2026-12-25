@@ -30,7 +30,7 @@ import { quantText, type QuantLabel } from './quant-text';
 import { executionAmount, signedAmount } from '../../shared/quant-execution-format';
 import { approvalCard, type WalletIntent } from './wallet-panel';
 import { attachFormWizard, wizardLocale, wizardText } from './wizard-dialog';
-import questionnaireLabels from '../../shared/quant-questionnaire-labels.json';
+import { panelText, t } from './i18n';
 
 type Options = {
   request: (action: string, input?: Record<string, unknown>) => Promise<unknown>;
@@ -926,10 +926,7 @@ export class QuantWorkbench {
     this.renderQuestion(question);
   }
   private questionText(key: string): string {
-    const lang = this.options.language().toLowerCase();
-    const table =
-      questionnaireLabels[lang.startsWith('de') ? 'de' : lang.startsWith('en') ? 'en' : 'zh'];
-    return table[key as keyof typeof table] || key;
+    return panelText('quantQuestionnaire', key, this.options.language());
   }
   private renderQuestion(view?: QuantQuestionnaire): void {
     const panel = this.el('[data-quant-question]');
@@ -1583,7 +1580,7 @@ export class QuantWorkbench {
           ? ['Venue & market', 'Name & confirm']
           : loc === 'de'
             ? ['Handelsplatz & Markt', 'Name & Bestätigen']
-            : ['选择场所与市场', '项目命名与确认'];
+            : [t('core.quantworkbench.3a15e455'), t('core.quantworkbench.178e2ba2')];
       const venueCards = [
         {
           id: 'base',
@@ -1594,7 +1591,7 @@ export class QuantWorkbench {
               ? 'Uniswap V3 onchain AMM pool'
               : loc === 'de'
                 ? 'Uniswap-V3 Onchain-AMM-Pool'
-                : 'Uniswap V3 链上 AMM 池',
+                : t('core.quantworkbench.0b7137ef'),
         },
         {
           id: 'base-sepolia',
@@ -1605,7 +1602,7 @@ export class QuantWorkbench {
               ? 'Base testnet AMM sandbox'
               : loc === 'de'
                 ? 'Base-Testnetz AMM-Sandbox'
-                : 'Base 测试网链上沙盒',
+                : t('core.quantworkbench.3ebf7dea'),
         },
         {
           id: 'coinbase',
@@ -1616,7 +1613,7 @@ export class QuantWorkbench {
               ? 'Spot orderbook, REST & FIX 5.0'
               : loc === 'de'
                 ? 'Spot-Orderbuch, REST & FIX 5.0'
-                : '现货订单簿，支持 REST / FIX 5.0',
+                : t('core.quantworkbench.493b9b64'),
         },
         {
           id: 'kraken',
@@ -1627,7 +1624,7 @@ export class QuantWorkbench {
               ? 'Spot market data & archives'
               : loc === 'de'
                 ? 'Spot-Marktdaten & Archive'
-                : '现货行情、盘口与历史归档',
+                : t('core.quantworkbench.eb30ea62'),
         },
       ];
       dialog.innerHTML = `<form method="dialog" class="qw-form"><header><h2>${escape(this.text('new'))}</h2><button type="button" class="quant-close-btn" data-close aria-label="${escape(this.text('close'))}">${icon('close')}</button></header>

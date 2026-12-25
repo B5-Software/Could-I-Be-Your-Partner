@@ -109,7 +109,7 @@
         const div = document.createElement('div');
         div.className = 'avatar-frame-item none-item' + (isSelected ? ' selected' : '');
         div.dataset.frameId = '';
-        div.title = '无头像框';
+        div.title = t('js.04avatarframes.a37e17d9');
         div.innerHTML = '<div class="frame-inner"><i class="fa-solid fa-ban"></i></div>';
         return div;
       };
@@ -152,13 +152,13 @@
           const studio = document.createElement('button');
           studio.type='button';
           studio.className='avatar-studio-open';
-          studio.innerHTML='<i class="fa-solid fa-wand-magic-sparkles"></i> 头像工坊';
+          studio.innerHTML=t('js.04avatarframes.4df354c0');
           studio.onclick=()=>openAvatarStudio(role);
           grid.append(studio);
         }
         const legacy = document.createElement('details');
         legacy.className='avatar-legacy';
-        legacy.innerHTML='<summary>Legacy · 经典头像框</summary><div></div>';
+        legacy.innerHTML=t('js.04avatarframes.2a4cd3b4');
         const old=res.frames.filter(f=>f.legacy);
         legacy.ontoggle=()=>{
           const items=legacy.lastElementChild;

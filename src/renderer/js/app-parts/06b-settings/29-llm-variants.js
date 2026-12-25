@@ -18,8 +18,8 @@
 
   // 动态变体档位：按当前 provider+model 查询可用档位，重绘下拉框并收敛非法值
   const VARIANT_LABEL_FALLBACK = {
-    off: '关闭', auto: '自动（模型默认）', none: '无推理', minimal: '极低',
-    low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高'
+    off: t('ui.common.close'), auto: t('js.29llmvariants.738e1f9f'), none: t('js.29llmvariants.1378b106'), minimal: t('v3.ui.db71a9ec'),
+    low: t('ui.models.effort.low'), medium: t('ui.models.effort.medium'), high: t('ui.models.effort.high'), xhigh: t('js.29llmvariants.1cb58b7b'), max: t('v3.effort.max')
   };
   async function refreshReasoningVariants() {
     const el = document.getElementById('setting-llm-reasoning');
@@ -70,11 +70,11 @@
       try { await saveSettings(s); } catch (_) { /* 忽略保存失败 */ }
       if (typeof window.showToast === 'function') {
         const label = (variants.find(v => v.id === next) || {}).label || next;
-        window.showToast(`当前模型不支持变体「${current}」，已自动调整为「${label}」`, 'info', 4500);
+        window.showToast(t('js.29llmvariants.71b95834', { p0: current, p1: label }), 'info', 4500);
       }
     }
     const hint = el.parentElement?.querySelector('.setting-hint');
-    if (hint) hint.textContent = `当前模型支持：${variants.map(v => v.label).join(' / ')}`;
+    if (hint) hint.textContent = t('js.29llmvariants.e16956aa', { p0: variants.map(v => v.label).join(' / ') });
     return { variants, next };
   }
   window.refreshReasoningVariants = refreshReasoningVariants;

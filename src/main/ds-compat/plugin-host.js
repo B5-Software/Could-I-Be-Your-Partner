@@ -18,7 +18,6 @@ const { pathToFileURL } = require('url');
 const nodePath = require('path');
 const fsp = require('fs/promises');
 const { execution } = require('./execution-context');
-const { validateArgs } = require('./shims/dsh-tools');
 const { ToolRuntime } = require('@deepseek-ai/dsh-tools');
 const { scopeOf } = require('@deepseek-ai/dsh-scope');
 
@@ -121,6 +120,16 @@ class PluginHost {
     return next;
   }
 
+  async initSessions() {
+    if (this.sessionOptions) return;
+    if (!this._sessionInit) {
+      this._sessionInit = require('./service-setup')
+        .setupSessions(this, CibypToolsService)
+        .finally(() => { this._sessionInit = null; });
+    }
+    return this._sessionInit;
+  }
+
   async init() {
     if (this.initialized) return;
     if (this._initializing) return this._initializing;
@@ -133,7 +142,8 @@ class PluginHost {
   }
 
   async _init() {
-    await require('./service-setup').setupServices(this, CibypToolsService);
+    await this.initSessions();
+    await require('./service-setup').setupServices(this);
     this.initialized = true;
   }
 
@@ -503,7 +513,7 @@ class PluginHost {
     let outcome;
     try {
       signal.throwIfAborted();
-      validateArgs(def, args ?? {});
+      require('./shims/dsh-tools').validateArgs(def, args ?? {});
       if (this._activeTools.has(key) && !def.isConcurrencySafe?.(args ?? {}))
         throw Object.assign(new Error('The previous invocation is still running'), {
           code: 'TOOL_BUSY',

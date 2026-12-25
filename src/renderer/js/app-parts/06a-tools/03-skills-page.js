@@ -1,7 +1,7 @@
   // ---- Skills Page ----
   async function importStandardSkillFile(skillMdPath) {
     const readResult = await window.api.readFile(skillMdPath);
-    if (!readResult?.ok) return { ok: false, error: readResult?.error || '读取 SKILL.md 失败' };
+    if (!readResult?.ok) return { ok: false, error: readResult?.error || t('js.03skillspage.e28b84d0') };
 
     const rootDir = getPathDirname(skillMdPath);
     const scripts = await collectSkillScripts(rootDir);
@@ -11,11 +11,11 @@
     const matched = (Array.isArray(existing) ? existing : []).find(s => String(s?.sourcePath || '') === String(skillMdPath));
     if (matched?.id) {
       const updated = await window.api.updateSkill(matched.id, skillPayload);
-      if (updated?.ok === false) return { ok: false, error: updated.error || '更新技能失败' };
+      if (updated?.ok === false) return { ok: false, error: updated.error || t('js.03skillspage.f4c543e7') };
       return { ok: true, mode: 'updated', name: skillPayload.name };
     }
     const created = await window.api.createSkill(skillPayload);
-    if (!created) return { ok: false, error: '创建技能失败' };
+    if (!created) return { ok: false, error: t('js.03skillspage.8049bcd1') };
     return { ok: true, mode: 'created', name: skillPayload.name };
   }
 
@@ -33,7 +33,7 @@
     const allSkills = [...visibleBundled, ...userSkills];
 
     if (allSkills.length === 0) {
-      list.innerHTML = '<div class="empty-state"><i class="fa-solid fa-lightbulb"></i><p>暂无技能，点击上方按钮添加或导入 SKILL.md</p></div>';
+      list.innerHTML = t('js.03skillspage.c83cd6f6');
       return;
     }
     list.innerHTML = allSkills.map(s => {
@@ -41,12 +41,12 @@
       const isOverriding = !isBundled && bundled.some(b => b.name === s.name);
       const iconClass = isBundled ? 'fa-shield-halved' : 'fa-lightbulb';
       const badgeHtml = isBundled
-        ? '<span class="skill-badge skill-badge-builtin">内置</span>'
-        : (isOverriding ? '<span class="skill-badge skill-badge-override">覆盖内置</span>' : '');
+        ? t('js.03skillspage.4ac6cddf')
+        : (isOverriding ? t('js.03skillspage.ccdd1123') : '');
       const actionsHtml = isBundled
-        ? `<button class="btn-icon skill-view" data-id="${escapeHtml(s.id || '')}" title="查看（只读）"><i class="fa-solid fa-eye"></i></button>`
-        : `<button class="btn-icon skill-edit" data-id="${escapeHtml(s.id || '')}" title="编辑"><i class="fa-solid fa-pen-to-square"></i></button>
-           <button class="btn-icon skill-delete" data-id="${s.id}" title="删除"><i class="fa-solid fa-trash-can"></i></button>`;
+        ? `<button class="btn-icon skill-view" data-id="${escapeHtml(s.id || '')}" title="${t('js.03skillspage.f007f322')}"><i class="fa-solid fa-eye"></i></button>`
+        : `<button class="btn-icon skill-edit" data-id="${escapeHtml(s.id || '')}" title="${t('v3.bridge.a7f814c0')}"><i class="fa-solid fa-pen-to-square"></i></button>
+           <button class="btn-icon skill-delete" data-id="${s.id}" title="${t('ui.mcp.remove')}"><i class="fa-solid fa-trash-can"></i></button>`;
       return `
       <div class="skill-card${isBundled ? ' skill-card-builtin' : ''}" data-id="${s.id}">
         <div class="skill-icon"><i class="fa-solid ${iconClass}"></i></div>
@@ -130,7 +130,7 @@
   if (btnImportStandardSkill) {
     btnImportStandardSkill.addEventListener('click', async () => {
       const selectResult = await window.api.openFileDialog({
-        title: '选择标准 Skill 文件（SKILL.md）',
+        title: t('js.03skillspage.94509a7c'),
         multiple: true,
         filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }]
       });
@@ -141,18 +141,18 @@
         try {
           const imported = await importStandardSkillFile(skillPath);
           if (imported.ok) {
-            resultLines.push(`${imported.mode === 'updated' ? '更新' : '导入'}成功：${imported.name}`);
+            resultLines.push(`${imported.mode === 'updated' ? t('ui.settings.tabs.updates') : t('cad.imported')}${t('js.03skillspage.23579efd')}${imported.name}`);
           } else {
-            resultLines.push(`导入失败：${getPathBasename(skillPath)} (${imported.error || '未知错误'})`);
+            resultLines.push(`${t('js.03skillspage.aeec838c')}${getPathBasename(skillPath)} (${imported.error || t('ui.tui.unknownError')})`);
           }
         } catch (e) {
-          resultLines.push(`导入失败：${getPathBasename(skillPath)} (${e.message})`);
+          resultLines.push(t('js.03skillspage.df7677c4', { p0: getPathBasename(skillPath), p1: e.message }));
         }
       }
 
       if (typeof agent.refreshSkillsCatalog === 'function') await agent.refreshSkillsCatalog();
       agent.contextManager.setSystemPrompt(agent.getSystemPrompt());
       loadSkillsPage();
-      addMessage('system', `技能导入结果：\n- ${resultLines.join('\n- ')}`);
+      addMessage('system', t('js.03skillspage.ed87a8df', { p0: resultLines.join('\n- ') }));
     });
   }

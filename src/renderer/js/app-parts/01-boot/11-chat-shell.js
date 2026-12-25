@@ -43,9 +43,9 @@
 
   function setTitlebarTitle(title) {
     const titleEl = document.getElementById('titlebar-title');
-    if (titleEl) titleEl.textContent = title || '未命名对话';
+    if (titleEl) titleEl.textContent = title || t('ui.archive.unknown');
     // 增量推送：更新标题文本
-    WebUIMirror.pushDomEvent({ type: 'dom_text', selector: '#titlebar-title', text: title || '未命名对话' });
+    WebUIMirror.pushDomEvent({ type: 'dom_text', selector: '#titlebar-title', text: title || t('ui.archive.unknown') });
   }
 
   // Attachment state

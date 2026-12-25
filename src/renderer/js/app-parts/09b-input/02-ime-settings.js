@@ -7,11 +7,11 @@
       const cfg = engine.getConfig();
       if (statusEl) {
         statusEl.textContent = cfg.wasm
-          ? 'RIME + WebAssembly Viterbi 整句引擎已就绪（支持长句组词、撇号分词与逐段选词）。'
-          : 'RIME Viterbi 整句引擎已就绪（JS 回退模式，支持长句组词、撇号分词与逐段选词）。';
+          ? t('js.02imesettings.6e778d27')
+          : t('js.02imesettings.05df48e8');
       }
       if (countEl) {
-        countEl.textContent = `已记忆 ${cfg.userWords || 0} 条用户词频`;
+        countEl.textContent = t('js.02imesettings.f3bc0222', { p0: cfg.userWords || 0 });
       }
     }
   }
@@ -61,7 +61,7 @@
           if (!val && osk) osk.hide();
         }
         refreshImeEngineInfo();
-        window.showToast?.('输入法设置已保存', 'success', 2000);
+        window.showToast?.(t('js.02imesettings.125dbd94'), 'success', 2000);
       };
       el.addEventListener('change', handler);
       if (el.type === 'range') {
@@ -79,7 +79,7 @@
         if (window.ImeEngineInstance && typeof window.ImeEngineInstance.clearUserDict === 'function') {
           window.ImeEngineInstance.clearUserDict();
           refreshImeEngineInfo();
-          window.showToast?.('已清空输入法自学习词库', 'success', 2000);
+          window.showToast?.(t('js.02imesettings.0a1bec82'), 'success', 2000);
         }
       });
     }

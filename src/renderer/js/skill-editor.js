@@ -10,7 +10,7 @@
 
   const api = window.skillEditorAPI;
   if (!api) {
-    document.body.innerHTML = '<div style="padding:24px;color:#e74c3c">Skill Editor preload API 未加载。</div>';
+    document.body.innerHTML = t('js.skilleditor.ca2f56b7');
     return;
   }
 
@@ -151,12 +151,12 @@
     if (readonly || initialLoading) return;
     dirty = !!value;
     $('se-dirty-badge').classList.toggle('hidden', !dirty);
-    updateStatusMessage(dirty ? '有未保存的更改' : '已保存');
+    updateStatusMessage(dirty ? t('js.skilleditor.60f99552') : t('ui.settingsSearch.saved'));
   }
 
   function updateStatusMessage(message) {
     const el = $('status-message');
-    if (el) el.textContent = message || '就绪';
+    if (el) el.textContent = message || t('cad.status.ready');
   }
 
   function updateRunButton() {
@@ -167,7 +167,7 @@
   function updateCursorStatus(position) {
     if (!position) return;
     const el = $('status-cursor');
-    if (el) el.textContent = `行 ${position.lineNumber}，列 ${position.column}`;
+    if (el) el.textContent = t('js.skilleditor.f474fb5a', { p0: position.lineNumber, p1: position.column });
   }
 
   function updateLanguageStatus(language) {
@@ -185,7 +185,7 @@
     updateRunButton();
     if (monacoEditor) monacoEditor.updateOptions({ readOnly: readonly });
     $('se-readonly-badge').classList.toggle('hidden', !readonly);
-    $('se-title').textContent = readonly ? '查看 Skill' : 'Skill 编辑器';
+    $('se-title').textContent = readonly ? t('js.skilleditor.2e206953') : t('v3.window.skillEditor');
   }
 
   function notify(message, type = 'info') {
@@ -234,7 +234,7 @@
     if (monacoReady) return monacoReady;
     monacoReady = new Promise((resolve, reject) => {
       if (typeof require === 'undefined' || !require.config) {
-        reject(new Error('Monaco loader 不可用'));
+        reject(new Error(t('js.automationeditor.9c4ed4f9')));
         return;
       }
       require.config({ paths: { vs: '../../../node_modules/monaco-editor/min/vs' } });
@@ -318,7 +318,7 @@
 
   function applyMonacoTheme() {
     if (!window.monaco) return;
-    try { defineMonacoTheme(); } catch (e) { console.warn('[SkillEditor] 主题定义失败:', e.message); }
+    try { defineMonacoTheme(); } catch (e) { console.warn(t('js.skilleditor.b5f89db3'), e.message); }
     try {
       if (monacoEditor && typeof monacoEditor.setTheme === 'function') {
         monacoEditor.setTheme('cipyp-skill');
@@ -328,14 +328,14 @@
         window.monaco.editor.setTheme('cipyp-skill');
       }
     } catch (e) {
-      console.warn('[SkillEditor] 主题应用失败:', e.message);
+      console.warn(t('js.skilleditor.034abd63'), e.message);
     }
   }
 
   async function initMonacoEditor() {
     if (monacoEditor) return monacoEditor;
     await ensureMonaco();
-    try { defineMonacoTheme(); } catch (e) { console.warn('[SkillEditor] 主题定义失败:', e.message); }
+    try { defineMonacoTheme(); } catch (e) { console.warn(t('js.skilleditor.b5f89db3'), e.message); }
     const host = $('editor-host');
     if (!host) return null;
     host.innerHTML = '';
@@ -397,7 +397,7 @@
           <span class="se-script-name">${escapeHtml(script.name)}</span>
           <span class="se-script-runtime">${escapeHtml(script.runtime || inferRuntime(script.name))}</span>
         </div>
-        <button class="se-script-delete" title="删除脚本"><i class="fa-solid fa-trash-can"></i></button>
+        <button class="se-script-delete" title="${t('js.skilleditor.1b72144f')}"><i class="fa-solid fa-trash-can"></i></button>
       `;
       item.addEventListener('click', () => openScript(script.id));
       const del = item.querySelector('.se-script-delete');
@@ -426,7 +426,7 @@
       tab.innerHTML = `
         <i class="fa-solid fa-file-code"></i>
         <span>${escapeHtml(script.name)}</span>
-        <i class="fa-solid fa-xmark se-tab-close" title="删除脚本"></i>
+        <i class="fa-solid fa-xmark se-tab-close" title="${t('js.skilleditor.1b72144f')}"></i>
       `;
       tab.addEventListener('click', () => openScript(script.id));
       const close = tab.querySelector('.se-tab-close');
@@ -474,7 +474,7 @@
   async function deleteScript(id) {
     const script = scripts.find(s => s.id === id);
     if (!script) return;
-    if (!window.confirm(`确定删除脚本“${script.name}”吗？`)) return;
+    if (!window.confirm(t('js.skilleditor.a6807e11', { p0: script.name }))) return;
     const model = scriptModels.get(id);
     if (model) {
       model.dispose();
@@ -499,7 +499,7 @@
     if (id) {
       const res = await api.getSkill(id);
       if (!res || res.ok === false) {
-        notify(res?.error || '技能不存在', 'error');
+        notify(res?.error || t('js.skilleditor.cf795b39'), 'error');
         nextSkill = createBlankSkill();
         readonly = true;
       } else {
@@ -521,7 +521,7 @@
       promptModel.setValue(skillData.prompt || '');
     }
 
-    updateStatusMessage(readonly ? '只读查看模式' : '就绪');
+    updateStatusMessage(readonly ? t('js.skilleditor.d96037fc') : t('cad.status.ready'));
     applyReadOnly();
   }
 
@@ -540,12 +540,12 @@
     const name = $('skill-name').value.trim();
     const description = $('skill-description').value.trim();
     if (!name) {
-      notify('请填写技能名称', 'warn');
+      notify(t('js.skilleditor.6fb9faf2'), 'warn');
       $('skill-name').focus();
       return;
     }
     if (!description) {
-      notify('请填写技能描述', 'warn');
+      notify(t('js.skilleditor.ab5f7c57'), 'warn');
       $('skill-description').focus();
       return;
     }
@@ -573,36 +573,36 @@
     try {
       if (skillData.id) {
         const res = await api.updateSkill(skillData.id, payload);
-        if (!res || res.ok === false) throw new Error(res?.error || '更新失败');
+        if (!res || res.ok === false) throw new Error(res?.error || t('v3.bridge.8f8818f0'));
         skillData = res.skill || { ...skillData, ...payload };
       } else {
         const created = await api.createSkill(payload);
-        if (!created || !created.id) throw new Error('创建失败');
+        if (!created || !created.id) throw new Error(t('core.liteeditor.deb39901'));
         skillData = created;
       }
       scripts = Array.isArray(skillData.scripts) ? skillData.scripts.map(normalizeScript) : scripts;
       dirty = false;
       $('se-dirty-badge').classList.add('hidden');
-      updateStatusMessage('已保存');
-      notify('技能已保存', 'success');
+      updateStatusMessage(t('ui.settingsSearch.saved'));
+      notify(t('js.skilleditor.e1f0b15b'), 'success');
     } catch (e) {
-      notify(e.message || '保存失败', 'error');
+      notify(e.message || t('ui.mcp.saveFailed'), 'error');
     }
   }
 
   function runResultToText(result) {
-    if (!result) return '无返回';
-    if (result.running) return [result.output, result.stderr, '脚本仍在后台运行。可读取输出或停止任务。'].filter(Boolean).join('\n');
-    if (result.ok === false) return result.error || result.stderr || '执行失败';
+    if (!result) return t('js.skilleditor.7d987864');
+    if (result.running) return [result.output, result.stderr, t('js.skilleditor.3437e1f9')].filter(Boolean).join('\n');
+    if (result.ok === false) return result.error || result.stderr || t('js.01automationpage.9746cfc7');
     if (result.result && typeof result.result === 'object') {
       const r = result.result;
       if (r.error) return r.error;
       const parts = [r.output, r.result].filter(v => typeof v === 'string' && v.trim());
-      return parts.join('\n') || '执行完成';
+      return parts.join('\n') || t('js.skilleditor.3d8c4a5f');
     }
     if (typeof result.output === 'string' && result.output.trim()) return result.output;
     if (result.stderr) return result.stderr;
-    return typeof result.result === 'string' ? result.result : '执行完成';
+    return typeof result.result === 'string' ? result.result : t('js.skilleditor.3d8c4a5f');
   }
 
   async function runScriptCode(script, code) {
@@ -621,31 +621,31 @@
         || /\brequire\s*\(|\bprocess\.\b|\bfs\.\b|\bpath\.\b|\bBuffer\b|__dirname|__filename|\bimport\s+/.test(code || '');
       return needsNode ? await api.runNodeJS(code) : await api.runJS(code);
     }
-    return { ok: false, error: '不支持的脚本类型' };
+    return { ok: false, error: t('js.skilleditor.0fcde2ef') };
   }
 
   async function runCurrentScript() {
     if (runningShellJob) { await inspectShellJob(false); if (runningShellJob) return; }
     const script = currentScript();
     if (!script) {
-      notify('请先选择一个脚本', 'warn');
+      notify(t('js.skilleditor.c88a95fd'), 'warn');
       return;
     }
     const model = scriptModels.get(script.id);
     const code = model ? model.getValue() : (script.code || '');
     script.code = code;
-    showOutput('正在运行...', false);
-    updateStatusMessage(`正在运行 ${script.name}`);
+    showOutput(t('js.skilleditor.4877391d'), false);
+    updateStatusMessage(t('js.skilleditor.46387929', { p0: script.name }));
     try {
       const result = await runScriptCode(script, code);
       const text = runResultToText(result);
       showOutput(text, result && result.ok === false);
       runningShellJob = result?.running ? result.jobId : null;
       updateShellJobButtons();
-      updateStatusMessage(result?.running ? '后台运行中' : result && result.ok === false ? '运行失败' : '运行完成');
+      updateStatusMessage(result?.running ? t('js.skilleditor.00bdf745') : result && result.ok === false ? t('js.skilleditor.f5f12f1d') : t('js.skilleditor.c4ec2d0a'));
     } catch (e) {
-      showOutput(e.message || '运行失败', true);
-      updateStatusMessage('运行失败');
+      showOutput(e.message || t('js.skilleditor.f5f12f1d'), true);
+      updateStatusMessage(t('js.skilleditor.f5f12f1d'));
     }
   }
 
@@ -662,13 +662,13 @@
       showOutput(runResultToText(result), result.ok === false);
       if (result.status && !result.running) runningShellJob = null;
       updateShellJobButtons();
-      updateStatusMessage(result.running ? '后台运行中' : result.status === 'stopped' ? '已停止' : result.ok === false ? '运行失败' : '运行完成');
+      updateStatusMessage(result.running ? t('js.skilleditor.00bdf745') : result.status === 'stopped' ? t('panel.quantStrategy.nsStopped') : result.ok === false ? t('js.skilleditor.f5f12f1d') : t('js.skilleditor.c4ec2d0a'));
     } catch (error) { showOutput(error.message, true); }
   }
 
   async function addScript() {
     const index = scripts.length;
-    const script = normalizeScript({ name: `script_${index + 1}.js`, code: '// 在此编写脚本代码\n' }, index);
+    const script = normalizeScript({ name: `script_${index + 1}.js`, code: t('js.skilleditor.0f30dcb7') }, index);
     scripts.push(script);
     renderTabs();
     renderScriptsList();
@@ -678,7 +678,7 @@
 
   async function importScriptFile() {
     const res = await api.openFileDialog({
-      title: '选择脚本文件',
+      title: t('js.skilleditor.3afffeea'),
       multiple: true,
       filters: [{ name: 'Skill Scripts', extensions: ['js', 'mjs', 'cjs', 'py', 'sh', 'bash', 'zsh', 'ps1', 'bat', 'cmd'] }]
     });
@@ -703,7 +703,7 @@
     renderScriptsList();
     if (scripts.length) await openScript(scripts[scripts.length - 1].id);
     setDirty(true);
-    notify(`已导入 ${res.paths.length} 个脚本`, 'success');
+    notify(t('js.skilleditor.dd0011ab', { p0: res.paths.length }), 'success');
   }
 
   function bindEvents() {
@@ -722,7 +722,7 @@
     $('btn-clear-output').addEventListener('click', clearOutput);
     $('btn-close-output').addEventListener('click', clearOutput);
     $('btn-close').addEventListener('click', () => {
-      if (dirty && !window.confirm('当前修改尚未保存，确定关闭吗？')) return;
+      if (dirty && !window.confirm(t('js.automationeditor.5289d811'))) return;
       api.closeWindow();
     });
 
@@ -757,7 +757,7 @@
       setTimeout(applyMonacoTheme, 80);
     });
     api.onOpenRequest(async payload => {
-      if (dirty && !window.confirm('当前修改尚未保存，切换技能会丢失更改。确定继续吗？')) return;
+      if (dirty && !window.confirm(t('js.skilleditor.2630b2e5'))) return;
       await loadSkill(payload?.id || '', !!payload?.readonly);
       if (monacoEditor) {
         monacoEditor.setModel(promptModel);
@@ -769,6 +769,6 @@
   init().catch(err => {
     console.error('[SkillEditor] init failed:', err);
     const host = $('editor-host');
-    if (host) host.innerHTML = `<div style="padding:20px;color:var(--se-danger)">初始化失败：${escapeHtml(err.message)}</div>`;
+    if (host) host.innerHTML = `<div style="padding:20px;color:var(--se-danger)">${t('js.45vmsettings.a7173d6c')}${escapeHtml(err.message)}</div>`;
   });
 })();

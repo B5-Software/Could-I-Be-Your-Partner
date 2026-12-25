@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 
 const { dataPath } = require('../core/data-path');
 
@@ -199,10 +200,10 @@ module.exports = function registerWorkspacesIpc({
   ipcMain.handle('firmware:export', async () => {
     try {
       const result = await dialog.showOpenDialog(getMainWindow(), {
-        title: '选择导出目录',
+        title: _t('main.ipc.ws.selectExportDir'),
         properties: ['openDirectory', 'createDirectory'],
       });
-      if (result.canceled || !result.filePaths.length) return { ok: false, error: '用户取消' };
+      if (result.canceled || !result.filePaths.length) return { ok: false, error: _t('main.ipc.ws.cancelled') };
       const { FirmwareService } = require('../services/firmware');
       const archive = await new FirmwareService().request('sources');
       const filename = archive.name.replace(/\.zip$/, '-' + Date.now() + '.zip');
@@ -498,7 +499,7 @@ module.exports = function registerWorkspacesIpc({
     if (depth >= maxDepth) return out;
     const r = await vmFs.listDirectory(vmDir);
     if (!r.ok) throw new Error(r.error);
-    if (!Array.isArray(r.entries)) throw new Error('VM 文件列表格式无效');
+    if (!Array.isArray(r.entries)) throw new Error(_t('main.ipc.ws.invalidVmList'));
     const entries = r.entries.filter(
       (e) =>
         e && e.name && !e.name.startsWith('.') && e.name !== 'node_modules' && e.name !== '.git',
@@ -566,7 +567,7 @@ module.exports = function registerWorkspacesIpc({
   ipcMain.handle('code:openWorkspace', async () => {
     const result = await dialog.showOpenDialog(getMainWindow(), {
       properties: ['openDirectory'],
-      title: '选择 Code 模式工作区文件夹',
+      title: _t('main.ipc.ws.pickCodeFolder'),
     });
     if (result.canceled || !result.filePaths.length) return { ok: false, canceled: true };
     // Selection only: Code-OSS resolves/imports and persists after accepting the switch.
@@ -594,7 +595,7 @@ module.exports = function registerWorkspacesIpc({
     }
     return {
       id,
-      title: data.title || '未命名',
+      title: data.title || _t('main.ipc.ws.untitled'),
       ts,
       messageCount: (data.messages || []).length,
       mode: data.mode || 'code',
@@ -627,9 +628,9 @@ module.exports = function registerWorkspacesIpc({
     if (!histDir) return { ok: false, error: 'no workspace' };
     try {
       flushPendingHistorySaves();
-      const data = _rehydrateHistoryImages(
-        JSON.parse(fs.readFileSync(dataPath(histDir, id, '.json'), 'utf-8')),
-      );
+      const file = dataPath(histDir, id, '.json');
+      const transcript = JSON.parse(fs.readFileSync(file, 'utf-8'));
+      const data = _rehydrateHistoryImages(transcript, file);
       // 运行位置护栏：会话属于另一种模式时，必须先完成一次成功的双向同步，否则拒绝加载（避免工作目录错乱）
       const cur =
         (getSettings().runtime && getSettings().runtime.location) === 'vm' ? 'vm' : 'host';
@@ -643,12 +644,13 @@ module.exports = function registerWorkspacesIpc({
             ok: false,
             locationMismatch: true,
             ownLocation: own,
-            error: `该会话在「${own === 'vm' ? '虚拟机' : '本机'}」模式下创建，切换前必须完成工作区同步（失败：${(sync && sync.error) || '未知原因'}）；请先在设置 → 运行位置 点「立即同步」后重试`,
+            error: _t('main.ipc.ws.syncRequired', { loc: _t(own === 'vm' ? 'main.ipc.ws.locVm' : 'main.ipc.ws.locHost'), error: (sync && sync.error) || _t('main.ipc.ws.unknownReason') }),
           };
         }
         data.__runtimeLocation = cur;
         try {
-          saveJSON(dataPath(histDir, id, '.json'), data, false);
+          // Keep the context reference and externalized image paths on disk.
+          saveJSON(file, { ...transcript, __runtimeLocation: cur }, false);
         } catch {
           /* ignore */
         }
@@ -688,13 +690,20 @@ module.exports = function registerWorkspacesIpc({
     if (!histDir) return { ok: false, error: 'no workspace' };
     try {
       flushPendingHistorySaves();
-      fs.unlinkSync(dataPath(histDir, id, '.json'));
+      require('../services/history-context').remove(fs, dataPath(histDir, id, '.json'));
       _removeHistoryIndexEntry(_historyIndexFile('code', histDir), id);
       _deleteHistoryImages(id);
       return { ok: true };
     } catch (e) {
       return { ok: false, error: e.message };
     }
+  });
+
+  ipcMain.handle('code:workingTree', async (_, directory, file) => {
+    if (require('../vm/tool-location').isVmOperation(() => vmService)) return { ok:true, changes:[] };
+    const roots = [getSettings()?.codeMode?.lastWorkspace, ...activeWorkspaces()].filter(p => typeof p === 'string' && p);
+    if (!directory || !roots.some(root => path.relative(root, directory) === '')) return { ok:true, changes:[] };
+    return require('../services/code-working-tree').workingTree(directory, file);
   });
 
   ipcMain.handle('code:getFileTree', async (_, dirPath) => {

@@ -39,10 +39,10 @@
       requestedOutput,
       requestedTools,
       providerLimits,
-      summaryTokens: Math.min(
+      summaryTokens: settings.contextCompaction?.limitSummaryTokens === true ? Math.min(
         integer(settings.contextCompaction?.summarizeMaxTokens, 2048, 512, 8192),
         outputTokens,
-      ),
+      ) : undefined,
       source: entry?.contextLength ? 'pool' : override.contextLength ? 'session' : 'default',
     };
   }
@@ -111,9 +111,14 @@
         Number.isFinite(Number(value)) ? Math.max(min, Math.min(max, Number(value))) : fallback;
       result.contextCompaction = {
         ...c,
+        semanticSummary: c.semanticSummary !== false,
+        pruneToolResults: c.pruneToolResults === true,
+        decisionPruning: c.decisionPruning === true,
+        truncateOnOverflow: c.truncateOnOverflow === true,
         thresholdRatio: ratio(c.thresholdRatio, 0.8, 0.6, 0.95),
         retainRatio: ratio(c.retainRatio, 0.16, 0.05, 0.4),
         compactionRetries: integer(c.compactionRetries, 1, 0, 5),
+        limitSummaryTokens: c.limitSummaryTokens === true,
         summarizeMaxTokens: integer(c.summarizeMaxTokens, 2048, 512, 8192),
       };
     }

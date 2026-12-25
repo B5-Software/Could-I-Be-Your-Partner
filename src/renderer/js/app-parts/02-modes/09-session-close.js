@@ -7,9 +7,9 @@
       || s.status === SessionStatus.WAITING_APPROVAL
       || s.status === SessionStatus.WAITING_TOOL_AUTH).length;
     const noun = targets.length === 1
-      ? `会话“${targets[0].title || '未命名'}”`
-      : `${targets.length} 个会话`;
-    if (runningCount > 0 && !window.confirm(`${noun}仍在运行，确定停止并关闭吗？`)) return;
+      ? `${t('js.09sessionclose.4a642521')}${targets[0].title || t('eda.untitled')}”`
+      : t('js.09sessionclose.4ff11a2d', { p0: targets.length });
+    if (runningCount > 0 && !window.confirm(t('js.09sessionclose.7dc72422', { p0: noun }))) return;
     for (const session of targets) {
       sessionManager.stop(session);
       sessionManager.close(session);
@@ -18,7 +18,7 @@
     const remaining = sessionManager.ordered(mode);
     if (!remaining.length) {
       // 关闭最后一个标签页 → 打开一个新会话标签页
-      createNewSession(mode).catch(e => console.error('[sessions] 新建会话失败:', e));
+      createNewSession(mode).catch(e => console.error(t('js.09sessionclose.c175c74c'), e));
       return;
     }
     if (activeKey && keys.has(activeKey)) {
@@ -57,36 +57,36 @@
     const items = [
       {
         icon: 'fa-folder-open',
-        label: '打开工作目录',
+        label: t('ui.chat.openWorkspace'),
         disabled: !workspacePath,
         action: () => { if (workspacePath) window.api.workspaceOpenInExplorer(workspacePath); }
       },
       {
         icon: 'fa-xmark',
-        label: '关闭此标签页',
+        label: t('js.09sessionclose.012fcb77'),
         action: () => closeSessionBatch(mode, new Set([session.key]))
       },
       {
         icon: 'fa-angles-left',
-        label: '关闭左侧所有标签页',
+        label: t('js.09sessionclose.3382c8bd'),
         disabled: idx <= 0,
         action: () => closeSessionBatch(mode, new Set(sessions.slice(0, idx).map(s => s.key)))
       },
       {
         icon: 'fa-angles-right',
-        label: '关闭右侧所有标签页',
+        label: t('js.09sessionclose.f02b247b'),
         disabled: idx >= sessions.length - 1,
         action: () => closeSessionBatch(mode, new Set(sessions.slice(idx + 1).map(s => s.key)))
       },
       {
         icon: 'fa-minus',
-        label: '关闭其他标签页',
+        label: t('js.09sessionclose.4971b553'),
         disabled: sessions.length <= 1,
         action: () => closeSessionBatch(mode, new Set(sessions.filter(s => s.key !== session.key).map(s => s.key)))
       },
       {
         icon: 'fa-ban',
-        label: '关闭所有标签页',
+        label: t('js.09sessionclose.88a493ff'),
         danger: true,
         action: () => closeSessionBatch(mode, new Set(sessions.map(s => s.key)))
       }

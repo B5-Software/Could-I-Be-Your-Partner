@@ -17,7 +17,7 @@
         <i class="fa-solid ${iconClass} file-present-icon"></i>
         <div class="file-present-info">
           <span class="file-present-badge">${ext}</span>
-          <span class="file-present-title">${escapeHtml(data.title || data.filename || '文件')}</span>
+          <span class="file-present-title">${escapeHtml(data.title || data.filename || t('ui.attachments.file'))}</span>
         </div>
       </div>
       ${data.description ? `<div class="file-present-desc">${escapeHtml(data.description)}</div>` : ''}
@@ -26,7 +26,7 @@
         <span><i class="fa-solid fa-database"></i> ${sizeStr}</span>
       </div>
       <button class="file-present-download-btn" data-file-path="${escapeHtml(data.fullPath || '')}" data-filename="${escapeHtml(data.filename || 'download')}">
-        <i class="fa-solid fa-download"></i> 下载文件
+        <i class="fa-solid fa-download"></i> ${t('js.10filepresentcard.2922ce3b')}
       </button>`;
     // 根据当前模式追加到对应容器
     const container = currentMode === 'code' ? document.getElementById('code-chat-messages')
@@ -76,7 +76,7 @@
     }
     // 本地模式 / WebUI 点击转发：读取文件并下载
     window.api.readFileBase64(filePath).then(function(result) {
-      if (!result.ok) { console.error('[FileDownload] 读取失败:', result.error); return; }
+      if (!result.ok) { console.error(t('js.10filepresentcard.574a7d9d'), result.error); return; }
       // result.data 格式为 data URL: "data:mime;base64,xxxx"
       var dataUrl = result.data || '';
       var base64 = dataUrl.replace(/^data:[^;]+;base64,/, '');
@@ -85,7 +85,7 @@
       if (WebUIMirror._applyingRemote) {
         try {
           window.api.webControlMirrorUpdate({ type: 'file_download', filename: filename, data: base64, mimeType: mimeType });
-        } catch (e) { console.error('[FileDownload] WebUI 回传失败:', e); }
+        } catch (e) { console.error(t('js.10filepresentcard.bba9151d'), e); }
         return;
       }
       // 本地 Electron：直接 blob 下载

@@ -69,20 +69,21 @@ async function waitForRuntime(main, timeoutMs = 60000) {
 module.exports = { bootNodeRuntime, waitForRuntime, ROOT };
 
 if (require.main === module) {
+  const { t } = require('./text.js');
   const args = process.argv.slice(2);
   let main;
   try {
     main = bootNodeRuntime(args);
   } catch (error) {
-    console.error('[cibyp] 启动失败:', error);
+    console.error(t('ui.tui.cli.bootFailed'), error);
     process.exit(1);
   }
   waitForRuntime(main)
     .then((runtime) => {
-      console.error(`[cibyp] 无头运行时就绪（${runtime.listSessions().length} 个会话）`);
+      console.error(t('ui.tui.cli.headlessReady', { count: runtime.listSessions().length }));
     })
     .catch((error) => {
-      console.error('[cibyp] 运行时未就绪:', error);
+      console.error(t('ui.tui.cli.runtimeNotReady'), error);
       process.exit(1);
     });
 }

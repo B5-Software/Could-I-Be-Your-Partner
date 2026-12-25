@@ -58,6 +58,7 @@ function createNativeTheme({ detect = systemDark } = {}) {
         if (!['system', 'dark', 'light'].includes(value)) throw new Error('Invalid theme source');
         if (source !== value) {
           source = value;
+          if (source === 'system') void nativeTheme.refresh();
           nativeTheme.emit('updated');
         }
       },
@@ -83,7 +84,7 @@ function createNativeTheme({ detect = systemDark } = {}) {
   };
   nativeTheme.ready = nativeTheme.refresh();
   const timer = setInterval(() => {
-    if (nativeTheme.listenerCount('updated')) nativeTheme.refresh();
+    if (source === 'system' && nativeTheme.listenerCount('updated')) nativeTheme.refresh();
   }, 30000);
   timer.unref();
   nativeTheme.dispose = () => clearInterval(timer);

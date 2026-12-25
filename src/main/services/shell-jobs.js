@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -33,9 +34,9 @@ class ShellJobs {
   }
   async run(script, cwd, sandboxMode, options = {}) {
     try {
-      if (this.disposed) throw new Error('应用正在退出');
+      if (this.disposed) throw new Error(_t('main.service.shell.exiting'));
       const owner = String(options.sessionKey || '');
-      if (this.closedOwners.has(owner)) throw new Error('任务所属窗口已关闭');
+      if (this.closedOwners.has(owner)) throw new Error(_t('main.service.shell.ownerClosed'));
       if (options.mode !== undefined && !['foreground', 'background'].includes(options.mode))
         throw new Error('Invalid shell execution mode');
       const waitMs =
@@ -59,11 +60,11 @@ class ShellJobs {
       }
       if (options.jobId) {
         const job = this.jobs.get(String(options.jobId));
-        if (!job || job.owner !== owner) throw new Error('命令任务不存在于当前会话');
+        if (!job || job.owner !== owner) throw new Error(_t('main.service.shell.notFound'));
         if (options.action === 'stop') await this.stop(job);
         return await this.wait(job, waitMs, options.mode === 'foreground');
       }
-      if (typeof script !== 'string' || !script.trim()) throw new Error('需要脚本内容或已有 jobId');
+      if (typeof script !== 'string' || !script.trim()) throw new Error(_t('main.service.shell.scriptRequired'));
       // Retain finished tasks for inspection, but bound the in-memory registry.
       for (const job of this.jobs.values()) {
         if (this.jobs.size < 200) break;
@@ -72,7 +73,7 @@ class ShellJobs {
           await this.cleanup(job);
         }
       }
-      if (this.jobs.size >= 200) throw new Error('命令任务过多，请先停止不再需要的任务');
+      if (this.jobs.size >= 200) throw new Error(_t('main.service.shell.tooMany'));
       const job = {
         id: crypto.randomUUID(),
         owner,
@@ -90,7 +91,7 @@ class ShellJobs {
         await this.stop(job);
         await this.cleanup(job);
         this.jobs.delete(job.id);
-        throw new Error('任务所属窗口已关闭');
+        throw new Error(_t('main.service.shell.ownerClosed'));
       }
       return await this.wait(job, waitMs, options.mode === 'foreground');
     } catch (error) {
@@ -184,7 +185,7 @@ class ShellJobs {
     const created = await job.instance.exec(`mkdir -m 700 -- ${shellQuote(job.directory)}`, {
       timeoutMs: 20000,
     });
-    if (!created.ok) throw new Error(created.stderr || '无法创建 VM 命令任务');
+    if (!created.ok) throw new Error(created.stderr || _t('main.service.shell.vmCreateFail'));
     try {
       const sftp = await job.instance.sftp();
       await sftp.writeFile(job.directory + '/script.sh', script);
@@ -202,7 +203,7 @@ class ShellJobs {
       );
       job.pid = Number(launched.stdout?.trim());
       if (!launched.ok || !Number.isSafeInteger(job.pid) || job.pid <= 1)
-        throw new Error(launched.stderr || 'VM 命令启动失败');
+        throw new Error(launched.stderr || _t('main.service.shell.vmLaunchFail'));
       job.sandboxed = true;
     } catch (error) {
       await this.cleanup(job);
@@ -211,12 +212,12 @@ class ShellJobs {
   }
   async readVm(job) {
     const instance = job.instance;
-    if (instance.state !== 'ready') throw new Error('原虚拟机已停止，无法查询命令任务');
+    if (instance.state !== 'ready') throw new Error(_t('main.service.shell.vmStoppedQuery'));
     const result = await instance.exec(
       `if kill -0 -- -${job.pid} 2>/dev/null; then echo running; elif test -f ${shellQuote(job.directory + '/exit')}; then cat ${shellQuote(job.directory + '/exit')}; else echo stopped; fi`,
       { timeoutMs: 10000 },
     );
-    if (!result.ok) throw new Error(result.stderr || 'VM 命令状态查询失败');
+    if (!result.ok) throw new Error(result.stderr || _t('main.service.shell.vmQueryFail'));
     const state = result.stdout.trim();
     if (state !== 'running') {
       job.code = /^\d+$/.test(state) ? Number(state) : null;
@@ -273,12 +274,12 @@ class ShellJobs {
       sandboxed: job.sandboxed,
       ...(running
         ? {
-            hint: '命令仍在后台运行。使用同一工具的 jobId 读取输出；action=stop 停止。等待时间用完不会杀死进程。',
+            hint: _t('main.service.shell.bgHint'),
           }
         : {}),
       ...(job.status === 'failed'
         ? {
-            error: job.error || job.stderr || `进程退出码 ${job.code}`,
+            error: job.error || job.stderr || _t('main.service.shell.exitCode', { code: job.code }),
             sandboxDenied: this.isSandboxDenial(job.sandboxed, job.stderr),
           }
         : {}),
@@ -289,7 +290,7 @@ class ShellJobs {
     if (job.stopping) return job.stopping;
     job.stopping = (async () => {
       if (job.location === 'vm') {
-        if (job.instance.state !== 'ready') throw new Error('原虚拟机已停止');
+        if (job.instance.state !== 'ready') throw new Error(_t('main.service.shell.vmStopped'));
         await job.instance.exec(
           `kill -TERM -- -${job.pid} 2>/dev/null || true; sleep 0.2; kill -KILL -- -${job.pid} 2>/dev/null || true`,
           { timeoutMs: 10000 },
@@ -336,7 +337,7 @@ class ShellJobs {
       await Promise.race([
         job.closed,
         new Promise((_resolve, reject) => {
-          timer = setTimeout(() => reject(new Error('命令进程未完成退出，请重试停止')), 10000);
+          timer = setTimeout(() => reject(new Error(_t('main.service.shell.stopRetry'))), 10000);
         }),
       ]);
     } finally {

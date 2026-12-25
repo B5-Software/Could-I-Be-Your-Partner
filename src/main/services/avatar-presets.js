@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { translate } = require('../../shared/i18n.cjs');
 const builtins = require('../../shared/avatar-frames.json');
 const validId = /^preset-[a-f0-9-]{36}$/;
 function createAvatarPresets(dataDir, getSettings, nativeImage) {
@@ -32,7 +34,7 @@ function createAvatarPresets(dataDir, getSettings, nativeImage) {
     const name = String(args.name || '')
       .trim()
       .slice(0, 60);
-    if ((action === 'save' || action === 'rename') && !name) throw Error('请为预设命名');
+    if ((action === 'save' || action === 'rename') && !name) throw Error(_t('main.service.avatar.nameRequired'));
     if (action === 'save') {
       if (
         !['frame', 'avatar'].includes(args.kind) ||
@@ -79,7 +81,7 @@ function createAvatarPresets(dataDir, getSettings, nativeImage) {
           (profile) => profile?.avatar === item.path || profile?.avatarFrame === item.id,
         )
       )
-        throw Error('此预设正在使用，请先切换头像或头像框');
+        throw Error(_t('main.service.avatar.inUse'));
       await fs.unlink(metadata(item.id));
       await fs.unlink(item.path);
       return true;
@@ -95,8 +97,14 @@ function createAvatarPresets(dataDir, getSettings, nativeImage) {
     const saved = (await list())
       .filter((p) => p.kind === 'frame')
       .map(({ id, name }) => ({ id, name }));
+    const language = getSettings?.()?.language || 'zh-CN';
     return [
-      ...Object.entries(builtins).map(([id, { name }]) => ({ id, name, file: id + '.png' })),
+      ...Object.entries(builtins).map(([id, { nameKey }]) => ({
+        id,
+        nameKey,
+        name: translate(language, nameKey),
+        file: id + '.png',
+      })),
       ...saved,
       ...legacy,
     ];

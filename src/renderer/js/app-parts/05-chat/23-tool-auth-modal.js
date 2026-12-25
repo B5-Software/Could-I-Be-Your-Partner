@@ -2,21 +2,21 @@
   // 不同类别展示不同的风险说明
   const _TOOL_AUTH_META = {
     playwright: {
-      title: '内置浏览器授权',
+      title: t('js.23toolauthmodal.bf311d4b'),
       icon: 'fa-globe',
-      warning: `<strong>AI 请求使用内置浏览器（Playwright）。</strong><br>该工具可由 AI 自动打开网页、点击元素、输入文字并截图。可能涉及：`
-        + `<ul><li>自动浏览未知网页（可能触发验证码或追踪）</li>`
-        + `<li>自动填写表单（请勿在敏感网站登录时使用）</li>`
-        + `<li>页面截图可能包含隐私内容</li></ul>`
+      warning: `<strong>AI ${t('js.23toolauthmodal.fa00e141')}Playwright）。</strong><br>${t('js.23toolauthmodal.ca25a472')} AI ${t('js.23toolauthmodal.ef24bc20')}`
+        + `<ul><li>${t('js.23toolauthmodal.ad78ae2c')}</li>`
+        + `<li>${t('js.23toolauthmodal.e29eb07f')}</li>`
+        + `<li>${t('js.23toolauthmodal.1f74186b')}</li></ul>`
     },
     computerUse: {
-      title: '电脑控制授权',
+      title: t('js.23toolauthmodal.64d2108a'),
       icon: 'fa-desktop',
-      warning: `<strong>AI 请求使用电脑控制（Computer Use Protocol）。</strong><br>该工具将截取屏幕、模拟鼠标点击与键盘输入，可控制整个桌面。可能涉及：`
-        + `<ul><li>截取整个屏幕（可能包含敏感信息）</li>`
-        + `<li>自动点击任意位置（包括系统按钮、文件）</li>`
-        + `<li>模拟键盘输入（可能触发快捷键、关闭窗口）</li></ul>`
-        + `<strong>请确保已保存所有工作，关闭敏感窗口后再授权。</strong>`
+      warning: `<strong>AI ${t('js.23toolauthmodal.f029c22f')}Computer Use Protocol）。</strong><br>${t('js.23toolauthmodal.98b89093')}`
+        + `<ul><li>${t('js.23toolauthmodal.7180e424')}</li>`
+        + `<li>${t('js.23toolauthmodal.a299e189')}</li>`
+        + `<li>${t('js.23toolauthmodal.fc841a58')}</li></ul>`
+        + `<strong>${t('js.23toolauthmodal.60cc84bd')}</strong>`
     }
   };
 
@@ -30,9 +30,9 @@
     if (!toolAuthModal) return;
     _toolAuthAgent = agentInstance || null;
     const meta = _TOOL_AUTH_META[category] || {
-      title: '工具授权',
+      title: t('html.index.8d2d1a89'),
       icon: 'fa-shield-halved',
-      warning: `<strong>AI 请求使用工具 ${toolName}。</strong><br>该工具需要您授权后才能使用。`
+      warning: `<strong>AI ${t('js.23toolauthmodal.26abd897')} ${toolName}。</strong><br>${t('js.23toolauthmodal.16974bb3')}`
     };
     if (toolAuthTitleEl) toolAuthTitleEl.textContent = meta.title;
     if (toolAuthIconEl) toolAuthIconEl.className = `fa-solid ${meta.icon}`;
@@ -40,7 +40,7 @@
     const toolDef = TOOL_DEFINITIONS.find(t => t.name === toolName);
     const dispName = toolDef?.desc || toolName;
     if (toolAuthToolEl) {
-      toolAuthToolEl.innerHTML = `当前工具：<code>${escapeHtmlSimple(toolName)}</code> — ${escapeHtmlSimple(dispName)}`;
+      toolAuthToolEl.innerHTML = `${t('js.23toolauthmodal.162bc5ec')}<code>${escapeHtmlSimple(toolName)}</code> — ${escapeHtmlSimple(dispName)}`;
     }
     toolAuthModal.classList.remove('hidden');
     if (category === 'computerUse' && toolAuthWarningEl && window.api.computerPermissions) {
@@ -51,9 +51,9 @@
       const refresh = async () => {
         const state = await window.api.computerPermissions();
         if (_toolAuthAgent !== owner || !helper.isConnected) return;
-        helper.innerHTML = `<p>执行位置：${state.location === 'vm' ? '虚拟机' : '本机'} · ${state.ready ? '系统权限已就绪' : '系统权限未就绪'}</p>
+        helper.innerHTML = `<p>${t('js.23toolauthmodal.fa4708bd')}${state.location === 'vm' ? t('ui.frontend.vm') : t('ui.frontend.host')} · ${state.ready ? t('js.23toolauthmodal.55d5aca5') : t('js.23toolauthmodal.9ce2db29')}</p>
           ${state.guidance ? `<p>${escapeHtmlSimple(state.guidance)}</p>` : ''}
-          ${state.location === 'host' && state.platform === 'darwin' ? '<button class="btn-secondary" data-grant="accessibility">开启辅助功能</button> <button class="btn-secondary" data-grant="screen">开启屏幕录制</button> <button class="btn-secondary" data-recheck>重新检测</button>' : ''}`;
+          ${state.location === 'host' && state.platform === 'darwin' ? t('js.23toolauthmodal.9d8717bf') : ''}`;
         helper.querySelector('[data-recheck]')?.addEventListener('click', () => refresh().catch(() => {}));
         helper.querySelectorAll('[data-grant]').forEach(button => button.addEventListener('click', async () => {
           button.disabled = true;
@@ -69,7 +69,7 @@
     }
     WebUIMirror.pushDomEvent({ type: 'dom_update', selector: '#tool-auth-modal', attr: 'class', value: toolAuthModal.className });
     // 系统通知
-    sendAppNotification('approval', '工具授权请求', `AI 请求使用: ${dispName}`);
+    sendAppNotification('approval', t('v3.ui.e8b69c47'), t('js.23toolauthmodal.8b03ae3e', { p0: dispName }));
   }
 
   function _closeToolAuthModal() {

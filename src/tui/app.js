@@ -30,14 +30,12 @@ const {
   defaultCommandDirs,
 } = require('./commands.js');
 const views = require('./views.js');
-const { t, setLanguage, getLanguage } = require('./text.js');
+const { t, setLanguage, getLanguage, panel } = require('./text.js');
 const { pointAt, selectedText } = require('./selection');
 const { ConfigBrowser } = require('./config');
 const { TranscriptSearch } = require('./transcript-search');
 const { WalletBrowser } = require('./wallet');
 const { QuantBrowser } = require('./quant');
-const questionnaireLabels = require('../shared/quant-questionnaire-labels.json');
-const updateRestartLabels = require('../shared/update-restart-labels.json');
 const { SuperAgentBrowser } = require('./super-agent');
 
 const MODES = ['chat', 'babe', 'code'];
@@ -69,7 +67,7 @@ class TuiApp {
       running: false,
       blink: true,
       spinnerFrame: 0,
-      spinnerLabel: t('ui.tui.spinnerThinking', '思考中'),
+      spinnerLabel: t('ui.tui.spinnerThinking'),
       elapsedMs: 0,
       scrollOffset: 0,
       toast: null,
@@ -149,7 +147,7 @@ class TuiApp {
       if (!state.pending && state.activeId)
         this.pushEntry({
           kind: 'notice',
-          text: t('ui.tui.claudeReady', 'Claude 登录完成；使用 /claude model 选择模型。'),
+          text: t('ui.tui.claudeReady'),
         });
       if (state.error) this.pushEntry({ kind: 'notice', text: state.error });
     });
@@ -192,7 +190,7 @@ class TuiApp {
       this.state.todos = await this.runtime.getTodos();
     this.pushEntry({
       kind: 'notice',
-      text: t('ui.tui.brand', 'CIBYP · 全能 AI 伙伴 · 终端模式（/help 查看命令）'),
+      text: t('ui.tui.brand'),
     });
     this._reloadCustomCommands();
     return this;
@@ -458,7 +456,7 @@ class TuiApp {
       if (text) {
         try {
           await this.onCopy(text);
-          this.state.toast = { text: t('ui.tui.copied', '已复制选中的消息') };
+          this.state.toast = { text: t('ui.tui.copied') };
         } catch (error) {
           this.state.toast = { text: error.message || String(error) };
         }
@@ -695,7 +693,7 @@ class TuiApp {
     if (!text) return;
     try {
       await this.onCopy(text);
-      this.state.toast = { text: t('ui.tui.copied', '已复制选中的消息') };
+      this.state.toast = { text: t('ui.tui.copied') };
     } catch (error) {
       this.state.toast = { text: error.message };
     }
@@ -724,7 +722,7 @@ class TuiApp {
       return true;
     }
     this.quitArmedAt = now;
-    this.state.toast = { text: t('ui.tui.quitArm', '再按一次 Ctrl+C 退出（或输入 /quit）') };
+    this.state.toast = { text: t('ui.tui.quitArm') };
     return true;
   }
 
@@ -808,7 +806,7 @@ class TuiApp {
         const value = modal.editor.value.trim();
         if (modal.kind === 'renameInput') {
           if (!value) {
-            this.state.toast = { text: t('ui.tui.titleRequired', '请输入会话标题') };
+            this.state.toast = { text: t('ui.tui.titleRequired') };
             return true;
           }
           const state = this.state;
@@ -911,11 +909,11 @@ class TuiApp {
       if (option.value) {
         const r = await this.runtime.api.updatesInstall();
         if (!r.ok) {
-          const language = getLanguage().split('-')[0].toLowerCase();
-          const labels = updateRestartLabels[language] || updateRestartLabels.zh;
           if (!r.restartIssue) throw new Error(r.error);
+          const msgKey = 'panel.updateRestart.' + r.restartIssue;
+          const msg = t(msgKey);
           this.state.toast = {
-            text: labels[r.restartIssue] || r.error,
+            text: msg !== msgKey ? msg : r.error,
             type: 'error',
             expiresAt: this.clock() + 6000,
           };
@@ -985,13 +983,13 @@ class TuiApp {
       this.state.modal = {
         kind: 'deleteConfirm',
         colorKey: 'error',
-        title: t('ui.tui.deleteConfirmTitle', '删除会话'),
+        title: t('ui.tui.deleteConfirmTitle'),
         subtitle: option.label,
-        body: t('ui.tui.deleteConfirmBody', '会话记录将被删除，无法撤销。'),
+        body: t('ui.tui.deleteConfirmBody'),
         target: option.target,
         options: [
-          { label: t('ui.tui.cancel', '取消'), value: false },
-          { label: t('ui.tui.delete', '删除'), value: true },
+          { label: t('ui.tui.cancel'), value: false },
+          { label: t('ui.tui.delete'), value: true },
         ],
         selected: 0,
       };
@@ -1002,7 +1000,7 @@ class TuiApp {
       if (result?.ok === false) throw new Error(result.error || 'Delete failed');
       state.messages.push({
         kind: 'notice',
-        text: t('ui.tui.historyDeletedTitle', '已删除会话「{title}」', { title: target.title }),
+        text: t('ui.tui.historyDeletedTitle', { title: target.title }),
       });
     } else if (modal.kind === 'renameSelect') {
       const editor = new LineEditor();
@@ -1010,12 +1008,12 @@ class TuiApp {
       this.state.modal = {
         kind: 'renameInput',
         colorKey: 'permission',
-        title: t('ui.tui.renameTitle', '重命名会话'),
+        title: t('ui.tui.renameTitle'),
         subtitle: option.label,
         target: option.target,
         inputMode: true,
         editor,
-        footer: t('ui.tui.renameFooter', '输入新标题 · Enter 保存 · Esc 取消'),
+        footer: t('ui.tui.renameFooter'),
       };
     } else if (modal.kind === 'help' || modal.kind === 'todo') {
       // 纯展示：直接关闭
@@ -1082,7 +1080,7 @@ class TuiApp {
         ...(interaction && { questionnaireId: interaction.id, revision: interaction.revision }),
       });
       if (result?.ok === false)
-        throw new Error(result.error || t('ui.tui.askSendFailed', '回答发送失败，请重试'));
+        throw new Error(result.error || t('ui.tui.askSendFailed'));
       if (this.state.modal === previous) this.state.modal = null;
     } catch (error) {
       previous.error = this._questionText(error.message);
@@ -1092,7 +1090,7 @@ class TuiApp {
   }
 
   _questionText(key) {
-    return (questionnaireLabels[getLanguage()] || questionnaireLabels.zh)[key] || key;
+    return panel('quantQuestionnaire')[key] || key;
   }
 
   _showResearchQuestion(event) {
@@ -1196,21 +1194,18 @@ class TuiApp {
         const text =
           s.phase === 'ready'
             ? s.kind === 'launcher'
-              ? t(
-                  'ui.update.launcherReady',
-                  '新版已下载并校验。执行 /update install 退出后，重新运行原启动命令启用新版。',
-                )
-              : t('ui.update.ready', '新版已下载并校验。请重启安装（/update install）')
+              ? t('ui.update.launcherReady')
+              : t('ui.update.ready')
             : s.phase === 'installing'
-              ? t('ui.update.installing', '正在退出并安装新版')
+              ? t('ui.update.installing')
               : s.phase === 'current'
-                ? t('ui.update.current', '已是最新版本')
+                ? t('ui.update.current')
                 : s.phase === 'error'
-                  ? t('ui.update.error', '更新失败：') + s.error
+                  ? t('ui.update.error') + s.error
                   : s.phase === 'downloading'
-                    ? t('ui.update.downloading', '正在下载新版') +
+                    ? t('ui.update.downloading') +
                       (s.total ? ' ' + Math.round((s.downloaded / s.total) * 100) + '%' : '')
-                    : t('ui.update.checking', '正在检查更新');
+                    : t('ui.update.checking');
         this.state.toast = {
           text,
           expiresAt: this.clock() + (s.phase === 'ready' || s.phase === 'error' ? 30000 : 5000),
@@ -1383,7 +1378,7 @@ class TuiApp {
           }
           this._startedAt = 0;
           this.state.elapsedMs = 0;
-          this.state.spinnerLabel = t('ui.tui.spinnerThinking', '思考中');
+          this.state.spinnerLabel = t('ui.tui.spinnerThinking');
           // 兜底刷新统计（usage 事件是每轮结束推，这里确保状态栏最新）
           try {
             if (typeof this.runtime.getStats === 'function') {
@@ -1416,7 +1411,7 @@ class TuiApp {
         const delta = event.data ? event.data.delta : event.delta;
         if (typeof delta === 'number' && delta !== 0) {
           this.state.toast = {
-            text: t('ui.tui.affectionToast', '好感度 {delta} → {value}', {
+            text: t('ui.tui.affectionToast', {
               delta: (delta > 0 ? '+' : '') + delta,
               value: this.state.affection,
             }),
@@ -1477,10 +1472,10 @@ class TuiApp {
         this.state.compaction = event.data;
         break;
       case 'optimize-tools-start':
-        this.state.spinnerLabel = t('ui.tui.spinnerOptimizing', '优化工具选择');
+        this.state.spinnerLabel = t('ui.tui.spinnerOptimizing');
         break;
       case 'optimize-tools-end':
-        this.state.spinnerLabel = t('ui.tui.spinnerThinking', '思考中');
+        this.state.spinnerLabel = t('ui.tui.spinnerThinking');
         break;
       case 'session-created':
       case 'session-closed':
@@ -1607,20 +1602,20 @@ class TuiApp {
       kind: 'notice',
       text:
         mode === 'babe'
-          ? t('ui.tui.mode.babe', '已切换到 Babe 模式（好感度 {value}）', {
+          ? t('ui.tui.mode.babe', {
               value: this.state.affection ?? 0,
             })
           : mode === 'code'
             ? workspacePath
-              ? t('ui.tui.mode.codeWorkspace', '已切换到 Code 模式 · 工作区 {path}', {
+              ? t('ui.tui.mode.codeWorkspace', {
                   path: workspacePath,
                 }) +
                 (hostWorkspace && hostWorkspace !== workspacePath
-                  ? '\n' + t('ui.tui.workspaceLocal', '本地目录：{path}', { path: hostWorkspace })
+                  ? '\n' + t('ui.tui.workspaceLocal', { path: hostWorkspace })
                   : '')
-              : t('ui.tui.mode.code', '已切换到 Code 模式') +
-                t('ui.tui.mode.codeNoWorkspace', '（/workspace <路径> 设置工作区）')
-            : t('ui.tui.mode.chat', '已切换到 Chat 模式'),
+              : t('ui.tui.mode.code') +
+                t('ui.tui.mode.codeNoWorkspace')
+            : t('ui.tui.mode.chat'),
     });
     if (workspaceError) this.pushEntry({ kind: 'system', text: this._workspaceFailure() });
     this._reloadCustomCommands();
@@ -1677,7 +1672,7 @@ class TuiApp {
     this.state.scrollOffset = 0;
     this.pushEntry({
       kind: 'notice',
-      text: t('ui.tui.switchedToSession', '已切换到会话 {title}', { title: session.title || key }),
+      text: t('ui.tui.switchedToSession', { title: session.title || key }),
     });
     const details = this.runtime.getSessionDetails?.(key);
     if (details) {
@@ -1717,9 +1712,9 @@ class TuiApp {
         }
         this.pushEntry({
           kind: 'notice',
-          text: t('ui.tui.execCustom', '执行自定义命令 /{name}', { name: parsed.name }),
+          text: t('ui.tui.execCustom', { name: parsed.name }),
         });
-        await this._send(prompt || t('ui.tui.emptyCommand', '（空命令）'));
+        await this._send(prompt || t('ui.tui.emptyCommand'));
         return;
       }
       await this._runCommand(parsed.name, parsed.argText);
@@ -1761,7 +1756,7 @@ class TuiApp {
       state.messages.push({
         kind: 'system',
         text:
-          t('ui.tui.sendFailedPrefix', '发送失败：') +
+          t('ui.tui.sendFailedPrefix') +
           (error && error.message ? error.message : String(error)),
       });
     } finally {
@@ -1780,7 +1775,7 @@ class TuiApp {
       /* ignore */
     }
     this.handleRuntimeEvent({ type: 'status', key: this.activeKey, status: 'interrupted' });
-    this.state.toast = { text: t('ui.tui.stopRequested', '已请求停止当前任务') };
+    this.state.toast = { text: t('ui.tui.stopRequested') };
   }
 
   /** 打开 VM 桌面：VM 未启动先提示，图形栈启动中给进度 */
@@ -1788,21 +1783,21 @@ class TuiApp {
     if (!this.runtime || typeof this.runtime.openVmDesktop !== 'function') {
       this.pushEntry({
         kind: 'system',
-        text: t('ui.tui.vmdeskFailed', '打开 VM 桌面失败：{error}', {
-          error: t('ui.tui.vmdeskNeedVm', '请先启动虚拟机（设置 → 虚拟机沙盒）'),
+        text: t('ui.tui.vmdeskFailed', {
+          error: t('ui.tui.vmdeskNeedVm'),
         }),
       });
       return;
     }
-    this.pushEntry({ kind: 'notice', text: t('ui.tui.vmdeskStarting', '正在启动 VM 图形栈…') });
+    this.pushEntry({ kind: 'notice', text: t('ui.tui.vmdeskStarting') });
     try {
       const result = await this.runtime.openVmDesktop();
       if (result?.ok === false) throw new Error(result.error || 'VM graphics unavailable');
-      this.pushEntry({ kind: 'notice', text: t('ui.tui.vmdeskOpened', 'VM 桌面已打开') });
+      this.pushEntry({ kind: 'notice', text: t('ui.tui.vmdeskOpened') });
     } catch (error) {
       this.pushEntry({
         kind: 'system',
-        text: t('ui.tui.vmdeskFailed', '打开 VM 桌面失败：{error}', {
+        text: t('ui.tui.vmdeskFailed', {
           error: (error && error.message) || String(error),
         }),
       });
@@ -1815,9 +1810,9 @@ class TuiApp {
         this.state.modal = {
           kind: 'help',
           colorKey: 'permission',
-          title: t('ui.tui.helpTitle', '命令表'),
+          title: t('ui.tui.helpTitle'),
           body: helpLines(this.customCommands).join('\n'),
-          options: [{ label: t('ui.tui.helpClose', '关闭'), value: 'close' }],
+          options: [{ label: t('ui.tui.helpClose'), value: 'close' }],
           selected: 0,
         };
         return;
@@ -1829,8 +1824,9 @@ class TuiApp {
           kind: 'system',
           text:
             list.length === 0
-              ? '（暂无自定义命令）\n把 *.md 放到 ~/.cibyp/commands/ 或 <工作区>/.cibyp/commands/ 即可：\n---\ndescription: 提交代码\n---\n请整理改动并提交。$ARGUMENTS'
-              : '自定义命令：\n' + list.map((c) => '  /' + c.name + '  ' + c.desc).join('\n'),
+              ? t('ui.tui.customCommandsHelp')
+              : t('ui.tui.customCommandsHeader') +
+                list.map((c) => '  /' + c.name + '  ' + c.desc).join('\n'),
         });
         return;
       }
@@ -1843,30 +1839,30 @@ class TuiApp {
           this.state.modal = {
             kind: 'mode',
             colorKey: 'permission',
-            title: t('ui.tui.modeTitle', '切换模式'),
+            title: t('ui.tui.modeTitle'),
             options: [
               {
-                label: t('ui.tui.modeOptionChatFull', 'Chat · 日常对话（全工具面）'),
+                label: t('ui.tui.modeOptionChatFull'),
                 value: 'chat',
               },
               {
-                label: t('ui.tui.modeOptionBabeFull', 'Babe · 陪伴模式（好感度）'),
+                label: t('ui.tui.modeOptionBabeFull'),
                 value: 'babe',
               },
               {
-                label: t('ui.tui.modeOptionCodeFull', 'Code · 编码模式（工作区为中心）'),
+                label: t('ui.tui.modeOptionCodeFull'),
                 value: 'code',
               },
             ],
             selected: Math.max(0, MODES.indexOf(this.state.mode)),
-            footer: t('ui.tui.modeFooter', 'Enter 确认 · Esc 取消 · 也可直接 /mode chat'),
+            footer: t('ui.tui.modeFooter'),
           };
           return;
         }
         if (!MODES.includes(mode)) {
           this.pushEntry({
             kind: 'system',
-            text: '用法：/mode <chat|babe|code>（无参数弹出选择器）',
+            text: t('ui.tui.modeUsage'),
           });
           return;
         }
@@ -1889,7 +1885,7 @@ class TuiApp {
           await this.newSession('chat', undefined, { temporary: true });
           this.pushEntry({
             kind: 'notice',
-            text: '临时对话 · 不保存历史和记忆。/temp off 返回原会话。',
+            text: t('ui.tui.tempStarted'),
           });
         } else if (!on && this.state.temporary) {
           if (this.runtime.getSession(this._beforeTemporary))
@@ -1910,11 +1906,10 @@ class TuiApp {
           const current = await this.runtime.getSessionModels(key);
           this.pushEntry({
             kind: 'notice',
-            text:
-              '推理强度 ' +
-              current.effort +
-              ' · ' +
-              (current.variants || []).map((v) => v.id).join(' / '),
+            text: t('ui.tui.variantStatus', {
+              effort: current.effort,
+              variants: (current.variants || []).map((v) => v.id).join(' / '),
+            }),
           });
         } else {
           const changed = await this.runtime.setSessionReasoning(
@@ -1922,7 +1917,10 @@ class TuiApp {
             choice === 'auto' ? null : choice,
           );
           if (!changed.ok) throw Error(changed.error);
-          this.pushEntry({ kind: 'notice', text: '推理强度已切换到 ' + choice });
+          this.pushEntry({
+            kind: 'notice',
+            text: t('ui.tui.variantSwitched', { choice }),
+          });
         }
         return;
       }
@@ -1953,7 +1951,7 @@ class TuiApp {
           this.pushEntry({ kind: 'notice', text: file });
           return;
         }
-        if (mode === 'babe') throw Error('Babe 模式暂不支持分支');
+        if (mode === 'babe') throw Error(t('ui.tui.forkBabeUnsupported'));
         const n = Number(argText.trim());
         if (argText.trim() && (!Number.isInteger(n) || n < 1)) throw Error('/fork [N]');
         const branch = n
@@ -1967,7 +1965,7 @@ class TuiApp {
             schemaVersion: 2,
             id: require('node:crypto').randomUUID(),
             parentId: conversationId,
-            title: (title || '新会话') + '（分支）',
+            title: (title || t('ui.tui.newSessionTitle')) + t('ui.tui.forkSuffix'),
             messages: branch.truncated,
             ts: Date.now(),
             minimal: view.session.minimalMode,
@@ -1983,21 +1981,21 @@ class TuiApp {
           .listSessions()
           .filter((s) => !s.profile || s.profile === 'default');
         if (!list || list.length === 0) {
-          this.pushEntry({ kind: 'system', text: '暂无其它会话' });
+          this.pushEntry({ kind: 'system', text: t('ui.tui.noOtherSessions') });
           return;
         }
         this.state.modal = {
           kind: 'sessions',
           colorKey: 'permission',
-          title: t('ui.tui.sessionsTitle', '会话列表'),
+          title: t('ui.tui.sessionsTitle'),
           options: list.map((s) => ({
             label:
               (s.title || 'New') +
-              (s.temporary ? ' · 临时' : '') +
-              (s.key === this.activeKey ? ' · ' + t('ui.tui.currentSession', '当前') : '') +
+              (s.temporary ? t('ui.tui.temporaryTag') : '') +
+              (s.key === this.activeKey ? ' · ' + t('ui.tui.currentSession') : '') +
               '  [' +
               (s.mode || 'chat') +
-              (s.busy ? ' · ' + t('ui.tui.running', '运行中') : '') +
+              (s.busy ? ' · ' + t('ui.tui.running') : '') +
               ']',
             value: s.key,
           })),
@@ -2039,9 +2037,9 @@ class TuiApp {
           this.pushEntry({
             kind: 'system',
             text: this.attachments.length
-              ? t('ui.tui.pendingAttachmentsPrefix', '待发送附件：') +
+              ? t('ui.tui.pendingAttachmentsPrefix') +
                 this.attachments.map((a) => a.path).join(', ')
-              : '用法：/attach <文件路径>',
+              : t('ui.tui.attachUsage'),
           });
           return;
         }
@@ -2053,9 +2051,9 @@ class TuiApp {
         this.pushEntry({
           kind: 'notice',
           text:
-            t('ui.tui.attachedFilePrefix', '已附加文件：') +
+            t('ui.tui.attachedFilePrefix') +
             filePath +
-            t('ui.tui.attachHint', '（随下一条消息发送）'),
+            t('ui.tui.attachHint'),
         });
         return;
       }
@@ -2081,7 +2079,7 @@ class TuiApp {
           kind: 'notice',
           text: goal
             ? `${goal.status} · ${goal.objective}\n${goal.turnsExecuted} turns · ${goal.tokensUsed} tokens`
-            : t('ui.goal.none', '当前没有目标'),
+            : t('ui.goal.none'),
         });
         return;
       }
@@ -2103,7 +2101,7 @@ class TuiApp {
           const reply = await this.runtime.api.remoteCall(method, params);
           if (!reply?.ok)
             throw new Error(
-              reply?.error || t('ui.remoteDevices.unavailable', '当前后台不支持 Remote 设备'),
+              reply?.error || t('ui.remoteDevices.unavailable'),
             );
           return reply.result;
         };
@@ -2124,16 +2122,16 @@ class TuiApp {
           ? items
               .map((item) =>
                 name === 'devices'
-                  ? `${item.label || item.id} (${item.id}) · ${item.online ? t('ui.remoteDevices.online', '在线') : t('ui.remoteDevices.offline', '离线')}\n` +
+                  ? `${item.label || item.id} (${item.id}) · ${item.online ? t('ui.remoteDevices.online') : t('ui.remoteDevices.offline')}\n` +
                     (item.policy
                       ? Object.entries(item.policy?.tools || {})
                           .map(([tool, grant]) => `  ${tool} · ${grant.resources.join(', ')}`)
                           .join('\n')
-                      : `${item.toolCount} · ${t('ui.remoteDevices.authorizedTools', '授权工具')} · /devices ${item.id}`)
+                      : `${item.toolCount} · ${t('ui.remoteDevices.authorizedTools')} · /devices ${item.id}`)
                   : `${item.name} · ${item.description || ''}`,
               )
               .join('\n\n')
-          : t('ui.remoteDevices.empty', '尚未配对设备');
+          : t('ui.remoteDevices.empty');
         this.state.messages.push({ role: 'system', text });
         return;
       }
@@ -2145,21 +2143,18 @@ class TuiApp {
             kind: 'updateConfirm',
             title:
               state.kind === 'launcher'
-                ? t(
-                    'ui.update.launcherConfirm',
-                    '退出当前后台？再次运行原启动命令将启用已下载的新版。',
-                  )
-                : t('ui.update.confirm', '重启并安装新版？'),
+                ? t('ui.update.launcherConfirm')
+                : t('ui.update.confirm'),
             selected: 0,
             options: [
-              { label: t('ui.update.later', '稍后'), value: false },
-              { label: t('ui.update.install', '重启安装'), value: true },
+              { label: t('ui.update.later'), value: false },
+              { label: t('ui.update.install'), value: true },
             ],
           };
         } else {
           await this.runtime.api.updatesStart();
           this.state.toast = {
-            text: t('ui.update.started', '正在检查并下载新版；完成后会提醒重启安装'),
+            text: t('ui.update.started'),
             expiresAt: this.clock() + 5000,
           };
         }
@@ -2170,7 +2165,7 @@ class TuiApp {
         if (!result.ok)
           throw new Error(
             result.code === 'NO_DESKTOP'
-              ? t('ui.tui.noDesktop', '没有可用的图形桌面，无法打开文件管理器')
+              ? t('ui.tui.noDesktop')
               : result.error,
           );
         this.state.toast = { text: result.path };
@@ -2206,7 +2201,7 @@ class TuiApp {
             options: { quote: result.quote, excludedTopics: result.excludedTopics },
           };
         state.toast = {
-          text: t('ui.tui.undone', '已撤回最近一条消息；已执行的文件修改不会回滚'),
+          text: t('ui.tui.undone'),
         };
         return;
       }
@@ -2223,7 +2218,7 @@ class TuiApp {
             throw new Error(result.error || 'Workspace synchronization failed');
           state.messages.push({
             kind: 'notice',
-            text: t('ui.tui.workspaceSynced', '工作区已同步到本地：{path}', {
+            text: t('ui.tui.workspaceSynced', {
               path: state.hostWorkspace || state.workspace,
             }),
           });
@@ -2261,7 +2256,7 @@ class TuiApp {
             this.state.modal = {
               kind: 'claudeModel',
               title: 'Claude Pro / Max',
-              body: t('ui.tui.claudeChooseModel', '选择模型并设为默认'),
+              body: t('ui.tui.claudeChooseModel'),
               models: result.models,
               options: result.models.map((m) => ({ label: m.name, value: m.id })),
               selected: 0,
@@ -2280,44 +2275,29 @@ class TuiApp {
         if (result?.pending)
           this.pushEntry({
             kind: 'notice',
-            text: t(
-              'ui.tui.claudeLoginPending',
-              '请在主机浏览器中完成 Claude 登录；完成后使用 /claude model 选择模型。',
-            ),
+            text: t('ui.tui.claudeLoginPending'),
           });
         return;
       }
       case 'relationship': {
         const value = await this.runtime.api?.babeRelationshipGet?.();
-        if (!value?.ok) throw new Error(t('ui.tui.relationshipUnavailable', '关系暂不可用'));
-        const names = {
-          strangers: '初识',
-          acquaintance: '渐渐熟悉',
-          friends: '知心朋友',
-          close: '心意渐近',
-          dating: '约会中',
-          partner: '彼此承诺',
-        };
+        if (!value?.ok) throw new Error(t('ui.tui.relationshipUnavailable'));
         this.state.modal = {
           kind: 'relationship',
-          title: t('ui.tui.relationshipTitle', '你们的故事'),
-          subtitle: t('ui.tui.relationshipStage.' + value.stage, names[value.stage]),
+          title: t('ui.tui.relationshipTitle'),
+          subtitle: t('ui.tui.relationshipStage.' + value.stage),
           body:
-            t(
-              'ui.tui.relationshipMetrics',
-              '好感 {affection} · 信任 {trust} · 熟悉 {familiarity} · 相处 {days} 天',
-              {
+            t('ui.tui.relationshipMetrics', {
                 ...Object.fromEntries(
                   Object.entries(value.metrics).map(([k, v]) => [k, Math.round(v)]),
                 ),
                 days: value.daysTogether,
-              },
-            ) +
+              }) +
             '\n\n' +
             (value.memories.length
               ? value.memories.map((m) => '• ' + m.content).join('\n')
-              : t('ui.tui.relationshipEmpty', '共同经历与约定会留在这里。')),
-          options: [{ label: t('ui.tui.helpClose', '关闭'), value: 'close' }],
+              : t('ui.tui.relationshipEmpty')),
+          options: [{ label: t('ui.tui.helpClose'), value: 'close' }],
           selected: 0,
         };
         return;
@@ -2328,12 +2308,12 @@ class TuiApp {
           this.pushEntry({
             kind: 'system',
             text:
-              t('ui.tui.modelLine', '当前模型：{model}{provider}', {
-                model: state.currentModel || t('ui.tui.workspaceUnset', '（未设置）'),
+              t('ui.tui.modelLine', {
+                model: state.currentModel || t('ui.tui.workspaceUnset'),
                 provider: state.currentProvider ? ' @ ' + state.currentProvider : '',
               }) +
               '\n' +
-              t('ui.tui.modelPoolEmpty', '模型池为空，请先在 /config 或设置 → 模型池中添加模型。'),
+              t('ui.tui.modelPoolEmpty'),
           });
           return;
         }
@@ -2373,9 +2353,9 @@ class TuiApp {
         this.pushEntry({
           kind: 'system',
           text:
-            t('ui.tui.modelNotFound', '模型池中未找到“{query}”', { query }) +
+            t('ui.tui.modelNotFound', { query }) +
             '\n' +
-            t('ui.tui.modelPool', '模型池：{models}', {
+            t('ui.tui.modelPool', {
               models: state.entries.map((entry) => entry.label || entry.model).join('、'),
             }),
         });
@@ -2386,13 +2366,13 @@ class TuiApp {
         this.pushEntry({
           kind: 'system',
           text:
-            t('ui.tui.statusLine', '会话 {key} · 模式 {mode} · 状态 {status}', {
+            t('ui.tui.statusLine', {
               key: session.key || this.activeKey,
               mode: this.state.mode,
               status: session.status || 'idle',
             }) +
             (this.state.workspace
-              ? '\n' + t('ui.tui.statusWorkspace', '工作区：{path}', { path: this.state.workspace })
+              ? '\n' + t('ui.tui.statusWorkspace', { path: this.state.workspace })
               : ''),
         });
         return;
@@ -2400,7 +2380,7 @@ class TuiApp {
       case 'clear': {
         if (argText.trim() === 'context') {
           await this.runtime.agentAction(this.activeKey, 'clearContextOnly');
-          this.pushEntry({ kind: 'notice', text: '已清空上下文，保留可见消息和历史记录。' });
+          this.pushEntry({ kind: 'notice', text: t('ui.tui.contextCleared') });
           return;
         }
         this.state.messages = [];
@@ -2415,7 +2395,7 @@ class TuiApp {
         return;
       }
       case 'continue': {
-        const text = argText.trim() || t('ui.tui.continueDefault', '继续');
+        const text = argText.trim() || t('ui.tui.continueDefault');
         await this._send(text);
         return;
       }
@@ -2426,17 +2406,14 @@ class TuiApp {
           ]);
           if (!result.result?.ok)
             this.state.toast = {
-              text: result.result?.message || t('ui.compaction.error', '压缩失败 · 上下文已保留'),
+              text: result.result?.message || t('ui.compaction.error'),
               type: 'error',
               expiresAt: this.clock() + 7000,
             };
           return;
         }
         await this._send(
-          t(
-            'ui.tui.compactHint',
-            '请立即压缩上下文（调用 manageContext / autoSummarizeContext），保持任务连续性。',
-          ),
+          t('ui.tui.compactHint'),
         );
         return;
       }
@@ -2458,8 +2435,8 @@ class TuiApp {
         this.pushEntry({
           kind: 'notice',
           text: this.state.thinkingExpanded
-            ? t('ui.tui.thinkingExpanded', '推理内容：展开')
-            : t('ui.tui.thinkingCollapsed', '推理内容：折叠'),
+            ? t('ui.tui.thinkingExpanded')
+            : t('ui.tui.thinkingCollapsed'),
         });
         return;
       }
@@ -2468,21 +2445,21 @@ class TuiApp {
         if (value && !['on', 'off', 'toggle'].includes(value)) {
           this.pushEntry({
             kind: 'system',
-            text: t('ui.tui.minimalUsage', '用法：/minimal [on|off]'),
+            text: t('ui.tui.minimalUsage'),
           });
           return;
         }
         if (this.state.running) {
           this.pushEntry({
             kind: 'notice',
-            text: t('ui.tui.minimalBusy', '请先停止当前任务，再切换极简模式'),
+            text: t('ui.tui.minimalBusy'),
           });
           return;
         }
         if (this.state.mode === 'babe') {
           this.pushEntry({
             kind: 'notice',
-            text: t('ui.tui.minimalBabe', '极简模式适用于 Chat 和 Code'),
+            text: t('ui.tui.minimalBabe'),
           });
           return;
         }
@@ -2491,7 +2468,7 @@ class TuiApp {
         if (!result?.ok) {
           this.pushEntry({
             kind: 'system',
-            text: result?.error || t('ui.tui.unknownError', '未知错误'),
+            text: result?.error || t('ui.tui.unknownError'),
           });
           return;
         }
@@ -2499,15 +2476,15 @@ class TuiApp {
         this.pushEntry({
           kind: 'notice',
           text: this.state.minimalMode
-            ? t('ui.tui.minimalOn', 'Minimal 已开启：固定提示词 + shell / 文件编辑')
-            : t('ui.tui.minimalOff', 'Minimal 已关闭'),
+            ? t('ui.tui.minimalOn')
+            : t('ui.tui.minimalOff'),
         });
         return;
       }
       case 'theme': {
         const value = argText.trim().toLowerCase();
         if (value && !['on', 'off', 'toggle'].includes(value)) {
-          this.pushEntry({ kind: 'system', text: t('ui.tui.themeUsage', '用法：/theme [on|off]') });
+          this.pushEntry({ kind: 'system', text: t('ui.tui.themeUsage') });
           return;
         }
         const followGuiTheme =
@@ -2516,15 +2493,15 @@ class TuiApp {
         this.pushEntry({
           kind: 'notice',
           text: followGuiTheme
-            ? t('ui.tui.themeGui', 'TUI 主题：沿用 GUI 色系')
-            : t('ui.tui.themeTerminal', 'TUI 主题：终端默认'),
+            ? t('ui.tui.themeGui')
+            : t('ui.tui.themeTerminal'),
         });
         return;
       }
       case 'mouse': {
         const value = argText.trim().toLowerCase();
         if (value && !['on', 'off', 'toggle'].includes(value)) {
-          this.pushEntry({ kind: 'system', text: t('ui.tui.mouseUsage', '用法：/mouse [on|off]') });
+          this.pushEntry({ kind: 'system', text: t('ui.tui.mouseUsage') });
           return;
         }
         const mouse =
@@ -2533,11 +2510,8 @@ class TuiApp {
         this.pushEntry({
           kind: 'notice',
           text: mouse
-            ? t(
-                'ui.tui.mouseOn',
-                '鼠标已开启：点击菜单、定位光标、滚轮翻页和拖选复制；Shift 可使用终端原生选择',
-              )
-            : t('ui.tui.mouseOff', '鼠标捕获已关闭：使用终端原生选择、复制和粘贴'),
+            ? t('ui.tui.mouseOn')
+            : t('ui.tui.mouseOff'),
         });
         return;
       }
@@ -2548,7 +2522,7 @@ class TuiApp {
       default: {
         this.pushEntry({
           kind: 'system',
-          text: t('ui.tui.unknownCommandPrefix', '未知命令 /') + name,
+          text: t('ui.tui.unknownCommandPrefix') + name,
         });
       }
     }
@@ -2566,9 +2540,9 @@ class TuiApp {
     state.messages.push({
       kind: 'notice',
       text:
-        t('ui.tui.workspaceSet', '工作区已设置为 {path}', { path: state.workspace }) +
+        t('ui.tui.workspaceSet', { path: state.workspace }) +
         (state.hostWorkspace && state.hostWorkspace !== state.workspace
-          ? '\n' + t('ui.tui.workspaceLocal', '本地目录：{path}', { path: state.hostWorkspace })
+          ? '\n' + t('ui.tui.workspaceLocal', { path: state.hostWorkspace })
           : ''),
     });
   }
@@ -2632,14 +2606,14 @@ class TuiApp {
     );
     const extraParts = [];
     if (state.effort && state.effort !== 'off') extraParts.push('effort: ' + state.effort);
-    if (state.busy) extraParts.push(t('ui.tui.modelPickerBusy', '任务运行中，完成后可切换'));
+    if (state.busy) extraParts.push(t('ui.tui.modelPickerBusy'));
     if (filterQuery) extraParts.push('"' + filterQuery + '"');
     this.state.modal = {
       kind: 'modelPool',
       colorKey: 'permission',
-      title: t('ui.tui.modelPickerTitle', '切换模型（模型池）'),
-      subtitle: t('ui.tui.modelPickerSubtitle', '当前：{model}{extra}', {
-        model: state.currentModel || t('ui.tui.workspaceUnset', '（未设置）'),
+      title: t('ui.tui.modelPickerTitle'),
+      subtitle: t('ui.tui.modelPickerSubtitle', {
+        model: state.currentModel || t('ui.tui.workspaceUnset'),
         extra: extraParts.length ? ' · ' + extraParts.join(' · ') : '',
       }),
       entries,
@@ -2653,8 +2627,8 @@ class TuiApp {
         if (entry.provider) hintParts.push(entry.provider);
         if (entry.effort && entry.effort !== 'off') hintParts.push('effort:' + entry.effort);
         if (entry.vision) hintParts.push('vision');
-        if (entry.default) hintParts.push(t('ui.tui.modelDefaultTag', '默认'));
-        if (isCurrent) hintParts.push(t('ui.tui.modelCurrentTag', '当前'));
+        if (entry.default) hintParts.push(t('ui.tui.modelDefaultTag'));
+        if (isCurrent) hintParts.push(t('ui.tui.modelCurrentTag'));
         return {
           label: (isCurrent ? '● ' : '  ') + (entry.label || entry.model),
           hint: hintParts.join(' · '),
@@ -2662,10 +2636,7 @@ class TuiApp {
         };
       }),
       selected: Math.max(0, selectedIdx),
-      footer: t(
-        'ui.tui.modelPickerFooter',
-        'Enter 切换当前会话模型 · Esc 取消 · 也可直接 /model <名称>',
-      ),
+      footer: t('ui.tui.modelPickerFooter'),
     };
   }
 
@@ -2674,7 +2645,7 @@ class TuiApp {
     if (this.runtime.getSession?.(this.activeKey)?.busy || this.state.running) {
       this.pushEntry({
         kind: 'system',
-        text: t('ui.tui.modelSwitchBusy', '请等待当前任务完成后再切换模型'),
+        text: t('ui.tui.modelSwitchBusy'),
       });
       return;
     }
@@ -2698,7 +2669,7 @@ class TuiApp {
       entry.label && entry.label !== entry.model ? `${entry.label} (${entry.model})` : entry.model;
     this.pushEntry({
       kind: 'notice',
-      text: t('ui.tui.modelSwitched', '已切换当前会话模型：{label}', { label: displayLabel }),
+      text: t('ui.tui.modelSwitched', { label: displayLabel }),
     });
   }
 
@@ -2709,22 +2680,18 @@ class TuiApp {
     const context = stats.context || this.state.context;
     const modal = {
       kind: 'usage',
-      title: t('ui.tui.usageTitle', '用量与额度'),
+      title: t('ui.tui.usageTitle'),
       body:
-        t(
-          'ui.tui.usageLine',
-          '本轮用量：prompt {prompt} · completion {completion} · total {total}',
-          { prompt: usage.prompt || 0, completion: usage.completion || 0, total: usage.total || 0 },
-        ) +
+        t('ui.tui.usageLine', { prompt: usage.prompt || 0, completion: usage.completion || 0, total: usage.total || 0 }) +
         (context?.max
           ? '\n' +
-            t('ui.tui.usageContext', '上下文占用：{used} / {max}', {
+            t('ui.tui.usageContext', {
               used: context.used || 0,
               max: context.max,
             })
           : ''),
-      subtitle: t('ui.tui.usageLoading', '正在读取额度…'),
-      options: [{ label: t('ui.tui.helpClose', '关闭'), value: 'close' }],
+      subtitle: t('ui.tui.usageLoading'),
+      options: [{ label: t('ui.tui.helpClose'), value: 'close' }],
       selected: 0,
     };
     this.state.modal = modal;
@@ -2737,19 +2704,14 @@ class TuiApp {
       const { formatUsage } = require('../shared/usage-indicator');
       const language = this.state.settings?.language || 'zh-CN';
       const indicator = data ? formatUsage(data, language) : null;
-      modal.subtitle = indicator?.text || t('ui.tui.usageUnavailable', '额度暂不可用');
+      modal.subtitle = indicator?.text || t('ui.tui.usageUnavailable');
       modal.usageRows = (data?.windows || []).map((window) => ({
         label:
           (window.label ? window.label + ' · ' : '') +
-          t(
-            'ui.tui.usagePeriod.' + window.period,
-            { '5hour': '5 小时限额', weekly: '周限额', monthly: '月限额', other: '额度' }[
-              window.period
-            ] || '额度',
-          ),
+          t('ui.tui.usagePeriod.' + window.period),
         pct: window.usedPercent,
         detail: window.resetsAt
-          ? t('ui.tui.usageReset', '重置时间：{time}', {
+          ? t('ui.tui.usageReset', {
               time: new Date(window.resetsAt).toLocaleString(language),
             })
           : '',
@@ -2758,7 +2720,7 @@ class TuiApp {
       if (!data?.subscription && Number.isFinite(stats.costUSD))
         modal.body +=
           '\n' +
-          t('ui.tui.usageSessionCost', '会话 API 消费：{cost}', {
+          t('ui.tui.usageSessionCost', {
             cost: '$' + stats.costUSD.toFixed(4),
           });
       if (data?.subscription && data.equivalent) {
@@ -2766,22 +2728,18 @@ class TuiApp {
         if (data.mode !== 'api-equivalent') modal.body += '\n' + estimate.text;
       }
     } catch {
-      if (this.state.modal === modal) modal.subtitle = t('ui.tui.usageUnavailable', '额度暂不可用');
+      if (this.state.modal === modal) modal.subtitle = t('ui.tui.usageUnavailable');
     }
   }
 
   _workspaceFailure() {
-    return t(
-      'ui.tui.workspaceFailed',
-      '工作区初始化失败：{error}\n可输入 /workspace 重新选择目录，或 /config 修改设置。草稿会保留，工作区就绪后才能发送。',
-      { error: this.state.workspaceError },
-    );
+    return t('ui.tui.workspaceFailed', { error: this.state.workspaceError });
   }
 
   async _openWorkspaceModal(directory) {
     const state = this.state;
     if (!this.runtime.listLocalWorkspaceDirectories) {
-      this.pushEntry({ kind: 'system', text: '用法：/workspace <本地目录>' });
+      this.pushEntry({ kind: 'system', text: t('ui.tui.workspaceUsage') });
       return;
     }
     const result = await this.runtime.listLocalWorkspaceDirectories(directory);
@@ -2790,10 +2748,10 @@ class TuiApp {
     this.state.modal = {
       kind: 'workspace',
       colorKey: 'permission',
-      title: t('ui.tui.workspacePickerTitle', '选择本地工作区'),
+      title: t('ui.tui.workspacePickerTitle'),
       subtitle: result.path,
       options: [
-        { label: t('ui.tui.useDirectory', '✓ 使用此目录'), value: result.path, select: true },
+        { label: t('ui.tui.useDirectory'), value: result.path, select: true },
         ...(result.parent !== result.path ? [{ label: '↑ ..', value: result.parent }] : []),
         ...[...new Set([result.home, ...(result.roots || [])])]
           .filter((entry) => entry && entry !== result.path)
@@ -2804,7 +2762,7 @@ class TuiApp {
         })),
       ],
       selected: 0,
-      footer: t('ui.tui.workspacePickerFooter', 'Enter 进入文件夹或使用目录 · Esc 取消'),
+      footer: t('ui.tui.workspacePickerFooter'),
     };
   }
 
@@ -2824,7 +2782,7 @@ class TuiApp {
     } catch (error) {
       state.messages.push({
         kind: 'system',
-        text: t('ui.tui.historyReadFailed', '读取历史失败：') + error.message,
+        text: t('ui.tui.historyReadFailed') + error.message,
       });
       if (action !== 'rename') return;
     }
@@ -2859,7 +2817,7 @@ class TuiApp {
                   .map((t) => '#' + t)
                   .join(' ')
               : '') +
-            (current ? ' · ' + t('ui.tui.currentSession', '当前') : '') +
+            (current ? ' · ' + t('ui.tui.currentSession') : '') +
             (date ? '  · ' + String(date).slice(0, 10) : ''),
           value: item.id,
           target: {
@@ -2879,7 +2837,7 @@ class TuiApp {
           .map((session) => ({
             label:
               (session.title || 'New') +
-              (session.key === this.activeKey ? ' · ' + t('ui.tui.currentSession', '当前') : ''),
+              (session.key === this.activeKey ? ' · ' + t('ui.tui.currentSession') : ''),
             value: session.key,
             target: { key: session.key, title: session.title || '' },
           })),
@@ -2889,8 +2847,8 @@ class TuiApp {
       this.pushEntry({
         kind: 'system',
         text: prefix
-          ? t('ui.tui.noMatchingSessions', '没有匹配的会话')
-          : t('ui.tui.historyEmpty', '（{mode} 模式暂无历史会话）', { mode }),
+          ? t('ui.tui.noMatchingSessions')
+          : t('ui.tui.historyEmpty', { mode }),
       });
       return;
     }
@@ -2900,10 +2858,10 @@ class TuiApp {
       colorKey: 'permission',
       title:
         action === 'delete'
-          ? t('ui.tui.deletePickerTitle', '选择要删除的会话（{mode}）', { mode })
+          ? t('ui.tui.deletePickerTitle', { mode })
           : action === 'rename'
-            ? t('ui.tui.renamePickerTitle', '选择要重命名的会话（{mode}）', { mode })
-            : t('ui.tui.historyTitle', '历史会话（{mode}）', { mode }),
+            ? t('ui.tui.renamePickerTitle', { mode })
+            : t('ui.tui.historyTitle', { mode }),
       options,
       selected: 0,
     };
@@ -2920,7 +2878,7 @@ class TuiApp {
     if (view) view.title = title;
     state.messages.push({
       kind: 'notice',
-      text: t('ui.tui.renamed', '会话已重命名为「{title}」', { title }),
+      text: t('ui.tui.renamed', { title }),
     });
   }
 
@@ -2934,8 +2892,8 @@ class TuiApp {
         state.messages.push({
           kind: 'system',
           text:
-            t('ui.tui.openFailed', '打开失败：') +
-            (loaded.error || t('ui.tui.unknownError', '未知错误')),
+            t('ui.tui.openFailed') +
+            (loaded.error || t('ui.tui.unknownError')),
         });
         return;
       }
@@ -2953,7 +2911,7 @@ class TuiApp {
       if (this.activeKey === key) this._streamEntry = null;
       state.messages.push({
         kind: 'notice',
-        text: t('ui.tui.historyOpened', '已载入历史会话：{title}', {
+        text: t('ui.tui.historyOpened', {
           title: state.title || id,
         }),
       });
@@ -2964,7 +2922,7 @@ class TuiApp {
       state.messages.push({
         kind: 'system',
         text:
-          t('ui.tui.openFailed', '打开失败：') +
+          t('ui.tui.openFailed') +
           (error && error.message ? error.message : String(error)),
       });
     }
@@ -3000,17 +2958,17 @@ class TuiApp {
     this.state.modal = {
       kind: 'approval',
       colorKey: 'permission',
-      title: t('ui.tui.approvalTitle', '工具执行确认'),
-      subtitle: (payload && payload.toolName) || t('ui.tui.unknownTool', '未知工具'),
+      title: t('ui.tui.approvalTitle'),
+      subtitle: (payload && payload.toolName) || t('ui.tui.unknownTool'),
       body: payload && payload.args ? views.summarizeArgs(payload.args, 200) : '',
       options: [
-        { label: t('ui.tui.allowOnce', '允许一次'), value: true, hint: 'y' },
-        { label: t('ui.tui.allowAlways', '总是允许'), value: 'allow-always', hint: 'a' },
-        { label: t('ui.tui.deny', '拒绝'), value: false, hint: 'n' },
+        { label: t('ui.tui.allowOnce'), value: true, hint: 'y' },
+        { label: t('ui.tui.allowAlways'), value: 'allow-always', hint: 'a' },
+        { label: t('ui.tui.deny'), value: false, hint: 'n' },
       ],
       shortcuts: { y: 0, a: 1, n: 2 },
       selected: 0,
-      footer: t('ui.tui.approvalFooter', 'y 允许 · a 总是允许 · n 拒绝 · Esc 取消'),
+      footer: t('ui.tui.approvalFooter'),
     };
   }
 
@@ -3018,19 +2976,19 @@ class TuiApp {
     this.state.modal = {
       kind: 'toolAuth',
       colorKey: 'permission',
-      title: t('ui.tui.toolAuthTitle', '工具首次使用授权'),
+      title: t('ui.tui.toolAuthTitle'),
       subtitle:
         ((payload && payload.toolName) || '') +
         (payload && payload.category ? '（' + payload.category + '）' : ''),
-      body: t('ui.tui.toolAuthBody', '该工具首次使用，需要你的授权。允许并记住后不再询问。'),
+      body: t('ui.tui.toolAuthBody'),
       options: [
-        { label: t('ui.tui.authAlways', '允许并记住'), value: 'allow-always', hint: 'a' },
-        { label: t('ui.tui.authOnce', '仅本次允许'), value: 'allow-once', hint: 'y' },
-        { label: t('ui.tui.deny', '拒绝'), value: 'deny', hint: 'n' },
+        { label: t('ui.tui.authAlways'), value: 'allow-always', hint: 'a' },
+        { label: t('ui.tui.authOnce'), value: 'allow-once', hint: 'y' },
+        { label: t('ui.tui.deny'), value: 'deny', hint: 'n' },
       ],
       shortcuts: { a: 0, y: 1, n: 2 },
       selected: 0,
-      footer: t('ui.tui.toolAuthFooter', 'a 允许并记住 · y 仅本次 · n 拒绝 · Esc 取消'),
+      footer: t('ui.tui.toolAuthFooter'),
     };
   }
 
@@ -3055,16 +3013,16 @@ class TuiApp {
       kind: 'todo',
       scrollOffset,
       colorKey: 'planMode',
-      title: t('ui.tui.todoTitle', '待办清单'),
-      body: todos.length ? '' : t('ui.tui.todoEmpty', '（暂无待办）'),
+      title: t('ui.tui.todoTitle'),
+      body: todos.length ? '' : t('ui.tui.todoEmpty'),
       options: todos.length
         ? todos.map((item, index) => ({
             label: (item.done ? '[x] ' : '[ ] ') + (index + 1) + '. ' + item.text,
             value: item.id,
           }))
-        : [{ label: t('ui.tui.helpClose', '关闭'), value: 'close' }],
+        : [{ label: t('ui.tui.helpClose'), value: 'close' }],
       footer: todos.length
-        ? t('ui.tui.todoNav', '↑↓ 选择 · Space / Enter 切换状态 · Esc 关闭')
+        ? t('ui.tui.todoNav')
         : '',
       selected: Math.max(
         0,
@@ -3107,18 +3065,19 @@ class TuiApp {
   _footerHints() {
     const hints = [];
     if (this.state.selection?.moved)
-      hints.push(t('ui.tui.selectionHint', 'ctrl+c 复制 · esc 取消选择'));
-    else if (this.state.running) hints.push(t('ui.tui.escStop', 'esc 停止'));
-    else hints.push(t('ui.tui.enterSend', 'enter 发送'));
-    hints.push(t('ui.tui.hints', 'tab 补全 · ctrl+t 待办 · ctrl+r 历史 · /help 命令'));
-    if (this.attachments.length > 0) hints.push('附件 ' + this.attachments.length);
+      hints.push(t('ui.tui.selectionHint'));
+    else if (this.state.running) hints.push(t('ui.tui.escStop'));
+    else hints.push(t('ui.tui.enterSend'));
+    hints.push(t('ui.tui.hints'));
+    if (this.attachments.length > 0)
+      hints.push(t('ui.tui.attachmentCountTag', { count: this.attachments.length }));
     return hints;
   }
 
   _inputHint() {
     // 补全建议由输入框上方的补全面板呈现，这里只显示会话状态
     const modeLabel = views.MODE_LABEL[this.state.mode] || this.state.mode;
-    if (this.state.running) return modeLabel + ' · ' + t('ui.tui.running', '运行中');
+    if (this.state.running) return modeLabel + ' · ' + t('ui.tui.running');
     return modeLabel + (this.state.title ? ' · ' + this.state.title : '');
   }
 }

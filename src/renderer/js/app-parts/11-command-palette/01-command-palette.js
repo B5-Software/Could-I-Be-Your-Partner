@@ -20,31 +20,31 @@
 
   const COMMAND_DEFS = [
     { cmd: '/super', icon: 'fa-diagram-project', desc: 'SuperAgent' },
-    { cmd: '/goal', icon: 'fa-bullseye', desc: '设置持续推进的目标；支持 status / pause / resume / clear' },
-    { cmd: '/quant', icon: 'fa-chart-line', desc: '打开量化工作台' },
-    { cmd: '/update', icon: 'fa-download', desc: '下载新版；完成后提醒重启安装' },
-    { cmd: '/cwd', icon: 'fa-folder-open', desc: '用系统文件管理器打开当前工作区' },
-    { cmd: '/model', icon: 'fa-robot', desc: '切换模型（仅本会话生效）' },
-    { cmd: '/variant', icon: 'fa-gauge-high', desc: '切换变体 / 思考强度' },
-    { cmd: '/minimal', icon: 'fa-wand-magic-sparkles', desc: '切换极简模式（精简提示词 + 最小工具集）' },
-    { cmd: '/temp', icon: 'fa-user-secret', desc: '开启或切换临时对话模式（不保存历史与记忆）' },
-    { cmd: '/fork', icon: 'fa-code-branch', desc: '分支当前对话为新会话（/fork N 分支到第 N 条用户消息）' },
-    { cmd: '/undo', icon: 'fa-rotate-left', desc: '撤回最近一轮消息，恢复到输入框' },
-    { cmd: '/history', icon: 'fa-clock-rotate-left', desc: '打开对话历史', shortcut:'history' },
-    { cmd: '/topics', icon: 'fa-hashtag', desc: '打开话题集，可输入话题名称', shortcut:'topics' },
-    { cmd: '/usage', icon: 'fa-chart-bar', desc: '用量统计', shortcut:'usage' },
-    { cmd: '/logs', icon: 'fa-scroll', desc: '运行日志', shortcut:'logs' },
-    { cmd: '/todo', icon: 'fa-list-check', desc: '待办清单', shortcut:'todo' },
-    { cmd: '/stop', icon: 'fa-stop', desc: '停止当前任务', shortcut:'stop' },
-    { cmd: '/debug', icon: 'fa-bug', desc: '调试与性能监控', shortcut:'debug' },
-    { cmd: '/clear', icon: 'fa-broom', desc: '清空上下文（保留可见聊天记录）' },
-    { cmd: '/compact', icon: 'fa-compress', desc: '立即压缩当前上下文（可附加聚焦说明）' },
-    { cmd: '/new', icon: 'fa-plus', desc: '新建同模式会话' },
-    { cmd: '/config', icon: 'fa-gear', desc: '打开设置（/config llm 直达对应标签页）' },
-    { cmd: '/doctor', icon: 'fa-stethoscope', desc: '检测开发环境（Python / Node / Bun / Git）' },
-    { cmd: '/export', icon: 'fa-file-export', desc: '导出当前会话（/export md 或 /export json）' },
-    { cmd: '/vmdesk', icon: 'fa-desktop', desc: '打开 VM 桌面（虚拟机图形环境）' },
-    { cmd: '/help', icon: 'fa-circle-question', desc: '查看可用命令' }
+    { cmd: '/goal', icon: 'fa-bullseye', desc: t('js.01commandpalette.714cd3c3') },
+    { cmd: '/quant', icon: 'fa-chart-line', desc: t('js.01commandpalette.4c600c99') },
+    { cmd: '/update', icon: 'fa-download', desc: t('js.01commandpalette.06a834d7') },
+    { cmd: '/cwd', icon: 'fa-folder-open', desc: t('js.01commandpalette.82a2b455') },
+    { cmd: '/model', icon: 'fa-robot', desc: t('js.01commandpalette.8a2e5890') },
+    { cmd: '/variant', icon: 'fa-gauge-high', desc: t('js.01commandpalette.89670544') },
+    { cmd: '/minimal', icon: 'fa-wand-magic-sparkles', desc: t('js.01commandpalette.7aef08f0') },
+    { cmd: '/temp', icon: 'fa-user-secret', desc: t('js.01commandpalette.c1a0d6f0') },
+    { cmd: '/fork', icon: 'fa-code-branch', desc: t('js.01commandpalette.1e49cde2') },
+    { cmd: '/undo', icon: 'fa-rotate-left', desc: t('js.01commandpalette.422ae225') },
+    { cmd: '/history', icon: 'fa-clock-rotate-left', desc: t('js.01commandpalette.fef03466'), shortcut:'history' },
+    { cmd: '/topics', icon: 'fa-hashtag', desc: t('js.01commandpalette.58af7e82'), shortcut:'topics' },
+    { cmd: '/usage', icon: 'fa-chart-bar', desc: t('ui.settings.tabs.usage'), shortcut:'usage' },
+    { cmd: '/logs', icon: 'fa-scroll', desc: t('js.01commandpalette.a8ce4026'), shortcut:'logs' },
+    { cmd: '/todo', icon: 'fa-list-check', desc: t('ui.frontend.openTodo'), shortcut:'todo' },
+    { cmd: '/stop', icon: 'fa-stop', desc: t('js.01commandpalette.cc63628f'), shortcut:'stop' },
+    { cmd: '/debug', icon: 'fa-bug', desc: t('js.01commandpalette.435d9900'), shortcut:'debug' },
+    { cmd: '/clear', icon: 'fa-broom', desc: t('js.01commandpalette.c10d3303') },
+    { cmd: '/compact', icon: 'fa-compress', desc: t('js.01commandpalette.346f4385') },
+    { cmd: '/new', icon: 'fa-plus', desc: t('js.01commandpalette.ddc3018b') },
+    { cmd: '/config', icon: 'fa-gear', desc: t('js.01commandpalette.6da90ddf') },
+    { cmd: '/doctor', icon: 'fa-stethoscope', desc: t('js.01commandpalette.0cc8a76b') },
+    { cmd: '/export', icon: 'fa-file-export', desc: t('js.01commandpalette.adb8d092') },
+    { cmd: '/vmdesk', icon: 'fa-desktop', desc: t('js.01commandpalette.5a40615b') },
+    { cmd: '/help', icon: 'fa-circle-question', desc: t('js.01commandpalette.bd724a84') }
   ];
 
   // /config 的设置分类：运行时从设置侧栏 DOM 动态读取（单一数据源，永不与 index.html 失同步）
@@ -115,7 +115,7 @@
     selectedIndex = panelItems.length > 0 ? 0 : -1;
     const p = ensurePanel();
     if (!panelItems.length) {
-      p.innerHTML = '<div class="cmd-palette-empty">没有匹配结果（Esc 关闭，Enter 按普通消息发送）</div>';
+      p.innerHTML = t('js.01commandpalette.a0207959');
       return;
     }
     p.innerHTML = panelItems.map((it, i) => `
@@ -201,13 +201,13 @@
       const mode = getModeForInput(input);
       const on = ag && ag.minimalMode === true;
       if (mode === 'babe') {
-        renderItems([{ label: 'Babe 模式不支持极简模式', icon: 'fa-circle-info', desc: '极简模式仅适用于 Chat / Code 模式' }]);
+        renderItems([{ label: t('v3.ui.3ca253c7'), icon: 'fa-circle-info', desc: t('js.01commandpalette.876d1d6d') }]);
       } else {
         renderItems([{
-          label: on ? '关闭极简模式' : '开启极简模式',
+          label: on ? t('js.01commandpalette.08d7d2ac') : t('js.01commandpalette.21076182'),
           icon: 'fa-wand-magic-sparkles',
-          desc: on ? '恢复完整提示词与工具集' : '精简系统提示词 + 终端/文件编辑最小工具集',
-          badge: on ? '当前：开启' : '当前：关闭'
+          desc: on ? t('js.01commandpalette.79ed2180') : t('js.01commandpalette.5cd1b5e8'),
+          badge: on ? t('js.01commandpalette.6a89a0f4') : t('js.01commandpalette.ec1efadb')
         }]);
       }
       showPanel();
@@ -219,7 +219,7 @@
         .filter(e => e && e.enabled !== false && e.model)
         .sort((a, b) => (Number(a.priority) || 0) - (Number(b.priority) || 0));
       if (pool.length === 0) {
-        renderItems([{ label: '模型池为空', icon: 'fa-circle-info', desc: '请先在 设置 → LLM → 模型池 中添加模型' }]);
+        renderItems([{ label: t('js.01commandpalette.1b89c00d'), icon: 'fa-circle-info', desc: t('js.01commandpalette.b24bfd7b') }]);
         showPanel();
         return;
       }
@@ -237,15 +237,15 @@
           entryId: e.id,
           model: e.model,
           icon: 'fa-layer-group',
-          desc: `${e.model} · ${e.provider} · 智慧 ${Number(e.intelligence) || 0} · Effort ${e.effort || 'off'}`,
-          badge: (e.id === activeId || (!activeId && e.model === activeModel)) ? '当前' : (e.id === s.llm?.activeEntryId ? '默认' : '')
+          desc: t('js.01commandpalette.c77a3a2f', { p0: e.model, p1: e.provider, p2: Number(e.intelligence) || 0, p3: e.effort || 'off' }),
+          badge: (e.id === activeId || (!activeId && e.model === activeModel)) ? t('ui.tui.currentSession') : (e.id === s.llm?.activeEntryId ? t('ui.models.default') : '')
         })));
       showPanel();
       return;
     }
     if (cmd === '/variant') {
       loading = true;
-      renderItems([{ label: '正在加载变体档位…', icon: 'fa-spinner fa-spin' }]);
+      renderItems([{ label: t('js.01commandpalette.d0e71b88'), icon: 'fa-spinner fa-spin' }]);
       showPanel();
       const variants = await fetchVariants(ag);
       loading = false;
@@ -258,7 +258,7 @@
           label: v.label,
           icon: 'fa-gauge-high',
           desc: `wire: ${v.id}`,
-          badge: v.id === activeEffort ? '当前' : ''
+          badge: v.id === activeEffort ? t('ui.tui.currentSession') : ''
         })));
       showPanel();
       return;
@@ -267,12 +267,12 @@
       const mode = getModeForInput(input);
       const n = parseInt(query, 10);
       if (mode === 'babe') {
-        renderItems([{ label: 'Babe 模式暂不支持分支', icon: 'fa-circle-info', desc: '分支仅适用于 Chat / Code 模式' }]);
+        renderItems([{ label: t('ui.tui.forkBabeUnsupported'), icon: 'fa-circle-info', desc: t('js.01commandpalette.5f899d2b') }]);
       } else {
         renderItems([{
-          label: (Number.isFinite(n) && n > 0) ? `分支到第 ${n} 条用户消息` : '创建分支（复制完整对话）',
+          label: (Number.isFinite(n) && n > 0) ? t('js.01commandpalette.03172de9', { p0: n }) : t('js.01commandpalette.4b06dfb2'),
           icon: 'fa-code-branch',
-          desc: '新会话继承历史/模型/变体/极简属性，独立计费',
+          desc: t('js.01commandpalette.7f93b541'),
           action: 'fork',
           upto: (Number.isFinite(n) && n > 0) ? n : null
         }]);
@@ -281,15 +281,15 @@
       return;
     }
     if (cmd === '/undo') {
-      renderItems([{label:'撤回最近一轮消息',icon:'fa-rotate-left',desc:'停止当前生成并恢复草稿，已执行的文件操作不会回滚',action:'undo'}]);
+      renderItems([{label:t('js.01commandpalette.dde9df93'),icon:'fa-rotate-left',desc:t('js.01commandpalette.6ac0b5ed'),action:'undo'}]);
       showPanel();
       return;
     }
     if (cmd === '/clear') {
       renderItems([{
-        label: '清空上下文（保留聊天记录）',
+        label: t('js.01commandpalette.18b2f033'),
         icon: 'fa-broom',
-        desc: '下一次请求从全新上下文开始，可见聊天与历史记录不变',
+        desc: t('js.01commandpalette.2f979cd5'),
         action: 'clear'
       }]);
       showPanel();
@@ -297,9 +297,9 @@
     }
     if (cmd === '/compact') {
       renderItems([{
-        label: query ? `压缩上下文（聚焦：${query.slice(0, 30)}）` : '立即压缩上下文',
+        label: query ? t('js.01commandpalette.eecdf7c0', { p0: query.slice(0, 30) }) : t('js.01commandpalette.c83b4b70'),
         icon: 'fa-compress',
-        desc: '无视当前使用率，直接压缩早期对话',
+        desc: t('js.01commandpalette.3af21cb9'),
         action: 'compact',
         focus: query || null
       }]);
@@ -308,9 +308,9 @@
     }
     if (cmd === '/new') {
       renderItems([{
-        label: '新建同模式会话',
+        label: t('js.01commandpalette.ddc3018b'),
         icon: 'fa-plus',
-        desc: `模式：${getModeForInput(input) || 'chat'}`,
+        desc: t('js.01commandpalette.283e6eb3', { p0: getModeForInput(input) || 'chat' }),
         action: 'new'
       }]);
       showPanel();
@@ -319,14 +319,14 @@
     if (cmd === '/temp') {
       const mode = getModeForInput(input);
       if (mode !== 'chat') {
-        renderItems([{ label: '临时对话模式仅适用于 Chat 模式', icon: 'fa-user-secret', desc: '切换到 Chat 模式后使用' }]);
+        renderItems([{ label: t('js.01commandpalette.fbb7cdd0'), icon: 'fa-user-secret', desc: t('js.01commandpalette.f2ae7143') }]);
       } else {
         const isTemp = ag?.ephemeral === true;
         const hasMsg = (ag?.contextManager?.getHistoryMessages?.() || []).some(m => m.role === 'user');
         renderItems([{
-          label: isTemp ? (hasMsg ? '新建临时对话' : '关闭临时对话模式') : (hasMsg ? '新建临时对话' : '开启临时对话模式'),
+          label: isTemp ? (hasMsg ? t('js.01commandpalette.e56ca4ec') : t('js.19workspaceandwelcome.74dbdf0f')) : (hasMsg ? t('js.01commandpalette.e56ca4ec') : t('js.01commandpalette.1fc6eaa9')),
           icon: 'fa-user-secret',
-          desc: '不保存到历史记录，不读取也不写入长期记忆',
+          desc: t('js.01commandpalette.ac0405af'),
           action: 'temp'
         }]);
       }
@@ -349,17 +349,17 @@
     }
     if (cmd === '/doctor') {
       renderItems([{
-        label: '运行环境检测',
+        label: t('js.01commandpalette.fe954909'),
         icon: 'fa-stethoscope',
-        desc: '检测 Python / Node+npm / Bun / Git 并显示版本',
+        desc: t('js.01commandpalette.b0c224f5'),
         action: 'doctor'
       }]);
       showPanel();
       return;
     }
     if (cmd === '/update') {
-      const items = [{ label: t('ui.update.download', '下载新版'), icon: 'fa-download', action: 'update' },
-        { label: t('ui.update.install', '重启安装'), icon: 'fa-rotate', action: 'update-install' }];
+      const items = [{ label: t('ui.update.download'), icon: 'fa-download', action: 'update' },
+        { label: t('ui.update.install'), icon: 'fa-rotate', action: 'update-install' }];
       renderItems(query.toLowerCase() === 'install' ? items.slice(1) : items);
       showPanel(); return;
     }
@@ -369,21 +369,21 @@
       renderItems([{ label: action === 'set' ? value : t('ui.goal.' + action, action), icon: 'fa-bullseye', action: 'goal', goalAction: action, objective: action === 'set' ? value : '' }]); showPanel(); return;
     }
     if (cmd === '/quant') {
-      renderItems([{ label: t('ui.quant.title', '量化工作台'), icon: 'fa-chart-line', action: 'quant' }]); showPanel(); return;
+      renderItems([{ label: t('ui.quant.title'), icon: 'fa-chart-line', action: 'quant' }]); showPanel(); return;
     }
     if (cmd === '/super') {
       renderItems([{ label: 'SuperAgent', icon: 'fa-diagram-project', action: 'superagent' }]); showPanel(); return;
     }
     if (cmd === '/cwd') {
-      renderItems([{ label: typeof t === 'function' ? t('ui.cwd.open', '打开当前工作区') : '打开当前工作区', icon: 'fa-folder-open', action: 'cwd' }]);
+      renderItems([{ label: typeof t === 'function' ? t('ui.cwd.open') : t('ui.cwd.open'), icon: 'fa-folder-open', action: 'cwd' }]);
       showPanel();
       return;
     }
     if (cmd === '/vmdesk') {
       renderItems([{
-        label: '打开 VM 桌面',
+        label: t('html.index.2ceb4b29'),
         icon: 'fa-desktop',
-        desc: 'noVNC 连接虚拟机图形环境（未启动会自动拉起）',
+        desc: t('js.01commandpalette.3b1e0d66'),
         action: 'vmdesk'
       }]);
       showPanel();
@@ -392,8 +392,8 @@
     if (cmd === '/export') {
       const q = query.toLowerCase();
       const formats = [
-        { id: 'md', label: 'Markdown（.md）', desc: '人类可读的对话记录' },
-        { id: 'json', label: 'JSON（.json）', desc: '完整结构数据（消息+元信息）' }
+        { id: 'md', label: 'Markdown（.md）', desc: t('js.01commandpalette.5e1c12c8') },
+        { id: 'json', label: 'JSON（.json）', desc: t('js.01commandpalette.fac34c89') }
       ].filter(f => !q || f.id.includes(q) || f.label.includes(q));
       renderItems(formats.map(f => ({
         label: f.label,
@@ -453,7 +453,7 @@
       models = llmFetchedModels.map(m => ({ id: m.id || m.name, name: m.name || m.id }));
     }
     if (!models.length && s.llm?.model) {
-      models = [{ id: s.llm.model, name: '当前全局模型' }];
+      models = [{ id: s.llm.model, name: t('js.01commandpalette.723381c5') }];
     }
     return models;
   }
@@ -471,7 +471,7 @@
       if (res && res.ok && Array.isArray(res.variants) && res.variants.length) return res.variants;
     } catch (_) { /* 走兜底 */ }
     const fallback = ['off', 'auto', 'low', 'medium', 'high'];
-    const labels = { off: '关闭', auto: '自动（模型默认）', low: '低', medium: '中', high: '高' };
+    const labels = { off: t('ui.common.close'), auto: t('js.29llmvariants.738e1f9f'), low: t('ui.models.effort.low'), medium: t('ui.models.effort.medium'), high: t('ui.models.effort.high') };
     return fallback.map(id => ({ id, label: labels[id], wire: id }));
   }
 
@@ -496,7 +496,7 @@
       try {
         if (item.action === 'undo') {
           const session = window.__sessionManager.getByAgent(ag);
-          if (!session) throw Error('没有可撤回的会话');
+          if (!session) throw Error(t('js.01commandpalette.0a0062a0'));
           await ag._ensureBackend();
           const result = await window.api.backendRequest('undo', ag.backendKey);
           if (!result.ok) throw Error(result.error);
@@ -517,12 +517,12 @@
             input.dispatchEvent(new Event('input'));
             input.focus();
           }
-          window.showToast?.('已撤回最近一轮消息，已执行的文件操作未回滚');
+          window.showToast?.(t('js.01commandpalette.fd6a43f8'));
           return;
         }
         await runAction(item.action, item, input, ag);
       } catch (e) {
-        if (typeof window.showToast === 'function') window.showToast('命令执行失败：' + (e && e.message ? e.message : e), 'error', 4000);
+        if (typeof window.showToast === 'function') window.showToast(t('js.01commandpalette.fb80bfe2') + (e && e.message ? e.message : e), 'error', 4000);
       }
       return;
     }
@@ -596,15 +596,15 @@
       case 'goal': {
         await ag._ensureBackend();
         const goal = await window.api.backendRequest('goalCommand', ag.backendKey, item.goalAction, item.objective);
-        window.showToast?.(goal ? goal.status + ' · ' + goal.objective : t('ui.goal.none', '当前没有目标'));
+        window.showToast?.(goal ? goal.status + ' · ' + goal.objective : t('ui.goal.none'));
         break;
       }
       case 'quant': navigatePage('quant'); break;
       case 'superagent': navigatePage('superagent'); break;
-      case 'update': await window.api.updatesStart(); window.showToast?.(t('ui.update.started', '正在检查并下载新版；完成后会提醒重启安装')); break;
+      case 'update': await window.api.updatesStart(); window.showToast?.(t('ui.update.started')); break;
       case 'update-install': {
         const state = await window.api.updatesStatus();
-        if (!window.confirm(state.kind === 'launcher' ? t('ui.update.launcherConfirm', '退出当前后台？再次运行原启动命令将启用已下载的新版。') : t('ui.update.confirm', '重启并安装新版？'))) break;
+        if (!window.confirm(state.kind === 'launcher' ? t('ui.update.launcherConfirm') : t('ui.update.confirm'))) break;
         const r = await window.api.updatesInstall(); if (!r.ok) window.showToast?.(updateRestartMessage(r), 'error'); break;
       }
       case 'fork': await forkConversation(ag, input, item.upto ?? null); break;
@@ -618,7 +618,7 @@
       case 'vmdesk': await openVmDesktopCommand(); break;
       case 'cwd': {
         const result = await window.api.workspaceOpenCurrent(ag?.workspacePath);
-        if (!result.ok) showToast(result.code === 'NO_DESKTOP' ? t('ui.cwd.noDesktop', '没有可用的图形桌面，无法打开文件管理器') : result.error);
+        if (!result.ok) showToast(result.code === 'NO_DESKTOP' ? t('ui.cwd.noDesktop') : result.error);
         break;
       }
       default: break;
@@ -633,13 +633,13 @@
         // 未启动：先尝试拉起（graphicsStart 内部会自动 vmService.start()）
         const started = await window.api.vm.graphicsStart({}).catch((e) => ({ ok: false, error: e.message }));
         if (!started || started.ok === false) {
-          window.showToast?.('请先启动虚拟机，再打开 VM 桌面', 'warning', 3500);
+          window.showToast?.(t('js.45vmsettings.27c71986'), 'warning', 3500);
           return;
         }
       }
       await window.api.vm.openDesktop();
     } catch (e) {
-      window.showToast?.('打开 VM 桌面失败：' + (e.message || String(e)), 'error', 4000);
+      window.showToast?.(t('js.01commandpalette.18b07812') + (e.message || String(e)), 'error', 4000);
     }
   }
 
@@ -647,7 +647,7 @@
     if (!ag) return;
     const mode = getModeForInput(input);
     if (mode === 'babe') {
-      if (typeof window.showToast === 'function') window.showToast('Babe 模式暂不支持分支', 'warn', 3000);
+      if (typeof window.showToast === 'function') window.showToast(t('ui.tui.forkBabeUnsupported'), 'warn', 3000);
       return;
     }
     const full = (ag.contextManager && typeof ag.contextManager.getHistoryMessages === 'function')
@@ -659,7 +659,7 @@
     const newId = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
     const forkConv = {
       id: newId,
-      title: (ag.conversationTitle || '未命名对话') + '（分支）',
+      title: (ag.conversationTitle || t('ui.archive.unknown')) + t('ui.tui.forkSuffix'),
       ts: Date.now(),
       updatedAt: new Date().toISOString(),
       schemaVersion: 2,
@@ -704,33 +704,33 @@
         try { await codeAgent.saveToHistory(); } catch (_) { /* ignore */ }
       }
     }
-    if (typeof window.showToast === 'function') window.showToast(`已创建分支：${forkConv.title}`, 'success', 4000);
+    if (typeof window.showToast === 'function') window.showToast(t('js.01commandpalette.5eb2e3fc', { p0: forkConv.title }), 'success', 4000);
   }
 
   async function clearContext(ag) {
     if (!ag) return;
     if (ag.running) {
-      if (typeof window.showToast === 'function') window.showToast('Agent 正在运行，请先停止再清空上下文', 'warn', 3500);
+      if (typeof window.showToast === 'function') window.showToast(t('js.01commandpalette.50aa32a5'), 'warn', 3500);
       return;
     }
     if (typeof ag.clearContextOnly === 'function') await ag.clearContextOnly();
     if (typeof updateContextProgress === 'function') { try { updateContextProgress(); } catch (_) {} }
-    if (typeof window.showToast === 'function') window.showToast('已清空上下文（可见聊天记录保留）', 'success', 3000);
+    if (typeof window.showToast === 'function') window.showToast(t('js.01commandpalette.7da08167'), 'success', 3000);
   }
 
   const compacting = new WeakSet();
   async function compactContext(ag, focus) {
-    if (!ag?.compactNow) return window.showToast?.('当前没有可压缩的会话', 'warn');
+    if (!ag?.compactNow) return window.showToast?.(t('js.01commandpalette.0bc910ef'), 'warn');
     if (compacting.has(ag) || ag._compactionState?.phase === 'running')
-      return window.showToast?.('正在压缩上下文，请稍候', 'info');
-    if (ag.running) return window.showToast?.('请等待当前任务结束后再手动压缩', 'warn');
+      return window.showToast?.(t('js.01commandpalette.7a571c5c'), 'info');
     compacting.add(ag);
     try {
       const result = await ag.compactNow(focus);
+      if (result?.queued) window.showToast?.(t('ui.compaction.queued'), 'info');
       if (!result?.ok && ag._compactionState?.phase !== 'error')
-        window.showToast?.(result?.message || '压缩失败', 'error');
+        window.showToast?.(result?.message || t('js.01commandpalette.27a1b968'), 'error');
     } catch (error) {
-      window.showToast?.(error.message || '压缩失败', 'error');
+      window.showToast?.(error.message || t('js.01commandpalette.27a1b968'), 'error');
     } finally {
       compacting.delete(ag);
       window.CibypCompactionUI?.refresh();
@@ -748,7 +748,7 @@
       return true;
     }
     if (compacting.has(ag) || (ag?._compactionState?.source === 'manual' && ag._compactionState.phase === 'running')) {
-      window.showToast?.('正在压缩上下文，草稿已保留，请稍后发送', 'info');
+      window.showToast?.(t('js.01commandpalette.3828ff36'), 'info');
       return true;
     }
     return false;
@@ -758,7 +758,7 @@
     if (typeof createNewSession === 'function') {
       createNewSession(mode);
     } else if (typeof window.showToast === 'function') {
-      window.showToast('无法新建会话', 'error', 3000);
+      window.showToast(t('js.01commandpalette.20a1e761'), 'error', 3000);
     }
   }
 
@@ -787,7 +787,7 @@
     if (!ag) return;
     // 复用 Chat 历史导出实现：原生保存对话框 + 一致 JSON/Markdown 格式
     const conv = {
-      title: ag.conversationTitle || '未命名对话',
+      title: ag.conversationTitle || t('ui.archive.unknown'),
       createdAt: ag.sessionStartTime || Date.now(),
       updatedAt: Date.now(),
       workspacePath: ag.codeWorkspacePath || ag.workspacePath || '',
@@ -812,7 +812,7 @@
     const pool = Array.isArray(s.llm?.pool) ? s.llm.pool : [];
     const entry = pool.find(e => e && e.id === entryId);
     if (!entry) {
-      if (typeof window.showToast === 'function') window.showToast('模型条目不存在（可能已被删除）', 'warn', 3000);
+      if (typeof window.showToast === 'function') window.showToast(t('js.01commandpalette.d23a4c29'), 'warn', 3000);
       return;
     }
     ag.llmOverride = {
@@ -838,14 +838,14 @@
           const def = res.defaultId || 'off';
           ag.llmOverride.reasoningEffort = def;
           const label = (res.variants.find(v => v.id === def) || {}).label || def;
-          extra = `，变体已自动调整为「${label}」`;
+          extra = t('js.01commandpalette.e93e40cd', { p0: label });
         }
       }
     } catch (_) { /* 收敛失败不阻断切换 */ }
     if (typeof ag.applySettings === 'function') { try { ag.applySettings(ag.settings); } catch (_) {} }
     try { await ag.saveToHistory?.(); } catch (_) {}
     if (typeof window.showToast === 'function') {
-      window.showToast(`已切换模型：${entry.label || entry.model}（仅本会话；切换会重建提示词缓存，可能短暂变慢）${extra}`, 'success', 4500);
+      window.showToast(t('js.01commandpalette.00a1ab09', { p0: entry.label || entry.model, p1: extra }), 'success', 4500);
     }
   }
 
@@ -855,13 +855,13 @@
     ag.llmOverride.reasoningEffort = item.id;
     if (typeof ag.applySettings === 'function') { try { ag.applySettings(ag.settings); } catch (_) {} }
     try { await ag.saveToHistory?.(); } catch (_) {}
-    if (typeof window.showToast === 'function') window.showToast(`已切换变体：${item.label}（仅本会话）`, 'success', 3500);
+    if (typeof window.showToast === 'function') window.showToast(t('js.01commandpalette.51bae666', { p0: item.label }), 'success', 3500);
   }
 
   async function toggleMinimal(ag, input) {
     if (!ag) return;
     if (getModeForInput(input) === 'babe') {
-      if (typeof window.showToast === 'function') window.showToast('Babe 模式不支持极简模式', 'warn', 3000);
+      if (typeof window.showToast === 'function') window.showToast(t('v3.ui.3ca253c7'), 'warn', 3000);
       return;
     }
     const result = await ag.setMinimalMode(!ag.minimalMode);
@@ -871,7 +871,7 @@
     }
     updateMinimalBadge(input, ag.minimalMode);
     if (typeof window.showToast === 'function') {
-      window.showToast(ag.minimalMode ? '已开启极简模式（精简提示词 + 最小工具集）' : '已关闭极简模式', 'success', 3500);
+      window.showToast(ag.minimalMode ? t('js.01commandpalette.7dc4319f') : t('js.01commandpalette.22b1fb19'), 'success', 3500);
     }
   }
 
@@ -887,7 +887,7 @@
     if (!badge) {
       badge = document.createElement('span');
       badge.className = 'minimal-mode-badge';
-      badge.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles"></i> 极简';
+      badge.innerHTML = t('js.01commandpalette.955ad311');
       wrap.insertBefore(badge, wrap.firstChild);
     }
   }

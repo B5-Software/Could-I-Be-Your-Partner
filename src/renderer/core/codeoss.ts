@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+import { t } from './i18n';
 import { LiteCodeEditor } from './lite-editor';
 
 type State = {
@@ -98,7 +99,7 @@ export class CodeOSSController {
       if (state.state === 'lite') {
         this.ready = false;
         this.viewport.dataset.state = 'lite';
-        this.status.textContent = `${state.location === 'vm' ? 'VM' : '本机'} · CIBYP Lite 编辑器`;
+        this.status.textContent = t('core.codeoss.aabdc5ec', { p0: state.location === 'vm' ? 'VM' : t('core.codeoss.localHost') });
         void this.liteEditor.activate(
           state.path || this.lastWorkspacePath,
           state.location || 'host',
@@ -117,10 +118,10 @@ export class CodeOSSController {
       this.status.textContent =
         state.error ||
         (this.ready
-          ? `${state.location === 'vm' ? 'VM' : '本机'} · Code-OSS ${state.version || ''}`
+          ? `${state.location === 'vm' ? 'VM' : t('ui.frontend.host')} · Code-OSS ${state.version || ''}`
           : state.state === 'closed'
-            ? '工作台已关闭'
-            : '正在启动桌面工作台…');
+            ? t('core.codeoss.0eae4688')
+            : t('html.index.27854408'));
       this.viewport.dataset.state = state.state;
       this.scheduleLayout();
     });
@@ -144,7 +145,7 @@ export class CodeOSSController {
   }
   async open(directory?: string | null): Promise<Workspace> {
     if (this.opening) await this.opening;
-    this.status.textContent = '正在打开工作区…';
+    this.status.textContent = t('core.codeoss.bc794723');
     const operation = this.api.codeOSSOpen(directory);
     this.opening = operation;
     try {
@@ -155,7 +156,7 @@ export class CodeOSSController {
       if (result.ok && result.mode === 'lite') {
         this.ready = false;
         this.viewport.dataset.state = 'lite';
-        this.status.textContent = `${result.location === 'vm' ? 'VM' : '本机'} · CIBYP Lite 编辑器`;
+        this.status.textContent = t('core.codeoss.aabdc5ec', { p0: result.location === 'vm' ? 'VM' : t('core.codeoss.localHost') });
         await this.liteEditor.activate(result.path || '', result.location || 'host');
         return result;
       }
@@ -179,7 +180,7 @@ export class CodeOSSController {
         this.viewport.dataset.state = 'ready';
       }
       if (!result.ok && !result.cancelled) {
-        this.status.textContent = result.error || '工作台启动失败';
+        this.status.textContent = result.error || t('core.codeoss.c695afc5');
         this.viewport.dataset.state = 'error';
       }
       return result;
@@ -201,7 +202,7 @@ export class CodeOSSController {
       document.body.classList.toggle('code-immersive', immersive);
     const button = document.getElementById('btn-code-immersive');
     if (button) {
-      const text = immersive ? '退出沉浸' : '沉浸模式';
+      const text = immersive ? t('core.codeoss.2a764a25') : t('v3.ui.ac7e64a8');
       if (button.textContent !== text) button.textContent = text;
       if (button.getAttribute('aria-pressed') !== String(immersive))
         button.setAttribute('aria-pressed', String(immersive));
@@ -314,7 +315,7 @@ export class CodeOSSController {
       }
       if (command === 'workbench.view.scm') {
         (window as any).showToast?.(
-          '轻量编辑器暂不含内置 Git 视图；点击底栏「升级 Code-OSS」可高速安装完整 IDE',
+          t('core.codeoss.395c0a30'),
           'info',
           3600,
         );
@@ -322,7 +323,7 @@ export class CodeOSSController {
       }
       if (command === 'workbench.view.extensions') {
         (window as any).showToast?.(
-          '扩展市场需完整 Code-OSS IDE；点击底栏「升级 Code-OSS」一键通过中国高速镜像安装',
+          t('core.codeoss.b236365f'),
           'info',
           3600,
         );

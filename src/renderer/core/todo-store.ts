@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+import { t } from './i18n';
 type Todo = { id: number; text: string; done: boolean };
 type State = { revision: number; counter: number; items: Todo[] };
 type Result = { ok: boolean; error?: string; state?: State };
@@ -9,7 +10,7 @@ type API = {
 };
 export class TodoStore {
   private state: State = { revision: -1, counter: 0, items: [] };
-  readonly conversationTitle = '全部会话 · 本机保存';
+  readonly conversationTitle = t('core.todostore.2842429c');
   constructor(
     private api: API,
     private changed: () => void,

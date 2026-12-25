@@ -509,13 +509,11 @@ app.on('web-contents-created', (_event, contents) => {
     try {
       const blocked = await web.webContents.executeJavaScript('window.api.updatesInstall()');
       assert.equal(blocked.restartIssue, 'UPDATE_TRADING_WALLET_PENDING');
-      const restartLabels = require('../../src/shared/update-restart-labels.json');
+      const { translate } = require('../../src/shared/i18n.cjs');
       const messageFor = async (frontend) => {
         const language = await frontend.webContents.executeJavaScript('window.i18nGetLanguage()');
         return JSON.stringify(
-          (restartLabels[language.split('-')[0].toLowerCase()] || restartLabels.zh)[
-            blocked.restartIssue
-          ],
+          translate(language, 'panel.updateRestart.' + blocked.restartIssue),
         );
       };
       const webMessage = await messageFor(web);

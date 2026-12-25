@@ -3,10 +3,11 @@
 use crate::i18n::tr;
 use crate::paint::*;
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     fs::File,
+    mem::size_of,
     path::{Path, PathBuf},
-    ptr::{copy_nonoverlapping, null_mut},
+    ptr::{copy_nonoverlapping, null, null_mut},
 };
 use windows_sys::Win32::{
     Foundation::*,
@@ -21,18 +22,205 @@ use windows_sys::Win32::{
 };
 
 pub const KEY: u32 = WM_APP + 2;
+thread_local! { pub static OSK_PAGING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 pub const CHANGE: u32 = WM_APP + 3;
 pub const PASTE_IMAGE: u32 = WM_APP + 4;
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct EditShadow {
+    pub width: i32,
+    pub height: i32,
+    pub bg: Ink,
+    pub pixels: Vec<u32>,
+}
+
+struct ScratchDib {
+    dc: HDC,
+    bitmap: HBITMAP,
+    original: HGDIOBJ,
+    bits: *mut u32,
+    w: i32,
+    h: i32,
+}
+
+impl Drop for ScratchDib {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.original);
+            DeleteObject(self.bitmap);
+            DeleteDC(self.dc);
+        }
+    }
+}
+
+impl ScratchDib {
+    fn ensure(slot: &mut Option<Self>, w: i32, h: i32) -> Option<(&mut Self, &mut [u32])> {
+        let needs_new = slot.as_ref().is_none_or(|d| d.w != w || d.h != h);
+        if needs_new {
+            *slot = None;
+            if w <= 0 || h <= 0 || w > 8192 || h > 8192 {
+                return None;
+            }
+            unsafe {
+                let dc = CreateCompatibleDC(null_mut());
+                if dc.is_null() {
+                    return None;
+                }
+                let info = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: size_of::<BITMAPINFOHEADER>() as _,
+                        biWidth: w,
+                        biHeight: -h,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let mut bits = null_mut();
+                let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+                if bitmap.is_null() || bits.is_null() {
+                    if !bitmap.is_null() {
+                        DeleteObject(bitmap);
+                    }
+                    DeleteDC(dc);
+                    return None;
+                }
+                let original = SelectObject(dc, bitmap);
+                *slot = Some(Self {
+                    dc,
+                    bitmap,
+                    original,
+                    bits: bits.cast(),
+                    w,
+                    h,
+                });
+            }
+        }
+        let dib = slot.as_mut()?;
+        let len = (dib.w as usize) * (dib.h as usize);
+        let slice = unsafe { std::slice::from_raw_parts_mut(dib.bits, len) };
+        Some((dib, slice))
+    }
+}
+
+pub fn composite_edit_shadow(edit_px: &mut [u32], shadow_px: &[u32], bg: Ink) {
+    let bg_rgb = bg & 0x00ff_ffff;
+    let br = (bg_rgb >> 16) & 0xff;
+    let bg_g = (bg_rgb >> 8) & 0xff;
+    let bb = bg_rgb & 0xff;
+    for (dst, &src) in edit_px.iter_mut().zip(shadow_px.iter()) {
+        let s_rgb = src & 0x00ff_ffff;
+        if s_rgb == bg_rgb {
+            continue;
+        }
+        let d_rgb = *dst & 0x00ff_ffff;
+        if d_rgb == bg_rgb {
+            *dst = s_rgb;
+            continue;
+        }
+        let sr = (s_rgb >> 16) & 0xff;
+        let sg = (s_rgb >> 8) & 0xff;
+        let sb = s_rgb & 0xff;
+        let dr = (d_rgb >> 16) & 0xff;
+        let dg = (d_rgb >> 8) & 0xff;
+        let db = d_rgb & 0xff;
+        let blend = |dc: u32, sc: u32, bc: u32| -> u32 {
+            if sc <= bc && bc > 0 {
+                (dc * sc + (bc >> 1)) / bc
+            } else {
+                (dc + sc.saturating_sub(bc)).min(255)
+            }
+        };
+        let out_r = blend(dr, sr, br);
+        let out_g = blend(dg, sg, bg_g);
+        let out_b = blend(db, sb, bb);
+        *dst = (out_r << 16) | (out_g << 8) | out_b;
+    }
+}
+
+// EDIT may erase the margins after the parent returns from WM_CTLCOLOREDIT,
+// on another DC. DC_BRUSH then uses that DC’s default (black) brush color.
+// Give each control a stable solid brush and release it on theme changes.
+struct EditBrush(Ink, HBRUSH);
+
+impl Drop for EditBrush {
+    fn drop(&mut self) {
+        unsafe { DeleteObject(self.1); }
+    }
+}
+
 thread_local! {
+    static EDIT_BRUSHES: RefCell<[Option<EditBrush>; 5]> = const { RefCell::new([const { None }; 5]) };
     pub static DARK: Cell<bool> = const { Cell::new(false) };
     pub static BACKGROUND: Cell<Ink> = const { Cell::new(0xffffff) };
+    static EDIT_BGS: [Cell<u32>; 4] = const {
+        [
+            Cell::new(u32::MAX),
+            Cell::new(u32::MAX),
+            Cell::new(u32::MAX),
+            Cell::new(u32::MAX),
+        ]
+    };
     pub static COMPOSING: Cell<bool> = const { Cell::new(false) };
+    static HIDDEN_CARET: Cell<HWND> = const { Cell::new(null_mut()) };
     static SKIP_CHAR: Cell<bool> = const { Cell::new(false) };
     pub static TEMP: Cell<bool> = const { Cell::new(false) };
     pub static BUSY: Cell<bool> = const { Cell::new(false) };
     pub static COMPOSER_MODE: Cell<u8> = const { Cell::new(0) }; // 0=chat, 1=code, 2=babe, 3=superagent
     pub static FIND_MODE: Cell<u8> = const { Cell::new(0) }; // 0=sidebar search, 1=palette, 2=model picker
+    static EDIT_SHADOWS: RefCell<[Option<EditShadow>; 4]> = const { RefCell::new([None, None, None, None]) };
+    static SCRATCH_DIB: RefCell<Option<ScratchDib>> = const { RefCell::new(None) };
+}
+
+pub fn set_edit_bg(kind: usize, bg: Ink) -> bool {
+    if kind >= 4 {
+        return false;
+    }
+    let next = bg & 0x00ff_ffff;
+    EDIT_BGS.with(|bgs| bgs[kind].replace(next) != next)
+}
+
+pub fn edit_bg(kind: usize) -> Ink {
+    if kind < 4 {
+        let v = EDIT_BGS.with(|bgs| bgs[kind].get());
+        if v != u32::MAX {
+            return v;
+        }
+    }
+    BACKGROUND.get()
+}
+
+pub fn set_edit_shadow(kind: usize, next: Option<EditShadow>) -> bool {
+    if kind >= 4 {
+        return false;
+    }
+    EDIT_SHADOWS.with(|slots| {
+        let mut arr = slots.borrow_mut();
+        if arr[kind] == next {
+            false
+        } else {
+            arr[kind] = next;
+            true
+        }
+    })
+}
+
+fn has_edit_shadow(kind: usize) -> bool {
+    if kind >= 4 {
+        return false;
+    }
+    EDIT_SHADOWS.with(|slots| slots.borrow()[kind].is_some())
+}
+
+pub fn app_shortcut(key: u16) -> bool {
+    matches!(key, 66 | 68 | 70 | 73 | 75 | 78 | 80 | 83 | 84)
+}
+
+pub fn palette_navigation(key: u16) -> bool {
+    matches!(key, VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT | VK_TAB)
+        || (pressed(VK_CONTROL) && matches!(key, VK_HOME | VK_END))
 }
 
 pub fn pressed(key: u16) -> bool {
@@ -51,8 +239,12 @@ pub fn contents(hwnd: HWND) -> String {
 pub fn change(hwnd: HWND, s: &str) {
     unsafe {
         let text = s.replace("\r\n", "\n").replace('\n', "\r\n");
-        SetWindowTextW(hwnd, wide(&text).as_ptr());
-        SendMessageW(hwnd, EM_SETSEL, usize::MAX, -1);
+        let utf16 = wide(&text);
+        SetWindowTextW(hwnd, utf16.as_ptr());
+        // A negative EM_SETSEL start only clears selection. Place the caret
+        // explicitly after the restored draft, in UTF-16 code units.
+        let end = utf16.len() - 1;
+        SendMessageW(hwnd, EM_SETSEL, end, end as _);
         SendMessageW(hwnd, EM_SCROLLCARET, 0, 0);
     }
 }
@@ -242,7 +434,7 @@ pub fn capture_screen_to_png(dest: &Path) -> Option<PathBuf> {
 
 pub fn choose_folder() -> Option<String> {
     rfd::FileDialog::new()
-        .set_title(tr("选择工作目录"))
+        .set_title(tr("v3.ui.1238a4c4"))
         .pick_folder()
         .map(|p| p.to_string_lossy().into_owned())
 }
@@ -272,6 +464,7 @@ pub fn new_edit(parent: HWND, kind: usize) -> HWND {
         if hwnd.is_null() {
             return hwnd;
         }
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (kind + 1) as isize);
         SetWindowSubclass(hwnd, Some(edit_proc), 1, kind);
         SendMessageW(
             hwnd,
@@ -289,13 +482,118 @@ pub fn new_edit(parent: HWND, kind: usize) -> HWND {
     }
 }
 
-pub fn set_edit_colors(dc: HDC) -> LRESULT {
+pub fn set_edit_colors(dc: HDC, hwnd: HWND) -> LRESULT {
     unsafe {
         let c = colors(DARK.get());
+        let tag = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+        let bg = if (1..=4).contains(&tag) {
+            edit_bg((tag - 1) as usize)
+        } else {
+            BACKGROUND.get()
+        };
         SetTextColor(dc, swap(c.ink));
-        SetBkColor(dc, swap(BACKGROUND.get()));
-        SetDCBrushColor(dc, swap(BACKGROUND.get()));
-        GetStockObject(DC_BRUSH) as _
+        SetBkColor(dc, swap(bg));
+        SetBkMode(dc, OPAQUE as _);
+        EDIT_BRUSHES.with(|brushes| {
+            let mut brushes = brushes.borrow_mut();
+            let slot = &mut brushes[tag.clamp(0, 4) as usize];
+            if slot.as_ref().is_none_or(|brush| brush.0 != bg) {
+                let brush = CreateSolidBrush(swap(bg));
+                if brush.is_null() { return GetSysColorBrush(COLOR_WINDOW) as _; }
+                *slot = Some(EditBrush(bg, brush));
+            }
+            slot.as_ref().unwrap().1 as _
+        })
+    }
+}
+
+/// Paint the EDIT without a native caret while an overlay owns the foreground.
+/// Using the actual control preserves wrapping, horizontal offset and IME fonts.
+pub fn paint_composer(hwnd: HWND, p: &mut Canvas, field: R) {
+    if field.w <= 0 || field.h <= 0 || hwnd.is_null() { return; }
+    unsafe {
+        let rect = p.rect(field);
+        let saved = SaveDC(p.dc);
+        if saved == 0 { return; }
+        IntersectClipRect(p.dc, rect.left, rect.top, rect.right, rect.bottom);
+        SetViewportOrgEx(p.dc, rect.left, rect.top, null_mut());
+        SendMessageW(hwnd, WM_PRINTCLIENT, p.dc as usize, PRF_CLIENT as isize);
+        if GetWindowTextLengthW(hwnd) == 0 && !COMPOSING.get() {
+            draw_edit_placeholder(hwnd, p.dc, 0);
+        }
+        RestoreDC(p.dc, saved);
+        // WM_PRINTCLIENT and DrawTextW can queue a GDI fill on the back buffer.
+        // Finish it before tiny-skia draws popovers directly into the same DIB.
+        GdiFlush();
+    }
+}
+
+pub fn center_edit(hwnd: HWND, centered: bool) {
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let new = (style & !((ES_CENTER | ES_RIGHT) as isize))
+            | if centered { ES_CENTER as isize } else { 0 };
+        if style != new {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, new);
+            InvalidateRect(hwnd, null(), 0);
+        }
+    }
+}
+
+/// A Windows EDIT caret is an independent blinking object. Window regions
+/// clip text but are insufficient for it. Balance each successful HideCaret.
+pub fn sync_edit_caret(hwnd: HWND, cuts: &[R], height: i32) {
+    unsafe {
+        if GetFocus() != hwnd { return; }
+        let mut point = POINT::default();
+        let covered = !cuts.is_empty() && GetCaretPos(&mut point) != 0 && cuts.iter().any(|cut| {
+            point.x + 2 > cut.x && point.x < cut.right()
+                && point.y + height > cut.y && point.y < cut.bottom()
+        });
+        if covered && HIDDEN_CARET.get() != hwnd && HideCaret(hwnd) != 0 {
+            HIDDEN_CARET.set(hwnd);
+        } else if !covered && HIDDEN_CARET.get() == hwnd {
+            ShowCaret(hwnd);
+            HIDDEN_CARET.set(null_mut());
+        }
+    }
+}
+
+unsafe fn draw_edit_placeholder(hwnd: HWND, dc: HDC, kind: usize) {
+    unsafe {
+        let c = colors(DARK.get());
+        let mut area = RECT::default();
+        GetClientRect(hwnd, &mut area);
+        let text = if kind == 1 {
+            match FIND_MODE.get() {
+                1 => tr("ui.frontend.commandPlaceholder"),
+                2 => tr("v3.ui.ad6c1510"),
+                _ => tr("ui.frontend.search"),
+            }
+        } else if TEMP.get() {
+            tr("v3.ui.e43ddfab")
+        } else if BUSY.get() {
+            tr("v3.ui.1c878e1d")
+        } else {
+            match COMPOSER_MODE.get() {
+                1 => tr("v3.ui.7d9d2a27"),
+                2 => tr("ui.babe.inputPlaceholder"),
+                3 => tr("v3.ui.621ed457"),
+                _ => tr("v3.ui.c955d730"),
+            }
+        };
+        let f = SelectObject(dc, SendMessageW(hwnd, WM_GETFONT, 0, 0) as _);
+        SetBkMode(dc, TRANSPARENT as _);
+        SetTextColor(dc, swap(c.muted));
+        area.left += 2;
+        DrawTextW(
+            dc,
+            wide(text).as_ptr(),
+            -1,
+            &mut area,
+            DT_LEFT | DT_TOP | DT_SINGLELINE,
+        );
+        SelectObject(dc, f);
     }
 }
 
@@ -310,7 +608,18 @@ unsafe extern "system" fn edit_proc(
     unsafe {
         match msg {
             WM_IME_STARTCOMPOSITION => COMPOSING.set(true),
-            WM_IME_ENDCOMPOSITION | WM_KILLFOCUS => COMPOSING.set(false),
+            WM_IME_ENDCOMPOSITION => COMPOSING.set(false),
+            WM_KILLFOCUS => {
+                COMPOSING.set(false);
+                if HIDDEN_CARET.get() == hwnd {
+                    ShowCaret(hwnd);
+                    HIDDEN_CARET.set(null_mut());
+                }
+            }
+            WM_MOUSEWHEEL if kind == 1 && FIND_MODE.get() == 1 => {
+                PostMessageW(GetParent(hwnd), WM_MOUSEWHEEL, w, l);
+                return 0;
+            }
             WM_KEYDOWN => {
                 SKIP_CHAR.set(false);
                 if !COMPOSING.get() {
@@ -319,6 +628,9 @@ unsafe extern "system" fn edit_proc(
                     if ctrl && key == 65 {
                         highlight(hwnd);
                         SKIP_CHAR.set(true);
+                        if has_edit_shadow(kind) {
+                            InvalidateRect(hwnd, null(), 0);
+                        }
                         return 0;
                     }
                     if kind == 0 && ctrl && key == 86 && has_clipboard_image() {
@@ -326,13 +638,16 @@ unsafe extern "system" fn edit_proc(
                         PostMessageW(GetParent(hwnd), PASTE_IMAGE, 0, 0);
                         return 0;
                     }
-                    if (ctrl && (key == 78 || key == 75 || key == 66 || key == 70 || key == 84 || key == 68 || key == 73 || key == 83 || key == 80))
-                        || key == VK_ESCAPE
+                    let navigation = (kind == 1 && FIND_MODE.get() == 1 && palette_navigation(key))
+                        || (OSK_PAGING.get() && matches!(key, VK_PRIOR | VK_NEXT));
+                    if (ctrl && !pressed(VK_MENU) && app_shortcut(key))
+                        || navigation
+                        || key == VK_ESCAPE || key == VK_F8
                         || (kind == 1 && (key == VK_UP || key == VK_DOWN))
                         || (key == VK_RETURN && !pressed(VK_SHIFT) && (kind != 3 || ctrl))
                     {
                         SKIP_CHAR.set(true);
-                        if l & (1 << 30) == 0 {
+                        if navigation || l & (1 << 30) == 0 {
                             PostMessageW(GetParent(hwnd), KEY, w, kind as _);
                         }
                         return 0;
@@ -340,49 +655,86 @@ unsafe extern "system" fn edit_proc(
                 }
             }
             WM_CHAR if SKIP_CHAR.replace(false) => return 0,
-            WM_PAINT => {
-                let ret = DefSubclassProc(hwnd, msg, w, l);
-                if GetWindowTextLengthW(hwnd) == 0 && !COMPOSING.get() && kind < 2 {
-                    let c = colors(DARK.get());
-                    let dc = GetDC(hwnd);
+            WM_ERASEBKGND => {
+                if !has_edit_shadow(kind) {
                     let mut area = RECT::default();
                     GetClientRect(hwnd, &mut area);
-                    let text = if kind == 1 {
-                        match FIND_MODE.get() {
-                            1 => tr("跳转页面、切换会话或执行操作…"),
-                            2 => tr("搜索模型或提供方…"),
-                            _ => tr("搜索会话"),
+                    let brush = set_edit_colors(w as HDC, hwnd) as HBRUSH;
+                    FillRect(w as HDC, &area, brush);
+                }
+                return 1;
+            }
+            WM_PAINT => {
+                let shadowed = if kind < 4 {
+                    EDIT_SHADOWS.with(|slots| slots.borrow()[kind].clone())
+                } else {
+                    None
+                };
+                if let Some(shadow) = shadowed {
+                    let mut area = RECT::default();
+                    GetClientRect(hwnd, &mut area);
+                    let cw = area.right - area.left;
+                    let ch = area.bottom - area.top;
+                    if cw > 0 && ch > 0 && cw == shadow.width && ch == shadow.height {
+                        let mut ps = PAINTSTRUCT::default();
+                        let hdc = BeginPaint(hwnd, &mut ps);
+                        let painted = SCRATCH_DIB.with(|cell| {
+                            let mut guard = cell.borrow_mut();
+                            let Some((dib, slice)) = ScratchDib::ensure(&mut guard, cw, ch) else {
+                                return false;
+                            };
+                            slice.fill(shadow.bg & 0x00ff_ffff);
+                            let dc = dib.dc;
+                            SendMessageW(hwnd, WM_PRINTCLIENT, dc as usize, PRF_CLIENT as isize);
+                            if GetWindowTextLengthW(hwnd) == 0 && !COMPOSING.get() && kind < 2 {
+                                draw_edit_placeholder(hwnd, dc, kind);
+                            }
+                            GdiFlush();
+                            composite_edit_shadow(slice, &shadow.pixels, shadow.bg);
+                            BitBlt(hdc, 0, 0, cw, ch, dc, 0, 0, SRCCOPY);
+                            true
+                        });
+                        EndPaint(hwnd, &ps);
+                        if painted {
+                            return 0;
                         }
-                    } else if TEMP.get() {
-                        tr("输入消息，此对话不会保存…")
-                    } else if BUSY.get() {
-                        tr("追加消息…")
-                    } else {
-                        match COMPOSER_MODE.get() {
-                            1 => tr("描述编程任务… Enter 发送，Shift+Enter 换行"),
-                            2 => tr("对TA说点什么..."),
-                            3 => tr("描述目标、约束与验收标准… (Ctrl+Enter 直接派发)"),
-                            _ => tr("输入消息... 输入 @ 提及文件/技能/工具，# 标记话题"),
-                        }
-                    };
-                    let f = SelectObject(dc, SendMessageW(hwnd, WM_GETFONT, 0, 0) as _);
-                    SetBkMode(dc, TRANSPARENT as _);
-                    SetTextColor(dc, swap(c.muted));
-                    area.left += 2;
-                    DrawTextW(
-                        dc,
-                        wide(text).as_ptr(),
-                        -1,
-                        &mut area,
-                        DT_LEFT | DT_TOP | DT_SINGLELINE,
-                    );
-                    SelectObject(dc, f);
+                    }
+                }
+                let ret = DefSubclassProc(hwnd, msg, w, l);
+                if GetWindowTextLengthW(hwnd) == 0 && !COMPOSING.get() && kind < 2 {
+                    let dc = GetDC(hwnd);
+                    draw_edit_placeholder(hwnd, dc, kind);
                     ReleaseDC(hwnd, dc);
                 }
                 return ret;
             }
             _ => (),
         }
-        DefSubclassProc(hwnd, msg, w, l)
+        let ret = DefSubclassProc(hwnd, msg, w, l);
+        if matches!(msg, WM_SETFOCUS | WM_KILLFOCUS) {
+            InvalidateRect(hwnd, null(), 1);
+        } else if has_edit_shadow(kind)
+            && (matches!(
+                msg,
+                WM_CHAR
+                    | WM_KEYDOWN
+                    | WM_KEYUP
+                    | WM_LBUTTONDOWN
+                    | WM_LBUTTONUP
+                    | WM_VSCROLL
+                    | WM_HSCROLL
+                    | WM_MOUSEWHEEL
+                    | WM_PASTE
+                    | WM_CUT
+                    | WM_UNDO
+                    | WM_SETTEXT
+                    | EM_REPLACESEL
+                    | EM_SETSEL
+                    | WM_IME_COMPOSITION
+            ) || (msg == WM_MOUSEMOVE && (w & 0x0001) != 0))
+        {
+            InvalidateRect(hwnd, null(), 0);
+        }
+        ret
     }
 }

@@ -8,7 +8,7 @@
       else if (method === 'agent.newSession') { await createCodeSession(); }
       else if (method === 'agent.selectSession') {
         const session = sessionManager?.get(params.key);
-        if (!session || session.mode !== 'code') throw new Error('Code 会话不存在');
+        if (!session || session.mode !== 'code') throw new Error(t('js.21codeossagent.5cad7d0b'));
         await activateSession('code', session.key);
       } else if (method === 'agent.sessions') {
         const sessions = sessionManager?.list('code') || [];
@@ -52,7 +52,7 @@
   }
   window.api.onCodeOSSWorkspace(workspace => {
     const label = document.getElementById('code-workspace-path');
-    if (label) label.textContent = workspace?.path || '未选择工作区';
+    if (label) label.textContent = workspace?.path || t('ui.code.noWorkspaceSelected');
     adoptCodeOSSWorkspace(workspace).catch(error => showToast(error.message, 'error'));
   });
   document.getElementById('btn-codeoss-retry')?.addEventListener('click', () => loadCodePage());

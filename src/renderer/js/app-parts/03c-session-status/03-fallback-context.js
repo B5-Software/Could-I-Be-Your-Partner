@@ -39,7 +39,7 @@
     const usedLen = (inputPct / 100 * cc);
     const reserveLen = (Math.max(0, Math.min(100, pct - inputPct)) / 100 * cc);
     tooltip.innerHTML = `
-      <div class="context-tooltip-title">上下文使用详情</div>
+      <div class="context-tooltip-title">${t('v3.ui.2026d72b')}</div>
       <svg class="context-tooltip-mini-ring" viewBox="0 0 30 30" width="60" height="60">
         <circle cx="15" cy="15" r="12" fill="none" stroke="var(--bg-tertiary)" stroke-width="4"/>
         <circle cx="15" cy="15" r="12" fill="none" stroke="var(--accent)" stroke-width="4"
@@ -50,19 +50,19 @@
           stroke-dashoffset="${(-usedLen).toFixed(1)}" transform="rotate(-90 15 15)"/>
         <text x="15" y="18" text-anchor="middle" font-size="9" fill="var(--text-primary)">${pct.toFixed(0)}%</text>
       </svg>
-      <div class="context-tooltip-row"><span>系统指导</span><span>${sysT} (${seg(sysT)}%)</span></div>
-      <div class="context-tooltip-row"><span>工具定义</span><span>${toolT} (${seg(toolT)}%)</span></div>
-      <div class="context-tooltip-row"><span>聊天记录</span><span>0 (0%)</span></div>
-      <div class="context-tooltip-row"><span>工具结果</span><span>0 (0%)</span></div>
+      <div class="context-tooltip-row"><span>${t('v3.ui.a4b8862f')}</span><span>${sysT} (${seg(sysT)}%)</span></div>
+      <div class="context-tooltip-row"><span>${t('v3.ui.8089ce21')}</span><span>${toolT} (${seg(toolT)}%)</span></div>
+      <div class="context-tooltip-row"><span>${t('v3.ui.d03e0f8d')}</span><span>0 (0%)</span></div>
+      <div class="context-tooltip-row"><span>${t('v3.ui.93c76f77')}</span><span>0 (0%)</span></div>
       <div class="context-tooltip-row" style="margin-top:4px;border-top:1px solid var(--border);padding-top:4px;font-weight:600">
-        <span>当前输入</span><span>${fmtTokenCount(tokens)} / ${fmtTokenCount(sharedMaxCtx)}</span>
+        <span>${t('v3.ui.b839d9dc')}</span><span>${fmtTokenCount(tokens)} / ${fmtTokenCount(sharedMaxCtx)}</span>
       </div>
       <div class="context-tooltip-row" style="margin-top:4px;border-top:1px solid var(--border);padding-top:4px;font-weight:600;color:var(--accent)">
-        <span>输出预留</span><span>${fmtTokenCount(maxResp)}</span>
+        <span>${t('v3.ui.e6b1360a')}</span><span>${fmtTokenCount(maxResp)}</span>
       </div>
-      <div class="context-tooltip-row"><span>占比（含预留）</span><span>${pct.toFixed(1)}%</span></div>
-      <div class="context-tooltip-row" style="color:var(--text-tertiary)"><span>占比（仅输入）</span><span>${inputPct.toFixed(1)}%</span></div>
+      <div class="context-tooltip-row"><span>${t('v3.ui.4e97d473')}</span><span>${pct.toFixed(1)}%</span></div>
+      <div class="context-tooltip-row" style="color:var(--text-tertiary)"><span>${t('v3.ui.db223501')}</span><span>${inputPct.toFixed(1)}%</span></div>
       <div class="context-tooltip-row" style="font-weight:600">
-        <span>总占用</span><span>${fmtTokenCount(total)} / ${fmtTokenCount(sharedMaxCtx)}</span>
+        <span>${t('v3.ui.9dbccb05')}</span><span>${fmtTokenCount(total)} / ${fmtTokenCount(sharedMaxCtx)}</span>
       </div>`;
   }

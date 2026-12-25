@@ -101,8 +101,8 @@
         });
         if (r && r.value) {
           if (r.value === '通过') return { ok: true, reason: '' };
-          if (r.value === '非成语') return { ok: false, reason: t('game.idiom.reasonNotIdiom', '非真实成语') };
-          if (r.value === '首字不符') return { ok: false, reason: t('game.idiom.reasonHeadMismatch', '首字不符') };
+          if (r.value === '非成语') return { ok: false, reason: t('game.idiom.reasonNotIdiom') };
+          if (r.value === '首字不符') return { ok: false, reason: t('game.idiom.reasonHeadMismatch') };
         }
       } catch (_) { /* 回退 LLM */ }
     }
@@ -121,8 +121,8 @@
       );
       if (!result) return { ok: true, reason: '' }; // LLM 失败时不惩罚
       if (result.includes('通过')) return { ok: true, reason: '' };
-      if (result.includes('非成语')) return { ok: false, reason: t('game.idiom.reasonNotIdiom', '非真实成语') };
-      if (result.includes('首字不符')) return { ok: false, reason: t('game.idiom.reasonHeadMismatch', '首字不符') };
+      if (result.includes('非成语')) return { ok: false, reason: t('game.idiom.reasonNotIdiom') };
+      if (result.includes('首字不符')) return { ok: false, reason: t('game.idiom.reasonHeadMismatch') };
       return { ok: true, reason: '' };
     } catch {
       return { ok: true, reason: '' };
@@ -133,7 +133,7 @@
   function renderPlayers() {
     const bar = $('players-bar');
     bar.innerHTML = '';
-    const youLabel = t('game.common.you', '你');
+    const youLabel = t('game.common.you');
     players.forEach((p, i) => {
       const tag = document.createElement('div');
       tag.className = `idiom-player-tag${!p.alive ? ' eliminated' : ''}${p.isUser ? ' is-user' : ''}${currentPlayerIdx === i && p.alive && !gameOver ? ' active' : ''}`;
@@ -148,15 +148,15 @@
     const list = $('history-list');
     const entry = document.createElement('div');
     entry.className = `idiom-history-entry ${success ? 'success' : 'fail'}`;
-    const youLabel = t('game.common.you', '你');
+    const youLabel = t('game.common.you');
     const initial = isUser ? youLabel : name[0];
     const tail = idiom ? idiom[idiom.length - 1] : '';
     entry.innerHTML = `
       <div class="idiom-entry-avatar">${escapeHtml(initial)}</div>
       <div class="idiom-entry-body">
         <div class="idiom-entry-name">${isUser ? escapeHtml(youLabel) : escapeHtml(name)}</div>
-        <div class="idiom-entry-text">${escapeHtml(idiom || t('game.idiom.empty', '(无)'))}${success ? ` <span style="color:var(--idiom-text-tertiary);font-size:12px">${escapeHtml(t('game.idiom.tailIs', '→ 接'))} <b style="color:var(--idiom-accent)">${escapeHtml(tail)}</b></span>` : (reason ? ` <span style="color:var(--idiom-danger);font-size:12px">（${escapeHtml(reason)}）</span>` : '')}</div>
-        <div class="idiom-entry-round">${escapeHtml(t('game.common.roundN', '第 {round} 轮', { round }))}</div>
+        <div class="idiom-entry-text">${escapeHtml(idiom || t('game.idiom.empty'))}${success ? ` <span style="color:var(--idiom-text-tertiary);font-size:12px">${escapeHtml(t('game.idiom.tailIs'))} <b style="color:var(--idiom-accent)">${escapeHtml(tail)}</b></span>` : (reason ? ` <span style="color:var(--idiom-danger);font-size:12px">（${escapeHtml(reason)}）</span>` : '')}</div>
+        <div class="idiom-entry-round">${escapeHtml(t('game.common.roundN', { round }))}</div>
       </div>
       <div class="idiom-entry-status">${success ? '<i class="fa-solid fa-check" style="color:var(--idiom-success)"></i>' : '<i class="fa-solid fa-xmark" style="color:var(--idiom-danger)"></i>'}</div>`;
     list.appendChild(entry);
@@ -168,7 +168,7 @@
     const el = document.createElement('div');
     el.className = 'idiom-thinking';
     el.id = 'thinking-indicator';
-    el.innerHTML = `<div class="idiom-thinking-dots"><span></span><span></span><span></span></div> ${escapeHtml(t('game.common.thinking', '{name} 正在思考...', { name }))}`;
+    el.innerHTML = `<div class="idiom-thinking-dots"><span></span><span></span><span></span></div> ${escapeHtml(t('game.common.thinking', { name }))}`;
     list.appendChild(el);
     el.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }
@@ -183,10 +183,10 @@
     $('btn-submit').disabled = !enabled;
     $('btn-pass').disabled = !enabled;
     if (enabled) {
-      $('input-hint').textContent = t('game.idiom.inputHintTail', '轮到你了，请输入以「{tail}」字开头的四字成语', { tail: currentTail });
+      $('input-hint').textContent = t('game.idiom.inputHintTail', { tail: currentTail });
       $('idiom-input').focus();
     } else {
-      $('input-hint').textContent = t('game.common.waitingOthers', '等待其他玩家...');
+      $('input-hint').textContent = t('game.common.waitingOthers');
     }
   }
 
@@ -194,17 +194,17 @@
     gameOver = true;
     setInputEnabled(false);
     if (window.gameAPI?.reportResult) {
-      window.gameAPI.reportResult(t('game.idiom.reportResult', '成语接龙结束：{message}（共 {round} 轮，收录 {count} 个成语）', { message, round, count: history.filter(h => h.success).length }));
+      window.gameAPI.reportResult(t('game.idiom.reportResult', { message, round, count: history.filter(h => h.success).length }));
     }
     const overlay = $('status-overlay');
     overlay.classList.remove('hidden');
     $('status-content').innerHTML = `
-      <h2>${escapeHtml(t('game.idiom.gameOver', '成语接龙结束'))}</h2>
+      <h2>${escapeHtml(t('game.idiom.gameOver'))}</h2>
       <p>${escapeHtml(message)}</p>
-      <p>${escapeHtml(t('game.idiom.summary', '共进行了 {round} 轮，收录 {count} 个成语', { round, count: history.filter(h => h.success).length }))}</p>
+      <p>${escapeHtml(t('game.idiom.summary', { round, count: history.filter(h => h.success).length }))}</p>
       <div>
-        <button type="button" onclick="location.reload()">${escapeHtml(t('game.common.playAgain', '再来一局'))}</button>
-        <button type="button" onclick="window.close()">${escapeHtml(t('game.common.close', '关闭'))}</button>
+        <button type="button" onclick="location.reload()">${escapeHtml(t('game.common.playAgain'))}</button>
+        <button type="button" onclick="window.close()">${escapeHtml(t('game.common.close'))}</button>
       </div>`;
   }
 
@@ -225,7 +225,7 @@
   // ---- Game Loop ----
   async function gameLoop() {
     const maxRounds = 30;
-    const youLabel = t('game.common.you', '你');
+    const youLabel = t('game.common.you');
 
     while (!gameOver && round < maxRounds) {
       round++;
@@ -235,7 +235,7 @@
       const alivePlayers = players.filter(p => p.alive);
       if (alivePlayers.length <= 1) {
         const surv = alivePlayers[0];
-        showGameOver(surv ? t('game.idiom.winnerIs', '最后的赢家是「{name}」！', { name: surv.isUser ? youLabel : surv.name }) : t('game.idiom.allEliminated', '所有玩家都被淘汰了！'), alivePlayers);
+        showGameOver(surv ? t('game.idiom.winnerIs', { name: surv.isUser ? youLabel : surv.name }) : t('game.idiom.allEliminated'), alivePlayers);
         break;
       }
 
@@ -256,8 +256,8 @@
           idiom = await waitForUserInput();
           if (idiom === '__PASS__') {
             p.alive = false;
-            history.push({ name: youLabel, idiom: t('game.common.giveUp', '认输'), success: false, reason: t('game.idiom.activeGiveUp', '主动认输') });
-            addHistoryEntry(youLabel, t('game.common.giveUp', '认输'), false, true, t('game.idiom.activeGiveUp', '主动认输'));
+            history.push({ name: youLabel, idiom: t('game.common.giveUp'), success: false, reason: t('game.idiom.activeGiveUp') });
+            addHistoryEntry(youLabel, t('game.common.giveUp'), false, true, t('game.idiom.activeGiveUp'));
             renderPlayers();
             continue;
           }
@@ -265,7 +265,7 @@
           // Quick local checks first
           if (idiom.length !== 4) {
             p.alive = false;
-            reason = t('game.idiom.reasonNotFour', '非四字');
+            reason = t('game.idiom.reasonNotFour');
             history.push({ name: youLabel, idiom, success: false, reason });
             addHistoryEntry(youLabel, idiom, false, true, reason);
             renderPlayers();
@@ -273,7 +273,7 @@
           }
           if (currentTail && idiom[0] !== currentTail) {
             p.alive = false;
-            reason = t('game.idiom.reasonHeadShouldBe', '首字应为「{tail}」', { tail: currentTail });
+            reason = t('game.idiom.reasonHeadShouldBe', { tail: currentTail });
             history.push({ name: youLabel, idiom, success: false, reason });
             addHistoryEntry(youLabel, idiom, false, true, reason);
             renderPlayers();
@@ -281,19 +281,19 @@
           }
           if (usedIdioms.has(idiom)) {
             p.alive = false;
-            reason = t('game.idiom.reasonDuplicate', '重复');
+            reason = t('game.idiom.reasonDuplicate');
             history.push({ name: youLabel, idiom, success: false, reason });
             addHistoryEntry(youLabel, idiom, false, true, reason);
             renderPlayers();
             continue;
           }
           // LLM 裁判验证：是否为真实成语
-          showThinking(t('game.idiom.judge', '裁判'));
+          showThinking(t('game.idiom.judge'));
           const verdict = await validateIdiom(idiom, currentTail || idiom[0]);
           removeThinking();
           if (!verdict.ok) {
             p.alive = false;
-            reason = verdict.reason || t('game.idiom.reasonNotIdiom', '非真实成语');
+            reason = verdict.reason || t('game.idiom.reasonNotIdiom');
             history.push({ name: youLabel, idiom, success: false, reason });
             addHistoryEntry(youLabel, idiom, false, true, reason);
             renderPlayers();
@@ -312,8 +312,8 @@
 
           if (!idiom || idiom.includes('认输')) {
             p.alive = false;
-            history.push({ name: p.name, idiom: idiom || t('game.idiom.noAnswer', '(无法作答)'), success: false, reason: t('game.common.giveUp', '认输') });
-            addHistoryEntry(p.name, idiom || t('game.idiom.noAnswer', '(无法作答)'), false, false, t('game.common.giveUp', '认输'));
+            history.push({ name: p.name, idiom: idiom || t('game.idiom.noAnswer'), success: false, reason: t('game.common.giveUp') });
+            addHistoryEntry(p.name, idiom || t('game.idiom.noAnswer'), false, false, t('game.common.giveUp'));
             renderPlayers();
             continue;
           }
@@ -327,7 +327,7 @@
           }
           if (idiom.length !== 4) {
             p.alive = false;
-            reason = t('game.idiom.reasonNotFour', '非四字');
+            reason = t('game.idiom.reasonNotFour');
             history.push({ name: p.name, idiom, success: false, reason });
             addHistoryEntry(p.name, idiom, false, false, reason);
             renderPlayers();
@@ -335,7 +335,7 @@
           }
           if (currentTail && idiom[0] !== currentTail) {
             p.alive = false;
-            reason = t('game.idiom.reasonHeadShouldBe', '首字应为「{tail}」', { tail: currentTail });
+            reason = t('game.idiom.reasonHeadShouldBe', { tail: currentTail });
             history.push({ name: p.name, idiom, success: false, reason });
             addHistoryEntry(p.name, idiom, false, false, reason);
             renderPlayers();
@@ -343,7 +343,7 @@
           }
           if (usedIdioms.has(idiom)) {
             p.alive = false;
-            reason = t('game.idiom.reasonDuplicate', '重复');
+            reason = t('game.idiom.reasonDuplicate');
             history.push({ name: p.name, idiom, success: false, reason });
             addHistoryEntry(p.name, idiom, false, false, reason);
             renderPlayers();
@@ -362,8 +362,8 @@
         if (players.filter(pp => pp.alive).length <= 1) {
           const surv = players.filter(pp => pp.alive);
           const msg = surv.length === 1
-            ? t('game.idiom.winnerIs', '最后的赢家是「{name}」！', { name: surv[0].isUser ? youLabel : surv[0].name })
-            : t('game.idiom.allEliminated', '所有玩家都被淘汰了！');
+            ? t('game.idiom.winnerIs', { name: surv[0].isUser ? youLabel : surv[0].name })
+            : t('game.idiom.allEliminated');
           showGameOver(msg, surv);
           break;
         }
@@ -372,7 +372,7 @@
 
     if (!gameOver) {
       const surv = players.filter(p => p.alive);
-      showGameOver(t('game.idiom.maxRoundsSurvivors', '已达到最大回合数，幸存者：{names}', { names: surv.map(p => p.isUser ? youLabel : p.name).join('、') }), surv);
+      showGameOver(t('game.idiom.maxRoundsSurvivors', { names: surv.map(p => p.isUser ? youLabel : p.name).join('、') }), surv);
     }
   }
 
@@ -409,13 +409,13 @@
     // Initial tail = last char of starting idiom (the starting idiom is "round 0")
     usedIdioms.add(startIdiom);
     currentTail = startIdiom[startIdiom.length - 1];
-    history.push({ name: t('game.idiom.opening', '开场'), idiom: startIdiom, success: true, reason: '' });
+    history.push({ name: t('game.idiom.opening'), idiom: startIdiom, success: true, reason: '' });
 
     $('keyword-display').textContent = currentTail;
-    addHistoryEntry(t('game.idiom.opening', '开场'), startIdiom, true, false, '');
+    addHistoryEntry(t('game.idiom.opening'), startIdiom, true, false, '');
 
     // Build players: user first, then AIs
-    players = [{ name: t('game.common.you', '你'), isUser: true, alive: true }];
+    players = [{ name: t('game.common.you'), isUser: true, alive: true }];
     for (let i = 0; i < aiCount; i++) {
       players.push({ name: AI_NAMES[i % AI_NAMES.length], isUser: false, alive: true });
     }

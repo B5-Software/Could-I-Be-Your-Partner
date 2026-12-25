@@ -14,6 +14,7 @@
 
 'use strict';
 
+const _downloadManagerT = (k, p) => (typeof window !== "undefined" && typeof window.t === "function" ? window.t(k, p) : typeof globalThis !== "undefined" && typeof globalThis.t === "function" ? globalThis.t(k, p) : typeof require === "function" ? require("../../shared/i18n.cjs").t(k, p) : k);
 (function () {
   const MODAL_ID = 'download-manager-modal';
   const ADD_MODAL_ID = 'add-download-modal';
@@ -39,8 +40,8 @@
   }
 
   function getFileName(files) {
-    if (!files || !files[0]) return '未知文件';
-    return files[0].path ? files[0].path.split(/[\\/]/).pop() : (files[0].uris?.[0]?.uri || '未知').split('/').pop();
+    if (!files || !files[0]) return _downloadManagerT('js.downloadmanager.9aba7b5e');
+    return files[0].path ? files[0].path.split(/[\\/]/).pop() : (files[0].uris?.[0]?.uri || _downloadManagerT('v3.perms.unknown')).split('/').pop();
   }
 
   function getProgress(item) {
@@ -52,9 +53,9 @@
 
   function statusLabel(status) {
     const map = {
-      active: '下载中', waiting: '等待', paused: '已暂停',
-      complete: '已完成', error: '错误', removed: '已取消',
-      complete_meta: '已完成(元数据)'
+      active: _downloadManagerT('v3.ui.327d59b5'), waiting: _downloadManagerT('v3.ui.25d23b92'), paused: _downloadManagerT('panel.quantBaseHistory.ammRecordPaused'),
+      complete: _downloadManagerT('panel.quantEvent.qeComplete'), error: _downloadManagerT('ui.error'), removed: _downloadManagerT('panel.quantEvent.qeCancelled'),
+      complete_meta: _downloadManagerT('v3.ui.964b3e22')
     };
     return map[status] || status;
   }
@@ -77,10 +78,10 @@
         updateStatusBar();
         return true;
       }
-      $('dm-status-text').textContent = 'aria2 启动失败: ' + (res.error || '未知错误');
+      $('dm-status-text').textContent = _downloadManagerT('js.downloadmanager.7f465821') + (res.error || _downloadManagerT('ui.tui.unknownError'));
       return false;
     } catch (e) {
-      $('dm-status-text').textContent = 'aria2 连接失败: ' + e.message;
+      $('dm-status-text').textContent = _downloadManagerT('js.downloadmanager.c0e82623') + e.message;
       return false;
     }
   }
@@ -90,9 +91,9 @@
       const res = await window.api.aria2.status();
       if (res.ok) {
         if (res.ready) {
-          $('dm-status-text').textContent = `aria2 运行中 (端口 ${res.port})`;
+          $('dm-status-text').textContent = _downloadManagerT('v3.fmt.4c0c1be6', { p0: res.port });
         } else {
-          $('dm-status-text').textContent = 'aria2 未启动';
+          $('dm-status-text').textContent = _downloadManagerT('v3.ui.9f86c8bc');
         }
       }
     } catch {}
@@ -113,7 +114,7 @@
     updateBadge(pending);
 
     if (all.length === 0) {
-      listEl.innerHTML = '<div class="download-empty">暂无下载任务</div>';
+      listEl.innerHTML = _downloadManagerT('js.downloadmanager.a6a2aa1f');
       $('dm-global-speed').textContent = '';
       return;
     }
@@ -123,7 +124,7 @@
     for (const item of data.active || []) {
       totalSpeed += parseInt(item.downloadSpeed || '0', 10);
     }
-    $('dm-global-speed').textContent = totalSpeed > 0 ? `总速度: ${formatSpeed(totalSpeed)}` : '';
+    $('dm-global-speed').textContent = totalSpeed > 0 ? _downloadManagerT('js.downloadmanager.63bb2b0f', { p0: formatSpeed(totalSpeed) }) : '';
 
     // 渲染列表
     listEl.innerHTML = all.map(item => renderItem(item)).join('');
@@ -152,15 +153,15 @@
     // 操作按钮
     let actions = '';
     if (status === 'active') {
-      actions = `<button class="btn-icon btn-xs" data-action="pause" data-gid="${gid}" title="暂停"><i class="fa-solid fa-pause"></i></button>`;
+      actions = `<button class="btn-icon btn-xs" data-action="pause" data-gid="${gid}" title="${_downloadManagerT('v3.bridge.130448bc')}"><i class="fa-solid fa-pause"></i></button>`;
     } else if (status === 'paused' || status === 'waiting') {
-      actions = `<button class="btn-icon btn-xs" data-action="resume" data-gid="${gid}" title="恢复"><i class="fa-solid fa-play"></i></button>`;
+      actions = `<button class="btn-icon btn-xs" data-action="resume" data-gid="${gid}" title="${t('eda.restore.restore')}"><i class="fa-solid fa-play"></i></button>`;
     }
     if (status !== 'removed') {
-      actions += `<button class="btn-icon btn-xs" data-action="cancel" data-gid="${gid}" title="取消"><i class="fa-solid fa-stop"></i></button>`;
+      actions += `<button class="btn-icon btn-xs" data-action="cancel" data-gid="${gid}" title="${_downloadManagerT('ui.camera.cancel')}"><i class="fa-solid fa-stop"></i></button>`;
     }
     if (status === 'complete' || status === 'error' || status === 'removed') {
-      actions += `<button class="btn-icon btn-xs" data-action="remove" data-gid="${gid}" title="删除记录"><i class="fa-solid fa-trash"></i></button>`;
+      actions += `<button class="btn-icon btn-xs" data-action="remove" data-gid="${gid}" title="${_downloadManagerT('js.downloadmanager.8f22c990')}"><i class="fa-solid fa-trash"></i></button>`;
     }
 
     return `
@@ -205,7 +206,7 @@
           await window.api.aria2.unpause(gid);
           break;
         case 'cancel':
-          if (!confirm('确定取消此下载任务？')) { btn.disabled = false; return; }
+          if (!confirm(_downloadManagerT('js.downloadmanager.bf9b1551'))) { btn.disabled = false; return; }
           await window.api.aria2.cancel(gid, true);
           break;
         case 'remove':
@@ -213,7 +214,7 @@
           break;
       }
     } catch (err) {
-      console.error('[download-manager] 操作失败:', err);
+      console.error(_downloadManagerT('js.downloadmanager.711e7a80'), err);
     } finally {
       btn.disabled = false;
       await refresh();
@@ -228,10 +229,10 @@
       if (res.ok) {
         renderDownloads(res);
       } else {
-        $('dm-status-text').textContent = '获取下载列表失败: ' + (res.error || '');
+        $('dm-status-text').textContent = _downloadManagerT('js.downloadmanager.8c00ec3c') + (res.error || '');
       }
     } catch (e) {
-      $('dm-status-text').textContent = '刷新失败: ' + e.message;
+      $('dm-status-text').textContent = _downloadManagerT('js.downloadmanager.16093a3b') + e.message;
     }
   }
 
@@ -279,7 +280,7 @@
     const filename = $('add-dl-filename').value.trim();
     const dir = $('add-dl-dir').value.trim();
     if (!url) { $('add-dl-url').focus(); return; }
-    if (!dir) { alert('请填写保存目录'); $('add-dl-dir').focus(); return; }
+    if (!dir) { alert(_downloadManagerT('js.downloadmanager.939a4aee')); $('add-dl-dir').focus(); return; }
 
     const opts = { dir };
     if (filename) opts.out = filename;
@@ -291,10 +292,10 @@
         closeAddDialog();
         await refresh();
       } else {
-        alert('添加下载失败: ' + (res.error || '未知错误'));
+        alert(_downloadManagerT('js.downloadmanager.eb84aae6') + (res.error || _downloadManagerT('ui.tui.unknownError')));
       }
     } catch (e) {
-      alert('添加下载异常: ' + e.message);
+      alert(_downloadManagerT('js.downloadmanager.ac52cd4f') + e.message);
     } finally {
       $('btn-add-dl-confirm').disabled = false;
     }
@@ -304,7 +305,7 @@
   async function clearCompleted() {
     const stopped = lastDownloads.stopped || [];
     if (stopped.length === 0) return;
-    if (!confirm(`确定清除 ${stopped.length} 条已完成/已取消的记录？`)) return;
+    if (!confirm(_downloadManagerT('js.downloadmanager.d9b79cd3', { p0: stopped.length }))) return;
     for (const item of stopped) {
       try { await window.api.aria2.removeResult(item.gid); } catch {}
     }
@@ -374,7 +375,7 @@
       }
     });
 
-    console.log('[download-manager] 已初始化');
+    console.log(_downloadManagerT('js.downloadmanager.8ac800b5'));
   }
 
   // 暴露 API
@@ -385,7 +386,7 @@
     init,
     /** 供 Agent 工具调用：添加下载并返回 gid */
     async addDownload(url, opts = {}) {
-      if (!await ensureReady()) return { ok: false, error: 'aria2 未就绪' };
+      if (!await ensureReady()) return { ok: false, error: _downloadManagerT('js.downloadmanager.2bca4412') };
       try {
         const res = await window.api.aria2.addUri(url, opts);
         updateBadge(1); // 触发角标更新

@@ -10,13 +10,13 @@
       const ownerAgent = callingAgent || agent;
       const ownerSession = window.__sessionManager?.getByAgent(ownerAgent);
       if (window.__sessionManager && ownerSession) {
-        window.__sessionManager.setAttention(ownerSession, { kind: 'questionnaire', label: '等待问卷回答' });
+        window.__sessionManager.setAttention(ownerSession, { kind: 'questionnaire', label: t('js.14askquestions.a92a3db3') });
       }
 
       // 系统通知：问卷需要用户回答
       const firstQ = questions[0];
-      const qLabel = firstQ?.label || firstQ?.title || firstQ?.question || '请回答问题';
-      sendAppNotification('question', 'Agent 有问题想问您', qLabel);
+      const qLabel = firstQ?.label || firstQ?.title || firstQ?.question || t('js.14askquestions.887880ed');
+      sendAppNotification('question', t('js.14askquestions.5fa84b09'), qLabel);
 
       const answers = new Array(questions.length).fill('');
       let currentIndex = 0;
@@ -58,7 +58,7 @@
 
       const btnPrev = document.createElement('button');
       btnPrev.className = 'btn-secondary';
-      btnPrev.textContent = '上一题';
+      btnPrev.textContent = t('js.14askquestions.5cd36810');
 
       const btnNext = document.createElement('button');
       btnNext.className = 'btn-primary';
@@ -89,7 +89,7 @@
         appendChatElement(msg);
       }
 
-      const baseOptions = ['选项A', '选项B', '选项C'];
+      const baseOptions = [t('js.14askquestions.b4c4f170'), t('js.14askquestions.7e7abec0'), t('js.14askquestions.820fdc53')];
 
       function renderQuestion() {
         const q = questions[currentIndex] || {};
@@ -146,7 +146,7 @@
 
         customInput = document.createElement('input');
         customInput.type = 'text';
-        customInput.placeholder = '自定义选项';
+        customInput.placeholder = t('js.14askquestions.74a3157b');
         customInput.style.cssText = `
           flex: 1;
           padding: 8px 12px;
@@ -194,7 +194,7 @@
         optionsWrap.appendChild(customLabel);
 
         btnPrev.disabled = currentIndex === 0;
-        btnNext.textContent = currentIndex === questions.length - 1 ? '提交' : '下一题';
+        btnNext.textContent = currentIndex === questions.length - 1 ? t('game.common.submit') : t('js.14askquestions.2d4c3791');
 
         // 语音输入钩子：唤醒/听写结果填入本题自定义选项并自动下一题/提交
         window.__activeQuestion = {
@@ -218,7 +218,7 @@
 
         // Update buttons to show submitted state
         btnPrev.style.display = 'none';
-        btnNext.textContent = '已提交';
+        btnNext.textContent = t('js.14askquestions.61215789');
         btnNext.disabled = true;
         btnNext.className = 'btn-secondary';
 
@@ -233,7 +233,7 @@
           font-size: 14px;
           text-align: center;
         `;
-        submittedMsg.innerHTML = '<i class="fa-solid fa-check-circle"></i> 问卷已提交';
+        submittedMsg.innerHTML = t('js.14askquestions.5ba4a1a2');
         content.appendChild(submittedMsg);
 
         const result = questions.map((q, i) => ({
@@ -253,7 +253,7 @@
       btnNext.addEventListener('click', () => {
         const answer = answers[currentIndex];
         if (!answer || !answer.trim()) {
-          hint.textContent = '请选择一个选项，或填写自定义选项';
+          hint.textContent = t('js.14askquestions.294268e9');
           hint.style.display = 'block';
           return;
         }

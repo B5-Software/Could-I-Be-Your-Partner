@@ -29,14 +29,14 @@
       restartBabeProactiveTimer();
       if (sessionManager) {
         const babeSession = sessionManager.registerAgent('babe', babeAgent, {
-          title: babeAgent.conversationTitle || '未命名 Babe 会话'
+          title: babeAgent.conversationTitle || t('js.02babesessions.7eafbb07')
         });
         sessionManager.activate('babe', babeSession.key);
       }
       return true;
     } catch (e) {
       console.error('[Babe] initBabeAgent failed:', e);
-      addBabeMessage('system', '初始化 Babe 模式失败: ' + e.message);
+      addBabeMessage('system', t('js.02babesessions.12d962df') + e.message);
       return false;
     }
   }
@@ -58,7 +58,7 @@
     wireBabeAgent(ag);
     setupAgentStreamSubscriptions(ag, 'babe');
     if (!sessionManager) return null;
-    const session = sessionManager.registerAgent('babe', ag, { title: '未命名 Babe 会话' });
+    const session = sessionManager.registerAgent('babe', ag, { title: t('js.02babesessions.7eafbb07') });
     if (activate) activateSession('babe', session.key);
     return session;
   }
@@ -78,7 +78,7 @@
     const isCancelled = () =>
       window.__babeReplayGeneration !== babeGeneration || (opts.cancelCheck ? opts.cancelCheck() : false);
     if (messages.length === 0 && !hasLive) {
-      msgsEl.innerHTML = `<div class="babe-welcome"><div class="babe-welcome-icon"><i class="fa-solid fa-heart"></i></div><h2>新的开始</h2><p>开始一段新的对话吧~</p></div>`;
+      msgsEl.innerHTML = `<div class="babe-welcome"><div class="babe-welcome-icon"><i class="fa-solid fa-heart"></i></div><h2>${t('v3.ui.abeeaa3a')}</h2><p>${t('js.02babesessions.bdaf2ddf')}~</p></div>`;
       updateBabeAffection(session.agent.babeAffection);
       return true;
     }
@@ -122,19 +122,19 @@
               const ok = (result && typeof result === 'object') ? result.ok !== false : true;
               markToolCard(entry.card, !ok);
               if (statusEl) {
-                statusEl.innerHTML = (ok ? '<i class="fa-solid fa-check"></i> 完成' : '<i class="fa-solid fa-xmark"></i> 失败') +
+                statusEl.innerHTML = (ok ? t('js.02babesessions.c6ab4f23') : t('js.02babesessions.6ef58872')) +
                   (resultStr ? `<pre class="tool-call-result">${escapeHtml(resultStr.slice(0, 800))}</pre>` : '');
               }
               renderInteractiveResult(entry.card, result);
             } else {
-              addBabeMessage('system', `[工具结果] ${m.name || 'tool'}: ${String(result).slice(0, 200)}`);
+              addBabeMessage('system', t('js.09codesessions.3bf46ce3', { p0: m.name || 'tool', p1: String(result).slice(0, 200) }));
             }
           } else if (m.role === 'system' && m.metadata?.type !== 'error') {
             addBabeMessage('system', typeof m.content === 'string' ? m.content : String(m.content || ''));
           }
         }
         if (needChunking) {
-          updateHistoryProgress(end, total, end >= total ? '渲染完成，正在收尾…' : `已渲染 ${end}/${total} 条消息`);
+          updateHistoryProgress(end, total, end >= total ? t('js.04historyreplay.aab9383c') : t('js.04historyreplay.c391b426', { p0: end, p1: total }));
           await yieldHistoryUI();
         }
       }

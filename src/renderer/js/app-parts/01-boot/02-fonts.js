@@ -1,9 +1,9 @@
   // ---- 全局字体设置 ----
   const FONT_OPTIONS = {
     zh: [
-      { value: 'Noto Sans SC', label: 'Noto Sans SC（思源黑体 · 无衬线）' },
-      { value: 'LXGW WenKai', label: 'LXGW WenKai（霞鹜文楷 · 手写楷体）' },
-      { value: 'Noto Serif SC', label: 'Noto Serif SC（思源宋体 · 衬线）' }
+      { value: 'Noto Sans SC', label: t('v3.bridge.0d316903') },
+      { value: 'LXGW WenKai', label: t('v3.bridge.600a2646') },
+      { value: 'Noto Serif SC', label: t('v3.bridge.71b3ea21') }
     ],
     en: [
       { value: 'Inter', label: 'Inter' },
@@ -17,13 +17,14 @@
     ]
   };
 
-  // 组装全局字体栈：拉丁字形优先 en → de，中文字形走 zh，最后回退系统栈。
+  // Prefer the active language for Latin glyphs, then the other Latin family and CJK.
   // 未配置任何字体时等于现有外观（--font-stack 的 CSS 默认值）。
   function applyFontSettings(settings) {
     const f = (settings && settings.fonts) || {};
     const systemStack = '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
     const parts = [];
-    for (const key of ['en', 'de', 'zh']) {
+    const order = /^de(?:[-_]|$)/i.test(settings?.language || '') ? ['de', 'en', 'zh'] : ['en', 'de', 'zh'];
+    for (const key of order) {
       const val = f[key];
       if (val && FONT_OPTIONS[key].some(o => o.value === val)) parts.push(`"${val}"`);
     }
@@ -36,7 +37,7 @@
     for (const key of ['zh', 'en', 'de']) {
       const sel = document.getElementById('setting-font-' + key);
       if (!sel) continue;
-      sel.innerHTML = '<option value="">' + '系统默认' + '</option>'
+      sel.innerHTML = '<option value="">' + t('v3.bridge.52298037') + '</option>'
         + FONT_OPTIONS[key].map(o => `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label)}</option>`).join('');
       sel.value = fonts[key] || '';
     }

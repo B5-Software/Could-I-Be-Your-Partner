@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 
 const { FileSearchService } = require('../services/file-search-service');
 const { decodeEditableText } = require('../file-encoding');
@@ -35,6 +36,12 @@ module.exports = function registerFilesIpc({
   });
   ipcMain.handle('fs:writeFile', (_, filePath, content, options = {}) => {
     try {
+      if (typeof options?.expectedContent === 'string') {
+        const info = detectFileEncoding(filePath);
+        const disk = decodeEditableText(info.buf, info.encoding, info.eol);
+        if (disk.content !== options.expectedContent || disk.encoding !== options.encoding || !!disk.bom !== !!options.bom)
+          return {ok:false, error:_t('v3.bridge.5356c4dc')};
+      }
       const dir = path.dirname(filePath);
       if (dir && !fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       const meta = writeTextFileWithEncoding(filePath, content, options);
@@ -56,7 +63,7 @@ module.exports = function registerFilesIpc({
   // 获取文件编码与换行模式
   ipcMain.handle('fs:getFileInfo', (_, filePath) => {
     try {
-      if (!filePath || !fs.existsSync(filePath)) return { ok: false, error: '文件不存在' };
+      if (!filePath || !fs.existsSync(filePath)) return { ok: false, error: _t('main.ipc.files.notFound') };
       const stat = fs.statSync(filePath);
       const info = detectFileEncoding(filePath);
       return {
@@ -82,10 +89,10 @@ module.exports = function registerFilesIpc({
   // 转换文件编码与换行模式（至少指定 encoding 或 eol 之一）
   ipcMain.handle('fs:convertFileEncoding', (_, filePath, options = {}) => {
     try {
-      if (!filePath || !fs.existsSync(filePath)) return { ok: false, error: '文件不存在' };
+      if (!filePath || !fs.existsSync(filePath)) return { ok: false, error: _t('main.ipc.files.notFound') };
       const encoding = options && options.encoding ? String(options.encoding) : '';
       const eol = options && options.eol ? String(options.eol).toLowerCase() : '';
-      if (!encoding && !eol) return { ok: false, error: '至少需要指定 encoding 或 eol 之一' };
+      if (!encoding && !eol) return { ok: false, error: _t('main.ipc.files.needEncodingOrEol') };
       const info = detectFileEncoding(filePath);
       const iconv = require('iconv-lite');
       const content = iconv.decode(info.buf, info.encoding);
@@ -110,8 +117,9 @@ module.exports = function registerFilesIpc({
       return { ok: false, error: e.message };
     }
   });
-  ipcMain.handle('fs:moveFile', (_, src, dest) => {
+  ipcMain.handle('fs:moveFile', (_, src, dest, options = {}) => {
     try {
+      if (options?.exclusive && fs.existsSync(dest)) return {ok:false, error:_t('v3.code.exists')};
       const dir = path.dirname(dest);
       if (dir && !fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       fs.renameSync(src, dest);

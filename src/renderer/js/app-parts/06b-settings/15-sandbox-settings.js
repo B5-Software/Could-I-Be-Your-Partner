@@ -20,11 +20,11 @@
         el.textContent = `✅ ${st.detail}（enforcement: ${st.enforcement}）`;
         el.style.color = 'var(--text-secondary)';
       } else {
-        el.textContent = `⚠️ ${st.detail}：受限模式将拒绝执行（fail-closed）`;
+        el.textContent = t('js.15sandboxsettings.ec3d2cc6', { p0: st.detail });
         el.style.color = 'var(--warning, #b7791f)';
       }
     } catch (e) {
-      el.textContent = '状态获取失败：' + (e.message || e);
+      el.textContent = t('js.15sandboxsettings.152af7db') + (e.message || e);
     }
   }
   async function updateSandboxSettings(patch, toast) {
@@ -44,7 +44,7 @@
     if (toast) window.showToast?.(toast, 'success', 2000);
   }
   document.getElementById('setting-sandbox-default')?.addEventListener('change', async (e) => {
-    await updateSandboxSettings({ defaultMode: e.target.value }, '沙箱默认模式已保存');
+    await updateSandboxSettings({ defaultMode: e.target.value }, t('js.15sandboxsettings.96ec4f99'));
   });
   document.getElementById('setting-sandbox-chat')?.addEventListener('change', async (e) => {
     await updateSandboxSettings({ modeOverrides: { chat: e.target.value || null } });
@@ -60,18 +60,18 @@
   });
   document.getElementById('btn-sandbox-probe')?.addEventListener('click', async () => {
     const el = document.getElementById('sandbox-backend-status');
-    if (el) el.textContent = '自检中…';
+    if (el) el.textContent = t('js.15sandboxsettings.f9953285');
     try {
       const r = await window.api.sandboxProbe();
       if (r.ok) {
         if (el) el.textContent = r.readOnlyWriteDenied
-          ? `✅ 只读模式自检通过：受限写入被拒绝（${r.backend}，enforcement: ${r.enforcement}）`
-          : `⚠️ 自检异常：只读模式下写入未被拒绝（${r.backend}）`;
+          ? t('js.15sandboxsettings.2fa73dc7', { p0: r.backend, p1: r.enforcement })
+          : t('js.15sandboxsettings.a61fda83', { p0: r.backend });
       } else {
-        if (el) el.textContent = `⚠️ 自检失败：${r.error || r.detail || '未知错误'}`;
+        if (el) el.textContent = `${t('js.15sandboxsettings.4e3c4a88')}${r.error || r.detail || t('ui.tui.unknownError')}`;
       }
     } catch (e) {
-      if (el) el.textContent = '自检失败：' + (e.message || e);
+      if (el) el.textContent = t('js.15sandboxsettings.c1b5948a') + (e.message || e);
     }
   });
   loadSandboxSettings(false);

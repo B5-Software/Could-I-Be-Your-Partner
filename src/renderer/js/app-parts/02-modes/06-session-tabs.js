@@ -29,16 +29,16 @@
       tab.setAttribute('role', 'tab');
       tab.setAttribute('aria-selected', String(active?.key === session.key));
       tab.setAttribute('aria-controls', 'page-' + mode);
-      tab.title = (isTemporary ? '[临时对话] ' : '') + (session.title || (isTemporary ? '临时对话' : '未命名会话'));
+      tab.title = (isTemporary ? t('js.06sessiontabs.7062ce2c') : '') + (session.title || (isTemporary ? t('js.06sessiontabs.37c08f73') : t('v3.ui.16abc199')));
       const tempIcon = isTemporary
-        ? '<span class="session-temp-badge" title="临时会话，不保存历史与记忆"><i class="fa-solid fa-user-secret" aria-hidden="true"></i>临时</span>'
+        ? t('js.06sessiontabs.41f06a8c')
         : '';
       tab.innerHTML = `
         <span class="session-status-dot ${dotClass}" ${dotTitle ? `title="${escapeHtml(dotTitle)}"` : ''}></span>
         ${tempIcon}
-        <span class="session-tab-title">${escapeHtml(session.title || (isTemporary ? '临时对话' : '未命名会话'))}</span>
+        <span class="session-tab-title">${escapeHtml(session.title || (isTemporary ? t('js.06sessiontabs.37c08f73') : t('v3.ui.16abc199')))}</span>
         ${attentionBadge}
-        <button type="button" class="session-tab-close" title="关闭会话" aria-label="关闭会话"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+        <button type="button" class="session-tab-close" title="${t('js.06sessiontabs.2a26eead')}" aria-label="${t('js.06sessiontabs.2a26eead')}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
       `;
       tab.addEventListener('click', (e) => {
         if (e.target.closest('.session-tab-close')) return;
@@ -136,7 +136,7 @@
     };
     const add = document.createElement('button');
     add.className = 'session-tab-add';
-    add.title = '新建会话';
+    add.title = t('v3.bridge.3da224c4');
     add.innerHTML = '<i class="fa-solid fa-plus"></i>';
     add.addEventListener('click', () => createNewSession(mode));
     tabsEl.appendChild(add);

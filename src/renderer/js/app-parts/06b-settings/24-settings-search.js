@@ -28,9 +28,9 @@
         });
       });
       matches.sort((a, b) => b.score - a.score);
-      count.textContent = t('ui.settingsSearch.count', '匹配 {count} 项', { count: new Intl.NumberFormat(i18nGetLanguage()).format(matches.length) });
+      count.textContent = t('ui.settingsSearch.count', { count: new Intl.NumberFormat(i18nGetLanguage()).format(matches.length) });
       const title = document.createElement('p'); title.className = 'setting-hint';
-      title.textContent = matches.length ? t('ui.settingsSearch.choose', '选择结果跳转到对应设置') : t('ui.settingsSearch.empty', '没有匹配设置，试试“模型”“Token”“预算”或“虚拟机”。');
+      title.textContent = matches.length ? t('ui.settingsSearch.choose') : t('ui.settingsSearch.empty');
       results.append(title);
       for (const match of matches.slice(0, 20)) {
         const button = document.createElement('button'); button.type = 'button';
@@ -64,9 +64,9 @@
     const status = document.getElementById('settings-save-status');
     if (!status) return;
     status.dataset.state = state;
-    status.textContent = state === 'saving' ? t('ui.settingsSearch.saving', '正在保存…')
-      : state === 'error' ? t('ui.settingsSearch.saveFailed', '保存失败：{error}', { error: error.message })
-      : t('ui.settingsSearch.saved', '已保存');
+    status.textContent = state === 'saving' ? t('ui.settingsSearch.saving')
+      : state === 'error' ? t('ui.settingsSearch.saveFailed', { error: error.message })
+      : t('ui.settingsSearch.saved');
   }); }
   async function readSettings() { return getSettingsWriter().read(); }
   async function saveSettings(updates) {

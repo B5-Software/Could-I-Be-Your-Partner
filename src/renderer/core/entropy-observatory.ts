@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-import rawLabels from '../../shared/entropy-observatory-labels.json';
+import { panelText } from './i18n';
 
-type Labels = typeof rawLabels.zh;
-type Key = keyof Labels;
+type Key = string;
 
 type SourceReport = {
   kind: 'os' | 'drand' | 'hardware' | 'device' | string;
@@ -154,19 +153,7 @@ export class EntropyObservatory {
   }
 
   private t(key: Key, params?: Record<string, string | number>): string {
-    const lang = this.options.language();
-    const dict = lang.startsWith('de')
-      ? rawLabels.de
-      : lang.startsWith('en')
-        ? rawLabels.en
-        : rawLabels.zh;
-    let out = dict[key] || rawLabels.zh[key];
-    if (params) {
-      for (const [k, v] of Object.entries(params)) {
-        out = out.replaceAll(`{${k}}`, String(v));
-      }
-    }
-    return out;
+    return panelText('entropyObservatory', key, this.options.language(), params);
   }
 
   private reducedMotion(): boolean {

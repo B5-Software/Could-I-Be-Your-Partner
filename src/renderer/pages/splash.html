@@ -150,6 +150,10 @@
     }
   </style>
   <link rel="stylesheet" href="../css/controls.css">
+  <script src="../js/i18n.js"></script>
+  <script src="../js/i18n/zh-CN.js"></script>
+  <script src="../js/i18n/en.js"></script>
+  <script src="../js/i18n/de.js"></script>
   <script defer src="../js/controls.js"></script>
   <link rel="stylesheet" href="../css/motion.css">
   <link rel="stylesheet" href="../css/focus.css">
@@ -165,40 +169,36 @@
 
     <!-- 运行位置=虚拟机：展示 CIBYP-VM-OS 启动进度，并提供紧急切回本机 -->
     <div class="vm-panel" id="vmPanel" hidden>
-      <div class="vm-title"><span id="vmTitle">正在启动虚拟机环境</span><span class="vm-pct" id="vmPct">0%</span></div>
+      <div class="vm-title"><span id="vmTitle" data-i18n="v3.splash.vmTitle"></span><span class="vm-pct" id="vmPct">0%</span></div>
       <div class="vm-bar"><i id="vmBar"></i></div>
       <div class="vm-detail" id="vmDetail"></div>
       <div class="vm-log" id="vmLog"></div>
       <div class="vm-error" id="vmError" hidden></div>
       <div class="vm-actions">
-        <button class="vm-btn" id="vmFallback">以本机模式启动（本次）</button>
-        <button class="vm-btn" id="startupRetry" hidden>重试</button>
-        <button class="vm-btn" id="startupClose" hidden>关闭</button>
+        <button class="vm-btn" id="vmFallback" data-i18n="v3.splash.vmFallback"></button>
+        <button class="vm-btn" id="startupRetry" hidden data-i18n="ui.camera.retry"></button>
+        <button class="vm-btn" id="startupClose" hidden data-i18n="ui.titlebar.close"></button>
         <span class="vm-note" id="vmNote"></span>
       </div>
     </div>
 
     <div class="version" id="version"></div>
     <div class="splash-css-rescue">
-      <button type="button" class="splash-css-btn" id="btnResetCustomCss">恢复默认 CSS</button>
+      <button type="button" class="splash-css-btn" id="btnResetCustomCss" data-i18n="ui.customCss.reset"></button>
     </div>
   </div>
   <script>
     // 主题参数由主进程经 query 传入（跟随设置中的深浅色/强调色/背景色/自定义字体）
     const q = new URLSearchParams(location.search);
-    const startupCopy = {
-      en: ['Application initialization failed', 'Your settings have not finished loading. Retry before opening the application.', 'Retry', 'Close', 'Loading settings and application…'],
-      de: ['Anwendungsinitialisierung fehlgeschlagen', 'Die Einstellungen sind noch nicht geladen. Vor dem Öffnen erneut versuchen.', 'Erneut versuchen', 'Schließen', 'Einstellungen und Anwendung werden geladen…'],
-      zh: ['应用初始化失败', '设置和界面尚未加载完成，请重试后再进入。', '重试', '关闭', '正在加载设置和应用…']
-    }[String(q.get('language') || 'zh').split('-')[0]] || ['Application initialization failed', 'Settings have not finished loading.', 'Retry', 'Close', 'Loading settings and application…'];
+    const rawLang = String(q.get('language') || 'zh-CN');
+    const normLang = rawLang.startsWith('de') ? 'de' : rawLang.startsWith('en') ? 'en' : 'zh-CN';
+    if (typeof window.i18nInit === 'function') window.i18nInit(normLang);
+    const st = (k, p) => (typeof window.t === 'function' ? window.t('page.splash.' + k, p) : k);
+    const startupCopy = [st('initFailedTitle'), st('initFailedDesc'), st('retry'), st('close'), st('loadingApp')];
     document.getElementById('startupRetry').textContent = startupCopy[2];
     document.getElementById('startupClose').textContent = startupCopy[3];
     const webStartup = q.get('web') === '1';
-    const webCopy = {
-      en: ['Preparing WebUI', 'Waiting for the virtual machine before opening the server', 'Cancel startup', 'Startup failed. Close and retry after correcting the error.', 'Virtual machine ready, opening WebUI…'],
-      de: ['WebUI vorbereiten', 'Der Server startet, sobald die virtuelle Maschine bereit ist', 'Start abbrechen', 'Start fehlgeschlagen. Fehler beheben und erneut starten.', 'Virtuelle Maschine bereit, WebUI startet…'],
-      zh: ['正在准备 WebUI', '虚拟机就绪后才会开放服务器', '取消启动', '启动失败。请关闭后排除错误，再重新启动。', '虚拟机已就绪，正在开放 WebUI…']
-    }[String(q.get('language') || 'zh').split('-')[0]] || ['正在准备 WebUI', '虚拟机就绪后才会开放服务器', '取消启动', '启动失败。请关闭后排除错误，再重新启动。', '虚拟机已就绪，正在开放 WebUI…'];
+    const webCopy = [st('webTitle'), st('webNote'), st('webCancel'), st('webFailed'), st('webReady')];
     if (webStartup) {
       document.getElementById('vmTitle').textContent = webCopy[0];
       document.getElementById('vmNote').textContent = webCopy[1];
@@ -221,12 +221,7 @@
 
     // 恢复默认 CSS 应急按钮（Splash 始终不加载自定义全局 CSS）
     (function () {
-      const langKey = String(q.get('language') || 'zh').split('-')[0];
-      const cssCopy = {
-        en: ['Reset default CSS', 'Resetting…', 'Default CSS restored'],
-        de: ['Standard-CSS wiederherstellen', 'Wird zurückgesetzt…', 'Standard-CSS wiederhergestellt'],
-        zh: ['恢复默认 CSS', '正在恢复…', '已恢复默认 CSS']
-      }[langKey] || ['恢复默认 CSS', '正在恢复…', '已恢复默认 CSS'];
+      const cssCopy = [st('cssReset'), st('cssResetting'), st('cssResetDone')];
       const btn = document.getElementById('btnResetCustomCss');
       if (!btn) return;
       btn.textContent = cssCopy[0];
@@ -267,15 +262,15 @@
       let fallbackTimer = null;
 
       const LABELS = {
-        idle: '等待启动',
-        checking: '检查运行时资源',
-        booting: '启动虚拟机',
-        restoring: '恢复虚拟机状态',
-        saving: '保存虚拟机状态',
-        preparing: '等待系统就绪',
-        ready: '就绪',
-        failed: '启动失败',
-        stopping: '正在关闭'
+        idle: st('state.idle'),
+        checking: st('state.checking'),
+        booting: st('state.booting'),
+        restoring: st('state.restoring'),
+        saving: st('state.saving'),
+        preparing: st('state.preparing'),
+        ready: st('state.ready'),
+        failed: st('state.failed'),
+        stopping: st('state.stopping')
       };
 
       function setProgress(p) {
@@ -296,20 +291,20 @@
 
       function fail(message, serialTail) {
         errEl.hidden = false;
-        errEl.textContent = String(message || '虚拟机启动失败');
+        errEl.textContent = String(message || st('vmBootFailed'));
         if (serialTail) appendLog(serialTail.slice(-800));
         spinner.style.display = 'none';
-        detail.textContent = '已停止等待 —— 可切回本机，或稍后重试';
+        detail.textContent = st('stoppedWaiting');
         setProgress(0);
         if (webStartup) { detail.textContent = webCopy[3]; noteEl.textContent = webCopy[1]; return; }
         // 自动回退倒计时（主进程也会兜底，这里只做提示）
         let left = 20;
-        noteEl.textContent = `${left}s 后自动以本机模式启动`;
+        noteEl.textContent = st('fallbackCountdown', { left });
         if (fallbackTimer) clearInterval(fallbackTimer);
         fallbackTimer = setInterval(() => {
           left -= 1;
-          if (left <= 0) { clearInterval(fallbackTimer); fallbackTimer = null; noteEl.textContent = '正在以本机模式启动…'; return; }
-          noteEl.textContent = `${left}s 后自动以本机模式启动`;
+          if (left <= 0) { clearInterval(fallbackTimer); fallbackTimer = null; noteEl.textContent = st('switchingHost'); return; }
+          noteEl.textContent = st('fallbackCountdown', { left });
         }, 1000);
       }
 
@@ -333,14 +328,14 @@
             const st = (data && data.state) || '';
             if (!errEl.hidden && st !== 'failed') errEl.hidden = true;
             detail.textContent = (data && data.detail) || LABELS[st] || '';
-            if (st === 'ready') { detail.textContent = webStartup ? webCopy[4] : '虚拟机就绪，正在完成应用初始化…'; setProgress(100); }
+            if (st === 'ready') { detail.textContent = webStartup ? webCopy[4] : st('vmReadyInit'); setProgress(100); }
             break;
           }
           case 'vm:serial': appendLog(data || ''); break;
-          case 'vm:boot-begin': if (vmMode) detail.textContent = '正在启动虚拟机环境…'; break;
+          case 'vm:boot-begin': if (vmMode) detail.textContent = st('vmBootBegin'); break;
           case 'vm:boot-failed': fail(data && data.message, data && data.serialTail); break;
-          case 'vm:boot-ready': setProgress(100); detail.textContent = webStartup ? webCopy[4] : '虚拟机就绪，正在完成应用初始化…'; break;
-          case 'app:startup-ready': noteEl.textContent = '应用已预加载'; break;
+          case 'vm:boot-ready': setProgress(100); detail.textContent = webStartup ? webCopy[4] : st('vmReadyInit'); break;
+          case 'app:startup-ready': noteEl.textContent = st('appPreloaded'); break;
           case 'app:startup-failed':
             panel.hidden = false;
             document.getElementById('vmTitle').textContent = startupCopy[0];
@@ -362,7 +357,7 @@
       btnFallback.addEventListener('click', async () => {
         if (webStartup) { await window.vmSplash.cancelWebStartup(); return; }
         if (fallbackTimer) { clearInterval(fallbackTimer); fallbackTimer = null; }
-        noteEl.textContent = '正在以本机模式启动…';
+        noteEl.textContent = st('switchingHost');
         try { await window.vmSplash.emergencyHostMode(); } catch (_) { /* ignore */ }
       });
       document.getElementById('startupRetry').addEventListener('click', async () => {

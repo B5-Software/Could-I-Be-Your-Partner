@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+import { t } from './i18n';
 type EditorState = {
   path?: string;
   dirty?: boolean;
@@ -122,9 +123,9 @@ export class CodeAgentPanel {
   private editorState(state: EditorState): void {
     const label = document.getElementById('code-editor-context-label')!;
     label.textContent = state.path
-      ? `${state.path.split(/[\\/]/).pop()}${state.selection?.selected ? ` · 第 ${state.selection.start}–${state.selection.end} 行` : ''}${state.dirty ? ' · 未保存' : ''}`
-      : '附带当前编辑器上下文';
-    label.title = state.path || '发送时读取当前文件、选中代码和诊断';
+      ? `${state.path.split(/[\\/]/).pop()}${state.selection?.selected ? t('core.codeagentpanel.f015b043', { p0: String(state.selection.start), p1: String(state.selection.end) }) : ''}${state.dirty ? t('core.codeagentpanel.b01c722a') : ''}`
+      : t('v3.ui.cf4ef478');
+    label.title = state.path || t('core.codeagentpanel.fbda5df4');
   }
   setLiteEditor(editor: LiteEditorBridge): void {
     this.detachLiteListener?.();
@@ -169,7 +170,7 @@ export class CodeAgentPanel {
     if (!changes.length) {
       const empty = document.createElement('p');
       empty.className = 'code-changes-empty';
-      empty.textContent = '暂无待审阅的修改';
+      empty.textContent = t('html.index.7a79f992');
       list.append(empty);
     }
     for (const item of changes) {
@@ -181,9 +182,9 @@ export class CodeAgentPanel {
       file.title = item.path;
       const actions = document.createElement('div');
       for (const [action, label, icon] of [
-        ['open', '查看差异', 'code-compare'],
-        ['accept', '接受修改', 'check'],
-        ['revert', '撤销修改', 'rotate-left'],
+        ['open', t('core.codeagentpanel.27e029bf'), 'code-compare'],
+        ['accept', t('core.codeagentpanel.bc75377a'), 'check'],
+        ['revert', t('core.codeagentpanel.80684c79'), 'rotate-left'],
       ]) {
         const button = action === 'open' ? file : document.createElement('button');
         if (action !== 'open') {
@@ -201,7 +202,7 @@ export class CodeAgentPanel {
           try {
             const result = await this.api.codeOSSChanges(action, item.id);
             if (result.conflict)
-              this.notify('文件在 AI 修改后发生了变化，请打开差异视图手动合并。');
+              this.notify(t('core.codeagentpanel.eb84f790'));
             if (revision === this.changeRevision) this.changes(result.changes);
           } catch (error) {
             this.notify((error as Error).message);

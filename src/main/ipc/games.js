@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 
 const mainDir = require('node:path').resolve(__dirname, '..');
 
@@ -33,7 +34,7 @@ module.exports = function registerGamesIpc({
         height: 750,
         minWidth: 900,
         minHeight: 650,
-        title: '三国杀',
+        title: _t('main.ipc.games.sanguosha'),
         frame: false,
         icon: path.join(mainDir, '../../assets/icons/icon.png'),
         webPreferences: {
@@ -140,7 +141,7 @@ module.exports = function registerGamesIpc({
         height: 700,
         minWidth: 700,
         minHeight: 550,
-        title: '飞花令',
+        title: _t('main.ipc.games.flyingflower'),
         frame: false,
         icon: path.join(mainDir, '../../assets/icons/icon.png'),
         webPreferences: {
@@ -181,7 +182,7 @@ module.exports = function registerGamesIpc({
         height: 700,
         minWidth: 700,
         minHeight: 550,
-        title: '谁是卧底',
+        title: _t('main.ipc.games.undercover'),
         frame: false,
         icon: path.join(mainDir, '../../assets/icons/icon.png'),
         webPreferences: {
@@ -222,7 +223,7 @@ module.exports = function registerGamesIpc({
         height: 700,
         minWidth: 700,
         minHeight: 550,
-        title: '成语接龙',
+        title: _t('main.ipc.games.idiom'),
         frame: false,
         icon: path.join(mainDir, '../../assets/icons/icon.png'),
         webPreferences: {
@@ -264,7 +265,7 @@ module.exports = function registerGamesIpc({
         height: 700,
         minWidth: 700,
         minHeight: 550,
-        title: '是否猜人物',
+        title: _t('main.ipc.games.guesscharacter'),
         frame: false,
         icon: path.join(mainDir, '../../assets/icons/icon.png'),
         webPreferences: {

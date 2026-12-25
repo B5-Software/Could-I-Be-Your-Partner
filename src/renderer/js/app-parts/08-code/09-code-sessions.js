@@ -6,7 +6,7 @@
       if (oldSession) sessionManager.close(oldSession);
     }
     if (!codeWorkspacePath) {
-      window.showMessageModal('请先打开工作区文件夹', '提示', 'warning');
+      window.showMessageModal(t('ui.status.openWorkspaceFirst'), t('ui.language.notice'), 'warning');
       return false;
     }
     codeAgent = new Agent();
@@ -29,7 +29,7 @@
 
     if (sessionManager) {
       const codeSession = sessionManager.registerAgent('code', codeAgent, {
-        title: codeAgent.conversationTitle || '未命名 Code 会话'
+        title: codeAgent.conversationTitle || t('js.09codesessions.5dba2c3f')
       });
       sessionManager.activate('code', codeSession.key);
     }
@@ -55,7 +55,7 @@
     if (forkConv) await ag.loadFromHistory(forkConv);
     if (!sessionManager) return null;
     const session = sessionManager.registerAgent('code', ag, {
-      title: (forkConv && forkConv.title) || '未命名 Code 会话'
+      title: (forkConv && forkConv.title) || t('js.09codesessions.5dba2c3f')
     });
     // /fork N 语义：分支后把该条用户消息恢复到输入框供编辑重发
     if (forkConv && forkConv._restorePrompt) session.draft = forkConv._restorePrompt;
@@ -102,7 +102,7 @@
     const isCancelled = () =>
       window.__codeReplayGeneration !== codeGeneration || (opts.cancelCheck ? opts.cancelCheck() : false);
     if (total === 0 && !hasLive) {
-      msgsEl.innerHTML = `<div class="welcome-message code-agent-welcome"><i class="fa-solid fa-code"></i><h2>一起完成编程任务</h2><p>描述需求，或在编辑器中选中代码。AI 会结合当前工作区帮你修改、测试和审查。</p></div>`;
+      msgsEl.innerHTML = `<div class="welcome-message code-agent-welcome"><i class="fa-solid fa-code"></i><h2>${t('v3.ui.812d3e5d')}</h2><p>${t('js.09codesessions.d7877b1c')}AI ${t('js.09codesessions.b9e5fe01')}</p></div>`;
       return true;
     }
     const needChunking = total > chunkSize;
@@ -140,14 +140,14 @@
               addCodeToolResult({ result, name: entry.name, callId: key });
             } else {
               const resultStr = typeof result === 'string' ? result : JSON.stringify(result);
-              addCodeMessage('system', `[工具结果] ${msg.name || 'tool'}: ${resultStr.slice(0, 200)}`, false);
+              addCodeMessage('system', t('js.09codesessions.3bf46ce3', { p0: msg.name || 'tool', p1: resultStr.slice(0, 200) }), false);
             }
           } else if (msg.role === 'system' && msg.metadata?.type !== 'error') {
             addCodeMessage('system', typeof msg.content === 'string' ? msg.content : String(msg.content || ''), false);
           }
         }
         if (needChunking) {
-          updateHistoryProgress(end, total, end >= total ? '渲染完成，正在收尾…' : `已渲染 ${end}/${total} 条消息`);
+          updateHistoryProgress(end, total, end >= total ? t('js.04historyreplay.aab9383c') : t('js.04historyreplay.c391b426', { p0: end, p1: total }));
           await yieldHistoryUI();
         }
       }

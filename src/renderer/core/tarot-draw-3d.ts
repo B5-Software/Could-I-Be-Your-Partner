@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 
+import { t } from './i18n';
 import { motionEnabled } from './surfaces';
 
 export interface TarotCardData {
@@ -162,7 +163,7 @@ export function normalizeTarotDraw(
     const cards = input.cards.map(normalizeTarotCard);
     const spread = input.spread || {};
     return {
-      title: String(spread.name || '塔罗牌阵'),
+      title: String(spread.name || t('core.tarotdraw3d.3bd3d8bc')),
       titleEn: String(spread.nameEn || spread.name || 'Tarot Spread'),
       subtitle: String(spread.description || ''),
       entropySource: cards[0]?.entropySource || 'CSPRNG',
@@ -175,7 +176,7 @@ export function normalizeTarotDraw(
   }
   const card = normalizeTarotCard(single);
   return {
-    title: '命运之牌',
+    title: t('ui.tui.tarot'),
     titleEn: 'Card of Destiny',
     subtitle: '',
     entropySource: card.entropySource,
@@ -276,18 +277,18 @@ function getCopy(lang: string): TarotCopy {
     };
   }
   return {
-    fateTitle: '命运之牌',
-    upright: '正位',
-    reversed: '逆位',
-    shuffling: '星盘洗牌中…',
-    hintInteractive: '移动鼠标 3D 倾斜 · 点击牌面翻转 · 点击空白收入对话',
-    hintInspect: '移动鼠标 3D 倾斜 · 点击牌面翻转 · 按 Esc 或点击空白关闭',
-    dismiss: '收入对话',
-    close: '关闭',
-    flipTip: '点击开启 3D 赏鉴',
-    trngTag: 'TRNG · 硬件真随机',
-    poolTag: '自建熵池 · 混合熵',
-    csprngTag: 'CSPRNG · 星盘抽牌',
+    fateTitle: t('ui.tui.tarot'),
+    upright: t('panel.entropyObservatory.tarotUpright'),
+    reversed: t('panel.entropyObservatory.tarotReversed'),
+    shuffling: t('core.tarotdraw3d.3ce37bef'),
+    hintInteractive: t('core.tarotdraw3d.a19cfdd5'),
+    hintInspect: t('core.tarotdraw3d.13b1a685'),
+    dismiss: t('core.tarotdraw3d.1e37c70f'),
+    close: t('ui.common.close'),
+    flipTip: t('core.tarotdraw3d.69240009'),
+    trngTag: t('core.tarotdraw3d.ca8cf5cc'),
+    poolTag: t('core.tarotdraw3d.39847e16'),
+    csprngTag: t('core.tarotdraw3d.0cfb92d7'),
   };
 }
 

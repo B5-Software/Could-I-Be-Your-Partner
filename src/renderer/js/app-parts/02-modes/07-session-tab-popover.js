@@ -13,7 +13,7 @@
 
   function workspaceInfo(session) {
     const ws = (session && session.agent && (session.agent.codeWorkspacePath || session.agent.workspacePath)) || '';
-    if (!ws) return { name: '未选择', full: '' };
+    if (!ws) return { name: t('v3.ui.53e2db70'), full: '' };
     const parts = String(ws).split(/[\\/]/).filter(Boolean);
     return { name: parts[parts.length - 1] || ws, full: ws };
   }
@@ -69,7 +69,7 @@
   }
 
   function renderPopoverContext(stats) {
-    if (!stats) return '该会话上下文尚未初始化';
+    if (!stats) return t('v3.ui.2fb6a272');
     // 估算数据加 ~ 前缀；API 实测基线不加
     const pfx = stats.exact ? '' : '~';
     const fmt = (n) => (typeof fmtTokenCount === 'function' ? fmtTokenCount(n, pfx) : `${pfx}${n}`);
@@ -82,25 +82,25 @@
     const usagePfx = stats.usage.estimated ? '~' : '';
     const ufmt = (n) => (typeof fmtTokenCount === 'function' ? fmtTokenCount(n, usagePfx) : `${usagePfx}${n}`);
     const rows = [
-      ['系统指导 + 工具定义', fmt(stats.sys + stats.tools)],
-      ['对话消息', fmt(stats.chat)],
-      ['工具结果', fmt(stats.tool)],
-      ['摘要', fmt(stats.summaries)],
-      ['输入占用', fmt(stats.used)],
-      ['输出预留', fmt(stats.reserve)],
-      ['数据来源', stats.exact ? 'API 实测' : '估算（下一条回复后校准）'],
-      ['本会话累计 Token', ufmt(stats.usage.total || 0)]
+      [t('v3.ui.a30198b0'), fmt(stats.sys + stats.tools)],
+      [t('v3.ui.a9b2343b'), fmt(stats.chat)],
+      [t('v3.ui.93c76f77'), fmt(stats.tool)],
+      [t('v3.ui.46d4c1b4'), fmt(stats.summaries)],
+      [t('v3.ui.12bbf83c'), fmt(stats.used)],
+      [t('v3.ui.e6b1360a'), fmt(stats.reserve)],
+      [t('panel.quantWorkbench.source'), stats.exact ? t('v3.ui.2a1d1174') : t('v3.ui.38bea598')],
+      [t('v3.ui.5d385d91'), ufmt(stats.usage.total || 0)]
     ];
     const reportedPrompt = stats.usage.cacheReportedPrompt || (stats.usage.cached > 0 && !stats.usage.estimated ? stats.usage.prompt : 0);
-    rows.push(['缓存命中（已报告输入）', stats.usage.cacheReports || reportedPrompt
+    rows.push([t('v3.ui.b3c96328'), stats.usage.cacheReports || reportedPrompt
       ? `${ufmt(stats.usage.cached || 0)} (${reportedPrompt > 0 ? (Math.min(1, (stats.usage.cached || 0) / reportedPrompt) * 100).toFixed(1) : '0.0'}%)`
-      : stats.usage.total ? '接口未返回缓存数据' : '尚无请求用量']);
+      : stats.usage.total ? t('v3.bridge.fbc808f3') : t('v3.bridge.0a2af203')]);
     return rows.map(([label, value]) => `<div class="stp-ctx-row"><span>${escapeHtml(label)}</span><b>${value}</b></div>`).join('')
       + `<div class="stp-ctx-bar">`
       + `<div class="stp-ctx-bar-reserve ${level}" style="width:${totalPct.toFixed(1)}%"></div>`
       + `<div class="stp-ctx-bar-fill ${level}" style="width:${usedPct.toFixed(1)}%"></div>`
       + `</div>`
-      + `<div class="stp-ctx-total"><span>${escapeHtml('合计 / 窗口')}</span><span>${fmt(stats.totalOcc)} / ${fmt(stats.max)} (${Math.round(stats.pct)}%)</span></div>`;
+      + `<div class="stp-ctx-total"><span>${escapeHtml(t('v3.ui.cbd8dcdc'))}</span><span>${fmt(stats.totalOcc)} / ${fmt(stats.max)} (${Math.round(stats.pct)}%)</span></div>`;
   }
 
   function showSessionTabPopover(session, tab) {
@@ -120,16 +120,16 @@
       if (_stpSessionKey !== session.key) return;
       const cur = sessionManager.get(session.key);
       if (!cur) { hideSessionTabPopover(); return; }
-      stpTitle.textContent = cur.title || '未命名会话';
+      stpTitle.textContent = cur.title || t('v3.ui.16abc199');
       const attMeta = (typeof sessionAttentionMeta === 'function') ? sessionAttentionMeta(cur.attention) : null;
-      stpStatus.textContent = attMeta ? attMeta.label : (typeof sessionStatusLabel === 'function' ? sessionStatusLabel(cur.status) : String(cur.status || '空闲'));
+      stpStatus.textContent = attMeta ? attMeta.label : (typeof sessionStatusLabel === 'function' ? sessionStatusLabel(cur.status) : String(cur.status || t('v3.bridge.837e7a10')));
       const running = cur.status === 'running' || cur.status === 'queued' || cur.status === 'waiting_approval' || cur.status === 'waiting_tool_auth' || (cur.agent && cur.agent.running);
       // 任务用时 = Agent 工作累计用时（跨轮次累计，持久化）；工作中实时跳动，空闲定格
       const ag = cur.agent;
       const agWorkMs = (ag && ag.workingMs) || 0;
       const agLiveMs = (ag && ag._workStartAt != null) ? Date.now() - ag._workStartAt : 0;
       const hasWork = agWorkMs > 0 || agLiveMs > 0;
-      stpElapsed.textContent = hasWork ? fmtDuration(agWorkMs + agLiveMs) : (running ? '进行中' : '未开始');
+      stpElapsed.textContent = hasWork ? fmtDuration(agWorkMs + agLiveMs) : (running ? t('v3.bridge.6f1972e4') : t('v3.bridge.062e5e67'));
       const ws = workspaceInfo(cur);
       stpWorkspace.textContent = ws.name;
       stpWorkspace.title = ws.full || '';

@@ -15,9 +15,11 @@ let _getVmService = null;
 const fs = require('fs');
 const path = require('path');
 const { BrowserWindow, dialog, screen } = require('electron');
+const _i18n = require('../shared/i18n.cjs');
 
 module.exports = function registerPlaywrightIpc({ getVmService, ipcMain, getSettings, getMainWindow, getImagesDir, getUserDataPath, getWallet, ensureWorkspaceDir }) {
   _getVmService = typeof getVmService === 'function' ? getVmService : null;
+  const _bt = (key, params) => _i18n.translate(getSettings?.()?.language || _i18n.getLanguage(), 'main.browser.' + key, params);
 let _pwBrowser = null; // shared browser instance (chromium.launch 或 launchPersistentContext)
 let _pwDataMode = 'isolated'; // 当前浏览器实例的数据模式（isolated/persistent/profile-copy）
 const _pwWorkspaces = new Map(); // workspacePath -> { context, page }
@@ -262,7 +264,7 @@ async function _launchPwBrowser(overrideSettings = null) {
     if (inVm) {
       try {
         const cr = await vmSvc.graphicsChromium({ url: 'about:blank' });
-        if (!cr || !cr.ok) throw new Error((cr && cr.error) || '未知错误');
+        if (!cr || !cr.ok) throw new Error((cr && cr.error) || _bt('unknownError'));
         _pwBrowser = await chromium.connectOverCDP(cr.cdpUrl);
         _pwDataMode = 'isolated';
         console.log('[vm] Playwright 已接管虚拟机内 Chromium:', cr.cdpUrl);
@@ -270,8 +272,7 @@ async function _launchPwBrowser(overrideSettings = null) {
         _attachPwDisconnectListener(_pwBrowser);
         return _pwBrowser;
       } catch (e) {
-        throw new Error('虚拟机内浏览器启动失败: ' + e.message
-          + '。请确认虚拟机已就绪且镜像包含图形栈（full 变体），或在设置页运行 VM 自检。');
+        throw new Error(_bt('vmLaunchFailed', { error: e.message }));
       }
     }
   }
@@ -333,7 +334,7 @@ async function _launchPwBrowser(overrideSettings = null) {
     try {
       return await tryPersistent({});
     } catch (e) {
-      throw new Error('无法启动持久化 Playwright 浏览器: ' + (lastError?.message || e.message));
+      throw new Error(_bt('persistentLaunchFailed', { error: lastError?.message || e.message }));
     }
   }
   _pwDataMode = 'isolated';
@@ -353,7 +354,7 @@ async function _launchPwBrowser(overrideSettings = null) {
       return _pwBrowser;
     } catch (e) {
       console.warn('Custom browser launch failed:', e.message);
-      throw new Error('无法启动指定的浏览器: ' + e.message);
+      throw new Error(_bt('customLaunchFailed', { error: e.message }));
     }
   }
 
@@ -365,7 +366,7 @@ async function _launchPwBrowser(overrideSettings = null) {
     const inVm = vmSvc && (vmSvc.runtime || {}).location === 'vm' && !vmSvc.emergencyHost;
     if (inVm) {
       const cr = await vmSvc.graphicsChromium({ url: 'about:blank' });
-      if (!cr || !cr.ok) throw new Error('虚拟机内 Chromium 启动失败: ' + ((cr && cr.error) || '未知错误'));
+      if (!cr || !cr.ok) throw new Error(_bt('vmChromiumFailed', { error: (cr && cr.error) || _bt('unknownError') }));
       _pwBrowser = await chromium.connectOverCDP(cr.cdpUrl);
       console.log('[vm] Playwright 已接管虚拟机内 Chromium:', cr.cdpUrl);
       _onPwBrowserLaunched(!headless);
@@ -379,7 +380,7 @@ async function _launchPwBrowser(overrideSettings = null) {
       _attachPwDisconnectListener(_pwBrowser);
       return _pwBrowser;
     } catch (e) {
-      throw new Error('内置 Chromium 启动失败: ' + e.message + '。请运行 npx playwright install chromium。');
+      throw new Error(_bt('bundledChromiumFailed', { error: e.message }));
     }
   }
 
@@ -392,7 +393,7 @@ async function _launchPwBrowser(overrideSettings = null) {
       return _pwBrowser;
     } catch (e) {
       // 用户显式选择 Edge，失败时不应回退到 Chrome，直接报错
-      throw new Error('无法启动 Microsoft Edge: ' + e.message + '。请确认 Edge 已安装。');
+      throw new Error(_bt('edgeFailed', { error: e.message }));
     }
   }
 
@@ -405,7 +406,7 @@ async function _launchPwBrowser(overrideSettings = null) {
       return _pwBrowser;
     } catch (e) {
       // 用户显式选择 Chrome，失败时不应回退到 Edge，直接报错
-      throw new Error('无法启动 Google Chrome: ' + e.message + '。请确认 Chrome 已安装。');
+      throw new Error(_bt('chromeFailed', { error: e.message }));
     }
   }
 
@@ -430,7 +431,7 @@ async function _launchPwBrowser(overrideSettings = null) {
     _attachPwDisconnectListener(_pwBrowser);
     return _pwBrowser;
   } catch (e) {
-    throw new Error('无法启动Playwright浏览器（未找到Edge/Chrome，且Playwright浏览器未安装）。请安装Microsoft Edge或Google Chrome，或运行 npx playwright install chromium。错误: ' + (lastError?.message || e.message));
+    throw new Error(_bt('noBrowserFound', { error: lastError?.message || e.message }));
   }
 }
 
@@ -519,8 +520,8 @@ function _showPwBanner() {
       <div class="banner">
         <span class="icon">&#9888;</span>
         <div>
-          <div class="title">请勿关闭浏览器</div>
-          <div class="sub">Agent 正在使用此浏览器执行自动化任务</div>
+          <div class="title">${_bt('bannerTitle')}</div>
+          <div class="sub">${_bt('bannerSub')}</div>
         </div>
       </div>
     </body></html>`;
@@ -581,7 +582,7 @@ async function ensureBrowser(workspacePath) {
       await _launchPwBrowser();
     }
     context = (_pwBrowser.contexts && _pwBrowser.contexts()[0]) || _pwBrowser;
-    if (!context) throw new Error('持久化浏览器上下文未就绪');
+    if (!context) throw new Error(_bt('persistentNotReady'));
     // 持久化模式下 locale/viewport 在启动参数中不可动态改，语言头按需补注
     if (pwSettings.followLang) {
       try { await context.setExtraHTTPHeaders({ 'Accept-Language': _getPwAcceptLanguage(appLang) }); } catch { /* ignore */ }
@@ -642,7 +643,7 @@ function _ensurePwBannerShown() {
 
 ipcMain.handle('browser:navigate', async (_, url, waitUntil, workspacePath) => {
   try {
-    if (!url || typeof url !== 'string') return { ok: false, error: 'URL 参数缺失或无效' };
+    if (!url || typeof url !== 'string') return { ok: false, error: _bt('invalidUrl') };
     let page = _getPage(workspacePath);
     if (!page) page = await ensureBrowser(workspacePath);
     let targetUrl = url;
@@ -791,10 +792,10 @@ ipcMain.handle('browser:wait', async (_, selector, timeout, workspacePath) => {
     if (!page) return { ok: false, error: 'no page' };
     if (selector) {
       await page.waitForSelector(selector, { timeout: timeout || 5000 });
-      return { ok: true, message: `元素 ${selector} 已出现` };
+      return { ok: true, message: _bt('elementAppeared', { selector }) };
     }
     await page.waitForTimeout(timeout || 1000);
-    return { ok: true, message: `已等待 ${timeout || 1000}ms` };
+    return { ok: true, message: _bt('waited', { ms: timeout || 1000 }) };
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
@@ -861,10 +862,10 @@ ipcMain.handle('pw:searchBrowsers', async () => {
 ipcMain.handle('pw:browserDialog', async () => {
   try {
     const result = await dialog.showOpenDialog(getMainWindow(), {
-      title: '选择浏览器可执行文件',
+      title: _bt('pickExecutableTitle'),
       filters: [
-        { name: '可执行文件', extensions: ['exe'] },
-        { name: '所有文件', extensions: ['*'] }
+        { name: _bt('filterExecutables'), extensions: ['exe'] },
+        { name: _bt('filterAll'), extensions: ['*'] }
       ],
       properties: ['openFile']
     });
@@ -902,7 +903,7 @@ ipcMain.handle('pw:testLaunch', async (_, testPwSettings) => {
     // Close the test browser
     await browser.close().catch(() => {});
     _pwBrowser = null;
-    return { ok, message: '浏览器启动成功' + (productInfo ? `（${productInfo}）` : '') };
+    return { ok, message: _bt('launched') + (productInfo ? ` (${productInfo})` : '') };
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
@@ -910,7 +911,7 @@ ipcMain.handle('pw:testLaunch', async (_, testPwSettings) => {
 
 // 枚举可复制的系统浏览器 User Data 来源（含存在性校验）
 ipcMain.handle('pw:getProfileSources', async () => {
-  if (files.active()) return {ok:true, sources:[], location:'vm', message:'VM 使用虚拟机内独立浏览器资料'};
+  if (files.active()) return {ok:true, sources:[], location:'vm', message:_bt('vmOwnProfile')};
   try {
     const candidates = [
       { id: 'chrome', name: 'Google Chrome' },
@@ -950,7 +951,7 @@ function _showCopyProgress() {
       .fill { height: 100%; width: 0%; background: linear-gradient(90deg,#4f8cff,#38c6d9); border-radius: 99px; transition: width .15s ease; }
       .pct { font-size: 11px; opacity: .75; margin-top: 6px; text-align: right; font-variant-numeric: tabular-nums; }
     </style></head><body><div class="card">
-      <div class="t">正在复制浏览器配置…</div>
+      <div class="t">${_bt('copyingProfile')}</div>
       <div class="bar"><div class="fill" id="f"></div></div>
       <div class="pct" id="p">0%</div>
     </div></body></html>`;
@@ -979,9 +980,9 @@ function _hideCopyProgress() {
 
 // 复制系统浏览器 User Data → 独立副本目录（首次确认 + 进度窗）
 ipcMain.handle('pw:copyProfile', async (_, sourceId) => {
-  if (files.active()) return {ok:false,location:'vm',error:'VM 模式使用虚拟机内浏览器资料，不能复制宿主浏览器资料'};
+  if (files.active()) return {ok:false,location:'vm',error:_bt('vmNoHostProfileCopy')};
   const src = _defaultUserDataDir(sourceId === 'edge' ? 'edge' : 'chrome');
-  if (!fs.existsSync(src)) return { ok: false, error: `未找到 ${sourceId === 'edge' ? 'Edge' : 'Chrome'} 的用户数据目录` };
+  if (!fs.existsSync(src)) return { ok: false, error: _bt('profileNotFound', { browser: sourceId === 'edge' ? 'Edge' : 'Chrome' }) };
   const dst = _getCloneProfileDir();
   // 预估大小
   let stat = { files: 0, bytes: 0 };
@@ -991,12 +992,12 @@ ipcMain.handle('pw:copyProfile', async (_, sourceId) => {
   try {
     const { response } = await dialog.showMessageBox({
       type: 'question',
-      buttons: ['开始复制', '取消'],
+      buttons: [_bt('copyStartBtn'), _bt('copyCancelBtn')],
       defaultId: 0,
       cancelId: 1,
-      title: '复制浏览器配置',
-      message: `将复制 ${sourceId === 'edge' ? 'Microsoft Edge' : 'Google Chrome'} 的用户数据到 Agent 专用目录`,
-      detail: `来源：${src}\n大小约 ${mb} MB（${stat.files} 个文件）\n\n注意：\n· 请先完全退出该浏览器，否则部分文件可能复制失败\n· 副本与原配置相互独立，之后在 Agent 浏览器中的操作不影响原浏览器\n· 部分站点可能因 Cookie 加密机制需要重新登录一次\n\n目标目录：${dst}`
+      title: _bt('copyTitle'),
+      message: _bt('copyMessage', { browser: sourceId === 'edge' ? 'Microsoft Edge' : 'Google Chrome' }),
+      detail: _bt('copyDetail', { src, mb, files: stat.files, dst })
     });
     if (response !== 0) return { ok: false, canceled: true };
   } catch (e) { return { ok: false, error: e.message }; }

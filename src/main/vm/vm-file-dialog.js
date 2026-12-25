@@ -3,7 +3,16 @@
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { VmFs } = require('./vm-fs');
-function createVmFileDialog({ ipcMain, dialog, getVmService, getTheme, getMainWindow }) {
+const i18n = require('../../shared/i18n.cjs');
+function createVmFileDialog({
+  ipcMain,
+  dialog,
+  getVmService,
+  getTheme,
+  getMainWindow,
+  getLanguage,
+}) {
+  const tr = (key) => i18n.translate(getLanguage?.() ?? i18n.getLanguage(), 'ui.vmFileDialog.' + key);
   const requests = new Map();
   const queues = new WeakMap();
   function context(event, id) {
@@ -28,13 +37,13 @@ function createVmFileDialog({ ipcMain, dialog, getVmService, getTheme, getMainWi
     if (!target.ok) return target;
     const stat = await entry.io.stat(target.vm).catch(() => null);
     if (entry.config.save) {
-      if (stat?.isDirectory) return { ok: false, error: '请选择文件名' };
+      if (stat?.isDirectory) return { ok: false, error: tr('chooseFileName') };
       if (stat && !overwrite)
-        return { ok: false, overwrite: true, error: '文件已存在，是否覆盖？' };
+        return { ok: false, overwrite: true, error: tr('overwriteConfirm') };
       const parent = await entry.io.stat(path.posix.dirname(target.vm));
-      if (!parent?.isDirectory) return { ok: false, error: '保存目录不存在' };
+      if (!parent?.isDirectory) return { ok: false, error: tr('saveDirNotFound') };
     } else if (!stat || !!stat.isDirectory !== entry.config.directory) {
-      return { ok: false, error: entry.config.directory ? '请选择文件夹' : '请选择文件' };
+      return { ok: false, error: tr(entry.config.directory ? 'chooseFolder' : 'chooseFile') };
     }
     if (requests.get(id) !== entry) return { ok: false, canceled: true };
     entry.finish(
@@ -76,7 +85,7 @@ function createVmFileDialog({ ipcMain, dialog, getVmService, getTheme, getMainWi
         directory: (options.properties || []).includes('openDirectory'),
         initial: directory,
         filename: save ? path.posix.basename(rawDefault || 'untitled') : '',
-        title: options.title || (save ? '保存文件' : '打开文件'),
+        title: options.title || tr(save ? 'saveFile' : 'openFile'),
         filters: options.filters || [],
         theme: {
           ...theme,

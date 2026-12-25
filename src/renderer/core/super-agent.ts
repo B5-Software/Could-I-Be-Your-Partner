@@ -1,6 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 import { tablerIcon } from './interface-icon';
-import { superText } from '../../shared/super-agent-text';
+import { panelText, t } from './i18n';
+
+function superText(language: string, key: string): string {
+  const errKey = 'panel.superAgent.err.' + key;
+  const errVal = t(errKey, undefined, language);
+  if (errVal !== errKey) return errVal;
+  return panelText('superAgent', key, language);
+}
 
 type Task = {
   id: string;

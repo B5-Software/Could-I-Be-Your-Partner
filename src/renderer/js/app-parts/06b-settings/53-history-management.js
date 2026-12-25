@@ -17,7 +17,7 @@
     let next = null, busy = false, query = '';
 
     function update() {
-      count.textContent = label('selected', '已选 {count} 个', { count: selected.size });
+      count.textContent = label('selected', t('js.53historymanagement.43011af3'), { count: selected.size });
       section.querySelectorAll('[data-history-action]').forEach(button => {
         const action = button.dataset.historyAction;
         button.disabled = busy || (action === 'select' ? !fields.size : !selected.size);
@@ -44,7 +44,7 @@
           update();
         });
         const content = document.createElement('span');
-        content.textContent = row.title || label('unknown', '未命名会话');
+        content.textContent = row.title || label('unknown', t('v3.ui.16abc199'));
         const meta = document.createElement('small');
         meta.textContent = [row.mode, row.ts ? new Date(row.ts).toLocaleString() : '', row.workspacePath].filter(Boolean).join(' · ');
         field.append(box, content, meta);
@@ -52,22 +52,22 @@
         list.append(item);
         fields.set(id, { box, row });
       }
-      status.textContent = fields.size ? '' : label('empty', '没有匹配的聊天记录');
+      status.textContent = fields.size ? '' : label('empty', t('js.53historymanagement.a38f2a82'));
       update();
     }
     async function work(task) {
       if (busy) return;
       busy = true;
-      status.textContent = label('working', '正在处理聊天记录…');
+      status.textContent = label('working', t('js.53historymanagement.72d77845'));
       update();
       try { await task(); }
       catch (error) {
         const code = String(error.message || error);
         status.textContent =
-          code.includes('CONVERSATION_ARCHIVE_AUTH') ? label('auth', '密码错误或备份文件已损坏') :
-          code.includes('ARCHIVE_PASSWORD_LENGTH') ? label('passwordHelp', '请输入至少 8 个字符的备份密码') :
-          code.includes('CONVERSATION_ARCHIVE_SIZE') ? label('tooLarge', '单次最多处理 8 MiB 的会话，请减少选择') :
-          label('failed', '聊天记录操作失败') + ' · ' + code;
+          code.includes('CONVERSATION_ARCHIVE_AUTH') ? label('auth', t('js.53historymanagement.6cfce5ae')) :
+          code.includes('ARCHIVE_PASSWORD_LENGTH') ? label('passwordHelp', t('js.53historymanagement.9b44fd4e')) :
+          code.includes('CONVERSATION_ARCHIVE_SIZE') ? label('tooLarge', t('js.53historymanagement.78c715b5')) :
+          label('failed', t('js.53historymanagement.4570cb1f')) + ' · ' + code;
       } finally {
         busy = false;
         update();
@@ -101,15 +101,15 @@
       const rows = [...selected.values()];
       void work(async () => {
         if (action === 'delete') {
-          if (!await window.confirmDialog(label('confirm', '永久删除选中的 {count} 个会话及其上下文？', { count: rows.length }))) {
+          if (!await window.confirmDialog(label('confirm', t('js.53historymanagement.d9f7e224'), { count: rows.length }))) {
             status.textContent = '';
             return;
           }
           const result = await request('delete', { rows });
           result.deleted.forEach((row, index) => { if (row.ok) selected.delete(key(rows[index])); });
           await load();
-          status.textContent = label('deleted', '已删除 {count} 个会话', { count: result.deleted.filter(row => row.ok).length });
-          if (result.deleted.some(row => !row.ok)) status.textContent += ' · ' + label('partial', '部分操作失败');
+          status.textContent = label('deleted', t('js.53historymanagement.5a520475'), { count: result.deleted.filter(row => row.ok).length });
+          if (result.deleted.some(row => !row.ok)) status.textContent += ' · ' + label('partial', t('js.53historymanagement.6d81aa33'));
           return;
         }
         const format = { Markdown: 'md', JSON: 'json', SQL: 'sql', TXT: 'txt' }[section.querySelector('select').value];
@@ -119,7 +119,7 @@
         });
         if (encrypted) password.value = '';
         download(response.text, action === 'export' ? format : 'cibyp-backup');
-        status.textContent = label('saved', '文件已交给下载管理器');
+        status.textContent = label('saved', t('js.53historymanagement.ac13c6b4'));
       });
     });
     restore.addEventListener('submit', event => {
@@ -134,9 +134,9 @@
         if (!value.failed?.length) file.value = '';
         password.value = '';
         await load();
-        status.textContent = label('restored', '已还原 {count} 个会话副本', { count: value.restored.length });
+        status.textContent = label('restored', t('js.53historymanagement.a861554e'), { count: value.restored.length });
         if (value.failed?.length) {
-          status.textContent += ' · ' + label('restoreFailed', '{count} 个会话还原失败', { count: value.failed.length });
+          status.textContent += ' · ' + label('restoreFailed', t('js.53historymanagement.cc2defdb'), { count: value.failed.length });
         }
       });
     });

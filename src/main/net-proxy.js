@@ -18,14 +18,20 @@
 
 const net = require('net');
 
-let undici = null;
-try { undici = require('undici'); } catch { /* undici 缺失时退化为直连 */ }
+let transport;
+function loadTransport() {
+  if (transport === undefined) {
+    try { transport = require('undici'); } catch { transport = null; }
+  }
+  return transport;
+}
 
 // 当前代理配置 { mode: 'none'|'system'|'manual', http, https, bypass }
 let _config = null;
 // 系统代理解析缓存: origin -> { value, at }
 const _sysCache = new Map();
 const SYS_CACHE_TTL = 60 * 1000;
+const SYS_CACHE_MAX = 256;
 // 最近的系统代理解析结果（代表性 URL），供 aria2/env/SMTP 同步读取
 let _resolvedSystemProxyUrl = null;
 let _systemProxyResolver = null;
@@ -63,11 +69,20 @@ const LOOPBACK_RE = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|::1|0\.0\.0\.0)$/i;
 // ---- 测试钩子 ----
 const _test = { parsePacResult, normalizeProxyUrl, isBypassed, matchBypassEntry, getAgent, resetForTest };
 
+function clearAgentCache() {
+  for (const agent of _agentCache.values()) {
+    try {
+      agent?.close?.()?.catch?.(() => {});
+    } catch { /* ignore */ }
+  }
+  _agentCache.clear();
+}
+
 function resetForTest() {
   _config = null;
   _sysCache.clear();
   _resolvedSystemProxyUrl = null;
-  _agentCache.clear();
+  clearAgentCache();
   setPrivacy();
 }
 
@@ -182,6 +197,7 @@ function getAgent(proxyUrl) {
   if (_agentCache.has(key)) return _agentCache.get(key);
   let agent;
   try {
+    const undici = loadTransport();
     agent = new undici.ProxyAgent(key);
   } catch (e) {
     console.warn('[Proxy] create proxy dispatcher failed:', key, e.message);
@@ -208,12 +224,20 @@ async function systemProxyFor(urlStr) {
   let origin;
   try { origin = new URL(urlStr).origin; } catch { return null; }
   const hit = _sysCache.get(origin);
-  if (hit && Date.now() - hit.at < SYS_CACHE_TTL) return hit.value;
+  if (hit) {
+    if (Date.now() - hit.at < SYS_CACHE_TTL) {
+      _sysCache.delete(origin);
+      _sysCache.set(origin, hit);
+      return hit.value;
+    }
+    _sysCache.delete(origin);
+  }
   let pac = null;
   try {
     if (_systemProxyResolver) pac = await _systemProxyResolver(urlStr);
   } catch { /* OS proxy resolution may be unavailable on a headless host. */ }
   const value = parsePacResult(pac);
+  if (_sysCache.size >= SYS_CACHE_MAX) _sysCache.delete(_sysCache.keys().next().value);
   _sysCache.set(origin, { value, at: Date.now() });
   if (value) {
     _resolvedSystemProxyUrl = value;
@@ -255,6 +279,7 @@ async function createWebSocketDispatcher(urlStr, { maxPayloadSize = 16 * 1024 * 
   if (!['ws:', 'wss:'].includes(url.protocol)) throw new Error('Unexpected WebSocket protocol');
   url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
   const proxyUrl = await proxyForRequest(url.href);
+  const undici = loadTransport();
   if (!undici) throw new Error('WebSocket transport unavailable');
   const options = { webSocketOptions: { maxPayloadSize, maxFragments: 8192 } };
   return proxyUrl ? new undici.ProxyAgent({ ...options, uri: proxyUrl }) : new undici.Agent(options);
@@ -263,6 +288,7 @@ async function createWebSocketDispatcher(urlStr, { maxPayloadSize = 16 * 1024 * 
 // Public-only reads keep the original HTTP Host and TLS identity while pinning
 // the network destination. Managed Tor resolves on its own protected route.
 async function publicWebDispatcher(urlStr) {
+  const undici = loadTransport();
   if (!undici) throw new Error('Public web transport unavailable');
   const url = new URL(urlStr);
   const route = await proxyForRequest(url.href);
@@ -307,6 +333,7 @@ async function fetchTorRuntime(urlStr, init = {}) {
   const url = new URL(urlStr);
   if (url.username || url.password || url.search || url.hash || !/^https:\/\/(?:dist\.torproject\.org\/torbrowser|archive\.torproject\.org\/tor-package-archive\/torbrowser)\/[\w.-]+\/tor-expert-bundle-[\w.-]+\.tar\.gz$/.test(url.href))
     throw new Error('Unexpected Tor runtime download URL');
+  const undici = loadTransport();
   if (!undici) throw new Error('Tor runtime download transport is unavailable');
   const dispatcher = await getDispatcher(url.href, { privacy: false });
   return undici.fetch(url.href, { ...init, redirect: 'error', ...(dispatcher ? { dispatcher } : {}) });
@@ -340,21 +367,31 @@ async function getProxyUrlForUrl(urlStr) {
 function install() {
   if (_installed) return;
   _installed = true;
-  const undiciFetch = undici?.fetch?.bind(undici) || globalThis.fetch.bind(globalThis);
-  // Redirects are dispatched independently by Undici. Recheck every origin so
-  // a loopback redirect cannot leak an external request, and a protected URL
-  // redirecting to the local backend does not send loopback through Tor.
-  const directDispatcher = undici?.getGlobalDispatcher();
-  const privacyDispatcher = undici && new class extends undici.Dispatcher {
-    dispatch(options, handler) {
-      Promise.resolve().then(async () => {
-        const target = new URL(options.path, options.origin).href;
-        const dispatcher = await getDispatcher(target);
-        (dispatcher || directDispatcher).dispatch(options, handler);
-      }).catch(error => handler.onError(error));
-      return true;
-    }
-  }();
+  const defaultFetch = globalThis.fetch.bind(globalThis);
+  // Capture the original fetch before installing the wrapper. Initialize the
+  // dispatcher on first use, so startup does not pull in a second HTTP stack.
+  let stack;
+  function fetchStack() {
+    if (stack) return stack;
+    const undici = loadTransport();
+    const undiciFetch = undici?.fetch?.bind(undici) || defaultFetch;
+    // Redirects are dispatched independently by Undici. Recheck every origin so
+    // a loopback redirect cannot leak an external request, and a protected URL
+    // redirecting to the local backend does not send loopback through Tor.
+    const directDispatcher = undici?.getGlobalDispatcher();
+    const privacyDispatcher = undici && new class extends undici.Dispatcher {
+      dispatch(options, handler) {
+        Promise.resolve().then(async () => {
+          const target = new URL(options.path, options.origin).href;
+          const dispatcher = await getDispatcher(target);
+          (dispatcher || directDispatcher).dispatch(options, handler);
+        }).catch(error => handler.onError(error));
+        return true;
+      }
+    }();
+    stack = { undiciFetch, privacyDispatcher };
+    return stack;
+  }
   const wrapped = async (input, init = {}) => {
     let target = null;
     if (typeof input === 'string') target = input;
@@ -367,6 +404,15 @@ function install() {
       if (_privacy.enabled || error.code === 'CIBYP_PRIVACY_UNAVAILABLE') throw error;
       dispatcher = undefined;
     }
+    // A normal direct request needs only Node's built-in fetch. Keep custom
+    // dispatchers, foreign Request bodies and Tor redirects on their original
+    // transport so each redirect is re-evaluated under the privacy policy.
+    if (!_privacy.enabled && !dispatcher && !init?.dispatcher &&
+        (typeof input === 'string' || input instanceof URL) &&
+        (init?.body == null || typeof init.body === 'string')) {
+      return defaultFetch(input, init);
+    }
+    const { undiciFetch, privacyDispatcher } = fetchStack();
     if (_privacy.enabled) {
       try {
         return await undiciFetch(input, { ...init, ...(privacyDispatcher ? { dispatcher: privacyDispatcher } : { redirect: 'error' }) });
@@ -378,7 +424,6 @@ function install() {
     if (dispatcher) {
       return undiciFetch(input, { ...init, dispatcher: init?.dispatcher || dispatcher });
     }
-    // 未启用代理：仍统一走 undici fetch（保证行为一致）
     return undiciFetch(input, init);
   };
   // 保持原属性（便于诊断与避免误判）
@@ -442,7 +487,7 @@ async function setConfig(proxy, hooks = {}) {
     bypass: proxy?.bypass || 'localhost,127.0.0.1'
   };
   _sysCache.clear();
-  _agentCache.clear();
+  clearAgentCache();
   policyChanged();
   _resolvedSystemProxyUrl = null;
   // 预解析一次代表性 URL，填充 _resolvedSystemProxyUrl（供 env/aria2/SMTP 同步读取）

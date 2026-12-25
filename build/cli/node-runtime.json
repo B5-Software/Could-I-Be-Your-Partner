@@ -1,5 +1,10 @@
 {
   "version": "24.22.1",
+  "windowsSource": {
+    "sha256": "4f5379796280cdaeb0c2f358fd04b6a16cc4fb7dfa83b5a8c91a9d963b435231",
+    "threadSha256": "672c9fe0ac40b9b87c0c4eb8b9320ab9410385ddf0aa57ac071f33d86a3cfb91",
+    "patchedThreadSha256": "9f5df85fa15265bb91d21cade934569169f87a9def4616ae064cae2f01970526"
+  },
   "targets": {
     "win32-x64": {
       "file": "node-v24.22.1-win-x64.zip",

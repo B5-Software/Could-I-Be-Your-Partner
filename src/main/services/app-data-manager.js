@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 
 const fs = require('node:fs');
 const fsp = fs.promises;
@@ -616,7 +617,7 @@ function createAppDataManager({
 
   async function clean({ categories: requested = [], confirmCaution = false } = {}) {
     if (!Array.isArray(requested) || requested.length === 0) {
-      throw new Error('请选择要清理的类别');
+      throw new Error(_t('main.service.appData.chooseCategory'));
     }
     const { definitions } = await buildCategories();
     const byId = new Map(definitions.map((d) => [d.id, d]));
@@ -629,10 +630,10 @@ function createAppDataManager({
     for (const id of requested) {
       const def = byId.get(String(id));
       if (!def || !def.cleanable || def.safety === 'protected') {
-        throw new Error(`类别 "${id}" 受保护，不可通过一键清理删除`);
+        throw new Error(_t('main.service.appData.protectedCategory', { id }));
       }
       if (def.safety === 'caution' && !confirmCaution) {
-        throw new Error(`类别 "${id}" 需要显式确认后才能清理`);
+        throw new Error(_t('main.service.appData.confirmRequired', { id }));
       }
     }
 
@@ -673,10 +674,10 @@ function createAppDataManager({
 
   async function prepareMove({ targetDir, removeSource = false, restartNow = false } = {}) {
     if (process.env.CIBYP_USER_DATA) {
-      throw new Error('当前通过环境变量 CIBYP_USER_DATA 指定数据目录，无法在应用内移动');
+      throw new Error(_t('main.service.appData.envOverride'));
     }
     if (typeof isBusy === 'function' && isBusy()) {
-      throw new Error('当前有活跃的 Agent 会话正在运行，请停止后再移动数据目录');
+      throw new Error(_t('main.service.appData.activeSessionData'));
     }
 
     const check = dataDirConfig.validateMoveTarget({ fromDir: rootDir, targetDir });
@@ -686,7 +687,7 @@ function createAppDataManager({
     const targetDisk = await getFreeSpace(check.to);
     const requiredBytes = Math.ceil(sourceSize.bytes * 1.15);
     if (targetDisk.freeBytes !== null && targetDisk.freeBytes < requiredBytes) {
-      throw new Error('目标磁盘剩余空间不足（至少需要源数据大小的 1.15 倍）');
+      throw new Error(_t('main.service.appData.lowSpaceData'));
     }
 
     let releaseReservation;
@@ -739,7 +740,7 @@ function createAppDataManager({
 
   async function moveWorkspaces({ targetDir, removeSource = false } = {}) {
     if (typeof isBusy === 'function' && isBusy()) {
-      throw new Error('当前有活跃的 Agent 会话正在运行，请停止后再移动工作区目录');
+      throw new Error(_t('main.service.appData.activeSessionWs'));
     }
     const settings = (typeof getSettings === 'function' ? await getSettings() : {}) || {};
     const { currentWsDir, defaultWsDir } = resolveWorkspaceDirs(settings);
@@ -755,7 +756,7 @@ function createAppDataManager({
       targetDisk.freeBytes !== null &&
       targetDisk.freeBytes < requiredBytes
     ) {
-      throw new Error('目标磁盘剩余空间不足（至少需要源工作区大小的 1.15 倍）');
+      throw new Error(_t('main.service.appData.lowSpaceWs'));
     }
 
     const existedBefore = fs.existsSync(check.to);
@@ -764,11 +765,11 @@ function createAppDataManager({
       if (sourceExists) {
         copyStats = await copyTreeAsync(check.from, check.to);
         if (copyStats.errors.length > 0) {
-          throw new Error(`复制工作区文件失败：${copyStats.errors[0]}`);
+          throw new Error(_t('main.service.appData.copyWsFailed', { error: copyStats.errors[0] }));
         }
         if (copyStats.files < sourceSize.files) {
           throw new Error(
-            `工作区文件校验不一致（已复制 ${copyStats.files}/${sourceSize.files} 个文件）`,
+            _t('main.service.appData.verifyWsMismatch', { copied: copyStats.files, total: sourceSize.files }),
           );
         }
       } else {
@@ -900,7 +901,7 @@ function createAppDataManager({
         return clean(input);
       case 'openDir': {
         if (typeof openPath !== 'function') {
-          return { ok: false, error: '当前环境不支持打开本地目录' };
+          return { ok: false, error: _t('main.service.appData.noOpenDir') };
         }
         const { definitions, workspaceDir } = await buildCategories();
         const def = input.category ? definitions.find((d) => d.id === input.category) : null;
@@ -913,7 +914,7 @@ function createAppDataManager({
       }
       case 'chooseMoveTarget': {
         if (typeof chooseDirectory !== 'function') {
-          return { ok: false, error: '当前环境不支持原生目录选择，请手动输入路径' };
+          return { ok: false, error: _t('main.service.appData.noNativePicker') };
         }
         const picked = await chooseDirectory({ defaultPath: path.dirname(rootDir) });
         if (!picked || picked.canceled || !picked.path) return { ok: true, canceled: true };
@@ -932,7 +933,7 @@ function createAppDataManager({
       }
       case 'chooseWorkspaceMoveTarget': {
         if (typeof chooseDirectory !== 'function') {
-          return { ok: false, error: '当前环境不支持原生目录选择，请手动输入路径' };
+          return { ok: false, error: _t('main.service.appData.noNativePicker') };
         }
         const settings = (typeof getSettings === 'function' ? await getSettings() : {}) || {};
         const { currentWsDir } = resolveWorkspaceDirs(settings);

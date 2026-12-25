@@ -15,12 +15,12 @@ pub fn render_interaction(p: &mut Canvas, s: &mut State, c: Colors, w: i32, h: i
     ui::link(s, card, Noop);
 
     let title = match s.interaction.kind.as_str() {
-        "approval" => tr("确认 Agent 操作"),
-        "tool-auth" => tr("工具授权请求"),
-        "ds-approval" => tr("插件权限请求"),
-        "questions" => tr("需要你的回答"),
-        "game-invite" => tr("小游戏邀请"),
-        _ => tr("操作确认"),
+        "approval" => tr("v3.ui.ee5c02da"),
+        "tool-auth" => tr("v3.ui.e8b69c47"),
+        "ds-approval" => tr("v3.ui.22ee7468"),
+        "questions" => tr("v3.ui.7b4df4d4"),
+        "game-invite" => tr("v3.ui.2b29ba2b"),
+        _ => tr("v3.ui.2f371962"),
     };
     let head_title = if s.interaction.title.is_empty() { title } else { s.interaction.title.as_str() };
     p.icon("shield-check", r(card.x + 18, card.y + 15, 16, 16), c.accent);
@@ -65,9 +65,9 @@ pub fn render_interaction(p: &mut Canvas, s: &mut State, c: Colors, w: i32, h: i
                         p.panel(cb, 6, if focused { c.accent } else { c.line }, c.surface);
                         ui::link(s, cb, InlineFocus(target, q.custom.clone()));
                         if focused {
-                            s.inline_rect = r(cb.x + 8, cb.y + 7, cb.w - 16, 18);
+                            s.set_inline(r(cb.x + 8, cb.y + 7, cb.w - 16, 18), c.surface);
                         } else {
-                            p.text(cb.pad(8), if q.custom.is_empty() { tr("自定义回答…") } else { &q.custom }, 12, NORMAL, if q.custom.is_empty() { c.muted } else { c.ink }, LEFT);
+                            p.text(cb.pad(8), if q.custom.is_empty() { tr("v3.ui.89ccc204") } else { &q.custom }, 12, NORMAL, if q.custom.is_empty() { c.muted } else { c.ink }, LEFT);
                         }
                     }
                     y += 46;
@@ -79,7 +79,7 @@ pub fn render_interaction(p: &mut Canvas, s: &mut State, c: Colors, w: i32, h: i
         }
         "game-invite" => {
             p.text(r(body.x, body.y + 12, body.w, 48), &s.interaction.detail, 13, NORMAL, c.ink, WRAP);
-            p.text(r(body.x, body.y + 74, 140, 28), tr("AI 玩家数量："), 12, MEDIUM, c.sub, LEFT);
+            p.text(r(body.x, body.y + 74, 140, 28), tr("v3.ui.9a81cf3c"), 12, MEDIUM, c.sub, LEFT);
             ui::pill_btn(p, s, c, r(body.x + 140, body.y + 74, 34, 28), GameAiDelta(-1), None, "-", false);
             p.mono_text(r(body.x + 180, body.y + 74, 40, 28), &s.interaction.game_ai_count.to_string(), 14, BOLD, c.ink, CENTER);
             ui::pill_btn(p, s, c, r(body.x + 226, body.y + 74, 34, 28), GameAiDelta(1), None, "+", false);
@@ -87,7 +87,7 @@ pub fn render_interaction(p: &mut Canvas, s: &mut State, c: Colors, w: i32, h: i
         _ => {
             let mut y = body.y;
             if !s.interaction.category.is_empty() {
-                p.text(r(body.x, y, body.w, 22), &crate::i18n::ui_format!("权限类别：{}", "Permission type · {}", "Berechtigung · {}", s.interaction.category), 12, MEDIUM, c.accent, LEFT);
+                p.text(r(body.x, y, body.w, 22), &crate::i18n::tf("v3.fmt.0ce96806", &[("p0", &s.interaction.category.to_string())]), 12, MEDIUM, c.accent, LEFT);
                 y += 28;
             }
             if !s.interaction.permissions_text.is_empty() {
@@ -107,26 +107,26 @@ pub fn render_interaction(p: &mut Canvas, s: &mut State, c: Colors, w: i32, h: i
     p.fill(r(card.x + 1, fy, card.w - 2, 1), c.line_light);
     match kind.as_str() {
         "tool-auth" => {
-            ui::pill_btn(p, s, c, r(card.right() - 106, fy + 10, 88, 32), InteractionRespond("allow-always".into()), None, tr("始终允许"), true);
-            ui::pill_btn(p, s, c, r(card.right() - 202, fy + 10, 88, 32), InteractionRespond("allow-once".into()), None, tr("仅此一次"), false);
-            ui::pill_btn(p, s, c, r(card.right() - 282, fy + 10, 72, 32), InteractionRespond("deny".into()), None, tr("拒绝"), false);
+            ui::pill_btn(p, s, c, r(card.right() - 106, fy + 10, 88, 32), InteractionRespond("allow-always".into()), None, tr("v3.ui.2c28b761"), true);
+            ui::pill_btn(p, s, c, r(card.right() - 202, fy + 10, 88, 32), InteractionRespond("allow-once".into()), None, tr("v3.ui.cf7b6265"), false);
+            ui::pill_btn(p, s, c, r(card.right() - 282, fy + 10, 72, 32), InteractionRespond("deny".into()), None, tr("ui.tui.deny"), false);
         }
         "ds-approval" => {
-            ui::pill_btn(p, s, c, r(card.right() - 106, fy + 10, 88, 32), InteractionRespond("allowed-once".into()), None, tr("允许一次"), true);
-            ui::pill_btn(p, s, c, r(card.right() - 186, fy + 10, 72, 32), InteractionRespond("denied".into()), None, tr("拒绝"), false);
-            ui::pill_btn(p, s, c, r(card.right() - 266, fy + 10, 72, 32), InteractionRespond("cancelled".into()), None, tr("取消"), false);
+            ui::pill_btn(p, s, c, r(card.right() - 106, fy + 10, 88, 32), InteractionRespond("allowed-once".into()), None, tr("ui.tui.allowOnce"), true);
+            ui::pill_btn(p, s, c, r(card.right() - 186, fy + 10, 72, 32), InteractionRespond("denied".into()), None, tr("ui.tui.deny"), false);
+            ui::pill_btn(p, s, c, r(card.right() - 266, fy + 10, 72, 32), InteractionRespond("cancelled".into()), None, tr("ui.tui.cancel"), false);
         }
         "questions" => {
-            ui::pill_btn(p, s, c, r(card.right() - 106, fy + 10, 88, 32), InteractionRespond("submit".into()), None, tr("提交回答"), true);
-            ui::pill_btn(p, s, c, r(card.right() - 186, fy + 10, 72, 32), InteractionRespond("skip".into()), None, tr("跳过"), false);
+            ui::pill_btn(p, s, c, r(card.right() - 106, fy + 10, 88, 32), InteractionRespond("submit".into()), None, tr("ui.tui.askSubmit"), true);
+            ui::pill_btn(p, s, c, r(card.right() - 186, fy + 10, 72, 32), InteractionRespond("skip".into()), None, tr("v3.ui.31a98593"), false);
         }
         "game-invite" => {
-            ui::pill_btn(p, s, c, r(card.right() - 114, fy + 10, 96, 32), InteractionRespond("accept".into()), None, tr("接受并启动"), true);
-            ui::pill_btn(p, s, c, r(card.right() - 194, fy + 10, 72, 32), InteractionRespond("ignore".into()), None, tr("忽略"), false);
+            ui::pill_btn(p, s, c, r(card.right() - 114, fy + 10, 96, 32), InteractionRespond("accept".into()), None, tr("v3.ui.656f14c7"), true);
+            ui::pill_btn(p, s, c, r(card.right() - 194, fy + 10, 72, 32), InteractionRespond("ignore".into()), None, tr("eda.restore.ignore"), false);
         }
         _ => {
-            ui::pill_btn(p, s, c, r(card.right() - 100, fy + 10, 82, 32), InteractionRespond("allow".into()), None, tr("允许"), true);
-            ui::pill_btn(p, s, c, r(card.right() - 180, fy + 10, 72, 32), InteractionRespond("deny".into()), None, tr("拒绝"), false);
+            ui::pill_btn(p, s, c, r(card.right() - 100, fy + 10, 82, 32), InteractionRespond("allow".into()), None, tr("v3.ui.4c0c0aed"), true);
+            ui::pill_btn(p, s, c, r(card.right() - 180, fy + 10, 72, 32), InteractionRespond("deny".into()), None, tr("ui.tui.deny"), false);
         }
     }
 }
@@ -140,42 +140,56 @@ pub fn render_quick_delete(p: &mut Canvas, s: &mut State, c: Colors, w: i32, h: 
     ui::link(s, card, Noop);
 
     let title = if s.quick_delete.all {
-        tr("清空当前对话")
+        tr("v3.ui.5d19a757")
     } else if s.quick_delete.from_here {
-        tr("删除此处及后续消息")
+        tr("v3.ui.c6564150")
     } else {
-        tr("删除该轮消息")
+        tr("v3.ui.cff714a0")
     };
     p.text(r(card.x + 20, card.y + 14, mw - 64, 26), title, 15, SEMIBOLD, c.ink, LEFT);
     ui::icon_btn(p, s, c, r(card.right() - 40, card.y + 12, 28, 28), CloseModal, "x", 15);
     p.text(r(card.x + 20, card.y + 52, mw - 40, 38), &s.quick_delete.excerpt, 12, NORMAL, c.sub, WRAP);
-    let scope_lbl = if s.quick_delete.scope == "context" {
-        tr("仅从原始上下文移除（保留聊天记录展示）")
-    } else {
-        tr("同时删除聊天记录和原始上下文")
-    };
-    let sb = r(card.x + 20, card.y + 98, mw - 40, 32);
-    ui::link(s, sb, QuickDeleteScopeToggle);
-    p.panel(sb, 7, c.line, c.surface);
-    p.text(r(sb.x + 12, sb.y, sb.w - 34, sb.h), scope_lbl, 11, NORMAL, c.ink, LEFT);
-    p.icon("chevron-down", r(sb.right() - 22, sb.y + 10, 12, 12), c.muted);
-    let sum = if s.quick_delete.summary.is_empty() {
-        if s.quick_delete.busy { tr("当前任务正在运行，请先停止后再删除。") } else { tr("操作会原子写入会话历史，未受影响前缀保持不变。") }
-    } else {
-        &s.quick_delete.summary
-    };
-    p.text(r(card.x + 20, card.y + 140, mw - 40, 36), sum, 11, NORMAL, if s.quick_delete.busy { c.warn } else { c.muted }, WRAP);
     let fy = card.bottom() - 50;
     p.fill(r(card.x + 1, fy, mw - 2, 1), c.line_light);
-    if s.quick_delete.busy {
-        ui::pill_btn(p, s, c, r(card.right() - 142, fy + 9, 124, 32), Stop, None, tr("停止任务并继续"), true);
+    removal_controls(p, s, c, r(card.x + 20, card.y + 98, mw - 40, 32), fy + 9, true);
+}
+
+pub(super) fn removal_controls(p: &mut Canvas, s: &mut State, c: Colors, scope: R, footer: i32, quick: bool) {
+    let context = s.mm_scope == "context";
+    let hot = ui::link(s, scope, if quick { QuickDeleteScopeToggle } else { MsgMgrScopeToggle });
+    p.panel(scope, 7, if hot { c.accent } else { c.line }, c.surface);
+    p.text(r(scope.x + 12, scope.y, scope.w - 38, scope.h),
+        tr(if context { "ui.messageEdit.contextOnly" } else { "ui.messageEdit.both" }), 12, NORMAL, c.ink, LEFT);
+    p.icon("chevron-down", r(scope.right() - 24, scope.y + (scope.h - 14) / 2, 14, 14), c.sub);
+    let info = if s.busy {
+        tr("ui.messageEdit.busyDelete")
+    } else if !s.mm_warning.is_empty() {
+        &s.mm_warning
+    } else if !s.mm_summary.is_empty() {
+        &s.mm_summary
     } else {
-        let db = r(card.right() - 110, fy + 9, 92, 32);
-        let hot = ui::link(s, db, QuickDeleteConfirm);
-        p.round(db, 7, if hot { mix_color(c.danger, 0x000000, 0.14) } else { c.danger });
-        p.text(db, tr("确认删除"), 12, MEDIUM, 0xffffff, CENTER);
+        tr("ui.messageEdit.choose")
+    };
+    p.text(r(scope.x, scope.bottom() + 9, scope.w, footer - scope.bottom() - 16), info, 11, NORMAL,
+        if s.busy || !s.mm_warning.is_empty() { c.warn } else { c.sub }, WRAP);
+    let label = tr(if s.busy { "ui.messageEdit.stopBeforeDelete" } else if s.mm_saving {
+        "ui.messageEdit.saving"
+    } else if context { "ui.messageEdit.removeContext" }
+      else if quick { "ui.messageEdit.confirmDelete" } else { "ui.messageEdit.delete" });
+    let width = (p.width_of(label, 12, MEDIUM) + 30).clamp(94, (scope.w - 90).max(94));
+    let button = r(scope.right() - width, footer, width, 32);
+    if s.busy {
+        ui::pill_btn(p, s, c, button, Stop, None, label, true);
+    } else {
+        let ready = s.mm_ready && !s.mm_saving;
+        let hot = ready && ui::link(s, button, if quick { QuickDeleteConfirm } else { MsgMgrDelete });
+        let color = if !ready { mix_color(c.danger, c.bg, 0.55) } else if hot {
+            mix_color(c.danger, 0x000000, 0.14)
+        } else { c.danger };
+        p.round(button, 7, color);
+        p.text(button, label, 12, MEDIUM, 0xffffff, CENTER);
     }
-    ui::pill_btn(p, s, c, r(card.right() - if s.quick_delete.busy { 222 } else { 190 }, fy + 9, 72, 32), CloseModal, None, tr("取消"), false);
+    ui::pill_btn(p, s, c, r(button.x - 80, footer, 72, 32), CloseModal, None, tr("ui.messageEdit.cancel"), false);
 }
 
 pub fn render_context_menu(p: &mut Canvas, s: &mut State, c: Colors, w: i32, h: i32) {
@@ -191,6 +205,7 @@ pub fn render_context_menu(p: &mut Canvas, s: &mut State, c: Colors, w: i32, h: 
     p.shadow_popover(card, 9, c.dark);
     p.panel(card, 9, c.line, c.bg);
     ui::link(s, card, Noop);
+    ui::occlude(s, card, OCCLUDE_ALL);
     let mut y = card.y + 6;
     for it in items {
         if it.separator_before {

@@ -5,13 +5,13 @@
   titlebarTitle?.addEventListener('click', () => {
     titlebarTitle.classList.add('hidden');
     titlebarEdit.classList.remove('hidden');
-    titlebarEdit.value = agent.conversationTitle || '未命名对话';
+    titlebarEdit.value = agent.conversationTitle || t('ui.archive.unknown');
     titlebarEdit.focus();
     titlebarEdit.select();
   });
 
   titlebarEdit?.addEventListener('blur', async () => {
-    const newTitle = titlebarEdit.value.trim() || '未命名对话';
+    const newTitle = titlebarEdit.value.trim() || t('ui.archive.unknown');
     // 定位当前激活会话的 agent（code/babe 模式下避免误改 chat 会话标题）
     const active = (typeof sessionManager !== 'undefined' && sessionManager) ? sessionManager.getActive(currentMode) : null;
     const targetAgent = (active && active.agent) ? active.agent : agent;

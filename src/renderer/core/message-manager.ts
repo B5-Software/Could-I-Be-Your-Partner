@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+import { t } from './i18n';
 type Item = { id: string; role: string; content: string; excluded?: boolean };
 type Plan = {
   selectedCount: number;
@@ -26,27 +27,27 @@ export async function openMessageManager(
   active = dialog;
   const text = (key: string, fallback: string) => actions.text('ui.messageEdit.' + key, fallback);
   dialog.setAttribute('role', 'dialog');
-  dialog.setAttribute('aria-label', text('title', '管理消息'));
+  dialog.setAttribute('aria-label', text('title', t('ui.frontend.manageMessages')));
   const heading = document.createElement('header'),
     title = document.createElement('h2'),
     close = document.createElement('button');
-  title.textContent = text('title', '管理消息');
+  title.textContent = text('title', t('ui.frontend.manageMessages'));
   close.type = 'button';
   close.className = 'btn-icon';
   close.textContent = '×';
-  close.setAttribute('aria-label', text('close', '关闭'));
+  close.setAttribute('aria-label', text('close', t('ui.common.close')));
   heading.append(title, close);
   const intro = document.createElement('p');
   intro.className = 'message-manager-intro';
   intro.textContent = text(
     'intro',
-    '多选要移除的消息。删除用户消息会连同本轮回复处理；工具调用与结果会保持成组，避免模型请求损坏。',
+    t('v3.ui.11bcfd2b'),
   );
   const toolbar = document.createElement('div');
   toolbar.className = 'message-manager-toolbar';
   const search = document.createElement('input');
   search.type = 'search';
-  search.placeholder = text('search', '搜索消息…');
+  search.placeholder = text('search', t('core.messagemanager.fe5c10b7'));
   search.setAttribute('aria-label', search.placeholder);
   const selectAll = document.createElement('button'),
     clear = document.createElement('button'),
@@ -55,21 +56,21 @@ export async function openMessageManager(
     button.type = 'button';
     button.className = 'btn-secondary';
   }
-  selectAll.textContent = text('selectAll', '选择筛选结果');
-  clear.textContent = text('clear', '取消选择');
-  reload.textContent = text('refresh', '刷新');
+  selectAll.textContent = text('selectAll', t('v3.ui.c8fbaa0d'));
+  clear.textContent = text('clear', t('ui.archive.clear'));
+  reload.textContent = text('refresh', t('ui.messageEdit.refresh'));
   toolbar.append(search, selectAll, clear, reload);
   const list = document.createElement('div');
   list.className = 'message-manager-list';
   list.setAttribute('role', 'listbox');
   list.setAttribute('aria-multiselectable', 'true');
-  list.setAttribute('aria-label', text('messages', '聊天消息'));
+  list.setAttribute('aria-label', text('messages', t('core.messagemanager.9c4e8280')));
   const scope = document.createElement('select');
   scope.className = 'message-manager-scope';
-  scope.setAttribute('aria-label', text('scope', '移除范围'));
+  scope.setAttribute('aria-label', text('scope', t('core.messagemanager.13f37679')));
   for (const [value, label] of [
-    ['both', text('both', '同时删除聊天记录和原始上下文')],
-    ['context', text('contextOnly', '移出模型上下文，保留聊天记录')],
+    ['both', text('both', t('v3.ui.ae2ff78d'))],
+    ['context', text('contextOnly', t('core.messagemanager.76bda597'))],
   ] as const) {
     const option = document.createElement('option');
     option.value = value;
@@ -86,7 +87,7 @@ export async function openMessageManager(
     apply = document.createElement('button');
   cancel.type = 'button';
   cancel.className = 'btn-secondary';
-  cancel.textContent = text('cancel', '取消');
+  cancel.textContent = text('cancel', t('ui.camera.cancel'));
   apply.type = 'button';
   apply.className = 'btn-danger';
   apply.disabled = true;
@@ -123,14 +124,14 @@ export async function openMessageManager(
     apply.disabled = true;
     apply.textContent =
       scope.value === 'context'
-        ? text('removeContext', '移出模型上下文')
-        : text('delete', '删除所选消息');
+        ? text('removeContext', t('core.messagemanager.c562e34d'))
+        : text('delete', t('v3.ui.6321fdec'));
     if (!selected.size) {
-      preview.textContent = text('choose', '选择消息后查看将受影响的上下文范围。');
+      preview.textContent = text('choose', t('core.messagemanager.04e93bf7'));
       return;
     }
     if (busy) {
-      preview.textContent = text('busy', '当前任务仍在运行，请结束后刷新，再操作消息。');
+      preview.textContent = text('busy', t('core.messagemanager.7585e9cd'));
       return;
     }
     try {
@@ -139,7 +140,7 @@ export async function openMessageManager(
       const numbers = document.createElement('p');
       numbers.textContent = text(
         'counts',
-        '选中 {selected} 条，包含关联消息共 {affected} 条；将移除 {raw} 条原始上下文。',
+        t('core.messagemanager.c7bc7872'),
       )
         .replace('{selected}', String(plan.selectedCount))
         .replace('{affected}', String(plan.affectedCount))
@@ -147,7 +148,7 @@ export async function openMessageManager(
       const cache = document.createElement('p');
       cache.textContent = text(
         'prefix',
-        '保留前 {count} 条上下文及系统提示原文，后续缓存由模型服务重新计算。',
+        t('core.messagemanager.6b3f1d49'),
       ).replace('{count}', String(plan.preservedPrefixCount));
       preview.replaceChildren(numbers, cache);
       if (plan.retainedInSummary) {
@@ -155,7 +156,7 @@ export async function openMessageManager(
         summary.className = 'message-manager-warning';
         summary.textContent = text(
           'summary',
-          '部分内容已合并进摘要，无法从摘要中精确删除。本次保留摘要；如需彻底移除，请清空上下文。',
+          t('core.messagemanager.ae9b45f6'),
         );
         preview.append(summary);
       }
@@ -183,11 +184,11 @@ export async function openMessageManager(
       mark.textContent = selected.has(item.id) ? '✓' : '';
       role.textContent = text(
         item.role,
-        item.role === 'user' ? '我' : item.role === 'assistant' ? 'AI' : '工具',
+        item.role === 'user' ? t('v3.ui.34f201bc') : item.role === 'assistant' ? 'AI' : t('ui.sidebar.tools'),
       );
-      if (item.excluded) role.textContent += ' · ' + text('excluded', '已移出上下文');
+      if (item.excluded) role.textContent += ' · ' + text('excluded', t('ui.messageEdit.excluded'));
       content.textContent =
-        item.content.slice(0, 600) || text('emptyMessage', '（附件、推理或工具消息）');
+        item.content.slice(0, 600) || text('emptyMessage', t('core.messagemanager.f8b3ab44'));
       body.append(role, content);
       row.append(mark, body);
       row.onclick = (event) => {
@@ -212,7 +213,7 @@ export async function openMessageManager(
       const more = document.createElement('button');
       more.type = 'button';
       more.className = 'btn-secondary';
-      more.textContent = text('more', '显示更多');
+      more.textContent = text('more', t('core.messagemanager.a2205b38'));
       more.onclick = () => {
         limit += 200;
         render();
@@ -221,13 +222,13 @@ export async function openMessageManager(
     }
     if (!rows.length) {
       const empty = document.createElement('p');
-      empty.textContent = text('empty', '没有可管理的消息');
+      empty.textContent = text('empty', t('core.messagemanager.ae6c320a'));
       list.append(empty);
     }
   }
   async function load() {
     apply.disabled = true;
-    preview.textContent = text('loading', '正在加载消息…');
+    preview.textContent = text('loading', t('core.messagemanager.c0b4e9bd'));
     try {
       const data = await actions.load();
       if (!dialog.isConnected) return;
@@ -299,10 +300,10 @@ export async function confirmMessageRemoval(
   active = dialog;
   const heading = document.createElement('h2');
   heading.textContent = options.all
-    ? text('clearConversation', '清空聊天记录')
+    ? text('clearConversation', t('ui.messageEdit.clearConversation'))
     : options.fromHere
-      ? text('deleteFromHere', '删除此处及之后的消息')
-      : text('deleteMessage', '删除消息');
+      ? text('deleteFromHere', t('ui.messageEdit.deleteFromHere'))
+      : text('deleteMessage', t('core.messagemanager.c5dc622a'));
   dialog.setAttribute('aria-label', heading.textContent);
   const excerpt = document.createElement('blockquote');
   excerpt.className = 'message-delete-excerpt';
@@ -310,7 +311,7 @@ export async function confirmMessageRemoval(
   description.className = 'message-manager-intro';
   description.textContent = text(
     'deleteScope',
-    '同时删除聊天记录和对应的原始模型上下文。删除用户消息时，会一起删除这一轮回复。',
+    t('core.messagemanager.f24a3457'),
   );
   const preview = document.createElement('div');
   preview.className = 'message-manager-preview';
@@ -321,11 +322,11 @@ export async function confirmMessageRemoval(
     apply = document.createElement('button');
   for (const button of [cancel, stop, apply]) button.type = 'button';
   cancel.className = stop.className = 'btn-secondary';
-  cancel.textContent = text('cancel', '取消');
-  stop.textContent = text('stopBeforeDelete', '停止任务以继续');
+  cancel.textContent = text('cancel', t('ui.camera.cancel'));
+  stop.textContent = text('stopBeforeDelete', t('core.messagemanager.f398dd31'));
   stop.hidden = true;
   apply.className = 'btn-danger';
-  apply.textContent = text('confirmDelete', '确认删除');
+  apply.textContent = text('confirmDelete', t('v3.ui.3c06abe1'));
   apply.disabled = true;
   footer.append(cancel, stop, apply);
   dialog.append(heading, excerpt, description, preview, footer);
@@ -347,7 +348,7 @@ export async function confirmMessageRemoval(
   });
   async function load() {
     apply.disabled = true;
-    preview.textContent = text('loading', '正在加载消息…');
+    preview.textContent = text('loading', t('core.messagemanager.c0b4e9bd'));
     try {
       const data = await actions.load();
       if (!dialog.isConnected) return;
@@ -355,33 +356,33 @@ export async function confirmMessageRemoval(
         ? data.items.findIndex((item) => item.id === options.ids?.[0])
         : -1;
       if (options.fromHere && start < 0)
-        throw new Error(text('stale', '这条消息已不存在，请重新选择。'));
+        throw new Error(text('stale', t('core.messagemanager.e785f033')));
       ids = options.all
         ? data.items.map((item) => item.id)
         : options.fromHere
           ? data.items.slice(start).map((item) => item.id)
           : options.ids || [];
-      if (!ids.length) throw new Error(text('empty', '没有可管理的消息'));
+      if (!ids.length) throw new Error(text('empty', t('core.messagemanager.ae6c320a')));
       const item = data.items.find((row) => row.id === ids[0]);
       excerpt.textContent =
-        item?.content.slice(0, 280) || text('emptyMessage', '（附件、推理或工具消息）');
+        item?.content.slice(0, 280) || text('emptyMessage', t('core.messagemanager.f8b3ab44'));
       stop.hidden = !data.busy || !actions.stop;
       if (data.busy) {
-        preview.textContent = text('busyDelete', '任务仍在运行。请先停止任务，再确认删除。');
+        preview.textContent = text('busyDelete', t('core.messagemanager.f6b545a9'));
         return;
       }
       const plan = await actions.preview(ids, 'both');
       if (!dialog.isConnected) return;
       preview.textContent = text(
         'deleteCount',
-        '将删除 {count} 条消息及对应的原始上下文。',
+        t('core.messagemanager.033fc202'),
       ).replace('{count}', String(plan.affectedCount));
       if (plan.retainedInSummary) {
         const warning = document.createElement('p');
         warning.className = 'message-manager-warning';
         warning.textContent = text(
           'summary',
-          '部分内容已合并进摘要，无法从摘要中精确删除。本次保留摘要；如需彻底移除，请清空上下文。',
+          t('core.messagemanager.ae9b45f6'),
         );
         preview.append(warning);
       }
@@ -410,7 +411,7 @@ export async function confirmMessageRemoval(
     if (saving || apply.disabled) return;
     saving = true;
     apply.disabled = cancel.disabled = true;
-    preview.textContent = text('saving', '正在保存…');
+    preview.textContent = text('saving', t('ui.messageEdit.saving'));
     try {
       await actions.apply(ids, 'both');
       saving = false;

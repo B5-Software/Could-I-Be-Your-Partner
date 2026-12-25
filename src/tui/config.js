@@ -76,14 +76,14 @@ function parseValue(field, value) {
   let parsed = value;
   if (field.type === 'boolean') {
     if (!['true', 'false'].includes(value))
-      throw new Error(t('ui.tui.configBoolean', '请输入 true 或 false'));
+      throw new Error(t('ui.tui.configBoolean'));
     parsed = value === 'true';
   } else if (field.type === 'number') {
     parsed = Number(value);
     if (!value.trim() || !Number.isFinite(parsed))
-      throw new Error(t('ui.tui.configNumber', '请输入有效数字'));
+      throw new Error(t('ui.tui.configNumber'));
     if (field.path === 'agent.iterationLimit' && !AgentIterations.valid(parsed))
-      throw new Error(t('ui.tui.configRange', '数值超出允许范围'));
+      throw new Error(t('ui.tui.configRange'));
   } else if (field.type === 'json') parsed = restoreSecrets(JSON.parse(value), field.value);
   if (ENUMS[field.path] && !ENUMS[field.path].includes(parsed))
     throw new Error(ENUMS[field.path].join(' | '));
@@ -138,12 +138,12 @@ class ConfigBrowser {
   }
   readable(field) {
     if (field.path === 'agent.iterationLimit' && field.value === 0)
-      return t('ui.tui.configAgentUnlimited', '无上限');
+      return t('ui.tui.configAgentUnlimited');
     if (field.secret) return field.value ? MASK : '—';
     if (field.type === 'boolean')
-      return field.value ? t('ui.tui.configOn', '开启') : t('ui.tui.configOff', '关闭');
+      return field.value ? t('ui.tui.configOn') : t('ui.tui.configOff');
     if (Array.isArray(field.value))
-      return t('ui.tui.configItems', '{count} 项', { count: field.value.length });
+      return t('ui.tui.configItems', { count: field.value.length });
     if (field.options?.length)
       return (
         field.options.find((option) => option.value === field.value)?.label ||
@@ -160,11 +160,11 @@ class ConfigBrowser {
         ? this.group.label
         : this.category
           ? this.categoryLabel(this.category)
-          : t('ui.tui.configTitle', '设置'),
+          : t('ui.tui.configTitle'),
       inputMode: true,
       editor,
       selected: 0,
-      footer: t('ui.tui.configNavigation', '输入搜索 · ↑↓ 选择 · Enter 打开或修改 · Esc 返回'),
+      footer: t('ui.tui.configNavigation'),
     };
     this.filter();
   }
@@ -198,9 +198,9 @@ class ConfigBrowser {
         };
       });
       if (Array.isArray(data))
-        modal.options.push({ label: t('ui.tui.configAdd', '+ 添加项目'), add: true });
+        modal.options.push({ label: t('ui.tui.configAdd'), add: true });
       if (group.parent)
-        modal.options.push({ label: t('ui.tui.configDelete', '删除此项目'), remove: true });
+        modal.options.push({ label: t('ui.tui.configDelete'), remove: true });
       modal.options = modal.options.filter((option) =>
         words.every((word) => option.label.toLowerCase().includes(word)),
       );
@@ -230,49 +230,26 @@ class ConfigBrowser {
         modal.options.push(
           ...['logsPanel', 'logsExport', 'logsClear'].map((action) => ({
             action,
-            label: t(
-              'ui.tui.configAction.' + action,
-              {
-                logsPanel: '查看最近日志与状态',
-                logsExport: '导出诊断日志',
-                logsClear: '清理旧日志',
-              }[action],
-            ),
+            label: t('ui.tui.configAction.' + action),
           })),
         );
       if (this.category === 'webcontrol' && !words.length)
         modal.options.push(
           ...['webStart', 'webStop', 'torStart', 'torStop', 'torStatus'].map((action) => ({
             action,
-            label: t(
-              'ui.tui.configAction.' + action,
-              {
-                webStart: '启动 WebUI',
-                webStop: '停止 WebUI',
-                torStart: '连接 Tor',
-                torStop: '停止 Tor',
-                torStatus: 'Tor 连接状态',
-              }[action],
-            ),
+            label: t('ui.tui.configAction.' + action),
           })),
         );
       if (this.category === 'network-privacy' && !words.length)
         modal.options.push(
           ...['privacyStart', 'privacyStop', 'privacyStatus'].map((action) => ({
             action,
-            label: t(
-              'ui.networkPrivacy.' + action,
-              {
-                privacyStart: '连接隐私 Tor',
-                privacyStop: '停止隐私 Tor',
-                privacyStatus: '隐私 Tor 状态',
-              }[action],
-            ),
+            label: t('ui.networkPrivacy.' + action),
           })),
         );
     }
     modal.selected = Math.min(modal.selected || 0, Math.max(0, modal.options.length - 1));
-    modal.subtitle = t('ui.tui.configShared', '与 GUI / WebUI 共享设置，修改后即时保存');
+    modal.subtitle = t('ui.tui.configShared');
   }
   edit(field) {
     if (field.value && typeof field.value === 'object') {
@@ -306,7 +283,7 @@ class ConfigBrowser {
       title: this.label(field),
       subtitle:
         field.path === 'agent.iterationLimit'
-          ? t('ui.tui.configAgentIterations', '每次执行默认 1024 轮 · 0 表示无上限')
+          ? t('ui.tui.configAgentIterations')
           : field.type === 'number'
             ? [field.min, field.max].filter((value) => value !== undefined).join(' – ')
             : '',
@@ -314,7 +291,7 @@ class ConfigBrowser {
       masked: field.secret,
       editor,
       field,
-      footer: t('ui.tui.configSaveHint', 'Enter 保存 · Esc 返回'),
+      footer: t('ui.tui.configSaveHint'),
     };
   }
   async handle(key) {
@@ -359,7 +336,7 @@ class ConfigBrowser {
             (modal.field.min !== undefined && value < Number(modal.field.min)) ||
             (modal.field.max !== undefined && value > Number(modal.field.max))
           )
-            throw Error(t('ui.tui.configRange', '数值超出允许范围'));
+            throw Error(t('ui.tui.configRange'));
           await this.save(modal.field, value);
         } else if (modal.kind === 'configChoice')
           await this.save(modal.field, modal.options[modal.selected].value);
@@ -377,7 +354,7 @@ class ConfigBrowser {
             }
             if (option.action === 'logsClear') {
               await this.app.runtime.api.backendRequest('logs:request', 'clear');
-              modal.subtitle = t('ui.tui.configSaved', '已保存');
+              modal.subtitle = t('common.saved');
               return true;
             }
             const method = {
@@ -393,7 +370,7 @@ class ConfigBrowser {
             const result = await this.app.runtime.api[method]();
             if (result.ok === false || result.error) throw new Error(result.error);
             modal.subtitle =
-              result.onion || result.url || result.phase || t('ui.tui.configSaved', '已保存');
+              result.onion || result.url || result.phase || t('common.saved');
           } else if (option.category) {
             if (option.category === 'app-data') {
               await this.app.systemPanels.openAppData();
@@ -451,7 +428,7 @@ class ConfigBrowser {
             );
             this.list();
           } else if (option.field.readOnly)
-            modal.subtitle = t('ui.tui.configReadOnly', '这项由运行时维护，只读');
+            modal.subtitle = t('ui.tui.configReadOnly');
           else if (option.field.type === 'boolean')
             await this.save(option.field, !option.field.value);
           else this.edit(option.field);
@@ -500,7 +477,7 @@ class ConfigBrowser {
     }
     await this.open(this.query);
     this.app.state.toast = {
-      text: t('ui.tui.configSaved', '已保存：{path}', { path: this.label(field) }),
+      text: t('ui.tui.configSaved', { path: this.label(field) }),
     };
   }
 }

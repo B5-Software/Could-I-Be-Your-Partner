@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
 
-const { CasSession, parse, evaluateReal, plotStatements } = require('../../shared/cas');
+const { CasSession, plotStatements } = require('../../shared/cas');
 
 const CAS_GUIDE = {
   overview: [
@@ -45,77 +45,27 @@ function renderHeadlessSvg(session, width = 800, height = 520) {
       `<line x1="${x0.toFixed(1)}" y1="0" x2="${x0.toFixed(1)}" y2="${height}" stroke="#475569" stroke-width="1.2"/>`,
     );
 
+  const { sample2d } = require('../../shared/cas/scene');
   for (const obj of session.objects) {
-    if (!obj.visible) continue;
-    const stroke = obj.color || '#e5488b';
+    if (obj.visible === false || obj.kind.endsWith('3d')) continue;
+    const stroke = /^#[a-f0-9]{3,8}$/i.test(obj.color) ? obj.color : '#e5488b';
     const dash = obj.dashed ? ' stroke-dasharray="6,4"' : '';
-    if (obj.kind === 'function2d' && obj.expr) {
-      try {
-        const ast = parse(obj.expr);
-        const pts = [];
-        let seg = [];
-        const steps = 400;
-        for (let i = 0; i <= steps; i++) {
-          const x = xMin + (i / steps) * (xMax - xMin);
-          const y = evaluateReal(ast, { ...scope, [obj.varName || 'x']: x });
-          if (Number.isFinite(y) && y >= yMin - 50 && y <= yMax + 50) {
-            const px = sx(x);
-            const py = sy(y);
-            if (seg.length && Math.abs(py - seg[seg.length - 1][1]) > height * 0.7) {
-              if (seg.length > 1) pts.push(seg);
-              seg = [];
-            }
-            seg.push([px, py]);
-          } else if (seg.length) {
-            if (seg.length > 1) pts.push(seg);
-            seg = [];
-          }
-        }
-        if (seg.length > 1) pts.push(seg);
-        for (const s of pts) {
-          const d = s
-            .map(([px, py], idx) => `${idx === 0 ? 'M' : 'L'}${px.toFixed(1)},${py.toFixed(1)}`)
-            .join(' ');
-          lines.push(
-            `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="${obj.lineWidth || 2.2}"${dash}/>`,
-          );
-        }
-      } catch {
-        /* skip unparseable */
+    const opacity = Math.max(0, Math.min(1, Number(obj.fillAlpha ?? 0.18)));
+    const sw = Math.max(0.5, Math.min(12, Number(obj.lineWidth) || 2.2));
+    const fill = ['integral', 'polygon'].includes(obj.kind) ? stroke : 'none';
+    const { paths, markers } = sample2d(obj, session.viewport2d, scope);
+    for (const points of paths) {
+      const d = points.map(([x,y],i) => (i ? 'L' : 'M') + sx(x).toFixed(2) + ',' + sy(y).toFixed(2)).join('');
+      if (d) lines.push(`<path d="${d}" fill="${fill}" fill-opacity="${opacity}" stroke="${stroke}" stroke-width="${sw}"${dash}/>`);
+      if (obj.kind === 'vector' && points.length > 1) {
+        const [x,y] = points.at(-1), [ax,ay] = points.at(-2);
+        const angle = Math.atan2(sy(y) - sy(ay), sx(x) - sx(ax));
+        const wings = [angle-0.42,angle+0.42].map(a => [sx(x)-10*Math.cos(a),sy(y)-10*Math.sin(a)]);
+        lines.push(`<path d="M${wings[0]}L${sx(x)},${sy(y)}L${wings[1]}" fill="none" stroke="${stroke}" stroke-width="${sw}"/>`);
       }
-    } else if (obj.kind === 'point' && Array.isArray(obj.points) && obj.points.length >= 2) {
-      const cx = sx(obj.points[0]);
-      const cy = sy(obj.points[1]);
-      lines.push(`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4.5" fill="${stroke}"/>`);
-    } else if (
-      obj.kind === 'circle' &&
-      Array.isArray(obj.center) &&
-      Number.isFinite(Number(obj.radius))
-    ) {
-      const cx = sx(obj.center[0]);
-      const cy = sy(obj.center[1]);
-      const rx = (Number(obj.radius) / (xMax - xMin)) * width;
-      const ry = (Number(obj.radius) / (yMax - yMin)) * height;
-      lines.push(
-        `<ellipse cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" rx="${rx.toFixed(1)}" ry="${ry.toFixed(1)}" fill="none" stroke="${stroke}" stroke-width="${obj.lineWidth || 2}"${dash}/>`,
-      );
-    } else if (
-      (obj.kind === 'segment' || obj.kind === 'polygon') &&
-      Array.isArray(obj.points) &&
-      obj.points.length >= 2
-    ) {
-      const coords = obj.points
-        .map(([x, y]) => `${sx(x).toFixed(1)},${sy(y).toFixed(1)}`)
-        .join(' ');
-      if (obj.kind === 'polygon') {
-        lines.push(
-          `<polygon points="${coords}" fill="${stroke}" fill-opacity="${obj.fillAlpha ?? 0.18}" stroke="${stroke}" stroke-width="${obj.lineWidth || 2}"${dash}/>`,
-        );
-      } else {
-        lines.push(
-          `<polyline points="${coords}" fill="none" stroke="${stroke}" stroke-width="${obj.lineWidth || 2}"${dash}/>`,
-        );
-      }
+    }
+    for (const [x, y] of markers) {
+      lines.push(`<circle cx="${sx(x).toFixed(2)}" cy="${sy(y).toFixed(2)}" r="${obj.kind === 'point' ? 4.5 : 2.6}" fill="${stroke}"/>`);
     }
   }
   lines.push('</svg>');
@@ -247,6 +197,11 @@ module.exports = function registerCasIpc({
         notify('open', { openPanel: true, tab: payload.tab || 'notebook' });
         return { ok: true, snapshot: session.snapshot() };
       }
+      if (action === 'removeSlider') {
+        session.sliders = session.sliders.filter((s) => s.name !== payload.name);
+        notify(action);
+        return { ok: true, snapshot: session.snapshot() };
+      }
       if (action === 'delete') {
         const deleted = session.deleteObject(payload.id || payload.name);
         notify('delete');
@@ -270,7 +225,7 @@ module.exports = function registerCasIpc({
         return { ok: true, viewport2d: session.viewport2d, viewport3d: session.viewport3d };
       }
       if (action === 'clear') {
-        session.clearScene();
+        if (!payload.keepScene) session.clearScene();
         if (payload.clearHistory) session.history = [];
         if (payload.clearVars) {
           session.vars.clear();
@@ -318,7 +273,11 @@ module.exports = function registerCasIpc({
       if (!toolFiles) return { ok: false, error: 'Filesystem unavailable' };
       const raw = await toolFiles.read(filePath, 'utf8');
       const data = JSON.parse(raw);
-      const snap = session.loadSnapshot(data);
+      // Parse into a temporary session so malformed input cannot erase the open notebook.
+      const candidate = new CasSession();
+      candidate.loadSnapshot(data);
+      Object.assign(session, candidate);
+      const snap = session.snapshot();
       notify('load', { openPanel: true });
       return { ok: true, snapshot: snap };
     } catch (error) {

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 
 module.exports = function registerDocumentsIpc({
   decodeXmlEntities,
@@ -23,8 +24,8 @@ module.exports = function registerDocumentsIpc({
     const pathLocal = require('path');
     const AdmZip = require('adm-zip');
     const input = String(pathOrDir || '').trim();
-    if (!input) throw new Error('缺少pathOrDir参数');
-    if (!fsLocal.existsSync(input)) throw new Error('路径不存在: ' + input);
+    if (!input) throw new Error(_t('main.ipc.docs.missingPathOrDir'));
+    if (!fsLocal.existsSync(input)) throw new Error(_t('main.ipc.docs.pathNotFound') + input);
 
     const stat = fsLocal.statSync(input);
     let dir = input;
@@ -33,7 +34,7 @@ module.exports = function registerDocumentsIpc({
 
     if (stat.isFile()) {
       const ext = pathLocal.extname(input).toLowerCase();
-      if (!['.docx', '.odt'].includes(ext)) throw new Error('仅支持 .docx/.odt');
+      if (!['.docx', '.odt'].includes(ext)) throw new Error(_t('main.ipc.docs.onlyDocxOdt'));
       const parsed = pathLocal.parse(input);
       dir = pathLocal.join(parsed.dir, parsed.name + '_unpacked');
       const zip = new AdmZip(input);
@@ -46,7 +47,7 @@ module.exports = function registerDocumentsIpc({
 
     if (fsLocal.existsSync(pathLocal.join(dir, 'word', 'document.xml'))) type = 'docx';
     else if (fsLocal.existsSync(pathLocal.join(dir, 'content.xml'))) type = 'odt';
-    else throw new Error('不是可识别的Word文档目录（缺少word/document.xml或content.xml）');
+    else throw new Error(_t('main.ipc.docs.invalidWordDir'));
 
     const mainFile =
       type === 'docx'
@@ -206,14 +207,14 @@ module.exports = function registerDocumentsIpc({
       const fs = require('fs');
       const path = require('path');
       const AdmZip = require('adm-zip');
-      if (!fs.existsSync(filePath)) return { ok: false, error: '文件不存在: ' + filePath };
+      if (!fs.existsSync(filePath)) return { ok: false, error: _t('main.ipc.docs.fileNotFound') + filePath };
       const parsed = path.parse(filePath);
       const outDir = path.join(parsed.dir, parsed.name + '_unpacked');
       const zip = new AdmZip(filePath);
       zip.extractAllTo(outDir, true);
       // Save original extension for repack
       fs.writeFileSync(path.join(outDir, '.__office_ext__'), parsed.ext);
-      return { ok: true, dir: outDir, message: `已解压到 ${outDir}` };
+      return { ok: true, dir: outDir, message: _t('main.ipc.docs.extractedTo', { dir: outDir }) };
     } catch (e) {
       return { ok: false, error: e.message };
     }
@@ -248,7 +249,7 @@ module.exports = function registerDocumentsIpc({
       const fs = require('fs');
       const path = require('path');
       const AdmZip = require('adm-zip');
-      if (!fs.existsSync(dir)) return { ok: false, error: '目录不存在: ' + dir };
+      if (!fs.existsSync(dir)) return { ok: false, error: _t('main.ipc.docs.dirNotFound') + dir };
       let ext = '.docx';
       const extFile = path.join(dir, '.__office_ext__');
       if (fs.existsSync(extFile)) ext = fs.readFileSync(extFile, 'utf8').trim();
@@ -268,7 +269,7 @@ module.exports = function registerDocumentsIpc({
       }
       addDir(dir, '');
       zip.writeZip(out);
-      return { ok: true, path: out, message: `已打包为 ${out}` };
+      return { ok: true, path: out, message: _t('main.ipc.docs.packedTo', { path: out }) };
     } catch (e) {
       return { ok: false, error: e.message };
     }
@@ -280,7 +281,7 @@ module.exports = function registerDocumentsIpc({
       const fs = require('fs');
       const path = require('path');
       const filePath = path.join(dir, slideFile.replace(/\//g, path.sep));
-      if (!fs.existsSync(filePath)) return { ok: false, error: '文件不存在: ' + filePath };
+      if (!fs.existsSync(filePath)) return { ok: false, error: _t('main.ipc.docs.fileNotFound') + filePath };
       const content = fs.readFileSync(filePath, 'utf8');
       const texts = [];
       let index = 0;
@@ -300,7 +301,7 @@ module.exports = function registerDocumentsIpc({
       const fs = require('fs');
       const path = require('path');
       const filePath = path.join(dir, slideFile.replace(/\//g, path.sep));
-      if (!fs.existsSync(filePath)) return { ok: false, error: '文件不存在: ' + filePath };
+      if (!fs.existsSync(filePath)) return { ok: false, error: _t('main.ipc.docs.fileNotFound') + filePath };
       let content = fs.readFileSync(filePath, 'utf8');
       const map = {};
       for (const t of translations || []) map[t.index] = t.text;
@@ -319,7 +320,7 @@ module.exports = function registerDocumentsIpc({
         ok: true,
         slideFile,
         updated: count,
-        message: `已更新 ${count} 处文字`,
+        message: _t('main.ipc.docs.updatedCount', { count }),
       };
     } catch (e) {
       return { ok: false, error: e.message };
@@ -360,7 +361,7 @@ module.exports = function registerDocumentsIpc({
         if (!Number.isInteger(idx) || idx < 0) continue;
         updatesMap.set(idx, String(item?.text ?? ''));
       }
-      if (updatesMap.size === 0) return { ok: false, error: '缺少有效updates' };
+      if (updatesMap.size === 0) return { ok: false, error: _t('main.ipc.docs.missingUpdates') };
 
       const applied =
         target.type === 'docx'
@@ -466,7 +467,7 @@ module.exports = function registerDocumentsIpc({
   // 配色与深浅模式跟随主窗口主题。
   ipcMain.handle('ppt:create', async (_, spec, workspacePath) => {
     try {
-      if (!spec || typeof spec !== 'object') return { ok: false, error: '缺少演示文稿定义' };
+      if (!spec || typeof spec !== 'object') return { ok: false, error: _t('main.ipc.docs.missingSpec') };
       if (workspacePath && !fs.existsSync(workspacePath)) {
         try {
           ensureWorkspaceDir?.(workspacePath);
@@ -475,7 +476,7 @@ module.exports = function registerDocumentsIpc({
         }
       }
       if (!workspacePath || !fs.existsSync(workspacePath)) {
-        return { ok: false, error: '工作区不存在，无法保存演示文稿' };
+        return { ok: false, error: _t('main.ipc.docs.noWorkspace') };
       }
       return await createPresentation(spec, {
         workspacePath,

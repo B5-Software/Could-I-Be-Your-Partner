@@ -10,7 +10,7 @@
       if (!items.length) {
         const empty = document.createElement('div');
         empty.className = 'setting-hint';
-        empty.textContent = '暂无自定义请求头';
+        empty.textContent = t('js.25customheaders.4e19a3c5');
         listEl.appendChild(empty);
         return;
       }
@@ -20,18 +20,18 @@
         row.style.cssText = 'display:flex;gap:6px;margin-bottom:6px;align-items:center;';
         const nameInput = document.createElement('input');
         nameInput.type = 'text';
-        nameInput.placeholder = '名称 (如 X-Title)';
+        nameInput.placeholder = t('js.25customheaders.7bbd7395');
         nameInput.value = item.name || '';
         nameInput.style.cssText = 'flex:0 0 38%;min-width:0;';
         const valueInput = document.createElement('input');
         valueInput.type = 'text';
-        valueInput.placeholder = '值';
+        valueInput.placeholder = t('eda.prop.value');
         valueInput.value = item.value || '';
         valueInput.style.cssText = 'flex:1;min-width:0;';
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
         delBtn.className = 'btn-icon';
-        delBtn.title = '删除此请求头';
+        delBtn.title = t('js.25customheaders.94b197e4');
         delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
         nameInput.addEventListener('change', () => { items[idx] = { name: nameInput.value.trim(), value: items[idx]?.value || '' }; persistFn(items.slice()); });
         valueInput.addEventListener('change', () => { items[idx] = { name: items[idx]?.name || '', value: valueInput.value }; persistFn(items.slice()); });

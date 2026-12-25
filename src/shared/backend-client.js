@@ -56,9 +56,16 @@ class BackendClient {
   onEvent(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   emit(event) { for (const listener of this.listeners) { try { listener(event); } catch(error) { this.onError(error); } } }
 
-  async connect() {
+  readSnapshot() {
+    return this.metadataOnly
+      ? this.request('snapshot', { metadataOnly: true })
+      : this.request('snapshot');
+  }
+
+  async connect(options) {
     this.closed = false;
-    const snapshot = await this.request('snapshot');
+    this.metadataOnly = options?.metadataOnly === true;
+    const snapshot = await this.readSnapshot();
     this.snapshot = snapshot;
     // Replay starts at a server watermark, then catches anything that happened
     // between the HTTP snapshot and the WebSocket subscription.
@@ -80,7 +87,7 @@ class BackendClient {
       try {
         const value = JSON.parse(String(event.data), wire.reviver);
         if (value.type === 'reset') {
-          this.request('snapshot').then(snapshot => { this.sequence = snapshot.sequence; this.snapshot = snapshot; this.emit({ type: 'snapshot', snapshot }); socket.close(); }).catch(this.onError);
+          this.readSnapshot().then(snapshot => { this.sequence = snapshot.sequence; this.snapshot = snapshot; this.emit({ type: 'snapshot', snapshot }); socket.close(); }).catch(this.onError);
         } else if (value.type === 'connected') {
           this.emit({ type: 'connection', connected: true });
         } else if (value.type === 'voice-control-result') {

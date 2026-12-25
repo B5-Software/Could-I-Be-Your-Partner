@@ -3,6 +3,7 @@
 
 const forbidden = new Set(['__proto__', 'prototype', 'constructor']);
 const TokenPolicy = require('../../shared/token-policy');
+const ApprovalPolicy = require('../../shared/approval-policy');
 const AgentIterations = require('../../shared/agent-iterations');
 function isRecord(value) {
   return (
@@ -46,7 +47,15 @@ function loadSettings(defaults, saved, legacyTuiPreferences = {}) {
       tui[key] = legacyTuiPreferences[key];
   }
   if (Object.keys(tui).length) saved = { ...saved, tui };
-  return TokenPolicy.normalize(mergeSettings(defaults, TokenPolicy.migratePatch(saved)));
+  return mergePreferences(defaults, saved);
 }
 
-module.exports = { mergeSettings, loadSettings };
+function mergePreferences(base, patch) {
+  const migrated = ApprovalPolicy.migratePatch(TokenPolicy.migratePatch(patch));
+  const result = ApprovalPolicy.normalize(TokenPolicy.normalize(mergeSettings(base, migrated)));
+  if (result.agent && !['balanced', 'parallel', 'sequential'].includes(result.agent.toolCallStrategy))
+    result.agent.toolCallStrategy = 'balanced';
+  return result;
+}
+
+module.exports = { mergeSettings, mergePreferences, loadSettings };

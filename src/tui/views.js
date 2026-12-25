@@ -125,7 +125,7 @@ function layoutResult(theme, result, width, indent) {
           '  ' +
             FIGURES.ellipsis +
             ' ' +
-            t('ui.tui.toolMoreLines', '还有 {count} 行', { count: hidden }),
+            t('ui.tui.toolMoreLines', { count: hidden }),
           { dim: true },
         ),
     );
@@ -141,14 +141,14 @@ function renderReasoning(theme, reasoning, width, expanded, kind) {
     '  ' +
     FIGURES.thinking +
     ' ' +
-    (kind === 'summary' ? t('ui.reasoning.summary', '推理摘要') : t('ui.tui.thinking', '思考')) +
+    (kind === 'summary' ? t('ui.reasoning.summary') : t('ui.tui.thinking')) +
     '：';
   if (!expanded) {
     return [
       paint(
         theme,
         'subtle',
-        truncate(head + ' ' + t('ui.tui.reasoningFolded', '（已折叠，/thinking 展开）'), width, ''),
+        truncate(head + ' ' + t('ui.tui.reasoningFolded'), width, ''),
       ),
     ];
   }
@@ -250,7 +250,7 @@ function renderEntry(theme, entry, width, opts) {
             paint(
               theme,
               'subtle',
-              '  ' + FIGURES.ellipsis + ' ' + (entry.hint || t('ui.tui.toolRunning', '执行中')),
+              '  ' + FIGURES.ellipsis + ' ' + (entry.hint || t('ui.tui.toolRunning')),
               {
                 dim: true,
                 italic: true,
@@ -260,7 +260,7 @@ function renderEntry(theme, entry, width, opts) {
       } else if (entry.status === 'denied') {
         out.push(
           '  ' +
-            paint(theme, 'error', '  ' + FIGURES.cross + ' ' + t('ui.tui.toolDenied', '用户拒绝'), {
+            paint(theme, 'error', '  ' + FIGURES.cross + ' ' + t('ui.tui.toolDenied'), {
               dim: true,
             }),
         );
@@ -276,7 +276,7 @@ function renderEntry(theme, entry, width, opts) {
         '  ' +
           style(icon, { fg: color }) +
           ' ' +
-          style('子代理', { bold: true }) +
+          style(t('ui.tui.subagentLabel'), { bold: true }) +
           ' ' +
           truncate(entry.task || '', width - 12),
       ];
@@ -294,13 +294,13 @@ function renderEntry(theme, entry, width, opts) {
     case 'tarot': {
       if (state.tarotVisible === false) return [];
       const name =
-        (entry.card && (entry.card.name || entry.card.title)) || t('ui.tui.tarotCard', '命运之牌');
+        (entry.card && (entry.card.name || entry.card.title)) || t('ui.tui.tarotCard');
       const meaning = (entry.card && (entry.card.meaning || entry.card.desc)) || '';
       return [
         '  ' +
           paint(theme, accentFor(state.mode), FIGURES.diamond, { bold: true }) +
           ' ' +
-          style(t('ui.tui.tarot', '命运之牌') + ' · ' + name, { bold: true }) +
+          style(t('ui.tui.tarot') + ' · ' + name, { bold: true }) +
           (meaning
             ? ' ' + paint(theme, 'subtle', truncate(meaning, width - 14), { dim: true })
             : ''),
@@ -369,7 +369,7 @@ function renderStatusLine(theme, state, width) {
       theme,
       accent,
       (MODE_LABEL[state.mode] || state.mode) +
-        (state.temporary ? ' · 临时对话' : '') +
+        (state.temporary ? t('ui.tui.temporaryChatTag') : '') +
         (state.minimalMode ? ' · Minimal' : ''),
       { bold: true },
     ),
@@ -394,12 +394,12 @@ function renderStatusLine(theme, state, width) {
       (state.now || Date.now()) - compact.finishedAt < (compact.phase === 'error' ? 12000 : 7000))
   ) {
     const label =
-      compact.phase === 'running'
-        ? t('ui.compaction.running', '正在压缩上下文')
+      compact.phase === 'queued' ? t('ui.compaction.queued') : compact.phase === 'running'
+        ? t('ui.compaction.running')
         : compact.phase === 'done'
-          ? t('ui.compaction.done', '上下文已压缩')
+          ? t('ui.compaction.done')
           : compact.phase === 'error'
-            ? t('ui.compaction.error', '压缩失败 · 上下文已保留')
+            ? t('ui.compaction.error')
             : '';
     if (label)
       parts.push(
@@ -541,7 +541,7 @@ function renderCompletion(theme, completion, width) {
     rows.push('  ' + pointer + label + description + hint);
   });
   rows.push(
-    paint(theme, 'subtle', '  ' + t('ui.tui.completionNav', 'tab 补全 · ↑↓ 选择 · Enter 执行'), {
+    paint(theme, 'subtle', '  ' + t('ui.tui.completionNav'), {
       dim: true,
     }),
   );
@@ -617,7 +617,7 @@ function renderModal(theme, modal, width, maxHeight, hitRows = []) {
           'subtle',
           ['todo', 'ask'].includes(modal.kind) && modal.footer
             ? modal.footer
-            : t('ui.tui.modalNav', '↑↓ 选择 · Enter 确认 · Esc 取消'),
+            : t('ui.tui.modalNav'),
           {
             dim: true,
           },
@@ -776,8 +776,8 @@ function composeFrame(state, opts) {
   let scrollBottom;
   if (indicatorHeight > 0) {
     const hint =
-      '  ↓ ' + t('ui.tui.scrolledHint', '{count} 行未显示（PgDn 查看）', { count: offset });
-    const button = ' ↓ ' + t('ui.tui.scrollBottom', '到底部') + ' ';
+      '  ↓ ' + t('ui.tui.scrolledHint', { count: offset });
+    const button = ' ↓ ' + t('ui.tui.scrollBottom') + ' ';
     const buttonWidth = visibleWidth(button);
     const clickable =
       state.settings?.tui?.mouse !== false && !state.modal && width >= buttonWidth + 7;
@@ -833,8 +833,8 @@ function overlayToast(theme, toast, lines, width, availableHeight, now = Date.no
   if (!toast || availableHeight < 3 || toast.expiresAt <= now) return null;
   const retry = toast.retry;
   const title = retry
-    ? t('ui.tui.retryTitle', 'LLM 重试 #{attempt}', { attempt: retry.attempt || 1 })
-    : t('ui.tui.notificationTitle', '通知');
+    ? t('ui.tui.retryTitle', { attempt: retry.attempt || 1 })
+    : t('ui.tui.notificationTitle');
   const detail = retry
     ? [retry.status ? `HTTP ${retry.status}` : retry.kind, retry.reason || retry.error]
         .filter(Boolean)
@@ -843,8 +843,8 @@ function overlayToast(theme, toast, lines, width, availableHeight, now = Date.no
   const countdown =
     retry && availableHeight >= 4
       ? toast.retryAt <= now
-        ? t('ui.tui.retryRunning', '正在重试 · Esc 停止')
-        : t('ui.tui.retryWait', '{seconds}s 后重试 · Esc 停止', {
+        ? t('ui.tui.retryRunning')
+        : t('ui.tui.retryWait', {
             seconds: Math.max(0, Math.ceil((toast.retryAt - now) / 1000)),
           })
       : '';
@@ -899,7 +899,7 @@ function composeBootFrame(theme, state, width, height) {
     '  ' +
       style(frame, { fg: theme[accentFor(state.mode)], bold: true }) +
       '  ' +
-      style(t('ui.tui.vmBooting', '正在启动虚拟机…'), { bold: true }),
+      style(t('ui.tui.vmBooting'), { bold: true }),
     '',
     '  ' +
       renderProgress(theme, percent / 100, barWidth) +
@@ -908,7 +908,7 @@ function composeBootFrame(theme, state, width, height) {
     '',
     '  ' + paint(theme, 'subtle', truncate(String(boot.detail || ''), width - 6), { dim: true }),
     '  ' +
-      paint(theme, 'subtle', t('ui.tui.vmBootHint', 'VM 就绪后自动进入界面'), {
+      paint(theme, 'subtle', t('ui.tui.vmBootHint'), {
         dim: true,
         italic: true,
       }),
@@ -939,14 +939,14 @@ function renderSpinnerLine(theme, state, width) {
   const frames = FIGURES.spinner;
   const glyph = frames[(state.spinnerFrame || 0) % frames.length];
   const spin = style(glyph, { fg: theme[accentFor(state.mode)], bold: true });
-  const label = state.spinnerLabel || t('ui.tui.spinnerThinking', '思考中');
+  const label = state.spinnerLabel || t('ui.tui.spinnerThinking');
   const elapsed = state.elapsedMs ? ' · ' + formatDuration(state.elapsedMs) : '';
   return (
     '  ' +
     spin +
     ' ' +
     paint(theme, 'subtle', label) +
-    paint(theme, 'subtle', ' (' + t('ui.tui.interrupt', 'Esc 停止') + elapsed + ')', { dim: true })
+    paint(theme, 'subtle', ' (' + t('ui.tui.interrupt') + elapsed + ')', { dim: true })
   );
 }
 

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 import { nativeSourceLanguage, nativeVenueOptions } from './quant-native-venue';
-import labels from '../../shared/quant-strategy-labels.json';
+import { panelGetter, t as i18nT } from './i18n';
 import type {
   NativeStrategyVersion,
   NativeStrategyRun,
@@ -8,7 +8,7 @@ import type {
 } from '../../shared/quant-strategy-types';
 import { openNativePaper } from './quant-native-paper';
 import { attachFormWizard, closeIconSvg, wizardLocale, wizardText } from './wizard-dialog';
-type Key = keyof typeof labels.zh;
+type Key = string;
 type Options = {
   id: string;
   language: () => string;
@@ -55,10 +55,7 @@ const nativeKeys = [
   'max_decisions',
 ] as const;
 export function openStrategies(options: Options): void {
-  const t = (k: Key) =>
-    labels[
-      options.language().startsWith('de') ? 'de' : options.language().startsWith('en') ? 'en' : 'zh'
-    ][k];
+  const t = panelGetter('quantStrategy', options.language());
   const button = (k: Key, action: string) =>
     '<button type="button" data-ns="' + action + '">' + escape(t(k)) + '</button>';
   const dialog = document.createElement('dialog');
@@ -382,7 +379,7 @@ export function openStrategies(options: Options): void {
         ? ['Strategy & market', 'Quoting & risk limits']
         : loc === 'de'
           ? ['Strategie & Markt', 'Quotes & Risikolimits']
-          : ['策略与市场', '报价参数与风控'];
+          : [i18nT('core.quantstrategies.302480be'), i18nT('core.quantstrategies.a4ef8fe2')];
     const host = el('[data-ns-editor]');
     host.hidden = false;
     host.innerHTML =

@@ -8,7 +8,9 @@
 'use strict';
 
 const { app, BrowserWindow, ipcMain: electronIpcMain, nativeTheme, dialog, clipboard, screen, shell, Notification, Tray, Menu, nativeImage, protocol, net, safeStorage, crashReporter } = require('electron');
-require('./services/tls-trust').enforceNodeTrust();
+const _mainI18n = require('../shared/i18n.cjs');
+const mainT = (key, params) => _mainI18n.translate(typeof settings !== 'undefined' ? settings?.language : _mainI18n.getLanguage(), key, params);
+require('./services/tls-trust').enforceNodeTrustLazily();
 require('./services/tls-trust').enforceElectronTrust(app);
 require('./services/account-vault').setAccountStorage(safeStorage);
 const rawDefaultUserDataPath = app.getPath('userData');
@@ -48,54 +50,77 @@ if (resolvedUserData.userDataDir && resolvedUserData.userDataDir !== rawDefaultU
 const backgroundMode = process.argv.includes('--cibyp-headless') || process.argv.includes('--headless');
 if (
   process.versions.electron &&
-  process.platform === 'win32' &&
   !backgroundMode &&
   !process.argv.includes('--tui') &&
   !process.argv.includes('--backend-owner') &&
-  !process.argv.includes('--electron') &&
-  process.env.CIBYP_FORCE_ELECTRON !== '1'
+  (process.argv.includes('--frontend-only') ||
+    (require.main === module &&
+      !process.argv.some((arg) => arg.startsWith('--remote-debugging-port')) &&
+      !process.argv.includes('--legacy-electron-owner') &&
+      process.env.CIBYP_LEGACY_ELECTRON_OWNER !== '1'))
 ) {
-  try {
-    const _v3NodeFs = require('node:fs');
-    const _v3NodePath = require('node:path');
-    const _v3SettingsPath = _v3NodePath.join(app.getPath('userData'), 'data', 'settings.json');
-    if (_v3NodeFs.existsSync(_v3SettingsPath)) {
-      const _v3Parsed = JSON.parse(_v3NodeFs.readFileSync(_v3SettingsPath, 'utf8'));
-      if (_v3Parsed?.theme?.frontend === 'v3') {
-        const rustLauncher = require('./core/rust-launcher');
-        const { root, dir, executable } = rustLauncher.resolveRustPaths(app);
-        const ready =
-          _v3NodeFs.existsSync(executable) &&
-          (app.isPackaged || !rustLauncher.needsRustBuild(dir, executable));
-        if (ready) {
-          const { spawn } = require('node:child_process');
-          const env = { ...process.env, CIBYP_USER_DATA: app.getPath('userData') };
-          delete env.ELECTRON_RUN_AS_NODE;
-          if (app.isPackaged) env.CIBYP_PACKAGED_RESOURCES = process.resourcesPath;
-          const child = spawn(executable, [], {
-            cwd: app.isPackaged ? dir : root,
-            env,
-            stdio: 'ignore',
-            windowsHide: false,
-            detached: true,
-          });
-          child.unref();
-          app.exit(0);
-          return;
-        }
-        rustLauncher
-          .openRustWindow(app)
-          .then(() => app.exit(0))
-          .catch((error) => {
-            console.error('[v3-startup]', error.message);
-            app.exit(1);
-          });
+  const discovery = require('./core/backend-discovery');
+  const readExisting = () =>
+    discovery.readBackend(app.getPath('userData')) ||
+    (resolvedUserData.source === 'custom' ? discovery.readBackend(defaultUserDataPath) : null);
+  const appLauncher = require('./core/app-launcher');
+  const explicitFrontend = appLauncher.parseExplicitFrontend(process.argv);
+  const envFrontend =
+    process.env.CIBYP_FRONTEND === 'v1' || process.env.CIBYP_FRONTEND === 'v2'
+      ? process.env.CIBYP_FRONTEND
+      : '';
+  const attachFrontend = (address, frontendOverride = '') =>
+    require('./frontend-window')
+      .startFrontend(address, {
+        frontend: frontendOverride || explicitFrontend || envFrontend,
+      })
+      .catch((error) => {
+        console.error('[frontend]', error.message);
+        app.exit(1);
+      });
+  if (process.argv.includes('--frontend-only')) {
+    const existing = readExisting();
+    if (existing) {
+      attachFrontend(existing);
+    } else {
+      require('../tui/backend-connect')
+        .ensureBackend(process.argv.slice(app.isPackaged ? 1 : 2))
+        .then((client) => {
+          client.close();
+          const published = readExisting();
+          if (!published) throw new Error('Shared backend discovery file missing');
+          return attachFrontend(published);
+        })
+        .catch((error) => {
+          console.error('[frontend]', error.message);
+          app.exit(1);
+        });
+    }
+    return;
+  }
+  const frontend = appLauncher.readFrontendPreference(app.getPath('userData'), process.argv);
+  const forwardedArgs = process.argv.slice(app.isPackaged ? 1 : 2);
+  require('../tui/backend-connect')
+    .ensureBackend(forwardedArgs)
+    .then(async (client) => {
+      client.close();
+      if (frontend === 'v3' && process.platform === 'win32') {
+        await appLauncher.launchFrontend('v3', {
+          userData: app.getPath('userData'),
+          resources: app.isPackaged ? process.resourcesPath : '',
+        });
+        app.exit(0);
         return;
       }
-    }
-  } catch (error) {
-    console.warn('[v3-startup] Falling back to Electron:', error.message);
-  }
+      const published = readExisting();
+      if (!published) throw new Error('Shared backend discovery file missing');
+      await attachFrontend(published, frontend);
+    })
+    .catch((error) => {
+      console.error('[startup]', error.message);
+      app.exit(1);
+    });
+  return;
 }
 // --headless is also a Chromium switch. Keep the public legacy CLI spelling,
 // but never let Chromium suppress windows subsequently opened by a TUI owner.
@@ -191,13 +216,13 @@ const startupAllowed = require('./core/instance-lock')
     const owner = lease.owner.mode;
     console.error(`[startup] CIBYP ${owner} is already running. Close it before starting ${instanceMode}.`);
     await app.whenReady();
-    if (instanceMode === 'GUI') dialog.showErrorBox('CIBYP 已在运行', `${owner} 已在运行。请先退出，再启动 ${instanceMode}。`);
+    if (instanceMode === 'GUI') dialog.showErrorBox(mainT('main.dialog.alreadyRunningTitle'), mainT('main.dialog.alreadyRunningBody', { owner, mode: instanceMode }));
     setImmediate(() => app.exit(0));
     return false;
   }, async (error) => {
     console.error('[startup] Cannot acquire instance lock:', error.message);
     await app.whenReady();
-    if (instanceMode === 'GUI') dialog.showErrorBox('CIBYP 无法启动', error.message);
+    if (instanceMode === 'GUI') dialog.showErrorBox(mainT('main.dialog.startFailedTitle'), error.message);
     setImmediate(() => app.exit(1));
     return false;
   });
@@ -243,10 +268,6 @@ const { mergeSettings, loadSettings } = require('./settings/merge');
 const { calculateTokenCost } = require('../shared/generated/pricing.cjs');
 const os = require('os');
 const { spawnSync } = require('child_process');
-const { EmailService } = require('./email-service');
-const { FediKittenService } = require('./fedikitten-service');
-const { CibypImService } = require('./cibyp-im-service');
-const { importSpreadsheetFile, exportSpreadsheetFile } = require('./spreadsheet-io');
 const { WebControlService } = require('./backend-webui');
 const { fetchLLMWithRetry, consumeSSEStream, abortAllRequests, abortRequests, DEFAULT_TIMEOUT_MS } = require('./llm-retry');
 const LLMProviders = require('./llm-providers');
@@ -254,15 +275,12 @@ const ocHeaders = require('./opencode-headers');
 const netProxy = require('./net-proxy');
 netProxy.setSystemProxyResolver(url => require('electron').session.defaultSession.resolveProxy(url));
 const updateChecker = require('./update-checker');
-const ESLintService = require('./eslint-service');
-const { BUNDLED_SKILLS } = require('../data/bundled-skills');
-const { importKnowledgeFile } = require('./document-import');
-const { createPresentation } = require('./ppt-maker');
-const { extractWordText, createWordDocument, fillWordTemplate, getWordMetadata, listWordStyles } = require('./word-tools');
-const mathTools = require('./math-tools');
-const tarotTools = require('./tarot-tools');
+const getESLintService = () => require('./eslint-service');
+const getBundledSkills = () => require('../data/bundled-skills').BUNDLED_SKILLS;
+const getMathTools = () => require('./math-tools');
+const getTarotTools = () => require('./tarot-tools');
 const { decodeXmlEntities, encodeXmlEntities } = require('./xml-utils');
-const { recognizeImageWithTesseract, recognizeImageDetailed, disposeOcrEngines } = require('./ocr');
+const getOcr = () => require('./ocr');
 const sandboxRunner = require('./sandbox-runner');
 const { PluginManager } = require('./ds-compat/plugin-manager');
 const {
@@ -271,10 +289,7 @@ const {
   writeTextFileWithEncoding
 } = require('./file-encoding');
 const registerTerminalIpc = require('./terminal-service');
-const registerComputerUseIpc = require('./computer-use-service');
 const registerMcpIpc = require('./mcp-service');
-const registerPlaywrightIpc = require('./browser-service');
-const { registerFfmpegIpc } = require('./ffmpeg-tools');
 const { AutomationManager, normalizeAutomationSettings } = require('./automation/automation-manager');
 const { getAutomationGuide } = require('./automation/guide');
 const { VoiceModelManager } = require('./voice-model-manager');
@@ -297,17 +312,43 @@ const windowSecurity = createWindowSecurity({
 });
 app.on('web-contents-created', (_event, contents) => windowSecurity.protectWebContents(contents));
 const remoteBackend = require('./core/remote-backend').createRemoteBackend();
+const toolLocation = require('./vm/tool-location');
+const CODEOSS_FILE_CHANNELS = new Set(['fs:readFile', 'fs:writeFile', 'fs:createFile']);
 const ipcMain = createIpcRouter(electronIpcMain, {
   validateSender: windowSecurity.validateSender,
   routeHandler: (channel, handler) => {
     const routed = ROUTE_CHANNELS.has(channel) ? createRoutedHandler(channel, handler, { getVmService: () => vmService, isLocationVm: () => vmLocationActive(), getSettings: () => settings }) : handler;
-    return remoteBackend.route(channel, (event, ...args) => require('./vm/tool-location').withToolLocation(() => vmService, async () => {
-      const editorResult = codeOSSService ? await codeOSSService.interceptFile(channel, args) : null;
-      return editorResult === null ? routed(event, ...args) : editorResult;
+    const interceptsCodeOSS = CODEOSS_FILE_CHANNELS.has(channel);
+    return remoteBackend.route(channel, (event, ...args) => toolLocation.withToolLocation(() => vmService, () => {
+      if (!interceptsCodeOSS || !codeOSSService?.started) return routed(event, ...args);
+      return codeOSSService.interceptFile(channel, args).then((editorResult) =>
+        editorResult === null ? routed(event, ...args) : editorResult,
+      );
     }));
   },
 });
 const __ipcHandlers = ipcMain.originalHandlers;
+function registerLazyIpc(channels, registerFn) {
+  let loaded = false;
+  let value;
+  const ensure = () => {
+    if (!loaded) {
+      loaded = true;
+      for (const ch of channels) ipcMain.removeHandler(ch);
+      value = registerFn();
+    }
+    return value;
+  };
+  for (const ch of channels) {
+    ipcMain.handle(ch, (event, ...args) => {
+      ensure();
+      const real = __ipcHandlers.get(ch);
+      if (!real) throw new Error(`Lazy IPC handler missing for channel: ${ch}`);
+      return real(event, ...args);
+    });
+  }
+  return { ensure, isLoaded: () => loaded, get: () => value };
+}
 ipcMain.handle('backend:remote-connect', (event, options) => remoteBackend.connect(event.sender, options));
 ipcMain.handle('backend:remote-disconnect', event => remoteBackend.disconnect(event.sender));
 ipcMain.handle('backend:remote-status', event => remoteBackend.status(event.sender));
@@ -344,9 +385,47 @@ const detachWindowSink = eventBus.addSink(
   eventBus.createWindowSink(() => mainWindow && !mainWindow.isDestroyed() && !remoteBackend.has(mainWindow.webContents) ? mainWindow : null),
 );
 
-const emailService = new EmailService();
-const fedikittenService = new FediKittenService();
-const cibypImService = new CibypImService();
+let _emailService = null;
+const getEmailService = () => (_emailService ||= new (require('./email-service').EmailService)());
+let _fedikittenService = null;
+const getFedikittenService = () => {
+  if (!_fedikittenService) {
+    const { FediKittenService } = require('./fedikitten-service');
+    _fedikittenService = new FediKittenService();
+    _fedikittenService.fileAccess = toolFiles;
+  }
+  return _fedikittenService;
+};
+let _cibypImService = null;
+let _cibypImConfigured = false;
+function hasCibypImLegacyData(cfg) {
+  return CIBYP_IM_SENSITIVE_KEYS.some((k) => {
+    const v = cfg[k];
+    if (v == null) return false;
+    if (Array.isArray(v)) return v.length > 0;
+    if (typeof v === 'object') return Object.keys(v).length > 0;
+    return Boolean(v);
+  });
+}
+const getCibypImService = () => {
+  if (!_cibypImService) {
+    const { CibypImService } = require('./cibyp-im-service');
+    _cibypImService = new CibypImService();
+    _cibypImService.fileAccess = toolFiles;
+  }
+  if (!_cibypImConfigured) {
+    _cibypImConfigured = true;
+    try {
+      const cfg = settings.cibypIm || {};
+      const hasLegacyPlaintext = hasCibypImLegacyData(cfg);
+      _cibypImService.configure(cibypImUnsealConfig(cfg));
+      if (hasLegacyPlaintext) saveCibypImState(true);
+    } catch (e) {
+      console.error('[CIBYP-IM] init failed:', e.message);
+    }
+  }
+  return _cibypImService;
+};
 const webControlService = new WebControlService();
 // 语音模型运行时下载管理器（不自动下载；aria2 优先，失败回退普通下载）
 const voiceModelManager = new VoiceModelManager({ app, getSettings: () => settings });
@@ -359,7 +438,7 @@ voiceModelManager.on('done', (e) => {
   try { publishEvent('resources:voiceModels:progress', { modelId: e?.modelId, phase: 'done', percent: 100 }); } catch (_) {}
 });
 voiceModelManager.on('error', (e) => {
-  try { publishEvent('resources:voiceModels:progress', { modelId: e?.modelId, phase: 'error', error: e?.error || '下载失败' }); } catch (_) {}
+  try { publishEvent('resources:voiceModels:progress', { modelId: e?.modelId, phase: 'error', error: e?.error || mainT('main.error.downloadFailed') }); } catch (_) {}
 });
 // 可选运行时组件按需下载管理器（Code-OSS / FFmpeg / OCR / Tor / CJK 字体，支持中国高速镜像）
 const runtimeComponents = new RuntimeComponentsManager({
@@ -368,15 +447,22 @@ const runtimeComponents = new RuntimeComponentsManager({
   aria2Manager,
   onInstalled: (id) => {
     if (id === 'ffmpeg') {
-      try { require('./ffmpeg-tools').resetBinaryCache(); } catch (_) {}
+      try {
+        if (require.cache[require.resolve('./ffmpeg-tools')]) {
+          require('./ffmpeg-tools').resetBinaryCache();
+        }
+      } catch (_) {}
     } else if (id === 'ocr') {
-      try { require('./ocr').resetOcrEngineCaches(); } catch (_) {}
+      try {
+        if (require.cache[require.resolve('./ocr')]) {
+          require('./ocr').resetOcrEngineCaches();
+        }
+      } catch (_) {}
     } else if (id === 'codeoss') {
       try { codeOSSService?.refreshRuntime(); } catch (_) {}
     }
   },
 });
-try { require('./ffmpeg-tools').setManagedFfmpegDir(runtimeComponents.ffmpegDir()); } catch (_) {}
 runtimeComponents.on('progress', (p) => {
   try { publishEvent('resources:components:progress', p); } catch (_) {}
 });
@@ -384,7 +470,7 @@ runtimeComponents.on('done', (e) => {
   try { publishEvent('resources:components:progress', { componentId: e?.componentId, phase: 'done', percent: 100 }); } catch (_) {}
 });
 runtimeComponents.on('error', (e) => {
-  try { publishEvent('resources:components:progress', { componentId: e?.componentId, phase: 'error', error: e?.error || '下载失败' }); } catch (_) {}
+  try { publishEvent('resources:components:progress', { componentId: e?.componentId, phase: 'error', error: e?.error || mainT('main.error.downloadFailed') }); } catch (_) {}
 });
 // 虚拟机沙盒（CIBYP-VM-OS / QEMU）：资源按需下载（aria2），不进安装包
 const vmService = new VmService({
@@ -395,10 +481,8 @@ const vmService = new VmService({
   aria2: aria2Manager,
   safeStorage,
 });
-const toolDialog = require('./vm/vm-file-dialog').createVmFileDialog({ ipcMain, dialog, getVmService: () => vmService, getTheme: () => settings.theme, getMainWindow: () => mainWindow });
+const toolDialog = require('./vm/vm-file-dialog').createVmFileDialog({ ipcMain, dialog, getVmService: () => vmService, getTheme: () => settings.theme, getMainWindow: () => mainWindow, getLanguage: () => settings?.language || 'zh-CN' });
 const toolFiles = require('./vm/tool-files').createToolFiles({ fs, getVmService: () => vmService });
-fedikittenService.fileAccess = toolFiles;
-cibypImService.fileAccess = toolFiles;
 // App 工作区基目录也纳入宿主→VM 映射（用户自定义 vm.workspaceRoot 时二者会分离）
 
 /** 向 Splash 与主窗口广播 VM 事件（任一不存在则跳过） */
@@ -569,7 +653,7 @@ function markActiveHistoriesCrashed(sinceMs) {
         if (!data || typeof data !== 'object') continue;
         if (!ACTIVE_SESSION_STATUSES.has(data.status)) continue;
         data.status = 'crashed';
-        data.lastError = data.lastError || '应用异常退出，会话被中断';
+        data.lastError = data.lastError || mainT('main.error.abnormalExit');
         saveJSON(full, data, false);
         fixed++;
       } catch { /* 单个文件损坏不阻断清扫 */ }
@@ -584,7 +668,7 @@ const memoryPath = path.join(dataDir, 'memory.json');
 // 桥接给插件（dsh-context-doctor 等运行时读取）。
 const pluginSkillsProvider = () => {
   const list = [];
-  for (const s of Object.values(BUNDLED_SKILLS || {})) {
+  for (const s of Object.values(getBundledSkills() || {})) {
     if (s && s.name) {
       list.push({ name: s.name, description: s.description || '', source: 'bundled', provider: 'bundled', content: s.prompt || '' });
     }
@@ -622,7 +706,7 @@ const dsTransportRequest = (channel, payload, timeoutMs, signal) => {
   if (ownerTransport.handles(channel)) return ownerTransport.request(channel, payload, timeoutMs, signal);
   return new Promise((resolve, reject) => {
     const id = payload && (payload.id || payload.requestId);
-    if (!id) { reject(new Error('transport 请求缺少 id')); return; }
+    if (!id) { reject(new Error(mainT('main.error.missingTransportId'))); return; }
     const settle = (outcome) => { clearTimeout(timer); if (signal) signal.removeEventListener('abort', onAbort); resolve(outcome); };
     const onAbort = () => { dsRequestPending.delete(id); settle('cancelled'); };
     const timer = setTimeout(() => { dsRequestPending.delete(id); settle('cancelled'); }, timeoutMs || 300000);
@@ -761,11 +845,11 @@ function cibypImSealState(stateObj) {
 }
 
 function saveCibypImState(immediate = false) {
-  if (!cibypImService) return;
+  if (!_cibypImService) return;
   const apply = () => {
     _cibypImSaveTimer = null;
     try {
-      const sealed = cibypImSealState(cibypImService.getExportedConfig());
+      const sealed = cibypImSealState(_cibypImService.getExportedConfig());
       const next = { ...(settings.cibypIm || {}), ...sealed };
       for (const k of CIBYP_IM_SENSITIVE_KEYS) delete next[k]; // 清除旧明文
       settings.cibypIm = next;
@@ -784,15 +868,9 @@ function saveCibypImState(immediate = false) {
 }
 
 function cibypImConfigureFromSettings() {
-  try {
-    const cfg = settings.cibypIm || {};
-    const hasLegacyPlaintext = CIBYP_IM_SENSITIVE_KEYS.some((k) => cfg[k] !== undefined);
-    cibypImService.configure(cibypImUnsealConfig(cfg));
-    // 旧版明文残留：立即密封落盘，缩短明文暴露窗口
-    if (hasLegacyPlaintext) saveCibypImState(true);
-  } catch (e) {
-    console.error('[CIBYP-IM] init failed:', e.message);
-  }
+  const cfg = settings.cibypIm || {};
+  if (!hasCibypImLegacyData(cfg) && !(typeof cfg.vault === 'string' && cfg.vault)) return;
+  getCibypImService();
 }
 
 
@@ -803,6 +881,7 @@ const { DEFAULT_SETTINGS } = require('./settings/defaults')({
 });
 
 let settings = loadSettings(DEFAULT_SETTINGS, loadJSON(settingsPath, {}), loadJSON(path.join(path.dirname(settingsPath), 'tui-preferences.json'), {}));
+_mainI18n.setLanguage(settings.language);
 if (settings.workspace?.baseDir && typeof settings.workspace.baseDir === 'string' && settings.workspace.baseDir.trim()) {
   const customWsDir = path.resolve(settings.workspace.baseDir.trim());
   if (!require('./core/data-dir-config').hasSymlinkInChain(customWsDir)) {
@@ -837,7 +916,7 @@ if (settings.llm.opencodeVersion === undefined) settings.llm.opencodeVersion = n
     const isZenGo = settings.llm.provider === 'opencode-zen' || settings.llm.provider === 'opencode-go';
     settings.llm.pool.push({
       id: 'pool-' + Date.now().toString(36),
-      label: settings.llm.model || '默认模型',
+      label: settings.llm.model || mainT('main.error.defaultModel'),
       provider: settings.llm.provider || 'openai-compat',
       apiUrl: settings.llm.apiUrl || '',
       apiKey: isZenGo ? (settings.llm.zenApiKey || settings.llm.apiKey || '') : (settings.llm.apiKey || ''),
@@ -869,7 +948,7 @@ function projectActivePoolEntry() {
       const isZenGo = llm.provider === 'opencode-zen' || llm.provider === 'opencode-go';
       pool.push({
         id: 'pool-' + Date.now().toString(36),
-        label: llm.model || '默认模型',
+        label: llm.model || mainT('main.error.defaultModel'),
         provider: llm.provider || 'openai-compat',
         apiUrl: llm.apiUrl || '',
         apiKey: isZenGo ? (llm.zenApiKey || llm.apiKey || '') : (llm.apiKey || ''),
@@ -1004,6 +1083,16 @@ ipcMain.handle('codeoss:language', (_, params, workspace) => {
 ipcMain.handle('codeoss:version', () => require('../../integrations/codeoss/runtime-lock.json').vscodeVersion);
 ipcMain.handle('codeoss:changes', (_, action = 'list', id) => codeOSSService.request('ide.changes', { action, id }));
 let appTray = null;
+let nativeTray = null;
+let nativeTrayStarting = false;
+
+function publishTrayState() {
+  try {
+    eventBus?.publish('tray:state', {
+      managed: Boolean(nativeTray?.isRunning?.() || (appTray && !appTray.isDestroyed?.())),
+    });
+  } catch {}
+}
 let skillEditorWindow = null;
 let automationEditorWindow = null;
 let isQuitting = false;
@@ -1696,8 +1785,95 @@ function showWindowFromTray() {
  * 右键菜单：显示主窗口 / 退出
  */
 function createAppTray() {
+  if (!process.versions.electron) {
+    if (
+      nativeTray ||
+      nativeTrayStarting ||
+      isQuitting ||
+      !backendReady ||
+      process.env.CIBYP_NO_GUI === '1' ||
+      process.env.CIBYP_DISABLE_NATIVE_TRAY === '1' ||
+      settings.trayEnabled === false
+    ) {
+      return;
+    }
+    const { hasGraphicalEnvironment } = require('./core/graphical-environment');
+    const { createNativeTray } = require('./core/native-tray');
+    nativeTrayStarting = true;
+    hasGraphicalEnvironment()
+      .then((ok) => {
+        nativeTrayStarting = false;
+        if (!ok || nativeTray || isQuitting || settings.trayEnabled === false) {
+          publishTrayState();
+          return;
+        }
+        const created = createNativeTray({
+          onClick: () => openDesktopView(),
+          onAction: (id) => {
+            if (id === 'open-gui') {
+              openDesktopView();
+            } else if (id === 'open-webui') {
+              const status = webControlService.status();
+              if (status.running && status.url) {
+                try {
+                  const parsed = new URL(
+                    status.url.replace('0.0.0.0', '127.0.0.1').replace('[::]', '127.0.0.1'),
+                  );
+                  if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+                    const { spawn } = require('node:child_process');
+                    const cmd =
+                      process.platform === 'win32'
+                        ? ['rundll32.exe', ['url.dll,FileProtocolHandler', parsed.href]]
+                        : process.platform === 'darwin'
+                          ? ['/usr/bin/open', [parsed.href]]
+                          : ['xdg-open', [parsed.href]];
+                    const opener = spawn(cmd[0], cmd[1], {
+                      detached: true,
+                      stdio: 'ignore',
+                      windowsHide: true,
+                    });
+                    opener.once('error', () => {});
+                    opener.unref();
+                  }
+                } catch {}
+              }
+            } else if (id === 'toggle-voice-wake') {
+              const next = !(settings.voice && settings.voice.wakeEnabled);
+              if (voiceIpc) {
+                voiceIpc.setWakeEnabled(next).catch(() => {});
+              } else if (settings.voice) {
+                settings.voice.wakeEnabled = next;
+                try { saveJSON(settingsPath, settings); } catch {}
+              }
+              broadcastSettingsChanged();
+              rebuildTrayMenu();
+            } else if (id === 'reset-css') {
+              resetCustomGlobalCss();
+            } else if (id === 'quit') {
+              try { eventBus?.publish('backend:shutting-down', { reason: 'tray-quit' }); } catch {}
+              isQuitting = true;
+              setTimeout(() => app.quit(), 50);
+            }
+          },
+          onExit: () => {
+            if (nativeTray === created) nativeTray = null;
+            publishTrayState();
+          },
+        });
+        if (created) {
+          nativeTray = created;
+          rebuildTrayMenu();
+        }
+        publishTrayState();
+      })
+      .catch(() => {
+        nativeTrayStarting = false;
+        publishTrayState();
+      });
+    return;
+  }
   if (appTray) return;
-  if (!process.versions.electron || isQuitting) return;
+  if (isQuitting) return;
   if (HEADLESS ? !backendReady || (vmRuntimeGate.required && !vmRuntimeGate.ready && !vmRuntimeGate.failed) : !mainWindowShownOnce) return;
   if (splashWindow && !splashWindow.isDestroyed()) return;
   // 托盘图标：按 Electron/macOS 官方规范处理尺寸。
@@ -1738,6 +1914,7 @@ function createAppTray() {
     appTray = new Tray(trayIcon);
   }
   appTray.setToolTip('Could I Be Your Partner');
+  publishTrayState();
 
   appTray.setContextMenu(buildTrayMenu());
 
@@ -1753,16 +1930,12 @@ function createAppTray() {
 }
 
 function buildTrayMenu() {
-  const labels = settings.language === 'de'
-    ? ['GUI öffnen', 'WebUI öffnen', 'Sprachaktivierung', 'Beenden', 'Standard-CSS wiederherstellen']
-    : settings.language === 'en'
-      ? ['Open GUI', 'Open WebUI', 'Voice wake-up', 'Quit', 'Reset default CSS']
-      : ['打开 GUI', '打开 WebUI', '语音唤醒', '退出', '恢复默认 CSS'];
+  const tLabels = require('./core/native-tray').buildTrayLabels(settings.language);
   return Menu.buildFromTemplate([
-    { label: labels[0], click: () => openDesktopView() },
-    { label: labels[1], enabled: webControlService.running, click: () => { const status = webControlService.status(); if (status.running) shell.openExternal(status.url.replace('0.0.0.0', '127.0.0.1').replace('[::]', '127.0.0.1')).catch(console.error); } },
+    { label: tLabels.openGui, click: () => openDesktopView() },
+    { label: tLabels.openWebUi, enabled: webControlService.running, click: () => { const status = webControlService.status(); if (status.running) shell.openExternal(status.url.replace('0.0.0.0', '127.0.0.1').replace('[::]', '127.0.0.1')).catch(console.error); } },
     {
-      label: labels[2],
+      label: tLabels.voiceWake,
       type: 'checkbox',
       checked: !!(settings.voice && settings.voice.wakeEnabled),
       click: (item) => {
@@ -1776,10 +1949,10 @@ function buildTrayMenu() {
         broadcastSettingsChanged();
       }
     },
-    { label: labels[4], click: () => resetCustomGlobalCss() },
+    { label: tLabels.resetCss, click: () => resetCustomGlobalCss() },
     { type: 'separator' },
     {
-      label: labels[3],
+      label: tLabels.quit,
       click: () => {
         isQuitting = true;
         app.quit();
@@ -1788,17 +1961,44 @@ function buildTrayMenu() {
   ]);
 }
 
-function openDesktopView() {
-  if (!process.versions.electron || isQuitting) return { ok: false, error: 'No graphical environment available' };
+function openDesktopView(options = {}) {
+  if (isQuitting) return { ok: false, error: 'Backend is shutting down' };
+  if (!process.versions.electron) {
+    const frontend = options?.frontend || settings.theme?.frontend || 'v1';
+    require('./core/app-launcher')
+      .launchFrontend(frontend, {
+        userData: app.getPath('userData'),
+        key: options?.key,
+        resources: process.env.CIBYP_PACKAGED_RESOURCES || undefined,
+      })
+      .catch((error) => console.error('[frontend]', error.message));
+    return { ok: true };
+  }
   HEADLESS = false;
   if (!mainWindow || mainWindow.isDestroyed()) { createWindow(); createSplashWindow(); }
   else showWindowFromTray();
+  if (
+    (options?.frontend === 'v1' || options?.frontend === 'v2') &&
+    mainWindow &&
+    !mainWindow.isDestroyed()
+  ) {
+    try { mainWindow.webContents.send('theme:frontend-override', options.frontend); } catch {}
+  }
   return { ok: true };
 }
 
 function rebuildTrayMenu() {
   if (appTray) {
     try { appTray.setContextMenu(buildTrayMenu()); } catch (_) {}
+  }
+  if (nativeTray) {
+    try {
+      nativeTray.updateMenu({
+        language: settings.language,
+        webuiRunning: webControlService.running,
+        voiceWakeEnabled: !!(settings.voice && settings.voice.wakeEnabled),
+      });
+    } catch (_) {}
   }
 }
 
@@ -1901,7 +2101,9 @@ ipcMain.handle('proxy:apply', async (_, proxy) => {
       await aria2Manager.start(proxy);
     }
     // 同步 FediKitten 服务代理（主进程 fetch 需要独立 dispatcher）
-    try { await fedikittenService.refreshProxy(proxy); } catch (e) { console.warn('[Proxy] failed to refresh FediKitten proxy:', e.message); }
+    if (_fedikittenService) {
+      try { await _fedikittenService.refreshProxy(proxy); } catch (e) { console.warn('[Proxy] failed to refresh FediKitten proxy:', e.message); }
+    }
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -1967,7 +2169,9 @@ app.whenReady().then(async () => {
     console.warn('[Proxy] failed to start app proxy:', e.message);
   });
   // 同步 FediKitten 服务代理（主进程 fetch 使用 undici dispatcher）
-  try { fedikittenService.refreshProxy(settings.proxy); } catch (e) { /* 直连回退 */ }
+  if (_fedikittenService) {
+    try { _fedikittenService.refreshProxy(settings.proxy); } catch (e) { /* 直连回退 */ }
+  }
   // OpenCode UA 版本：注入 settings 缓存读写器并后台刷新（走代理，失败静默）
   ocHeaders.setOpenCodeSessionStore(path.join(dataDir, 'opencode-sessions.json'));
   ocHeaders.setOpenCodeVersionStore({
@@ -2177,9 +2381,9 @@ function updateAppSettings(newSettings) {
   const previousWebConfig = JSON.stringify(settings.webControl || {});
   const previousTorConfig = JSON.stringify(settings.remote?.tor || {});
   const tokenPolicy = require('../shared/token-policy');
-  const patch = tokenPolicy.migratePatch(newSettings);
+  const patch = { ...newSettings };
   if (patch.decision) patch.decision = prepareDecisionPatch(settings.decision, patch.decision);
-  settings = tokenPolicy.normalize(mergeSettings(settings, patch));
+  settings = require('./settings/merge').mergePreferences(settings, patch);
   settings.decision = normalizeDecisionSettings(settings.decision);
   tokenPolicy.syncActiveEntry(settings, patch);
   if (settings.runtime?.location !== previousLocation) {
@@ -2194,7 +2398,9 @@ function updateAppSettings(newSettings) {
   const newProxyJson = JSON.stringify(settings.proxy || null);
   if (newProxyJson !== prevProxyJson) {
     applyProxySettings(settings.proxy).then(() => {
-      try { fedikittenService.refreshProxy(settings.proxy); } catch { /* ignore */ }
+      if (_fedikittenService) {
+        try { _fedikittenService.refreshProxy(settings.proxy); } catch { /* ignore */ }
+      }
       if (aria2Manager.ready) return aria2Manager.start(settings.proxy);
       return null;
     }).catch((e) => console.warn('[Proxy] failed to apply proxy after settings change:', e.message));
@@ -2354,7 +2560,7 @@ ipcMain.handle('ds:agentsSync', async (_, entries) => {
 // 渲染进程授权/问卷模态框的裁决回传
 ipcMain.handle('ds:approvalRespond', (_, id, outcome) => {
   const settle = dsRequestPending.get(id);
-  if (!settle) return { ok: false, error: 'approval 请求不存在或已超时' };
+  if (!settle) return { ok: false, error: mainT('main.error.approvalNotFound') };
   dsRequestPending.delete(id);
   settle(outcome);
   return { ok: true };
@@ -2364,7 +2570,7 @@ ipcMain.handle('ds:approvalRespond', (_, id, outcome) => {
 ipcMain.handle('automation:list', () => ({ ok: true, tasks: automationManager.list(), server: automationManager.serverInfo() }));
 // 自动化触发设置（设置 → 自动化）：校验 + 持久化 + 热应用（fail-closed）
 ipcMain.handle('automation:updateSettings', async (_, cfg) => {
-  if (!cfg || typeof cfg !== 'object') return { ok: false, error: '参数无效' };
+  if (!cfg || typeof cfg !== 'object') return { ok: false, error: mainT('main.error.invalidParams') };
   const crypto = require('crypto');
   try {
     const cur = normalizeAutomationSettings(settings.automation);
@@ -2372,11 +2578,11 @@ ipcMain.handle('automation:updateSettings', async (_, cfg) => {
     if (typeof cfg.allowNoToken === 'boolean') cur.allowNoToken = cfg.allowNoToken;
     if (cfg.serverPort !== undefined) {
       const p = Number(cfg.serverPort);
-      if (!Number.isInteger(p) || p < 1 || p > 65535) return { ok: false, error: '端口需在 1-65535' };
+      if (!Number.isInteger(p) || p < 1 || p > 65535) return { ok: false, error: mainT('main.error.portRange') };
       cur.serverPort = p;
     }
     if (cfg.tokens !== undefined) {
-      if (!Array.isArray(cfg.tokens)) return { ok: false, error: 'tokens 需为数组' };
+      if (!Array.isArray(cfg.tokens)) return { ok: false, error: mainT('main.error.tokensArray') };
       const knownTaskIds = new Set(automationManager.list().map(t => t.id));
       const next = [];
       for (const t of cfg.tokens) {
@@ -2385,8 +2591,8 @@ ipcMain.handle('automation:updateSettings', async (_, cfg) => {
         if (!value) {
           value = crypto.randomBytes(24).toString('base64url'); // 空值自动生成
         }
-        if (value.length > 128) return { ok: false, error: 'token 值过长（≤128）' };
-        const name = String(t.name || '').trim().slice(0, 64) || '未命名';
+        if (value.length > 128) return { ok: false, error: mainT('main.error.tokenTooLong') };
+        const name = String(t.name || '').trim().slice(0, 64) || mainT('main.error.untitled');
         const expiresAt = (Number.isFinite(Number(t.expiresAt)) && Number(t.expiresAt) > 0)
           ? Math.floor(Number(t.expiresAt)) : 0;
         let scope = 'all';
@@ -2423,7 +2629,7 @@ ipcMain.handle('automation:generateTokenValue', async () => {
 });
 ipcMain.handle('automation:get', (_, id) => {
   const task = automationManager.list().find(t => t.id === id);
-  return task ? { ok: true, task } : { ok: false, error: '任务不存在' };
+  return task ? { ok: true, task } : { ok: false, error: mainT('main.error.taskNotFound') };
 });
 ipcMain.handle('automation:guide', (_, topic) => {
   try { return { ok: true, guide: getAutomationGuide(topic) }; }
@@ -2437,7 +2643,7 @@ ipcMain.handle('automation:delete', (_, id) => { const ok = automationManager.re
 ipcMain.handle('automation:setEnabled', (_, id, enabled) => {
   const task = automationManager.setEnabled(id, !!enabled);
   if (task) publishEvent('automation:changed', {});
-  return task ? { ok: true, task } : { ok: false, error: '任务不存在' };
+  return task ? { ok: true, task } : { ok: false, error: mainT('main.error.taskNotFound') };
 });
 ipcMain.handle('automation:run', async (_, id, params) => {
   try {
@@ -2479,7 +2685,7 @@ ipcMain.handle('automation-editor:open', (_, payload = {}) => {
   }
   automationEditorWindow = new BrowserWindow({
     width: 1240, height: 860, minWidth: 960, minHeight: 660,
-    title: '自动化任务编辑器',
+    title: mainT('main.dialog.automationEditorTitle'),
     frame: false,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     backgroundColor: settings.theme?.backgroundColor || '#f5f7fa',
@@ -2529,6 +2735,7 @@ function broadcastThemeChanged() {
   }
 }
 function broadcastSettingsChanged() {
+  _mainI18n.setLanguage(settings.language);
   automaticMemory.settingsChanged();
   babeRelationship.settingsChanged();
   codeOSSService.syncPersonalization();
@@ -2667,14 +2874,18 @@ registerTerminalIpc({
   getVmService: () => vmService,
   ensureWorkspaceDir: ensureWorkspaceDirSync,
   selectShellBinary: (location) => {
-    const title = ({ en: 'Choose Shell executable', de: 'Shell-Programm auswählen' })[settings.language] || '选择 Shell 二进制';
+    const title = mainT('main.dialog.chooseShellTitle');
     const options = { title, properties: ['openFile'], defaultPath: location === 'vm' ? '/usr/bin' : undefined };
     return location === 'vm' ? toolDialog.showOpenDialogInVM(mainWindow, options) : dialog.showOpenDialog(mainWindow, options);
   }
 });
 
-// ---- FFmpeg / FFprobe 媒体工具集 ----
-registerFfmpegIpc({ ipcMain, getVmService: () => vmService });
+// ---- FFmpeg / FFprobe 媒体工具集（按需懒加载）----
+registerLazyIpc(['ffmpeg:invoke', 'ffmpeg:available'], () => {
+  const ffmpeg = require('./ffmpeg-tools');
+  try { ffmpeg.setManagedFfmpegDir(runtimeComponents.ffmpegDir()); } catch (_) {}
+  ffmpeg.registerFfmpegIpc({ ipcMain, getVmService: () => vmService });
+});
 
 // ---- IPC: Clipboard ----
 // VM 模式：剪贴板必须作用于虚拟机（X11 selection via xclip），不能落到宿主机剪贴板
@@ -2685,7 +2896,7 @@ ipcMain.handle('clipboard:read', async () => {
         const r = await vmService.graphicsController().clipboardGet();
         return { ok: true, content: r.text || '', location: 'vm' };
       } catch (e) {
-        return { ok: false, error: '虚拟机剪贴板不可用: ' + e.message + '（需要图形栈：设置页可一键准备）' };
+        return { ok: false, error: mainT('main.error.vmClipboardUnavailable', { error: e.message }) };
       }
     }
     return { ok: true, content: await clipboard.readText(), location: 'host' };
@@ -2700,7 +2911,7 @@ ipcMain.handle('clipboard:write', async (_, text) => {
         await vmService.graphicsController().clipboardSet(text);
         return { ok: true, location: 'vm' };
       } catch (e) {
-        return { ok: false, error: '虚拟机剪贴板不可用: ' + e.message + '（需要图形栈：设置页可一键准备）' };
+        return { ok: false, error: mainT('main.error.vmClipboardUnavailable', { error: e.message }) };
       }
     }
     await clipboard.writeText(text);
@@ -2710,25 +2921,34 @@ ipcMain.handle('clipboard:write', async (_, text) => {
   }
 });
 
-// ---- Computer Use / 截图 / 系统信息 / shell 打开（实现已拆分）----
-registerComputerUseIpc({
-  ipcMain,
-  getSettings: () => settings,
-  persistSettings,
-  getImagesDir: () => imagesDir,
-  getVmService: () => vmService,
-  ensureWorkspaceDir: ensureWorkspaceDirSync
+// ---- Computer Use / 截图 / 系统信息 / shell 打开（按需懒加载）----
+registerLazyIpc([
+  'computer:permissions', 'computer:requestPermission', 'computer:openPermissionSettings',
+  'computer:listDisplays', 'computer:screenshot', 'computer:mouseMove', 'computer:click',
+  'computer:drag', 'computer:type', 'computer:key', 'computer:scroll', 'computer:cursorPosition',
+  'computer:wait', 'computer:getScreenSize', 'computer:getUITree', 'computer:ocr',
+  'computer:findElement', 'computer:clickElement', 'screenshot:take', 'system:info',
+  'system:network', 'shell:openBrowser', 'shell:openFileExplorer',
+], () => {
+  require('./computer-use-service')({
+    ipcMain,
+    getSettings: () => settings,
+    persistSettings,
+    getImagesDir: () => imagesDir,
+    getVmService: () => vmService,
+    ensureWorkspaceDir: ensureWorkspaceDirSync
+  });
 });
 
 // Host handlers; VM routing executes the same service inside the Linux guest.
-ipcMain.handle('eslint:isLintable', (_, workspacePath) => ({ok:true,lintable:ESLintService.isProjectLintable(workspacePath)}));
-ipcMain.handle('eslint:lint', (_, workspacePath, options) => ESLintService.lintWorkspace(workspacePath,options));
-ipcMain.handle('eslint:lintFile', (_, filePath) => ESLintService.lintSingleFile(filePath));
-ipcMain.handle('eslint:clearCache', (_, workspacePath) => { ESLintService.clearCache(workspacePath); return {ok:true}; });
+ipcMain.handle('eslint:isLintable', (_, workspacePath) => ({ok:true,lintable:getESLintService().isProjectLintable(workspacePath)}));
+ipcMain.handle('eslint:lint', (_, workspacePath, options) => getESLintService().lintWorkspace(workspacePath,options));
+ipcMain.handle('eslint:lintFile', (_, filePath) => getESLintService().lintSingleFile(filePath));
+ipcMain.handle('eslint:clearCache', (_, workspacePath) => { getESLintService().clearCache(workspacePath); return {ok:true}; });
 
 ipcMain.handle('calc:evaluate', async (_, expression) => {
   try {
-    const result = mathTools.evaluateCalcExpression(expression);
+    const result = getMathTools().evaluateCalcExpression(expression);
     return { ok: true, ...result };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -2737,7 +2957,7 @@ ipcMain.handle('calc:evaluate', async (_, expression) => {
 
 ipcMain.handle('calc:factorInteger', async (_, value) => {
   try {
-    return { ok: true, ...mathTools.factorInteger(value) };
+    return { ok: true, ...getMathTools().factorInteger(value) };
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -2745,7 +2965,7 @@ ipcMain.handle('calc:factorInteger', async (_, value) => {
 
 ipcMain.handle('calc:gcdLcm', async (_, values) => {
   try {
-    return { ok: true, ...mathTools.calcGcdLcm(values) };
+    return { ok: true, ...getMathTools().calcGcdLcm(values) };
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -2753,7 +2973,7 @@ ipcMain.handle('calc:gcdLcm', async (_, values) => {
 
 ipcMain.handle('calc:baseConvert', async (_, value, fromBase, toBase) => {
   try {
-    return { ok: true, ...mathTools.convertBase(value, fromBase, toBase) };
+    return { ok: true, ...getMathTools().convertBase(value, fromBase, toBase) };
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -2761,7 +2981,7 @@ ipcMain.handle('calc:baseConvert', async (_, value, fromBase, toBase) => {
 
 ipcMain.handle('calc:factorial', async (_, n) => {
   try {
-    return { ok: true, ...mathTools.calcFactorial(Number(n)) };
+    return { ok: true, ...getMathTools().calcFactorial(Number(n)) };
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -2769,7 +2989,7 @@ ipcMain.handle('calc:factorial', async (_, n) => {
 
 ipcMain.handle('calc:complexMath', async (_, operation, a, b, exponent) => {
   try {
-    return { ok: true, ...mathTools.complexMath(operation, a, b, exponent) };
+    return { ok: true, ...getMathTools().complexMath(operation, a, b, exponent) };
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -2777,7 +2997,7 @@ ipcMain.handle('calc:complexMath', async (_, operation, a, b, exponent) => {
 
 ipcMain.handle('calc:matrixMath', async (_, operation, A, B) => {
   try {
-    return { ok: true, ...mathTools.matrixMath(operation, A, B) };
+    return { ok: true, ...getMathTools().matrixMath(operation, A, B) };
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -2785,7 +3005,7 @@ ipcMain.handle('calc:matrixMath', async (_, operation, A, B) => {
 
 ipcMain.handle('calc:vectorMath', async (_, operation, a, b, c) => {
   try {
-    return { ok: true, ...mathTools.vectorMath(operation, a, b, c) };
+    return { ok: true, ...getMathTools().vectorMath(operation, a, b, c) };
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -2793,7 +3013,7 @@ ipcMain.handle('calc:vectorMath', async (_, operation, a, b, c) => {
 
 ipcMain.handle('calc:solveInequality', async (_, coefficients, relation, variable) => {
   try {
-    return { ok: true, ...mathTools.solveInequality(coefficients, relation, variable) };
+    return { ok: true, ...getMathTools().solveInequality(coefficients, relation, variable) };
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -2801,7 +3021,7 @@ ipcMain.handle('calc:solveInequality', async (_, coefficients, relation, variabl
 
 ipcMain.handle('calc:solveLinearSystem', async (_, A, b) => {
   try {
-    return { ok: true, ...mathTools.solveLinearSystem(A, b) };
+    return { ok: true, ...getMathTools().solveLinearSystem(A, b) };
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -2809,7 +3029,7 @@ ipcMain.handle('calc:solveLinearSystem', async (_, A, b) => {
 
 ipcMain.handle('calc:solvePolynomial', async (_, coefficients) => {
   try {
-    return { ok: true, ...mathTools.solvePolynomial(coefficients) };
+    return { ok: true, ...getMathTools().solvePolynomial(coefficients) };
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -2817,7 +3037,7 @@ ipcMain.handle('calc:solvePolynomial', async (_, coefficients) => {
 
 ipcMain.handle('calc:distributionCalc', async (_, distribution, operation, params, x) => {
   try {
-    return { ok: true, ...mathTools.distributionCalc(distribution, operation, params || {}, x) };
+    return { ok: true, ...getMathTools().distributionCalc(distribution, operation, params || {}, x) };
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -2825,7 +3045,7 @@ ipcMain.handle('calc:distributionCalc', async (_, distribution, operation, param
 
 ipcMain.handle('calc:combinatorics', async (_, operation, n, r, repetition) => {
   try {
-    return { ok: true, ...mathTools.combinatorics(operation, n, r, repetition) };
+    return { ok: true, ...getMathTools().combinatorics(operation, n, r, repetition) };
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -2833,7 +3053,7 @@ ipcMain.handle('calc:combinatorics', async (_, operation, n, r, repetition) => {
 
 ipcMain.handle('calc:fractionBaseConvert', async (_, value, fromBase, toBase, precision) => {
   try {
-    return { ok: true, ...mathTools.fractionBaseConvert(value, fromBase, toBase, precision) };
+    return { ok: true, ...getMathTools().fractionBaseConvert(value, fromBase, toBase, precision) };
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -2930,7 +3150,7 @@ function runJSConfinedWin32(runnerPath, code, cwd, sandboxMode, workspacePath) {
           ? { ok: false, error: parsed.error, sandboxed: true }
           : { ok: true, output: parsed.output, result: parsed.result, sandboxed: true });
       } catch {
-        resolve({ ok: false, error: stderr || stdout || 'runner 输出解析失败' });
+        resolve({ ok: false, error: stderr || stdout || mainT('main.error.runnerParseFailed') });
       }
     });
   });
@@ -2955,7 +3175,7 @@ async function runScriptInVm(script, cwd, interpreter) {
   try {
     if (!vmService.instance || vmService.instance.state !== 'ready') await vmService.start();
     const inst = vmService.instance;
-    if (!inst || inst.state !== 'ready') return { ok: false, error: '虚拟机未就绪', location: 'vm' };
+    if (!inst || inst.state !== 'ready') return { ok: false, error: mainT('main.error.vmNotReady'), location: 'vm' };
     const shared = (settings.runtime || {}).workspaceMode !== 'isolated';
     let syncNote = '';
     const ext = interpreter === 'python' ? 'py' : interpreter === 'node' ? 'js' : 'sh';
@@ -2970,14 +3190,14 @@ async function runScriptInVm(script, cwd, interpreter) {
     if (shared) {
       try {
         const post = await vmService.syncWorkspace({ direction: 'pull', reason: 'post-tool' });
-        if (post && !post.ok && post.error) syncNote += `[工作区同步] ${post.error}\n`;
-      } catch (e) { syncNote += `[工作区同步] ${e.message}\n`; }
+        if (post && !post.ok && post.error) syncNote += mainT('main.error.workspaceSyncNote', { error: post.error });
+      } catch (e) { syncNote += mainT('main.error.workspaceSyncNote', { error: e.message }); }
     }
     const stderr = (syncNote + (r.stderr || '')).trim();
     if (r.ok) return { ok: true, output: r.stdout, stderr, location: 'vm', sandboxed: true };
     return {
       ok: false,
-      error: stderr || `进程退出码 ${r.code}`,
+      error: stderr || mainT('main.error.exitCode', { code: r.code }),
       stderr,
       output: r.stdout,
       code: r.code,
@@ -3021,7 +3241,7 @@ ipcMain.handle('code:runJS', (_, code, cwd, sandboxMode) => {
       else resolve({ ok: true, output });
     });
     runner.send({ code });
-    setTimeout(() => { try { runner.kill(); } catch {} resolve({ ok: false, error: '执行超时' }); }, 30000);
+    setTimeout(() => { try { runner.kill(); } catch {} resolve({ ok: false, error: mainT('main.error.execTimeout') }); }, 30000);
   });
 });
 
@@ -3057,7 +3277,7 @@ ipcMain.handle('code:runNodeJS', (_, code, cwd, sandboxMode) => {
       else resolve({ ok: true, output });
     });
     runner.send({ code });
-    setTimeout(() => { try { runner.kill(); } catch {} resolve({ ok: false, error: '执行超时' }); }, 30000);
+    setTimeout(() => { try { runner.kill(); } catch {} resolve({ ok: false, error: mainT('main.error.execTimeout') }); }, 30000);
   });
 });
 
@@ -3104,7 +3324,7 @@ ipcMain.handle('code:runPython', (_, script, cwd, sandboxMode) => {
     let idx = 0;
     const attempt = () => {
       if (idx >= candidates.length) {
-        finish({ ok: false, error: '未找到 Python，请安装 python3 后重试' });
+        finish({ ok: false, error: mainT('main.error.pythonNotFound') });
         return;
       }
       const bin = candidates[idx++];
@@ -3146,13 +3366,13 @@ async function generateImage(prompt, workspacePath, portrait=false) {
     const imageGen = require('./image-gen');
     const g = imageGen.normalizeImageGenConfig(settings.imageGen);
     if (portrait) g.n = 1;
-    if (!g.apiUrl) return { ok: false, error: '请先在设置中配置生图 API URL' };
-    if (!g.model) return { ok: false, error: '请先在设置中配置生图模型名称' };
+    if (!g.apiUrl) return { ok: false, error: mainT('main.error.imageApiMissing') };
+    if (!g.model) return { ok: false, error: mainT('main.error.imageModelMissing') };
 
     resetDailyUsageIfNeeded();
     const maxImages = g.dailyMaxImages || 0;
     if (maxImages > 0 && g.dailyImagesUsed >= maxImages) {
-      return { ok: false, error: '已达到今日生图上限，请明天再试' };
+      return { ok: false, error: mainT('main.error.imageDailyLimit') };
     }
 
     let req;
@@ -3179,7 +3399,7 @@ async function generateImage(prompt, workspacePath, portrait=false) {
     const parsed = await imageGen.extractImages(req.kind, response, g);
     if (!parsed.images || parsed.images.length === 0) {
       console.error(`[IMG ${logTs()}] ✗ ${response.status} (${Date.now() - imgStartedAt}ms) provider=${g.provider} model=${g.model}: ${parsed.error || 'no valid image returned'}`);
-      return { ok: false, error: parsed.error || '生图APIno valid image returned' };
+      return { ok: false, error: parsed.error || mainT('main.error.imageNoValid') };
     }
 
     if (portrait) {
@@ -3252,7 +3472,7 @@ require('./ipc/resources')({
 // ---- IPC: 决策模型（System One）----
 ipcMain.handle('decision:call', async (_, payload = {}) => {
   try {
-    if (payload.usage && !decisionService.enabledFor(payload.usage)) return { ok: false, error: '该用途未启用' };
+    if (payload.usage && !decisionService.enabledFor(payload.usage)) return { ok: false, error: mainT('main.error.usageDisabled') };
     return await decisionService.call(payload.state, payload.questions, {
       sessionKey: payload.sessionKey,
       assets: payload.assets,
@@ -3262,25 +3482,25 @@ ipcMain.handle('decision:call', async (_, payload = {}) => {
 });
 ipcMain.handle('decision:noul', async (_, payload = {}) => {
   try {
-    if (payload.usage && !decisionService.enabledFor(payload.usage)) return { value: null, error: '该用途未启用' };
+    if (payload.usage && !decisionService.enabledFor(payload.usage)) return { value: null, error: mainT('main.error.usageDisabled') };
     return await decisionService.noul(payload.state, payload.instructions, payload);
   } catch (e) { return { value: null, error: e.message }; }
 });
 ipcMain.handle('decision:choice', async (_, payload = {}) => {
   try {
-    if (payload.usage && !decisionService.enabledFor(payload.usage)) return { value: null, error: '该用途未启用' };
+    if (payload.usage && !decisionService.enabledFor(payload.usage)) return { value: null, error: mainT('main.error.usageDisabled') };
     return await decisionService.choice(payload.state, payload.instructions, payload.criteria, payload);
   } catch (e) { return { value: null, error: e.message }; }
 });
 ipcMain.handle('decision:score', async (_, payload = {}) => {
   try {
-    if (payload.usage && !decisionService.enabledFor(payload.usage)) return { value: null, error: '该用途未启用' };
+    if (payload.usage && !decisionService.enabledFor(payload.usage)) return { value: null, error: mainT('main.error.usageDisabled') };
     return await decisionService.score(payload.state, payload.instructions, payload.criteria, payload);
   } catch (e) { return { value: null, error: e.message }; }
 });
 ipcMain.handle('decision:box', async (_, payload = {}) => {
   try {
-    if (payload.usage && !decisionService.enabledFor(payload.usage)) return { value: null, error: '该用途未启用' };
+    if (payload.usage && !decisionService.enabledFor(payload.usage)) return { value: null, error: mainT('main.error.usageDisabled') };
     return await decisionService.box(payload.state, payload.instructions, payload.assets, payload);
   } catch (e) { return { value: null, error: e.message }; }
 });
@@ -3390,7 +3610,7 @@ ipcMain.handle('web:fetch', async (_, input) => {
 ipcMain.handle('web:offscreenSnapshotOCR', async (_, options = {}) => {
   if (vmLocationActive()) {
     try {
-      const page = await pwService.renderVm(options);
+      const page = await pwLazy.ensure().renderVm(options);
       const { runGuestTool } = require('./vm/vm-tool-runtime');
       const ocr = await runGuestTool(vmService, 'ocr:recognize', [page.screenshotPath], { read: [0] });
       if (!ocr.ok) return ocr;
@@ -3421,7 +3641,7 @@ ipcMain.handle('web:offscreenSnapshotOCR', async (_, options = {}) => {
       const targetDir = workspacePath && fs.existsSync(workspacePath) ? workspacePath : imagesDir;
       const imgPath = await saveOffscreenShot(offscreenWindow, () => targetDir, 'offscreen');
 
-      const ocrText = imgPath ? await recognizeImageWithTesseract(imgPath) : '';
+      const ocrText = imgPath ? await getOcr().recognizeImageWithTesseract(imgPath) : '';
       const pageMeta = await offscreenWindow.webContents.executeJavaScript(`({
         title: document.title || '',
         url: location.href || '',
@@ -3447,7 +3667,7 @@ ipcMain.handle('web:offscreenSnapshotOCR', async (_, options = {}) => {
 
 ipcMain.handle('web:offscreenRenderedContent', async (_, options = {}) => {
   if (vmLocationActive()) {
-    try { const page = await pwService.renderVm(options); return { ok: true, ...page, requestedUrl: options.url, finalUrl: page.url, renderedText: page.text, renderedHtml: options.includeHtml === false ? '' : page.html }; }
+    try { const page = await pwLazy.ensure().renderVm(options); return { ok: true, ...page, requestedUrl: options.url, finalUrl: page.url, renderedText: page.text, renderedHtml: options.includeHtml === false ? '' : page.html }; }
     catch (error) { return { ok: false, location: 'vm', error: error.message }; }
   }
   const targetUrl = String(options.url || '').trim();
@@ -3507,7 +3727,7 @@ ipcMain.handle('web:offscreenRenderedContent', async (_, options = {}) => {
 
 // ---- IPC: Tarot ----
 const entropyPools = new (require('./services/entropy-pool').EntropyPools)({
-  getSettings: () => settings, hardware: tarotTools.getTrngDraw,
+  getSettings: () => settings, hardware: (...args) => getTarotTools().getTrngDraw(...args),
 });
 
 ipcMain.handle('app:is-no-tarot-build', () => {
@@ -3524,9 +3744,10 @@ ipcMain.handle('tarot:draw', async (_, options) => {
   try {
     const appPath = app.getAppPath();
     if (fs.existsSync(path.join(appPath, '.no-tarot'))) {
-      return { ok: false, error: '塔罗牌功能在此版本中已被禁用' };
+      return { ok: false, error: mainT('main.error.tarotDisabled') };
     }
   } catch {}
+  const tarotTools = getTarotTools();
   try {
     // Support both old single-card (no args) and new spread (options.spread)
     const spreadId = (options && typeof options === 'object') ? (options.spread || 'single') : 'single';
@@ -3552,7 +3773,7 @@ ipcMain.handle('tarot:draw', async (_, options) => {
       spread: { id: spread.id, name: spread.name, nameEn: spread.nameEn, description: spread.description, cardCount: spread.cardCount },
       cards: cards.map((card, i) => ({
         ...card,
-        position: spread.positions[i] || { name: `位置${i + 1}`, nameEn: `Position ${i + 1}`, description: '' }
+        position: spread.positions[i] || { name: mainT('main.error.positionLabel', { index: i + 1 }), nameEn: `Position ${i + 1}`, description: '' }
       }))
     };
   } catch (e) {
@@ -3566,7 +3787,7 @@ ipcMain.handle('tarot:draw', async (_, options) => {
       spread: { id: spread.id, name: spread.name, nameEn: spread.nameEn, description: spread.description, cardCount: spread.cardCount },
       cards: cards.map((card, i) => ({
         ...card,
-        position: spread.positions[i] || { name: `位置${i + 1}`, nameEn: `Position ${i + 1}`, description: '' }
+        position: spread.positions[i] || { name: mainT('main.error.positionLabel', { index: i + 1 }), nameEn: `Position ${i + 1}`, description: '' }
       }))
     };
   }
@@ -3585,6 +3806,7 @@ ipcMain.handle('trng:listPorts', async () => {
 
 ipcMain.handle('trng:test', async () => {
   try {
+    const tarotTools = getTarotTools();
     const source = settings.entropy?.source || 'csprng';
     if (source === 'trng') {
       const result = await tarotTools.drawTarotTRNG(settings.entropy || {});
@@ -3609,7 +3831,7 @@ ipcMain.handle('game:trngGetSeed', async () => {
   }
   if (source === 'trng') {
     try {
-      const raw = await tarotTools.getTrngDraw(settings.entropy || {});
+      const raw = await getTarotTools().getTrngDraw(settings.entropy || {});
       // Combine TRNG bits (8 bits: 7 from cardIndex + 1 from isReversed)
       // with 24 bits of CSPRNG to produce a full 32-bit seed.
       const cspNoise = crypto.randomBytes(3);
@@ -3647,7 +3869,7 @@ ipcMain.handle('skill-editor:open', (_, payload = {}) => {
   }
   skillEditorWindow = new BrowserWindow({
     width: 1180, height: 820, minWidth: 880, minHeight: 620,
-    title: 'Skill 编辑器',
+    title: mainT('main.dialog.skillEditorTitle'),
     frame: false,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     backgroundColor: settings.theme?.backgroundColor || '#f5f7fa',
@@ -3675,19 +3897,23 @@ ipcMain.handle('skill-editor:close', () => {
 ipcMain.handle('skill-editor:getSkill', (_, id) => {
   const safeId = String(id || '');
   if (!safeId || !/^[A-Za-z0-9_-]+$/.test(safeId)) {
-    return { ok: false, error: '非法技能ID' };
+    return { ok: false, error: mainT('main.error.invalidSkillId') };
   }
   const userSkill = loadJSON(path.join(skillsDir, `${safeId}.json`), null);
   if (userSkill) return { ok: true, skill: userSkill, readonly: false };
-  const bundled = BUNDLED_SKILLS.find(s => String(s?.id) === safeId);
+  const bundled = getBundledSkills().find(s => String(s?.id) === safeId);
   if (bundled) return { ok: true, skill: bundled, readonly: true };
-  return { ok: false, error: '技能不存在' };
+  return { ok: false, error: mainT('main.error.skillNotFound') };
 });
 
 // llm: explicit dependencies; mutable app state is read through getters.
 const claudeAccounts = require('./ipc/claude')({ ipcMain, dataDir, publishEvent });
 const pluginModels = require('./ds-compat/model-transport').createPluginModels(() => pluginManager.host);
-ipcMain.handle('llm:pluginProviders', async () => ({ ok: true, providers: await pluginModels.providers() }));
+ipcMain.handle('llm:pluginProviders', async () => ({
+  ok: true,
+  providers: pluginManager.hasActiveHost() || pluginManager.plugins.some(plugin => plugin.enabled)
+    ? await pluginModels.providers() : [],
+}));
 app.whenReady().then(() => claudeAccounts.init()).catch(error => console.error('[claude] Credential migration failed:', error.message));
 app.on('before-quit', () => { claudeAccounts.dispose().catch(error => console.error('[claude] Credential cleanup failed:', error.message)); });
 const chatGPTAccounts = new (require('./services/chatgpt-accounts').ChatGPTAccounts)({
@@ -3722,7 +3948,7 @@ ipcMain.handle('chatgpt:import-codex-quota', async (event) => {
     const accountId = (await chatGPTAccounts.status()).activeId;
     if (!accountId) throw new Error('Sign in with ChatGPT first');
     const chosen = await dialog.showOpenDialog(mainWindow, {
-      title: '选择同一 ChatGPT 账号的 Codex auth.json（仅用于读取订阅用量）',
+      title: mainT('main.dialog.chooseCodexAuthTitle'),
       properties: ['openFile'], filters: [{ name: 'Codex auth.json', extensions: ['json'] }],
       defaultPath: path.join(app.getPath('home'), '.codex', 'auth.json'),
     });
@@ -3738,14 +3964,13 @@ ipcMain.handle('chatgpt:import-codex-quota', async (event) => {
 ipcMain.handle('chatgpt:consume-reset', async (event, request) => {
   if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return { ok: false, error: 'Open account settings in the desktop app to use a reset credit' };
   try {
-    const en = settings.language === 'en'; const de = settings.language === 'de';
     return await chatGPTAccounts.consumeReset(request, async ({ account, card }) => {
       const target = card?.title || card?.resetType || 'Codex';
       const expiry = card?.expiresAt ? new Date(card.expiresAt * 1000).toLocaleString(settings.language) : '—';
-      const response = await dialog.showMessageBox(mainWindow, { type: 'question', title: en ? 'Use a quota reset credit?' : de ? 'Kontingent mit einer Karte zurücksetzen?' : '确认使用额度重置卡？',
-        message: en ? 'This uses one earned reset credit.' : de ? 'Dabei wird eine gesammelte Karte verbraucht.' : '此操作会消耗一张已获得的重置卡。',
-        detail: `${account.label}\n${target}\n${en ? 'Expires' : de ? 'Gültig bis' : '到期时间'}: ${expiry}\n${en ? 'The service determines the reset scope. This action cannot be undone.' : de ? 'Der Dienst bestimmt den Umfang. Diese Aktion kann nicht rückgängig gemacht werden.' : '重置范围以服务端为准，操作无法撤销。'}`,
-        buttons: en ? ['Cancel', 'Use one credit'] : de ? ['Abbrechen', 'Eine Karte verwenden'] : ['取消', '使用一张重置卡'], defaultId: 0, cancelId: 0, noLink: true });
+      const response = await dialog.showMessageBox(mainWindow, { type: 'question', title: mainT('main.dialog.resetCreditTitle'),
+        message: mainT('main.dialog.resetCreditMessage'),
+        detail: `${account.label}\n${target}\n${mainT('main.dialog.resetCreditExpires')}: ${expiry}\n${mainT('main.dialog.resetCreditFooter')}`,
+        buttons: [mainT('main.dialog.resetCreditCancel'), mainT('main.dialog.resetCreditUse')], defaultId: 0, cancelId: 0, noLink: true });
       return response.response === 1;
     });
   } catch (error) { return { ok: false, error: error.message }; }
@@ -3773,7 +3998,8 @@ ipcMain.handle('subscription:usage', async (_, options) => {
 });
 const { fetchModelsDevData } = require('./ipc/llm')({
   pluginModels,
-  augmentRequest: (messages, options) => pluginManager.augmentRequest(messages, options),
+  augmentRequest: (messages, options) => pluginManager.augmentRequest(messages, options,
+    options?.cibypAgentStep ? agentRuntime?.sessions.get(options.sessionKey)?.agent.contextManager : undefined),
   chatGPTAccounts,
   claudeAccounts,
   path,
@@ -3967,8 +4193,8 @@ function _migrateAvatarsToFiles() {
 ipcMain.handle('avatar:pickAndEncode', async (_, slot) => {
   try {
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: '选择头像图片',
-      filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'] }],
+      title: mainT('main.dialog.chooseAvatarTitle'),
+      filters: [{ name: mainT('main.dialog.filterImages'), extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'] }],
       properties: ['openFile']
     });
     if (result.canceled || !result.filePaths[0]) return { ok: false };
@@ -4005,7 +4231,7 @@ ipcMain.handle('avatar:encodeFile', async (_, filePath) => {
 
 ipcMain.handle('dialog:pickLocalFiles', async (event, options = {}) => {
   try {
-    const selection = await dialog.showOpenDialog(mainWindow || undefined, { title: options.title || '选择本机文件', filters: options.filters, properties: ['openFile', ...(options.multiple ? ['multiSelections'] : [])] });
+    const selection = await dialog.showOpenDialog(mainWindow || undefined, { title: options.title || mainT('main.dialog.chooseHostFile'), filters: options.filters, properties: ['openFile', ...(options.multiple ? ['multiSelections'] : [])] });
     if (selection.canceled) return { ok: false, canceled: true, paths: [] };
     const files = [];
     for (const source of selection.filePaths) {
@@ -4027,7 +4253,7 @@ ipcMain.handle('dialog:openFile', async (_, options = {}) => {
     if (options.directory && options.allowFiles) properties.push('openDirectory');
     const picker = options.directory && options.hostDirectory === true ? dialog : toolDialog;
     const result = await picker.showOpenDialog(mainWindow, {
-      title: options.title || (options.directory ? '选择文件夹' : '选择文件'),
+      title: options.title || mainT(options.directory ? 'main.dialog.chooseFolder' : 'main.dialog.chooseFile'),
       defaultPath: options.defaultPath,
       filters: options.filters,
       properties
@@ -4043,7 +4269,7 @@ require('./services/frontend-file-picker').registerFrontendFilePicker({ ipcMain,
 ipcMain.handle('dialog:saveFile', async (_, options = {}) => {
   try {
     const result = await toolDialog.showSaveDialog(mainWindow, {
-      title: options.title || '保存文件',
+      title: options.title || mainT('main.dialog.saveFile'),
       defaultPath: options.defaultPath,
       filters: options.filters
     });
@@ -4182,7 +4408,7 @@ async function performUpdateCheck() {
   if (!res.ok || !res.latest) {
     settings.updates.lastCheckedAt = new Date().toISOString();
     persistSettings();
-    return { ok: false, current, error: (res && res.error) || '检查失败' };
+    return { ok: false, current, error: (res && res.error) || mainT('main.error.updateCheckFailed') };
   }
   const updateAvailable = updateChecker.compareVersions(res.latest.version, current) > 0;
   settings.updates.lastCheckedAt = new Date().toISOString();
@@ -4250,8 +4476,8 @@ async function runAutoUpdateCheck() {
     if (!shouldNotifyUpdate() || !Notification.isSupported()) return;
     const latest = res.latest;
     const notif = new Notification({
-      title: `发现新版本 ${latest.version.replace(/^v/i, '')}`,
-      body: `当前 ${res.current.replace(/^v/i, '')}，点击查看更新内容并下载`
+      title: mainT('main.notify.updateFoundTitle', { version: latest.version.replace(/^v/i, '') }),
+      body: mainT('main.notify.updateFoundBody', { current: res.current.replace(/^v/i, '') })
     });
     notif.on('click', () => {
       try {
@@ -4267,7 +4493,7 @@ async function runAutoUpdateCheck() {
 function _babeHistoryMeta(id, data) {
   return {
     id: data.id || id,
-    title: data.title || '未命名对话',
+    title: data.title || mainT('main.error.untitledConversation'),
     createdAt: data.createdAt,
     updatedAt: data.updatedAt,
     messageCount: (data.messages || []).length,
@@ -4294,7 +4520,7 @@ ipcMain.handle('babeHistory:list', () => {
 ipcMain.handle('babeHistory:get', (_, id) => {
   flushPendingHistorySaves();
   const p = dataPath(babeHistoryDir, id, '.json');
-  return _rehydrateHistoryImages(loadJSON(p, null));
+  return _rehydrateHistoryImages(loadJSON(p, null), p);
 });
 
 ipcMain.handle('babeHistory:save', (_, conversation, options) => {
@@ -4310,7 +4536,7 @@ ipcMain.handle('babeHistory:save', (_, conversation, options) => {
 ipcMain.handle('babeHistory:delete', (_, id) => {
   try {
     flushPendingHistorySaves();
-    fs.unlinkSync(dataPath(babeHistoryDir, id, '.json'));
+    require('./services/history-context').remove(fs, dataPath(babeHistoryDir, id, '.json'));
     _removeHistoryIndexEntry(_historyIndexFile('babe', babeHistoryDir), id);
     _deleteHistoryImages(id);
     return { ok: true };
@@ -4393,7 +4619,7 @@ ipcMain.handle('knowledge:importFile', async (_, filePath, workspacePath) => {
   try {
     if (workspacePath && !fs.existsSync(workspacePath)) ensureWorkspaceDirSync(workspacePath);
     const targetDir = workspacePath && fs.existsSync(workspacePath) ? workspacePath : imagesDir;
-    return await importKnowledgeFile(filePath, { readText: readTextWithEncoding, targetDir });
+    return await require('./document-import').importKnowledgeFile(filePath, { readText: readTextWithEncoding, targetDir });
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
@@ -4437,30 +4663,39 @@ ipcMain.handle('fs:saveUploadedFile', (_, fileName, data) => {
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
-// CIBYP-CAS：内建符号/数值计算代数与 2D/3D 绘图引擎（替代 GeoGebra）
-require('./ipc/cas')({
-  ipcMain,
-  getMainWindow: () => mainWindow,
-  publishEvent,
-  fs,
-  path,
-  imagesDir,
-  getVmService: () => vmService,
-  ensureWorkspaceDir: ensureWorkspaceDirSync,
-});
+// CIBYP-CAS：内建符号/数值计算代数与 2D/3D 绘图引擎（按需懒加载）
+registerLazyIpc(
+  ['cas:eval', 'cas:plot', 'cas:slider', 'cas:scene', 'cas:save', 'cas:load', 'cas:export', 'cas:guide'],
+  () => require('./ipc/cas')({
+    ipcMain,
+    getMainWindow: () => mainWindow,
+    publishEvent,
+    fs,
+    path,
+    imagesDir,
+    getVmService: () => vmService,
+    ensureWorkspaceDir: ensureWorkspaceDirSync,
+  }),
+);
 
-// Lean 4：内建高性能沙箱形式化验证服务（本机 / 虚拟机双模式）
-const lean4Ipc = require('./ipc/lean4')({
-  ipcMain,
-  getSettings: () => settings,
-  updateSettings: (patch) => updateAppSettings(patch),
-  getUserDataPath: () => app.getPath('userData'),
-  getVmService: () => vmService,
-  sandboxRunner,
-  publishEvent,
-  ensureWorkspaceDir: ensureWorkspaceDirSync,
-});
-app.on('will-quit', () => { lean4Ipc.service.dispose(); });
+// Lean 4：内建高性能沙箱形式化验证服务（按需懒加载）
+const lean4Lazy = registerLazyIpc(
+  ['lean4:request', 'lean4:status', 'lean4:check', 'lean4:project', 'lean4:install'],
+  () => require('./ipc/lean4')({
+    ipcMain,
+    getSettings: () => settings,
+    updateSettings: (patch) => updateAppSettings(patch),
+    getUserDataPath: () => app.getPath('userData'),
+    getVmService: () => vmService,
+    sandboxRunner,
+    publishEvent,
+    ensureWorkspaceDir: ensureWorkspaceDirSync,
+  }),
+);
+const lean4Ipc = {
+  handleRequest: (...args) => lean4Lazy.ensure().handleRequest(...args),
+};
+app.on('will-quit', () => { lean4Lazy.get()?.service?.dispose(); });
 
 // ---- IPC: Skills Update ----
 ipcMain.handle('skills:update', (_, id, data) => skillStore.update(id, data));
@@ -4468,7 +4703,7 @@ ipcMain.handle('skills:update', (_, id, data) => skillStore.update(id, data));
 // ---- IPC: OCR (tesseract.js) ----
 ipcMain.handle('ocr:recognize', async (_, imagePath) => {
   try {
-    const text = await recognizeImageWithTesseract(imagePath);
+    const text = await getOcr().recognizeImageWithTesseract(imagePath);
     return { ok: true, text };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -4480,7 +4715,7 @@ ipcMain.handle('qr:scan', async (_, imagePath) => {
     const jsQR = require('jsqr');
     const { nativeImage } = require('electron');
     const img = nativeImage.createFromPath(imagePath);
-    if (img.isEmpty()) return { ok: false, error: '无法加载图片，请确认文件路径和格式' };
+    if (img.isEmpty()) return { ok: false, error: mainT('main.error.imageLoadFailed') };
     const { width, height } = img.getSize();
     const bitmap = img.toBitmap(); // BGRA on Windows/Linux
     // Convert BGRA -> RGBA for jsQR
@@ -4492,7 +4727,7 @@ ipcMain.handle('qr:scan', async (_, imagePath) => {
       rgba[i * 4 + 3] = bitmap[i * 4 + 3]; // A
     }
     const code = jsQR(rgba, width, height);
-    if (!code) return { ok: false, error: '未识别到二维码' };
+    if (!code) return { ok: false, error: mainT('main.error.qrNotFound') };
     return { ok: true, data: code.data };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -4512,25 +4747,37 @@ ipcMain.handle('qr:generate', async (_, text, workspacePath, filename) => {
     return { ok: false, error: e.message };
   }
 });
-// downloads: explicit dependencies; mutable app state is read through getters.
-require('./ipc/downloads')({
+// downloads: explicit dependencies; lazy-loaded on first invoke.
+registerLazyIpc([
+  'aria2:start', 'aria2:status', 'aria2:add-uri', 'aria2:tell-status', 'aria2:list-all',
+  'aria2:pause', 'aria2:unpause', 'aria2:cancel', 'aria2:remove-result', 'file:download',
+], () => require('./ipc/downloads')({
   ipcMain,
   aria2Manager,
   getSettings: () => settings,
   path,
   getVmService: () => vmService
-});
+}));
 
-// network: explicit dependencies; mutable app state is read through getters.
-require('./ipc/network')({
+// network: explicit dependencies; lazy-loaded so node:tls stays out of idle startup.
+registerLazyIpc([
+  'net:httpRequest', 'net:httpFormPost', 'net:dnsLookup', 'net:ping', 'net:urlShorten',
+  'net:urlEncodeDecode', 'net:checkSSLCert', 'net:traceroute', 'net:portScan',
+], () => require('./ipc/network')({
   ipcMain,
   path,
   fs,
   getVmService: () => vmService
-});
+}));
 
-// games: explicit dependencies; mutable app state is read through getters.
-require('./ipc/games')({
+// games: explicit dependencies; lazy-loaded on first invoke.
+registerLazyIpc([
+  'sanguosha:open', 'sanguosha:getConfig', 'sanguosha:close', 'sanguosha:aiDecision',
+  'flyingflower:open', 'flyingflower:getConfig', 'flyingflower:close',
+  'undercover:open', 'undercover:getConfig', 'undercover:close',
+  'idiom:open', 'idiom:getConfig', 'idiom:close',
+  'guesscharacter:open', 'guesscharacter:getConfig', 'guesscharacter:close',
+], () => require('./ipc/games')({
   ipcMain,
   BrowserWindow,
   path,
@@ -4543,10 +4790,17 @@ require('./ipc/games')({
   recordTokenUsage,
   persistSettings,
   broadcastUsageChanged
-});
+}));
 
-// cad: explicit dependencies; mutable app state is read through getters.
-require('./ipc/cad')({
+// cad: explicit dependencies; lazy-loaded on first invoke.
+registerLazyIpc([
+  'cipypcad:open', 'cipypcad:confirmClose', 'cipypcad:minimize', 'cipypcad:maximizeToggle',
+  'cipypcad:isMaximized', 'cipypcad:close', 'cipypcad:agentClose', 'cipypcad:runCommand',
+  'cipypcad:runCommands', 'cipypcad:getState', 'cipypcad:getObjectList', 'cipypcad:saveProjectDialog',
+  'cipypcad:loadProjectDialog', 'cipypcad:saveImageDialog', 'cipypcad:saveProject',
+  'cipypcad:loadProject', 'cipypcad:exportDxf', 'cipypcad:importDxfDialog',
+  'cipypcad:getHatchPatterns', 'cipypcad:exportImage',
+], () => require('./ipc/cad')({
   ipcMain,
   BrowserWindow,
   path,
@@ -4554,10 +4808,17 @@ require('./ipc/cad')({
   fs,
   dialog: toolDialog,
   getVmService: () => vmService
-});
+}));
 
-// pcb: explicit dependencies; mutable app state is read through getters.
-require('./ipc/pcb')({
+// pcb: explicit dependencies; lazy-loaded on first invoke.
+registerLazyIpc([
+  'pcbeda:open', 'pcbeda:confirmClose', 'pcbeda:minimize', 'pcbeda:maximizeToggle',
+  'pcbeda:isMaximized', 'pcbeda:close', 'pcbeda:agentClose', 'pcbeda:runCommand',
+  'pcbeda:runCommands', 'pcbeda:getState', 'pcbeda:saveProjectDialog', 'pcbeda:loadProjectDialog',
+  'pcbeda:exportDirDialog', 'pcbeda:saveFileDialog', 'pcbeda:importFileDialog',
+  'pcbeda:saveProject', 'pcbeda:loadProject', 'pcbeda:exportFiles', 'pcbeda:writeFile',
+  'pcbeda:writeFileBase64', 'pcbeda:exportGerber', 'pcbeda:exportTextFile', 'pcbeda:importFile',
+], () => require('./ipc/pcb')({
   ipcMain,
   BrowserWindow,
   path,
@@ -4566,7 +4827,7 @@ require('./ipc/pcb')({
   dialog: toolDialog,
   requireAdmZip,
   getVmService: () => vmService
-});
+}));
 
 // ---- Game Result Reporting ----
 ipcMain.on('game:result', (_, data) => {
@@ -4591,8 +4852,16 @@ const mcpService = registerMcpIpc({
   }
 });
 
-// ---- Playwright 浏览器控制（实现已拆分到 ./browser-service.js）----
-const pwService = registerPlaywrightIpc({
+// ---- Playwright 浏览器控制（实现已拆分到 ./browser-service.js，首次调用按需加载）----
+const pwLazy = registerLazyIpc([
+  'browser:navigate', 'browser:screenshot', 'browser:click', 'browser:type',
+  'browser:getContent', 'browser:evaluate', 'browser:scroll', 'browser:back',
+  'browser:forward', 'browser:refresh', 'browser:wait', 'browser:hover',
+  'browser:select', 'browser:getInfo', 'browser:close',
+  'pw:searchBrowsers', 'pw:browserDialog', 'pw:testLaunch',
+  'pw:getProfileSources', 'pw:copyProfile', 'pw:closeBrowser', 'pw:hideBanner',
+  'avatar-frames:list', 'avatar-frames:get', 'window:avatarPresets',
+], () => require('./browser-service')({
   getVmService: () => vmService,   // 运行位置=虚拟机时，Playwright 通过 CDP 接管 VM 内 Chromium
   ipcMain,
   getSettings: () => settings,
@@ -4606,7 +4875,7 @@ const pwService = registerPlaywrightIpc({
     if (!agentRuntime.walletService) throw Error('WALLET_APP_OWNER_UNAVAILABLE');
     return agentRuntime.walletService;
   }
-});
+}));
 
 // Auto-connect configured MCP servers on startup
 app.whenReady().then(async () => {
@@ -4621,40 +4890,56 @@ app.whenReady().then(async () => {
   // 启动自动化任务调度循环（cron / 通知 / HTTP 信号服务器）
   try { automationManager.start(); } catch (e) { console.warn('[automation] startup failed:', e.message); }
 
-  // serial: explicit dependencies; mutable app state is read through getters.
-  require('./ipc/serial')({
+  // serial: lazy-loaded on first invoke.
+  registerLazyIpc([
+    'serial:listPorts', 'serial:openPort', 'serial:writePort',
+    'serial:readPort', 'serial:closePort', 'serial:setSignals',
+  ], () => require('./ipc/serial')({
     ipcMain
-  });
+  }));
 
-  // documents: explicit dependencies; mutable app state is read through getters.
-  require('./ipc/documents')({
+  // documents: lazy-loaded on first invoke.
+  registerLazyIpc([
+    'office:unpack', 'office:listContents', 'office:repack', 'office:getSlideTexts',
+    'office:setSlideTexts', 'office:wordExtract', 'office:wordApplyTexts', 'office:wordGetStyles',
+    'office:wordFillTemplate', 'word:extractText', 'word:create', 'word:fillTemplate',
+    'word:getMetadata', 'word:listStyles', 'ppt:create', 'spreadsheet:importFile',
+    'spreadsheet:exportFile',
+  ], () => require('./ipc/documents')({
     decodeXmlEntities,
     encodeXmlEntities,
     ipcMain,
-    extractWordText,
-    createWordDocument,
-    fillWordTemplate,
-    getWordMetadata,
-    listWordStyles,
+    extractWordText: (...args) => require('./word-tools').extractWordText(...args),
+    createWordDocument: (...args) => require('./word-tools').createWordDocument(...args),
+    fillWordTemplate: (...args) => require('./word-tools').fillWordTemplate(...args),
+    getWordMetadata: (...args) => require('./word-tools').getWordMetadata(...args),
+    listWordStyles: (...args) => require('./word-tools').listWordStyles(...args),
     fs,
-    createPresentation,
+    createPresentation: (...args) => require('./ppt-maker').createPresentation(...args),
     getSettings: () => settings,
     nativeTheme,
-    importSpreadsheetFile,
-    exportSpreadsheetFile,
+    importSpreadsheetFile: (...args) => require('./spreadsheet-io').importSpreadsheetFile(...args),
+    exportSpreadsheetFile: (...args) => require('./spreadsheet-io').exportSpreadsheetFile(...args),
     ensureWorkspaceDir: ensureWorkspaceDirSync
-  });
+  }));
 
-  require('./ipc/email')({
+  // email: lazy-loaded on first invoke (or auto-start if configured).
+  registerLazyIpc([
+    'email:generateTOTP', 'email:saveTOTPSecret', 'email:verifyTOTP',
+    'email:connect', 'email:disconnect', 'email:send', 'email:fetchNew',
+    'email:startPolling', 'email:stopPolling', 'email:requestApproval',
+    'email:sendConversation',
+  ], () => require('./ipc/email')({
     ipcMain,
-    emailService,
+    emailService: getEmailService(),
     getSettings: () => settings,
     persistSettings,
     getMainWindow: () => mainWindow
-  });
+  }));
 
   ipcMain.handle('fedikitten:getState', async () => {
     try {
+      const fedikittenService = getFedikittenService();
       await fedikittenService.refreshProxy(settings.proxy);
       fedikittenService.configure(settings.fedikitten, settings.proxy);
       return fedikittenService.getState();
@@ -4665,6 +4950,7 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('fedikitten:login', async (_, url, username, password) => {
     try {
+      const fedikittenService = getFedikittenService();
       await fedikittenService.refreshProxy(settings.proxy);
       fedikittenService.configure(settings.fedikitten, settings.proxy);
       const result = await fedikittenService.login({ url, username, password });
@@ -4683,6 +4969,7 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('fedikitten:logout', async () => {
     try {
+      const fedikittenService = getFedikittenService();
       await fedikittenService.refreshProxy(settings.proxy);
       fedikittenService.configure(settings.fedikitten, settings.proxy);
       const result = await fedikittenService.logout();
@@ -4700,6 +4987,7 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('fedikitten:call', async (_, toolName, args) => {
     try {
+      const fedikittenService = getFedikittenService();
       await fedikittenService.refreshProxy(settings.proxy);
       fedikittenService.configure(settings.fedikitten, settings.proxy);
       const result = await fedikittenService.call(toolName, args || {});
@@ -4718,7 +5006,7 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('cibypIm:getState', async () => {
     try {
-      const s = cibypImService.getState();
+      const s = getCibypImService().getState();
       const cfg = settings.cibypIm || {};
       return { ...s, owner: { ownerUsername: cfg.ownerUsername || '', ownerMode: cfg.ownerMode || 'none', pollIntervalSec: cfg.pollIntervalSec || 300 } };
     } catch (e) {
@@ -4728,8 +5016,9 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('cibypIm:login', async (_, url, username, password, forceTakeover) => {
     try {
-      const result = await cibypImService.login({ url, username, password, forceTakeover: !!forceTakeover });
+      const result = await getCibypImService().login({ url, username, password, forceTakeover: !!forceTakeover });
       saveCibypImState(true);
+      syncImOwnerPolling();
       return result;
     } catch (e) {
       saveCibypImState(true); // 登录失败也可能回滚了 active，落盘一次
@@ -4739,9 +5028,10 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('cibypIm:logout', async () => {
     try {
-      const result = await cibypImService.logout();
+      const result = await getCibypImService().logout();
       // 保留身份密钥与会话（重登后可继续解密），仅清除登录态
       saveCibypImState(true);
+      syncImOwnerPolling();
       return result;
     } catch (e) {
       return { ok: false, error: e.message };
@@ -4758,6 +5048,7 @@ app.whenReady().then(async () => {
       if ('pollIntervalSec' in p) next.pollIntervalSec = Math.max(10, Math.min(Number(p.pollIntervalSec) || 300, 3600));
       settings.cibypIm = next;
       persistSettings();
+      syncImOwnerPolling();
       return { ok: true, owner: { ownerUsername: next.ownerUsername || '', ownerMode: next.ownerMode || 'none', pollIntervalSec: next.pollIntervalSec || 300 } };
     } catch (e) {
       return { ok: false, error: e.message };
@@ -4801,12 +5092,12 @@ app.whenReady().then(async () => {
     try {
       const a = { ...(args || {}) };
       if (a.savePath && !toolFiles.active() && !cibypImPathAllowed(a.savePath)) {
-        return { ok: false, error: 'savePath 不在允许的目录内（工作区/用户数据目录）' };
+        return { ok: false, error: mainT('main.error.savePathDisallowed') };
       }
       if (CIBYP_IM_UPLOAD_TOOLS.has(toolName) && a.filePath && !toolFiles.active() && !cibypImReadAllowed(a.filePath)) {
-        return { ok: false, error: 'filePath 不在允许的读取目录内（工作区/下载/临时目录）' };
+        return { ok: false, error: mainT('main.error.filePathDisallowed') };
       }
-      const result = await cibypImService.call(toolName, a);
+      const result = await getCibypImService().call(toolName, a);
       if (result && result.ok === false && typeof result.error === 'string' && result.error.includes('登录已失效')) {
         // service.api 已清除 active；落盘一次即可
         saveCibypImState(true);
@@ -4887,14 +5178,14 @@ app.whenReady().then(async () => {
     const cfg = (settings && settings.cibypIm) || {};
     const owner = String(cfg.ownerUsername || '').trim();
     const mode = cfg.ownerMode || 'none';
-    if (!cibypImService || !cibypImService.active || !owner || mode === 'none') return;
+    if (!_cibypImService || !_cibypImService.active || !owner || mode === 'none') return;
     const intervalMs = (Number(cfg.pollIntervalSec) || 300) * 1000;
     if (Date.now() - imLastPollAt < intervalMs) return;
     imLastPollAt = Date.now();
     try {
-      const r = await cibypImService.getChatLog({ peer: owner, tail: 20, markRead: true });
+      const r = await _cibypImService.getChatLog({ peer: owner, tail: 20, markRead: true });
       if (!r || !r.ok || !Array.isArray(r.messages)) return;
-      const myId = cibypImService.identity && cibypImService.identity.id;
+      const myId = _cibypImService.identity && _cibypImService.identity.id;
       if (!myId) return;
       let processed = 0;
       for (const m of r.messages) {
@@ -4918,12 +5209,24 @@ app.whenReady().then(async () => {
     }
   }
 
-  function startImOwnerPolling() {
+  function syncImOwnerPolling() {
+    const cfg = (settings && settings.cibypIm) || {};
+    const owner = String(cfg.ownerUsername || '').trim();
+    const mode = cfg.ownerMode || 'none';
+    const active = Boolean(_cibypImService && _cibypImService.active && owner && mode !== 'none');
+    if (!active) {
+      if (imPollTimer) {
+        clearInterval(imPollTimer);
+        imPollTimer = null;
+      }
+      return;
+    }
     if (imPollTimer) return;
     imPollTimer = setInterval(() => { imPollTick().catch(() => {}); }, 10000);
+    imPollTimer.unref?.();
     imPollTick().catch(() => {}); // 首轮建基线
   }
-  startImOwnerPolling();
+  syncImOwnerPolling();
 
   const { broadcastWebControlRunning } = require('./ipc/web-control')({
     getMainWindow: () => mainWindow,
@@ -4951,7 +5254,7 @@ app.whenReady().then(async () => {
     artifactFile: path.join(dataDir, 'presented-artifacts.jsonl'),
     interactionPolicy: process.env.CIBYP_AUTO_APPROVE === '1' ? INTERACTION_POLICY.AUTO_APPROVE : INTERACTION_POLICY.PROMPT });
   agentRuntime.entropyPools = entropyPools;
-  nativeSubagents = new (require('./services/native-subagents').NativeSubagents)({ file: path.join(dataDir, 'native-subagents.json'), host: pluginManager.host, getRuntime: () => agentRuntime, sync: syncOwnerAgents });
+  nativeSubagents = new (require('./services/native-subagents').NativeSubagents)({ file: path.join(dataDir, 'native-subagents.json'), getHost: () => pluginManager.host, getRuntime: () => agentRuntime, sync: syncOwnerAgents });
   agentRuntime.onEvent(event => {
     desktopTools.event(event);
     nativeSubagents.event(event);
@@ -5037,7 +5340,13 @@ app.whenReady().then(async () => {
       },
     },
     desktop: openDesktopView,
-    shutdown: () => { setTimeout(() => app.quit(), 100); return { ok: true }; },
+    getTrayManaged: () =>
+      Boolean(nativeTray?.isRunning?.() || nativeTrayStarting || (appTray && !appTray.isDestroyed?.())),
+    shutdown: () => {
+      try { eventBus?.publish('backend:shutting-down', { reason: 'shutdown' }); } catch {}
+      setTimeout(() => app.quit(), 100);
+      return { ok: true };
+    },
   });
   ipcMain.handle('backend:request', (_, method, ...args) => backendDispatch({ method, args }));
   ipcMain.handle('remote:invoke', async (_, method, params) => {
@@ -5053,11 +5362,11 @@ app.whenReady().then(async () => {
     dispatch: backendDispatch, eventBus, token, codeoss: codeOSSWeb,
     desktop: require('./core/desktop-endpoint')({
       desktopTools,
-      avatarPresets: pwService.avatarPresets,
+      avatarPresets: (...args) => pwLazy.ensure().avatarPresets(...args),
       avatarGenerate: prompt => generateImage(prompt, undefined, true),
     }),
   });
-  const address = await backendServer.start();
+  const address = await backendServer.start({ deferRoutes: !process.versions.electron });
   const discovery = require('./core/backend-discovery');
   const activeUserData = app.getPath('userData');
   const unpublishPrimary = discovery.publishBackend(activeUserData, address, token);
@@ -5102,6 +5411,7 @@ app.whenReady().then(async () => {
   // Auto-start email if configured
   if (settings.email.enabled && settings.email.emailUser && settings.email.totpSecret) {
     try {
+      const emailService = getEmailService();
       const emailMode = settings.email.mode || 'send-receive';
       emailService.configure(settings.email);
       const initChain = async () => {
@@ -5204,7 +5514,11 @@ app.on('before-quit', (event) => {
         activeInstanceLease = null;
       } catch { /* ignore */ }
     }
-    try { await disposeOcrEngines(); } catch { /* ignore */ }
+    try {
+      if (require.cache[require.resolve('./ocr')]) {
+        await require('./ocr').disposeOcrEngines();
+      }
+    } catch { /* ignore */ }
     // CIBYP-IM：退出前立即落盘加密状态（ratchet/OPK 变更不丢）
     try { saveCibypImState(true); } catch { /* ignore */ }
     try { await shellJobs.dispose(); } catch (error) { console.error('[shell] Exit cleanup failed:', error); }
@@ -5222,7 +5536,7 @@ app.on('before-quit', (event) => {
       webControlService.stop().catch(() => {});
     }
     // 清理 Playwright 横幅窗口
-    pwService._hidePwBanner();
+    if (pwLazy.isLoaded()) pwLazy.get()._hidePwBanner();
     // 关闭 aria2 子进程（保存会话以便下次恢复未完成下载）
     try { await aria2Manager.shutdown(); } catch {}
     // 清理托盘图标
@@ -5230,6 +5544,11 @@ app.on('before-quit', (event) => {
       try { appTray.destroy(); } catch {}
       appTray = null;
     }
+    if (nativeTray) {
+      try { nativeTray.destroy(); } catch {}
+      nativeTray = null;
+    }
+    publishTrayState();
     // 语音子系统（注销全局热键、关闭隐藏采集窗/语音条、终止推理 worker）
     if (voiceIpc) {
       try { await voiceIpc.dispose(); } catch {}

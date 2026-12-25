@@ -8,7 +8,7 @@
     const containerEl = document.getElementById('terminal-container');
     if (!modal || !tabsEl || !containerEl) return;
     if (typeof window.Terminal === 'undefined') {
-      console.warn('[Terminal] xterm.js 未加载，跳过初始化');
+      console.warn(t('js.15terminalmodal.9f6bc13f'));
       return;
     }
 
@@ -18,8 +18,8 @@
     let dataListenerBound = false;
     let refreshing = null;
     function terminalError(error) {
-      const message = t('ui.terminal.error', '终端操作失败：{error}', { error: error?.message || String(error) });
-      if (window.showMessageModal) window.showMessageModal(message, t('ui.error', '错误'), 'error');
+      const message = t('ui.terminal.error', { error: error?.message || String(error) });
+      if (window.showMessageModal) window.showMessageModal(message, t('ui.error'), 'error');
       else showToast(message, 'error');
     }
     function writeOutput(inst, event) {
@@ -131,12 +131,12 @@
       const tab = document.createElement('div');
       tab.className = 'terminal-tab';
       tab.dataset.terminalId = String(meta.id);
-      const label = meta.lastCommand || `终端 ${meta.id}`;
+      const label = meta.lastCommand || t('v3.fmt.f14cff47', { p0: meta.id });
       const cwdName = meta.cwd ? meta.cwd.split(/[/\\]/).pop() : '';
       tab.innerHTML = `<i class="fa-solid fa-terminal"></i>
         <span class="terminal-tab-label">${escapeHtml(label)}</span>
         ${cwdName ? `<span class="terminal-tab-cwd" title="${escapeHtml(meta.cwd)}">${escapeHtml(cwdName)}</span>` : ''}
-        <button class="terminal-tab-close" title="关闭此终端" type="button"><i class="fa-solid fa-xmark"></i></button>`;
+        <button class="terminal-tab-close" title="${t('js.15terminalmodal.ab30cfb2')}" type="button"><i class="fa-solid fa-xmark"></i></button>`;
       // 点击 tab 本身：切换终端
       tab.addEventListener('click', (e) => {
         if (e.target.closest('.terminal-tab-close')) return; // 关闭按钮单独处理
@@ -175,8 +175,8 @@
         empty = document.createElement('div');
         empty.className = 'terminal-empty';
         empty.innerHTML = `<i class="fa-solid fa-terminal"></i>
-          <p class="terminal-empty-title">暂无终端</p>
-          <p class="terminal-empty-hint">点击右上角 <i class="fa-solid fa-plus"></i> 新建终端，或 Agent 调用终端工具时会自动出现</p>`;
+          <p class="terminal-empty-title">${t('v3.ui.d90fa395')}</p>
+          <p class="terminal-empty-hint">${t('js.15terminalmodal.59db8c51')} <i class="fa-solid fa-plus"></i> ${t('js.15terminalmodal.37005046')} Agent ${t('js.15terminalmodal.b0c54721')}</p>`;
         containerEl.appendChild(empty);
       }
       empty.style.display = 'flex';
@@ -208,7 +208,7 @@
           // 更新现有 tab 的标签
           const tab = tabsEl.querySelector(`.terminal-tab[data-terminal-id="${sid}"]`);
           if (tab) {
-            const label = meta.lastCommand || `终端 ${meta.id}`;
+            const label = meta.lastCommand || t('v3.fmt.f14cff47', { p0: meta.id });
             const labelEl = tab.querySelector('.terminal-tab-label');
             if (labelEl) labelEl.textContent = label;
           }
@@ -305,7 +305,7 @@
         const inst = instances.get(id);
         if (inst) {
           inst.exited = true;
-          try { inst.term.write('\r\n\x1b[33m[终端已退出]\x1b[0m\r\n'); } catch {}
+          try { inst.term.write(t('js.15terminalmodal.0f0792aa')); } catch {}
           const tab = tabsEl.querySelector(`.terminal-tab[data-terminal-id="${id}"]`);
           if (tab) tab.classList.add('terminal-tab-exited');
         }

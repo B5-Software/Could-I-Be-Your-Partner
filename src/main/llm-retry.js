@@ -584,6 +584,7 @@ async function consumeSSEStream(bodyStream, onChunk, requestId, transport = 'ope
     try { processEvent(payload); }
     catch (error) { responseError = 'Invalid provider event: ' + error.message; }
   }
+  const sepRe = /\r?\n\r?\n|\r\r/g;
   while (true) {
     const { done, value, timedOut } = await readWithTimeout();
     if (timedOut) {
@@ -595,11 +596,14 @@ async function consumeSSEStream(bodyStream, onChunk, requestId, transport = 'ope
     buffer += decoder.decode(value, { stream: true });
     if (!wireFormat && buffer.trim()) wireFormat = /^(?:\{|\[)/.test(buffer.trimStart()) ? 'json' : 'sse';
     if (wireFormat === 'json') continue;
+    let pos = 0;
+    sepRe.lastIndex = 0;
     let separator;
-    while ((separator = /\r?\n\r?\n|\r\r/.exec(buffer))) {
-      processBlock(buffer.slice(0, separator.index));
-      buffer = buffer.slice(separator.index + separator[0].length);
+    while ((separator = sepRe.exec(buffer))) {
+      processBlock(buffer.slice(pos, separator.index));
+      pos = separator.index + separator[0].length;
     }
+    if (pos > 0) buffer = pos === buffer.length ? '' : buffer.slice(pos);
   }
   buffer += decoder.decode();
   if (wireFormat === 'json') {

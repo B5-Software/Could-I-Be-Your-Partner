@@ -1,7 +1,30 @@
   // ---- 上下文压缩设置（水位线策略）----
+  const compactionSwitches = {
+    semantic: 'semanticSummary',
+    prune: 'pruneToolResults',
+    decision: 'decisionPruning',
+    truncate: 'truncateOnOverflow',
+    limit: 'limitSummaryTokens',
+  };
+  for (const [id, key] of Object.entries(compactionSwitches)) {
+    document.getElementById('setting-context-' + id)?.addEventListener('change', e => {
+      if (key === 'limitSummaryTokens') setSummaryLimitEnabled(e.target.checked);
+      return updateContextCompactionSettings({ [key]: e.target.checked });
+    });
+  }
+  function setSummaryLimitEnabled(enabled) {
+    const input = document.getElementById('setting-context-max-tokens');
+    if (input) {
+      input.disabled = !enabled;
+      input.closest('.setting-item').hidden = !enabled;
+    }
+  }
   async function loadContextCompactionSettings() {
     const s = await readSettings();
     const c = s.contextCompaction || {};
+    const strategyEl = document.getElementById('setting-agent-tool-strategy');
+    if (strategyEl) strategyEl.value = s.agent?.toolCallStrategy || 'balanced';
+    setSummaryLimitEnabled(c.limitSummaryTokens === true);
     const summaryEl = document.getElementById('setting-reasoning-summary');
     const preserveEl = document.getElementById('setting-reasoning-preserve');
     const restrictScanEl = document.getElementById('setting-agent-restrict-disk-scan');
@@ -16,6 +39,10 @@
     const retriesEl = document.getElementById('setting-context-retries');
     const maxTEl = document.getElementById('setting-context-max-tokens');
     if (autoEl) autoEl.checked = c.enabled !== false;
+    for (const [id, key] of Object.entries(compactionSwitches)) {
+      const input = document.getElementById('setting-context-' + id);
+      if (input) input.checked = key === 'semanticSummary' ? c[key] !== false : c[key] === true;
+    }
     if (thEl) {
       thEl.value = String(Math.round((Number(c.thresholdRatio) || 0.80) * 100));
       if (thVal) thVal.textContent = `${thEl.value}%`;
@@ -51,11 +78,13 @@
     }
     await saveSettings({ agent: { iterationLimit: value } });
   });
+  document.getElementById('setting-agent-tool-strategy')?.addEventListener('change', e =>
+    saveSettings({ agent: { toolCallStrategy: e.target.value } }));
   document.getElementById('setting-agent-restrict-disk-scan')?.addEventListener('change', async (e) => {
     await saveSettings({ agent: { restrictDiskScan: !!e.target.checked } });
   });
   document.getElementById('setting-context-auto')?.addEventListener('change', async (e) => {
-    await updateContextCompactionSettings({ enabled: !!e.target.checked }, '上下文自动压缩已' + (e.target.checked ? '开启' : '关闭'));
+    await updateContextCompactionSettings({ enabled: !!e.target.checked }, t('js.14contextsettings.dab3083b') + (e.target.checked ? t('ui.tui.configOn') : t('ui.common.close')));
   });
   document.getElementById('setting-context-threshold')?.addEventListener('change', async (e) => {
     const pct = Math.max(60, Math.min(95, Number(e.target.value) || 80));
@@ -88,21 +117,21 @@
       : ((typeof currentMode !== 'undefined' && currentMode === 'babe') ? babeAgent : agent);
     const cm = targetAgent?.contextManager;
     if (!cm) {
-      if (statusEl) statusEl.textContent = '当前无可压缩的会话上下文';
+      if (statusEl) statusEl.textContent = t('js.14contextsettings.8c6e569e');
       return;
     }
     btn.disabled = true;
-    if (statusEl) statusEl.textContent = '正在压缩…';
+    if (statusEl) statusEl.textContent = t('js.14contextsettings.ee1d9d4a');
     try {
       const res = await targetAgent.compactNow();
       if (statusEl) {
         const stats = targetAgent._backendStats?.context || cm.getStats();
-        statusEl.textContent = res.skipped
-          ? `跳过：${res.message}（当前占用 ${stats.usageWithReserve ?? stats.usage}%）`
-          : `${res.message}（当前占用 ${stats.usageWithReserve ?? stats.usage}%）`;
+        statusEl.textContent = res.queued ? t('ui.compaction.queued') : res.skipped
+          ? t('js.14contextsettings.4f812d58', { p0: res.message, p1: stats.usageWithReserve ?? stats.usage })
+          : t('js.14contextsettings.699cfb42', { p0: res.message, p1: stats.usageWithReserve ?? stats.usage });
       }
     } catch (err) {
-      if (statusEl) statusEl.textContent = '压缩失败：' + (err.message || err);
+      if (statusEl) statusEl.textContent = t('js.14contextsettings.43fd39ce') + (err.message || err);
     } finally {
       btn.disabled = false;
     }

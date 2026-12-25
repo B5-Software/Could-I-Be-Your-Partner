@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-import labels from '../../shared/wallet-message-labels.json';
+import { panelText } from './i18n';
 import { walletStatus, walletText } from './wallet-panel';
 type Options = {
   language: () => string;
@@ -33,9 +33,8 @@ const visible = (v: string) =>
   );
 export class WalletMessagesPanel {
   constructor(private options: Options) {}
-  private t(key: keyof typeof labels.en) {
-    const l = this.options.language();
-    return labels[l.startsWith('en') ? 'en' : l.startsWith('de') ? 'de' : 'zh-CN'][key];
+  private t(key: string) {
+    return panelText('walletMessage', key, this.options.language());
   }
   private async run(d: HTMLDialogElement, b: HTMLButtonElement, fn: () => Promise<void>) {
     if (b.disabled) return;

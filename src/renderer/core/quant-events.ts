@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 import { nativeVenueLabel, nativeSourceLanguage, nativeVenueOptions } from './quant-native-venue';
-import labels from '../../shared/quant-event-labels.json';
+import { panelGetter } from './i18n';
 import { openNativePaper } from './quant-native-paper';
 import { closeIconSvg } from './wizard-dialog';
 import type { NativeStrategyVersion } from '../../shared/quant-strategy-types';
@@ -10,7 +10,7 @@ type Options = {
   request: (action: string, input?: Record<string, unknown>) => Promise<unknown>;
   subscribe: (listener: (event: Record<string, unknown>) => void) => unknown;
 };
-type Key = keyof typeof labels.zh;
+type Key = string;
 type Page<T> = { items: T[]; total: number | null; next: number | null };
 type Recording = {
   recordingId: string;
@@ -81,10 +81,7 @@ const esc = (v: unknown) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
   );
 export function openEventData(options: Options): void {
-  const t = (key: Key) =>
-    labels[
-      options.language().startsWith('de') ? 'de' : options.language().startsWith('en') ? 'en' : 'zh'
-    ][key];
+  const t = panelGetter('quantEvent', options.language());
   const b = (key: Key, action: string) =>
     '<button type="button" class="' +
     (action === 'run' ? 'quant-primary' : '') +

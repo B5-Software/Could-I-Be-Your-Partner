@@ -10,7 +10,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <title>VM 桌面</title>
+  <title data-i18n="html.vmdesktop.b06da9f5"></title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; background: #14161b; color: #e6e8ef;
@@ -53,6 +53,10 @@
     #btn-close { margin-left: 4px; }
   </style>
   <link rel="stylesheet" href="../css/controls.css">
+  <script src="../js/i18n.js"></script>
+  <script src="../js/i18n/zh-CN.js"></script>
+  <script src="../js/i18n/en.js"></script>
+  <script src="../js/i18n/de.js"></script>
   <script defer src="../js/controls.js"></script>
   <link rel="stylesheet" href="../css/motion.css">
   <link rel="stylesheet" href="../css/focus.css">
@@ -61,16 +65,16 @@
 </head>
 <body>
   <div id="bar">
-    <strong>VM 桌面</strong>
-    <span id="status">初始化…</span>
+    <strong data-i18n="html.vmdesktop.b06da9f5"></strong>
+    <span id="status" data-i18n="html.vmdesktop.8405ec49"></span>
     <span class="spacer"></span>
-    <button id="btn-chromium" title="在 VM 内启动 Chromium 并把 CDP 暴露给宿主（Playwright 可接管）">启动 Chromium</button>
-    <button id="btn-log">日志</button>
-    <button id="btn-restart">重启图形环境</button>
-    <button id="btn-stop">停止</button>
-    <button id="btn-close" title="关闭窗口">✕</button>
+    <button id="btn-chromium" title="" data-i18n-title="html.vmdesktop.875d5688" data-i18n="html.vmdesktop.0ddc8812"></button>
+    <button id="btn-log" data-i18n="ui.settings.tabs.logs"></button>
+    <button id="btn-restart" data-i18n="html.vmdesktop.8947ab04"></button>
+    <button id="btn-stop" data-i18n="ui.chat.stop"></button>
+    <button id="btn-close" title="" data-i18n-title="ui.vmFiles.closeWindow">✕</button>
   </div>
-  <div id="overlay"><div class="spinner"></div><div id="overlay-text">正在准备虚拟机图形环境…</div></div>
+  <div id="overlay"><div class="spinner"></div><div id="overlay-text" data-i18n="html.vmdesktop.b8d32230"></div></div>
   <div id="screen-wrap"><div id="screen"></div></div>
   <pre id="err-detail" style="display:none;position:absolute;left:0;right:0;bottom:0;max-height:45%;overflow:auto;background:rgba(20,22,27,.96);border-top:1px solid var(--vm-border,#2a2f3a);padding:10px 12px;font-family:Consolas,monospace;font-size:11px;line-height:1.45;white-space:pre-wrap;color:#f0a0a0"></pre>
   <pre id="log"></pre>

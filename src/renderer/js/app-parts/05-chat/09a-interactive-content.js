@@ -10,8 +10,8 @@
     if (!spec || result?.ok !== true) return;
     if (result.presentation === 'interactive-widget' && 'html' in spec) {
       const panel = mountInteractiveWidget(card, spec, {
-        interactive: t('ui.interactive.widget', '交互内容'),
-        failed: t('ui.interactive.failed', '交互内容超出沙箱资源限制，或脚本执行失败。'),
+        interactive: t('ui.interactive.widget'),
+        failed: t('ui.interactive.failed'),
       });
       scrollElementIntoView(panel);
       return;
@@ -46,17 +46,17 @@
     const filter = element('input');
     filter.type = 'search';
     filter.maxLength = 180;
-    filter.placeholder = t('ui.interactive.filter', '筛选行');
+    filter.placeholder = t('ui.interactive.filter');
     filter.setAttribute('aria-label', filter.placeholder);
     const sort = element('select');
-    sort.setAttribute('aria-label', t('ui.interactive.sort', '排序'));
-    sort.append(new Option(t('ui.interactive.sort', '排序'), ''));
+    sort.setAttribute('aria-label', t('ui.interactive.sort'));
+    sort.append(new Option(t('ui.interactive.sort'), ''));
     spec.columns.forEach((label, index) => sort.append(new Option(label, String(index))));
     header.append(title, filter, sort);
     const view = element('select');
     if (spec.chartColumn !== undefined) {
-      view.setAttribute('aria-label', t('ui.interactive.view', '显示方式'));
-      view.append(new Option(t('ui.interactive.table', '表格'), 'table'), new Option(t('ui.interactive.chart', '条形图'), 'chart'));
+      view.setAttribute('aria-label', t('ui.interactive.view'));
+      view.append(new Option(t('ui.interactive.table'), 'table'), new Option(t('ui.interactive.chart'), 'chart'));
       header.append(view);
     }
     const content = element('div');

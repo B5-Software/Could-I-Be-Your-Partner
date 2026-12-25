@@ -13,6 +13,8 @@
  */
 
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
+function _cancelledError() { const e = new Error(_t('main.service.rt.cancelled')); e.cancelled = true; return e; }
 
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -21,7 +23,6 @@ const crypto = require('node:crypto');
 const { once, EventEmitter } = require('node:events');
 const { spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
-const AdmZip = require('adm-zip');
 
 const GH_CN_MIRRORS = [
   'https://ghfast.top/',
@@ -130,43 +131,43 @@ const FFMPEG_NPM_MAP = {
 const COMPONENT_CATALOG = [
   {
     id: 'codeoss',
-    label: 'Code-OSS 完整桌面 IDE',
-    desc: '完整 VS Code 兼容工作台、Git 视图与扩展生态（未下载时默认使用内置轻量编辑器）',
-    size: '约 240 MB（解压约 270 MB）',
+    get label() { return _t('main.service.rt.comp.codeoss.label'); },
+    get desc() { return _t('main.service.rt.comp.codeoss.desc'); },
+    get size() { return _t('main.service.rt.comp.codeoss.size'); },
     kind: 'ide',
-    mirrorNote: '中国 GitHub 加速镜像 + SHA-256 校验',
+    get mirrorNote() { return _t('main.service.rt.comp.codeoss.mirror'); },
   },
   {
     id: 'ffmpeg',
-    label: 'FFmpeg / FFprobe 音视频引擎',
-    desc: '视频转码、裁剪、压缩、音频提取与字幕合成所需预编译工具',
-    size: '约 55 MB',
+    get label() { return _t('main.service.rt.comp.ffmpeg.label'); },
+    get desc() { return _t('main.service.rt.comp.ffmpeg.desc'); },
+    get size() { return _t('main.service.rt.comp.ffmpeg.size'); },
     kind: 'media',
-    mirrorNote: 'npmmirror 中国高速 CDN',
+    get mirrorNote() { return _t('main.service.rt.comp.ffmpeg.mirror'); },
   },
   {
     id: 'ocr',
-    label: '离线 OCR 识别模型（中英双语）',
-    desc: 'PaddleOCR PP-OCRv4 ONNX + Tesseract 快速识别模型，用于屏幕与图片文字提取',
-    size: '约 21 MB',
+    get label() { return _t('main.service.rt.comp.ocr.label'); },
+    get desc() { return _t('main.service.rt.comp.ocr.desc'); },
+    get size() { return _t('main.service.rt.comp.ocr.size'); },
     kind: 'vision',
-    mirrorNote: 'hf-mirror / GitHub 中国镜像',
+    get mirrorNote() { return _t('main.service.rt.comp.ocr.mirror'); },
   },
   {
     id: 'tor',
-    label: 'Tor 隐私网络运行时',
-    desc: '内置 Tor Expert Bundle 与可插拔传输，用于隐私代理与洋葱远程访问',
-    size: '约 22 MB',
+    get label() { return _t('main.service.rt.comp.tor.label'); },
+    get desc() { return _t('main.service.rt.comp.tor.desc'); },
+    get size() { return _t('main.service.rt.comp.tor.size'); },
     kind: 'network',
-    mirrorNote: '清华镜像 / Tor 官方源 + SHA-256 校验',
+    get mirrorNote() { return _t('main.service.rt.comp.tor.mirror'); },
   },
   {
     id: 'ui-fonts',
-    label: '中文字体扩展包（思源 / 霞鹜文楷）',
-    desc: '离线安装思源黑体、思源宋体与霞鹜文楷（未下载时自动使用系统优雅中文字体）',
-    size: '约 65 MB',
+    get label() { return _t('main.service.rt.comp.uifonts.label'); },
+    get desc() { return _t('main.service.rt.comp.uifonts.desc'); },
+    get size() { return _t('main.service.rt.comp.uifonts.size'); },
     kind: 'appearance',
-    mirrorNote: '中国 GitHub 加速镜像',
+    get mirrorNote() { return _t('main.service.rt.comp.uifonts.mirror'); },
   },
 ];
 
@@ -460,6 +461,13 @@ class RuntimeComponentsManager extends EventEmitter {
         const devDir = path.join(projectRootDir(), 'assets/ui-fonts');
         const allDev = CJK_UI_FONTS.every((f) => fs.existsSync(path.join(devDir, f.file)));
         if (allDev) return { installed: true, dir: devDir, source: 'dev-assets' };
+      } else if (process.resourcesPath || process.env.CIBYP_PACKAGED_RESOURCES) {
+        const bundled = path.join(
+          process.env.CIBYP_PACKAGED_RESOURCES || process.resourcesPath,
+          'app.asar.unpacked/assets/ui-fonts',
+        );
+        if (CJK_UI_FONTS.every((f) => fs.existsSync(path.join(bundled, f.file))))
+          return { installed: true, dir: bundled, source: 'bundled' };
       }
       return { installed: false, dir, source: 'none' };
     }
@@ -516,7 +524,7 @@ class RuntimeComponentsManager extends EventEmitter {
 
   cancel(id) {
     const job = this._jobs.get(id);
-    if (!job) return { ok: false, error: '没有进行中的下载' };
+    if (!job) return { ok: false, error: _t('main.service.rt.noActiveDownload') };
     job.cancelled = true;
     try {
       if (job.controller) job.controller.abort();
@@ -531,10 +539,10 @@ class RuntimeComponentsManager extends EventEmitter {
 
   async deleteComponent(id) {
     if (!COMPONENT_CATALOG.some((c) => c.id === id)) {
-      return { ok: false, error: `未知组件: ${id}` };
+      return { ok: false, error: _t('main.service.rt.unknownComponent', { id }) };
     }
     if (this.isDownloading(id)) {
-      return { ok: false, error: '组件正在下载中，请先取消' };
+      return { ok: false, error: _t('main.service.rt.busyCancelFirst') };
     }
     const dir = this.componentDir(id);
     if (fs.existsSync(dir)) {
@@ -576,10 +584,10 @@ class RuntimeComponentsManager extends EventEmitter {
   async _downloadToFile(urls, destPath, job, onProgress, { minBytes = 1024 } = {}) {
     await fsp.mkdir(path.dirname(destPath), { recursive: true });
     const partPath = destPath + '.part';
-    let lastErr = new Error('无可用下载源');
+    let lastErr = new Error(_t('main.service.rt.noSource'));
 
     for (let i = 0; i < urls.length; i++) {
-      if (job.cancelled) throw new Error('已取消');
+      if (job.cancelled) throw _cancelledError();
       const url = urls[i];
       const hostLabel = (() => {
         try {
@@ -607,7 +615,7 @@ class RuntimeComponentsManager extends EventEmitter {
         }
         const controller = new AbortController();
         job.controller = controller;
-        const timer = setTimeout(() => controller.abort(new Error('下载超时')), FETCH_TIMEOUT_MS);
+        const timer = setTimeout(() => controller.abort(new Error(_t('main.service.rt.timeout'))), FETCH_TIMEOUT_MS);
         try {
           const res = await this.fetchImpl(url, {
             signal: controller.signal,
@@ -617,7 +625,7 @@ class RuntimeComponentsManager extends EventEmitter {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase();
           if (contentType.includes('text/html') && !destPath.endsWith('.html')) {
-            throw new Error(`镜像返回 HTML 错误页 (${hostLabel})`);
+            throw new Error(_t('main.service.rt.mirrorHtml', { host: hostLabel }));
           }
           const total = Number(res.headers?.get?.('content-length') || 0);
           const ws = fs.createWriteStream(partPath);
@@ -638,7 +646,7 @@ class RuntimeComponentsManager extends EventEmitter {
                   } catch {
                     /* ignore */
                   }
-                  throw new Error('已取消');
+                  throw _cancelledError();
                 }
                 const { done, value } = await reader.read();
                 if (done) break;
@@ -661,7 +669,7 @@ class RuntimeComponentsManager extends EventEmitter {
           }
           if (received < minBytes) {
             await fsp.rm(partPath, { force: true }).catch(() => {});
-            throw new Error(`文件过小 (${received} B)`);
+            throw new Error(_t('main.service.rt.fileTooSmall', { bytes: received }));
           }
           onProgress?.({ received, total: total || received, host: hostLabel });
           await fsp.rename(partPath, destPath);
@@ -672,7 +680,7 @@ class RuntimeComponentsManager extends EventEmitter {
         }
       } catch (err) {
         await fsp.rm(partPath, { force: true }).catch(() => {});
-        if (job.cancelled || err.message === '已取消') throw new Error('已取消');
+        if (job.cancelled || err.cancelled) throw _cancelledError();
         lastErr = new Error(`${hostLabel}: ${err.message}`);
       }
     }
@@ -696,7 +704,7 @@ class RuntimeComponentsManager extends EventEmitter {
         while (true) {
           if (job.cancelled) {
             await this.aria2Manager.cancel(gid, true).catch(() => {});
-            throw new Error('已取消');
+            throw _cancelledError();
           }
           const st = await this.aria2Manager.tellStatus(gid);
           const status = st?.status;
@@ -720,21 +728,21 @@ class RuntimeComponentsManager extends EventEmitter {
         if (job.gid === gid) job.gid = null;
       }
     } catch (e) {
-      if (e.message === '已取消') throw e;
+      if (e.cancelled) throw e;
       return false;
     }
   }
 
   async download(id) {
     if (!COMPONENT_CATALOG.some((c) => c.id === id)) {
-      return { ok: false, error: `未知组件: ${id}` };
+      return { ok: false, error: _t('main.service.rt.unknownComponent', { id }) };
     }
     if (this.isDownloading(id)) {
-      return { ok: false, error: '该组件正在下载中' };
+      return { ok: false, error: _t('main.service.rt.alreadyDownloading') };
     }
     const job = { cancelled: false, controller: null, gid: null };
     this._jobs.set(id, job);
-    this._progress({ componentId: id, phase: 'starting', percent: 0, detail: '准备下载…' });
+    this._progress({ componentId: id, phase: 'starting', percent: 0, detail: _t('main.service.rt.preparing') });
     try {
       if (id === 'codeoss') await this._installCodeOSS(job);
       else if (id === 'ffmpeg') await this._installFfmpeg(job);
@@ -742,8 +750,8 @@ class RuntimeComponentsManager extends EventEmitter {
       else if (id === 'tor') await this._installTor(job);
       else if (id === 'ui-fonts') await this._installUiFonts(job);
 
-      if (job.cancelled) return { ok: false, error: '已取消' };
-      this._progress({ componentId: id, phase: 'done', percent: 100, detail: '安装完成' });
+      if (job.cancelled) return { ok: false, error: _t('main.service.rt.cancelled') };
+      this._progress({ componentId: id, phase: 'done', percent: 100, detail: _t('main.service.rt.installDone') });
       this.emit('done', { componentId: id });
       try {
         this.onInstalled?.(id, { installed: true });
@@ -774,7 +782,7 @@ class RuntimeComponentsManager extends EventEmitter {
 
     const key = `${this.platform}-${this.arch}`;
     const asset = lock.desktop[key];
-    if (!asset) throw new Error(`暂不支持当前平台 Code-OSS: ${key}`);
+    if (!asset) throw new Error(_t('main.service.rt.unsupportedCodeoss', { key }));
 
     const baseDir = this.componentDir('codeoss');
     const destination = this.codeossDir();
@@ -799,7 +807,7 @@ class RuntimeComponentsManager extends EventEmitter {
             percent: pct,
             received,
             total,
-            detail: `下载中 (${host})`,
+            detail: _t('main.service.rt.downloadingFrom', { host }),
           });
         },
         { minBytes: 50 * 1024 * 1024 },
@@ -808,21 +816,21 @@ class RuntimeComponentsManager extends EventEmitter {
         componentId: 'codeoss',
         phase: 'verifying',
         percent: 84,
-        detail: 'SHA-256 完整性校验…',
+        detail: _t('main.service.rt.sha256Full'),
       });
       const actualHash = await sha256File(archivePath);
       if (actualHash !== asset.sha256) {
         await fsp.rm(archivePath, { force: true }).catch(() => {});
-        throw new Error('Code-OSS 安装包 SHA-256 校验失败，已自动清理');
+        throw new Error(_t('main.service.rt.codeossShaFail'));
       }
     }
 
-    if (job.cancelled) throw new Error('已取消');
+    if (job.cancelled) throw _cancelledError();
     this._progress({
       componentId: 'codeoss',
       phase: 'extracting',
       percent: 88,
-      detail: '正在解压与去重优化…',
+      detail: _t('main.service.rt.extractingDedup'),
     });
 
     const staging = checkedChild(
@@ -833,11 +841,11 @@ class RuntimeComponentsManager extends EventEmitter {
     await fsp.mkdir(staging, { recursive: true });
     try {
       if (archivePath.endsWith('.zip')) {
-        const zip = new AdmZip(archivePath);
+        const zip = new (require('adm-zip'))(archivePath);
         const prefix =
           this.platform === 'darwin' ? 'VSCodium.app/Contents/Resources/app/' : 'resources/app/';
         for (const entry of zip.getEntries()) {
-          if (job.cancelled) throw new Error('已取消');
+          if (job.cancelled) throw _cancelledError();
           if (!entry.entryName.startsWith(prefix) || entry.isDirectory) continue;
           const relative = entry.entryName.slice(prefix.length);
           const target = checkedChild(staging, path.resolve(staging, relative));
@@ -856,10 +864,10 @@ class RuntimeComponentsManager extends EventEmitter {
             windowsHide: true,
           });
           if (result.error || result.status !== 0) {
-            throw result.error || new Error('tar 解压 Code-OSS 失败');
+            throw result.error || new Error(_t('main.service.rt.tarFailed'));
           }
           const appRoot = findCodeOSSAppDir(extracted);
-          if (!appRoot) throw new Error('Code-OSS 解压目录缺少 app 载荷');
+          if (!appRoot) throw new Error(_t('main.service.rt.missingAppPayload'));
           await fsp.cp(appRoot, staging, { recursive: true, dereference: false });
         } finally {
           await fsp.rm(extracted, { recursive: true, force: true }).catch(() => {});
@@ -870,14 +878,14 @@ class RuntimeComponentsManager extends EventEmitter {
         componentId: 'codeoss',
         phase: 'configuring',
         percent: 93,
-        detail: '展开运行时依赖并应用主题桥接…',
+        detail: _t('main.service.rt.applyingBridge'),
       });
       materializeCodeOSSDependencies(staging, { pruneArchive: true });
       pruneCodeOSSBloat(staging);
 
       const productFile = path.join(staging, 'product.json');
       const product = JSON.parse(await fsp.readFile(productFile, 'utf8'));
-      if (product.commit !== lock.commit) throw new Error('Code-OSS commit 版本不匹配');
+      if (product.commit !== lock.commit) throw new Error(_t('main.service.rt.commitMismatch'));
       Object.assign(product, {
         nameShort: 'CIBYP Code',
         nameLong: 'CIBYP Code',
@@ -913,7 +921,7 @@ class RuntimeComponentsManager extends EventEmitter {
       await fsp.rm(extDest, { recursive: true, force: true });
       await fsp.cp(extSrc, extDest, { recursive: true });
       if (!fs.existsSync(path.join(extDest, 'dist/extension.cjs'))) {
-        throw new Error('缺少预编译的 cibyp-workbench 扩展桥接文件');
+        throw new Error(_t('main.service.rt.missingExtBridge'));
       }
 
       await fsp.writeFile(
@@ -955,12 +963,12 @@ class RuntimeComponentsManager extends EventEmitter {
   }
 
   async _fetchNpmTarballMeta(pkgName, registries, job) {
-    let lastErr = new Error('无法获取 npm 元数据');
+    let lastErr = new Error(_t('main.service.rt.npmMetaFail'));
     for (const reg of registries) {
-      if (job.cancelled) throw new Error('已取消');
+      if (job.cancelled) throw _cancelledError();
       const controller = new AbortController();
       job.controller = controller;
-      const timer = setTimeout(() => controller.abort(new Error('元数据请求超时')), 25000);
+      const timer = setTimeout(() => controller.abort(new Error(_t('main.service.rt.npmMetaTimeout'))), 25000);
       try {
         const res = await this.fetchImpl(`${reg}/${pkgName}/latest`, {
           signal: controller.signal,
@@ -989,7 +997,7 @@ class RuntimeComponentsManager extends EventEmitter {
   async _installFfmpeg(job) {
     const key = `${this.platform}-${this.arch}`;
     const pkgs = FFMPEG_NPM_MAP[key];
-    if (!pkgs) throw new Error(`暂不支持当前平台 FFmpeg: ${key}`);
+    if (!pkgs) throw new Error(_t('main.service.rt.unsupportedFfmpeg', { key }));
     const dir = this.ffmpegDir();
     await fsp.mkdir(dir, { recursive: true });
     const registries = buildNpmRegistries(this.mirror);
@@ -1001,12 +1009,12 @@ class RuntimeComponentsManager extends EventEmitter {
       { kind: 'ffprobe', pkg: pkgs.ffprobe, basePct: 55, span: 45 },
     ];
     for (const t of targets) {
-      if (job.cancelled) throw new Error('已取消');
+      if (job.cancelled) throw _cancelledError();
       this._progress({
         componentId: 'ffmpeg',
         phase: 'downloading',
         percent: t.basePct + 2,
-        detail: `解析 ${t.kind} 高速镜像地址…`,
+        detail: _t('main.service.rt.resolvingMirror', { kind: t.kind }),
       });
       const meta = await this._fetchNpmTarballMeta(t.pkg, registries, job);
       const tgzPath = path.join(dir, `${t.kind}.tgz`);
@@ -1028,7 +1036,7 @@ class RuntimeComponentsManager extends EventEmitter {
             percent: Math.min(t.basePct + t.span - 5, Math.round(t.basePct + frac * (t.span - 5))),
             received,
             total,
-            detail: `下载 ${t.kind} (${host})`,
+            detail: _t('main.service.rt.downloadingKind', { kind: t.kind, host }),
           });
         },
         { minBytes: 1024 * 1024 },
@@ -1045,7 +1053,7 @@ class RuntimeComponentsManager extends EventEmitter {
         const binName = `${t.kind}${ext}`;
         const extractedBin = path.join(extractTmp, 'package', binName);
         if (!fs.existsSync(extractedBin)) {
-          throw new Error(`解压后未找到 ${binName}`);
+          throw new Error(_t('main.service.rt.binMissing', { bin: binName }));
         }
         const finalBin = path.join(dir, binName);
         await fsp.rm(finalBin, { force: true }).catch(() => {});
@@ -1062,7 +1070,7 @@ class RuntimeComponentsManager extends EventEmitter {
     const dir = this.ocrDir();
     await fsp.mkdir(dir, { recursive: true });
     for (let i = 0; i < OCR_FILES.length; i++) {
-      if (job.cancelled) throw new Error('已取消');
+      if (job.cancelled) throw _cancelledError();
       const item = OCR_FILES[i];
       const dest = path.join(dir, item.subdir, item.name);
       if (fs.existsSync(dest) && fs.statSync(dest).size >= item.minBytes) continue;
@@ -1084,7 +1092,7 @@ class RuntimeComponentsManager extends EventEmitter {
             percent: Math.min(99, Math.round(basePct + frac * span)),
             received,
             total,
-            detail: `下载 ${item.name} (${host})`,
+            detail: _t('main.service.rt.downloadingItem', { name: item.name, host }),
           });
         },
         { minBytes: item.minBytes },
@@ -1096,7 +1104,7 @@ class RuntimeComponentsManager extends EventEmitter {
     const lock = require('../../../integrations/tor/runtime-lock.json');
     const key = `${this.platform}-${this.arch}`;
     const asset = lock.targets[key];
-    if (!asset) throw new Error(`暂不支持当前平台 Tor: ${key}`);
+    if (!asset) throw new Error(_t('main.service.rt.unsupportedTor', { key }));
     const dir = this.torDir();
     await fsp.mkdir(dir, { recursive: true });
     const archivePath = path.join(dir, 'bundle.tar.gz');
@@ -1114,7 +1122,7 @@ class RuntimeComponentsManager extends EventEmitter {
             percent: pct,
             received,
             total,
-            detail: `下载 Tor 运行时 (${host})`,
+            detail: _t('main.service.rt.downloadingTor', { host }),
           });
         },
         { minBytes: 5 * 1024 * 1024 },
@@ -1123,17 +1131,17 @@ class RuntimeComponentsManager extends EventEmitter {
         componentId: 'tor',
         phase: 'verifying',
         percent: 90,
-        detail: 'SHA-256 校验…',
+        detail: _t('main.service.rt.sha256Short'),
       });
       const actualHash = await sha256File(archivePath);
       if (actualHash !== asset.sha256) {
-        throw new Error('Tor 运行时 SHA-256 校验失败');
+        throw new Error(_t('main.service.rt.torShaFail'));
       }
       this._progress({
         componentId: 'tor',
         phase: 'extracting',
         percent: 94,
-        detail: '解压 Tor 运行时…',
+        detail: _t('main.service.rt.extractingTor'),
       });
       await require('tar').x({
         file: archivePath,
@@ -1142,7 +1150,7 @@ class RuntimeComponentsManager extends EventEmitter {
       });
       const binName = this.platform === 'win32' ? 'tor.exe' : 'tor';
       const binary = path.join(dir, 'tor', binName);
-      if (!fs.existsSync(binary)) throw new Error('Tor 可执行文件缺失');
+      if (!fs.existsSync(binary)) throw new Error(_t('main.service.rt.torBinMissing'));
       if (this.platform !== 'win32') await fsp.chmod(binary, 0o755);
       // Prune unused tor-gencert (~5.9 MB)
       await fsp
@@ -1160,7 +1168,7 @@ class RuntimeComponentsManager extends EventEmitter {
     const dir = this.uiFontsDir();
     await fsp.mkdir(dir, { recursive: true });
     for (let i = 0; i < CJK_UI_FONTS.length; i++) {
-      if (job.cancelled) throw new Error('已取消');
+      if (job.cancelled) throw _cancelledError();
       const font = CJK_UI_FONTS[i];
       const dest = path.join(dir, font.file);
       if (fs.existsSync(dest) && fs.statSync(dest).size >= font.minBytes) continue;
@@ -1179,7 +1187,7 @@ class RuntimeComponentsManager extends EventEmitter {
             percent: Math.min(99, Math.round(basePct + frac * span)),
             received,
             total,
-            detail: `下载 ${font.family} (${host})`,
+            detail: _t('main.service.rt.downloadingItem', { name: font.family, host }),
           });
         },
         { minBytes: font.minBytes },

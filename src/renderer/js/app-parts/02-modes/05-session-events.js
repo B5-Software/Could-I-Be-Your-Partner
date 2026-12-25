@@ -23,20 +23,20 @@
   // agents.create：新建一个 Chat 会话（可带初始指令）并回传句柄元数据
   if (typeof window.api.onDsAgentCreateRequest === 'function') {
     window.api.onDsAgentCreateRequest(async (req) => {
-      if (typeof createNewSession !== 'function') throw new Error('会话模块未就绪');
+      if (typeof createNewSession !== 'function') throw new Error(t('js.05sessionevents.544a1c98'));
       await createNewSession('chat');
       await new Promise(r => setTimeout(r, 60));
       const sm = window.__sessionManager;
       const session = sm ? sm.getActive('chat') : null;
       const ag = (session && session.agent) || agent;
-      if (!ag) throw new Error('无法创建 Chat Agent');
+      if (!ag) throw new Error(t('js.05sessionevents.4b9d2f4d'));
       const instructions = req && typeof req.instructions === 'string' ? req.instructions.trim() : '';
       if (instructions && typeof addMessageToChat === 'function') addMessageToChat('user', instructions);
       if (instructions) await ag.sendMessage(instructions, []);
       return {
         sessionKey: ag.sessionKey || (session && session.key) || null,
         id: session ? session.id : null,
-        title: session ? session.title : '新会话',
+        title: session ? session.title : t('ui.tui.newSessionTitle'),
         cwd: ag.workspacePath || null
       };
     });
@@ -46,10 +46,10 @@
   if (typeof window.api.onDsAgentResumeRequest === 'function') {
     window.api.onDsAgentResumeRequest(async (req) => {
       const sm = window.__sessionManager;
-      if (!sm) throw new Error('会话管理器未就绪');
+      if (!sm) throw new Error(t('js.05sessionevents.41ce3b31'));
       const all = sm.list();
       const session = all.find(s => s.key === req.sessionId || String(s.id) === String(req.sessionId));
-      if (!session) throw new Error('会话不存在');
+      if (!session) throw new Error(t('js.05sessionevents.61e31bc0'));
       if (typeof activateSession === 'function') {
         await activateSession(session.mode, session.key);
         await new Promise(r => setTimeout(r, 60));
@@ -74,12 +74,12 @@
     const { session, status, previous } = event.detail || {};
     if (!session) return;
     if (status === SessionStatus.DONE && previous === SessionStatus.RUNNING) {
-      const title = session.title || '当前会话';
-      sendAppNotification('sessionDone', '会话已完成', `${session.modeLabel || title} - 工作已完成`, !session.active, { sessionKey: session.key, mode: session.mode });
+      const title = session.title || t('core.todosidebar.ea680f83');
+      sendAppNotification('sessionDone', t('js.05sessionevents.80c86f1c'), t('js.05sessionevents.9d978548', { p0: session.modeLabel || title }), !session.active, { sessionKey: session.key, mode: session.mode });
     } else if (status === SessionStatus.ERROR && previous === SessionStatus.RUNNING) {
-      sendAppNotification('sessionError', '会话执行失败', `${session.title || '会话'} - ${session.lastError || '未知错误'}`, !session.active, { sessionKey: session.key, mode: session.mode });
+      sendAppNotification('sessionError', t('js.05sessionevents.aabda6f3'), `${session.title || t('ui.frontend.sessionNav')} - ${session.lastError || t('ui.tui.unknownError')}`, !session.active, { sessionKey: session.key, mode: session.mode });
     } else if (status === SessionStatus.WAITING_APPROVAL) {
-      sendAppNotification('approval', '会话等待审批', `${session.title || '会话'} - 需要您的批准`, !session.active, { sessionKey: session.key, mode: session.mode });
+      sendAppNotification('approval', t('js.05sessionevents.bd7374c1'), `${session.title || t('ui.frontend.sessionNav')}${t('js.05sessionevents.3226b40b')}`, !session.active, { sessionKey: session.key, mode: session.mode });
     }
     if (typeof renderAllSessionTabs === 'function') renderAllSessionTabs();
     if (status === SessionStatus.DONE || status === SessionStatus.ERROR || status === SessionStatus.IDLE) {

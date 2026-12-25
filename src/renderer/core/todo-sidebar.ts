@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
+import { t } from './i18n';
 import { setSurfaceOpen } from './surfaces';
 
 interface Todo {
@@ -123,11 +124,11 @@ export class TodoSidebar {
     }
     try {
       const result = await agent.handleTodo(args);
-      if (!result.ok) this.options.reportError(result.error || '待办操作失败');
+      if (!result.ok) this.options.reportError(result.error || t('core.todosidebar.5e039295'));
       this.render();
       return result.ok;
     } catch (error) {
-      this.options.reportError(error instanceof Error ? error.message : '待办保存失败');
+      this.options.reportError(error instanceof Error ? error.message : t('core.todosidebar.b0253ecc'));
       return false;
     }
   }
@@ -142,9 +143,9 @@ export class TodoSidebar {
     const items = owner?.todoItems || [];
     const done = items.filter((item) => item.done).length;
     this.root.querySelector('#todo-session-label')!.textContent =
-      owner?.conversationTitle || '当前会话';
+      owner?.conversationTitle || t('core.todosidebar.ea680f83');
     this.root.querySelector('#todo-progress-text')!.textContent =
-      `${done} / ${items.length} 已完成`;
+      t('core.todosidebar.a57d9b6e', { p0: String(done), p1: String(items.length) });
     const progress = this.root.querySelector<HTMLProgressElement>('#todo-progress')!;
     progress.max = Math.max(1, items.length);
     progress.value = done;
@@ -182,7 +183,7 @@ export class TodoSidebar {
         element.appendChild(glyph);
         return element;
       };
-      const toggle = button('toggle', item.done ? '标记为未完成' : '标记为完成', 'fa-check');
+      const toggle = button('toggle', item.done ? t('core.todosidebar.7120d465') : t('core.todosidebar.d942570c'), 'fa-check');
       toggle.classList.add('todo-checkbox');
       toggle.setAttribute('role', 'checkbox');
       toggle.setAttribute('aria-checked', String(item.done));
@@ -194,10 +195,10 @@ export class TodoSidebar {
         input.className = 'todo-edit-input';
         input.value = editingDraft ?? item.text;
         input.maxLength = 4000;
-        input.setAttribute('aria-label', '编辑待办内容');
+        input.setAttribute('aria-label', t('core.todosidebar.ecc2e4d7'));
         const save = document.createElement('button');
         save.className = 'btn-icon';
-        save.textContent = '保存';
+        save.textContent = t('ui.common.save');
         form.append(input, save);
         form.addEventListener('submit', (event) => {
           event.preventDefault();
@@ -210,19 +211,19 @@ export class TodoSidebar {
         const text = document.createElement('span');
         text.className = 'todo-text';
         text.textContent = item.text;
-        row.append(text, button('edit', '编辑待办', 'fa-pen'));
+        row.append(text, button('edit', t('core.todosidebar.0a8982f4'), 'fa-pen'));
       }
-      row.appendChild(button('remove', '删除待办', 'fa-trash-can'));
+      row.appendChild(button('remove', t('core.todosidebar.577e29b2'), 'fa-trash-can'));
       this.list.appendChild(row);
     }
     if (!visible.length) {
       const empty = document.createElement('div');
       empty.className = 'todo-empty';
       empty.textContent = !owner
-        ? '打开一个会话后即可管理待办'
+        ? t('core.todosidebar.09508abe')
         : items.length
-          ? '这个分类下暂无待办'
-          : '把大目标拆成小步骤，从这里开始';
+          ? t('core.todosidebar.4f57a712')
+          : t('core.todosidebar.730c032a');
       this.list.appendChild(empty);
     }
     // Mirror only the changing regions so input drafts and keyboard focus remain intact.

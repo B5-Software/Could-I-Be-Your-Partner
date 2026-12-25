@@ -3,7 +3,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { deriveChild, validateContext } = require('./wallet/agent-scopes');
 const QUANT_DEFAULT_TOOLS = [
   'quant_inspect',
   'quant_history',
@@ -35,8 +34,10 @@ const MAX_SUB_AGENT_RECORDS = 100;
 // Native tools are adapters to the SAME SDK continuation service used by plugins.
 // There is no second Agent loop or frontend-owned worker here.
 class NativeSubagents {
-  constructor({ file, host, getRuntime, sync }) {
-    Object.assign(this, { file, host, getRuntime, sync });
+  constructor({ file, host, getHost, getRuntime, sync }) {
+    Object.assign(this, { file, getRuntime, sync });
+    this._host = host || null;
+    this._getHost = typeof getHost === 'function' ? getHost : null;
     this.children = {};
     this.waiters = new Map();
     try {
@@ -56,13 +57,20 @@ class NativeSubagents {
             (!Number.isSafeInteger(row.maxIterations) || row.maxIterations < 0))
         )
           throw new Error('Invalid subagent delegation policy');
-        if (row.quantContext) validateContext(row.quantContext);
+        if (row.quantContext) require('./wallet/agent-scopes').validateContext(row.quantContext);
         if (data.version === 1 && row.maxIterations === 30) delete row.maxIterations;
         this.children[row.id] = row;
       }
     } catch (error) {
       if (error.code !== 'ENOENT') this.error = error.message;
     }
+  }
+  get host() {
+    if (!this._host && this._getHost) this._host = this._getHost();
+    return this._host;
+  }
+  set host(value) {
+    this._host = value;
   }
   persist() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
@@ -122,7 +130,14 @@ class NativeSubagents {
       id,
       parentId: parent.id,
       ...(quantContext
-        ? { quantContext: deriveChild(quantContext, id, args.walletScope, task) }
+        ? {
+            quantContext: require('./wallet/agent-scopes').deriveChild(
+              quantContext,
+              id,
+              args.walletScope,
+              task,
+            ),
+          }
         : {}),
       task,
       context: String(args.context || '').slice(0, 16000),
@@ -300,15 +315,17 @@ class NativeSubagents {
     this.waiters.delete(row.id);
   }
   interruptChildren(key) {
+    if (!this._host && Object.keys(this.children).length === 0) return;
     const parent = this.getRuntime().sessions.get(key)?.agent;
-    const bridge = parent && this.host.agentsService?.get(parent.messagingId || key);
+    const host = this._host;
+    const bridge = parent && host?.agentsService?.get(parent.messagingId || key);
     if (!bridge) return;
-    this.host.agentsService.bridges.get(bridge.id)?.park();
+    host.agentsService.bridges.get(bridge.id)?.park();
     for (const row of Object.values(this.children).filter(
       (r) => r.parentId === bridge.id && r.status === 'running',
     )) {
       try {
-        this.host.ctx.subagents.interrupt(row.id, { kind: 'ancestor', agent: bridge });
+        host.ctx.subagents.interrupt(row.id, { kind: 'ancestor', agent: bridge });
       } catch {
         /* a completed child may already be released */
       }

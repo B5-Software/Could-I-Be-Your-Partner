@@ -72,7 +72,7 @@
     if (chunkSizeEl) {
       chunkSizeEl.addEventListener('input', () => {
         const valEl = document.getElementById('setting-voice-tts-chunk-size-val');
-        if (valEl) valEl.textContent = chunkSizeEl.value + '字';
+        if (valEl) valEl.textContent = chunkSizeEl.value + t('js.03voicesettings.582c5006');
       });
       chunkSizeEl.addEventListener('change', async () => {
         const s = await window.api.getSettings();
@@ -112,7 +112,7 @@
     const testBtn = document.getElementById('btn-voice-test');
     if (testBtn) testBtn.addEventListener('click', () => {
       const lang = document.getElementById('setting-voice-tts-lang')?.value || 'zh';
-      const testTexts = { zh: '你好，我是你的AI伙伴，很高兴能为你服务！', en: 'Hello! I am your AI partner, ready to assist you.', de: 'Hallo! Ich bin dein KI-Partner und helfe dir gerne.' };
+      const testTexts = { zh: t('js.06voicesettingsbind.a828ee70'), en: 'Hello! I am your AI partner, ready to assist you.', de: 'Hallo! Ich bin dein KI-Partner und helfe dir gerne.' };
       try { if (window.VoiceUI) window.VoiceUI.speakText(testTexts[lang] || testTexts.zh, lang); } catch (_) {}
     });
     // 添加唤醒词
@@ -126,7 +126,7 @@
       if (!s.voice.wakeWords) s.voice.wakeWords = [];
       s.voice.wakeWords.push({ phrase, action, enabled: true });
       document.getElementById('voice-new-wake-phrase').value = '';
-      await saveVoiceSettings(s, '唤醒词已添加');
+      await saveVoiceSettings(s, t('js.06voicesettingsbind.cd042f5f'));
       renderWakeWordsList(s);
     });
     // 录制热键
@@ -137,7 +137,7 @@
         if (!input) return;
         const origText = recBtn.textContent;
         const origDisabled = recBtn.disabled;
-        recBtn.textContent = '按下组合键（松开结束）…';
+        recBtn.textContent = t('js.06voicesettingsbind.7328686c');
         recBtn.disabled = true;
 
         // 归一化按键名（修饰键统一命名，字母大写，空格映射为 Space）

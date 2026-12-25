@@ -83,10 +83,10 @@
         if (d.error === lastCaptureError) return;
         lastCaptureError = d.error;
         const hint = /(notallowed|permission|denied|拒绝|权限)/i.test(d.error)
-          ? '（请在 系统设置 → 隐私与安全性 → 麦克风 中允许本应用）'
+          ? t('js.01osk.ea6d3dc1')
           : '';
         if (typeof window.showToast === 'function') {
-          window.showToast(`语音唤醒采集失败：${d.error}${hint}`, 'error', 7000);
+          window.showToast(t('js.01osk.8cb4ad79', { p0: d.error, p1: hint }), 'error', 7000);
         }
       } else {
         lastCaptureError = '';
@@ -101,7 +101,7 @@
       if (!msg || msg === lastWakeError) return;
       lastWakeError = msg;
       if (typeof window.showToast === 'function') {
-        window.showToast(`语音唤醒异常：${msg}`, 'error', 7000);
+        window.showToast(t('js.01osk.506c3aac', { p0: msg }), 'error', 7000);
       }
     });
   }

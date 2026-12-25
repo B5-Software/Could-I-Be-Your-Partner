@@ -70,7 +70,7 @@
       const cfg = await window.voiceApi.getSettings();
       sttOn = !(cfg && cfg.voice && cfg.voice.sttEnabled === false);
     } catch (_) {}
-    if (!sttOn) { setState('error', '语音识别已关闭'); armAutoClose(4000); return; }
+    if (!sttOn) { setState('error', window.t('js.voicebar.6869ca47')); armAutoClose(4000); return; }
     // 模式切换（如窗口已自采又被唤醒命中）：先停旧采集，会话保持 bar-stt 幂等
     if (listening && shared !== sharedStream) {
       listening = false;
@@ -81,7 +81,7 @@
     }
     el.text.textContent = '';
     pendingSend = true;
-    setState('listening', '聆听中…');
+    setState('listening', window.t('html.voicebar.018cd821'));
     try {
       // 唤醒直通（主进程 onWake）已预建会话；此处幂等重开。VAD 用默认参数（与主窗口听写一致）
       const r = await window.voiceApi.sttStart({
@@ -102,7 +102,7 @@
       // 最长聆听兜底
       maxListenTimer = setTimeout(() => { if (listening) finishDictation(true); }, MAX_LISTEN_MS);
     } catch (e) {
-      setState('error', '麦克风不可用');
+      setState('error', window.t('js.voicebar.003f6b64'));
       el.text.textContent = String(e && e.message ? e.message : e);
       armAutoClose(6000);
     }
@@ -157,15 +157,15 @@
     if (!msg || msg.sessionId !== SESSION_ID) return;
     const text = stripSendKeyword(stripLeadKeyword((msg.text || '').trim()));
     if (text && pendingSend) {
-      setState('thinking', '发送中…');
+      setState('thinking', window.t('js.voicebar.c1b89448'));
       applyText(text, 4000);
       window.voiceApi.barSendCommand(text, true);
       armAutoClose(4000);
     } else if (text) {
-      setState('idle', '已识别');
+      setState('idle', window.t('js.voicebar.129cece6'));
       applyText(text, 8000);
     } else {
-      setState('idle', '未听清，点击重新识别');
+      setState('idle', window.t('js.voicebar.8bfdc501'));
       armAutoClose(6000);
     }
     pendingSend = true;

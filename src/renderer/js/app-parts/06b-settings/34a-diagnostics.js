@@ -33,23 +33,23 @@
     const memoryText = kib => (kib / 1024).toFixed(1) + ' MiB';
     const cpuText = cpu => cpu.toFixed(1) + '%';
     const names = () => ({
-      Browser: t('ui.debug.main', '主进程'),
-      MainWindow: t('ui.debug.window', '主窗口'),
-      Tab: t('ui.debug.renderer', '渲染进程'),
+      Browser: t('ui.debug.main'),
+      MainWindow: t('ui.debug.window'),
+      Tab: t('ui.debug.renderer'),
       GPU: 'GPU',
-      Utility: t('ui.debug.utility', '辅助进程'),
+      Utility: t('ui.debug.utility'),
     });
 
     function drawTable() {
       if (!dialog.open || !snapshot) return;
       const labels = names();
       const {processes, privateMemory} = snapshot;
-      byId('debug-count').textContent = t('ui.debug.count', '{count} 个进程', {count: processes.length});
+      byId('debug-count').textContent = t('ui.debug.count', {count: processes.length});
       byId('debug-total-cpu').textContent = 'CPU ' + cpuText(snapshot.cpu);
       byId('debug-total-memory').textContent = 'RAM ' + memoryText(snapshot.memory);
       byId('debug-task-info').textContent = privateMemory
-        ? t('ui.debug.private', '内存为进程专用内存，峰值为历史最高工作集。')
-        : t('ui.debug.rss', '内存为当前工作集，共享内存可能重复计入。');
+        ? t('ui.debug.private')
+        : t('ui.debug.rss');
       for (const button of dialog.querySelectorAll('[data-sort]')) {
         const th = button.closest('th');
         if (button.dataset.sort === sort) th.setAttribute('aria-sort', direction === -1 ? 'descending' : 'ascending');
@@ -146,7 +146,7 @@
     function setPaused(value) {
       paused = value;
       byId('debug-pause').textContent = paused
-        ? t('ui.debug.resume', '继续刷新') : t('ui.debug.pause', '暂停刷新');
+        ? t('ui.debug.resume') : t('ui.debug.pause');
       sync();
     }
     byId('debug-processes').addEventListener('click', () => {

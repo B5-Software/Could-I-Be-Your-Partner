@@ -120,7 +120,7 @@
       const miniReserveLen = (reservePct / 100 * miniCircum);
       const nf = (n) => `${pfx}${n}`;
       tooltip.innerHTML = `
-        <div class="context-tooltip-title">上下文使用详情</div>
+        <div class="context-tooltip-title">${t('v3.ui.2026d72b')}</div>
         <svg class="context-tooltip-mini-ring" viewBox="0 0 30 30" width="60" height="60">
           <circle cx="${miniCx}" cy="${miniCy}" r="${miniR}" fill="none" stroke="var(--bg-tertiary)" stroke-width="4"/>
           <circle cx="${miniCx}" cy="${miniCy}" r="${miniR}" fill="none" stroke="var(--accent)" stroke-width="4"
@@ -131,22 +131,22 @@
           stroke-dashoffset="${(-miniUsedLen).toFixed(1)}" transform="rotate(-90 ${miniCx} ${miniCy})"/>
           <text x="${miniCx}" y="${miniCy+3}" text-anchor="middle" font-size="9" fill="var(--text-primary)">${percentage.toFixed(0)}%</text>
         </svg>
-        <div class="context-tooltip-row"><span>系统指导</span><span>${nf(sysTokens)} (${segPct(sysTokens, tokens)}%)</span></div>
-        <div class="context-tooltip-row"><span>工具定义</span><span>${nf(toolDefsTokens)} (${segPct(toolDefsTokens, tokens)}%)</span></div>
-        <div class="context-tooltip-row"><span>聊天记录</span><span>${nf(chatTokens)} (${segPct(chatTokens, tokens)}%)</span></div>
-        <div class="context-tooltip-row"><span>工具结果</span><span>${nf(toolResultTokens)} (${segPct(toolResultTokens, tokens)}%)</span></div>
-        <div class="context-tooltip-row"><span>其他</span><span>${nf(otherTokens)} (${segPct(otherTokens, tokens)}%)</span></div>
-        <div class="context-tooltip-row" style="color:var(--text-tertiary)"><span>数据来源</span><span>${exact ? 'API 实测基线' : '估算（下一条回复后校准）'}</span></div>
+        <div class="context-tooltip-row"><span>${t('v3.ui.a4b8862f')}</span><span>${nf(sysTokens)} (${segPct(sysTokens, tokens)}%)</span></div>
+        <div class="context-tooltip-row"><span>${t('v3.ui.8089ce21')}</span><span>${nf(toolDefsTokens)} (${segPct(toolDefsTokens, tokens)}%)</span></div>
+        <div class="context-tooltip-row"><span>${t('v3.ui.d03e0f8d')}</span><span>${nf(chatTokens)} (${segPct(chatTokens, tokens)}%)</span></div>
+        <div class="context-tooltip-row"><span>${t('v3.ui.93c76f77')}</span><span>${nf(toolResultTokens)} (${segPct(toolResultTokens, tokens)}%)</span></div>
+        <div class="context-tooltip-row"><span>${t('v3.ui.1a26edf9')}</span><span>${nf(otherTokens)} (${segPct(otherTokens, tokens)}%)</span></div>
+        <div class="context-tooltip-row" style="color:var(--text-tertiary)"><span>${t('panel.quantWorkbench.source')}</span><span>${exact ? t('v3.ui.1077b854') : t('v3.ui.38bea598')}</span></div>
         <div class="context-tooltip-row" style="margin-top:4px;border-top:1px solid var(--border);padding-top:4px;font-weight:600">
-          <span>当前输入</span><span>${nf(tokens)} / ${nf(maxTokens)}</span>
+          <span>${t('v3.ui.b839d9dc')}</span><span>${nf(tokens)} / ${nf(maxTokens)}</span>
         </div>
         <div class="context-tooltip-row" style="margin-top:4px;border-top:1px solid var(--border);padding-top:4px;font-weight:600;color:var(--accent)">
-          <span>输出预留</span><span>${maxResponseTokens}</span>
+          <span>${t('v3.ui.e6b1360a')}</span><span>${maxResponseTokens}</span>
         </div>
-        <div class="context-tooltip-row"><span>占比（含预留）</span><span>${percentage.toFixed(1)}%</span></div>
-        <div class="context-tooltip-row" style="color:var(--text-tertiary)"><span>占比（仅输入）</span><span>${inputOnlyPct.toFixed(1)}%</span></div>
+        <div class="context-tooltip-row"><span>${t('v3.ui.4e97d473')}</span><span>${percentage.toFixed(1)}%</span></div>
+        <div class="context-tooltip-row" style="color:var(--text-tertiary)"><span>${t('v3.ui.db223501')}</span><span>${inputOnlyPct.toFixed(1)}%</span></div>
         <div class="context-tooltip-row" style="font-weight:600">
-          <span>总占用</span><span>${fmt(totalOccupied)} / ${fmt(maxTokens, '')}</span>
+          <span>${t('v3.ui.9dbccb05')}</span><span>${fmt(totalOccupied)} / ${fmt(maxTokens, '')}</span>
         </div>
         ${renderSessionTokenStats(agentInstance)}
       `;
@@ -163,7 +163,7 @@
     const fmt = (n) => fmtTokenCount(n, pfx);
     const reportedPrompt = su.cacheReportedPrompt || (su.cached > 0 && !su.estimated ? su.prompt : 0);
     const cachedPct = reportedPrompt > 0 ? (Math.min(1, su.cached / reportedPrompt) * 100).toFixed(1) : '0.0';
-    const cacheLabel = su.cacheReports || reportedPrompt ? `${fmt(su.cached)} (${cachedPct}%)` : su.total ? '接口未返回缓存数据' : '尚无请求用量';
+    const cacheLabel = su.cacheReports || reportedPrompt ? `${fmt(su.cached)} (${cachedPct}%)` : su.total ? t('v3.bridge.fbc808f3') : t('v3.bridge.0a2af203');
     const lastCache = su.lastCache;
     const esc = (s) => String(s ?? '').replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
     // 按模型分桶：混合模型会话按各自单价计价并求和
@@ -180,13 +180,13 @@
         if (cost) { totalCost += cost.totalCost; pricedCount++; }
         rows.push(`<div class="context-tooltip-row" style="font-size:10px;color:var(--text-tertiary)"><span>　${esc(model)}</span><span>${fmt(mu.total)}${cost ? ` · $${cost.totalCost.toFixed(5)}` : ''}</span></div>`);
       }
-      perModelRows = `<div class="context-tooltip-row" style="border-top:1px solid var(--border);padding-top:4px;font-weight:600"><span>按模型明细</span><span></span></div>` + rows.join('');
+      perModelRows = `<div class="context-tooltip-row" style="border-top:1px solid var(--border);padding-top:4px;font-weight:600"><span>${t('v3.ui.e3c2d3ad')}</span><span></span></div>` + rows.join('');
     }
     // 总费用：有分桶时按模型求和；旧数据（无分桶）回退到当前模型单价 × 扁平总量
     let costRow = '';
     if (entries.length > 0) {
       if (pricedCount > 0) {
-        costRow = `<div class="context-tooltip-row" style="border-top:1px solid var(--border);padding-top:4px"><span>费用（合计）</span><span>$${totalCost.toFixed(5)}</span></div>`;
+        costRow = `<div class="context-tooltip-row" style="border-top:1px solid var(--border);padding-top:4px"><span>${t('v3.ui.c67091ea')}</span><span>$${totalCost.toFixed(5)}</span></div>`;
       }
     } else {
       const activeModel = (typeof agentInstance?.getActiveModelId === 'function')
@@ -194,32 +194,32 @@
       const cost = computeSessionCostForModel(agentInstance, activeModel, su);
       if (cost) {
         costRow = `<div class="context-tooltip-row" style="border-top:1px solid var(--border);padding-top:4px">
-          <span>费用（${esc(cost.pricing.model)}）</span><span>$${cost.totalCost.toFixed(5)}</span>
+          <span>${t('js.01contextprogress.3e980fa4')}${esc(cost.pricing.model)}）</span><span>$${cost.totalCost.toFixed(5)}</span>
         </div>
         <div class="context-tooltip-row" style="font-size:10px;color:var(--text-tertiary)">
-          <span>　输入</span><span>$${cost.inputCost.toFixed(5)}</span>
+          <span>${t('js.01contextprogress.d3180749')}</span><span>$${cost.inputCost.toFixed(5)}</span>
         </div>
         <div class="context-tooltip-row" style="font-size:10px;color:var(--text-tertiary)">
-          <span>　输出</span><span>$${cost.outputCost.toFixed(5)}</span>
+          <span>${t('js.01contextprogress.43de17d6')}</span><span>$${cost.outputCost.toFixed(5)}</span>
         </div>
         <div class="context-tooltip-row" style="font-size:10px;color:var(--text-tertiary)">
-          <span>　缓存读</span><span>$${cost.cacheReadCost.toFixed(5)}</span>
+          <span>${t('js.01contextprogress.b0deea93')}</span><span>$${cost.cacheReadCost.toFixed(5)}</span>
         </div>
         <div class="context-tooltip-row" style="font-size:10px;color:var(--text-tertiary)">
-          <span>　缓存写</span><span>$${cost.cacheWriteCost.toFixed(5)}</span>
-        </div>${cost.pricing.hasCacheWrite ? '' : '<div class="context-tooltip-row" style="font-size:10px;color:var(--text-tertiary)"><span>　(此模型不计缓存写入费)</span></div>'}`;
+          <span>${t('js.01contextprogress.c953e4f8')}</span><span>$${cost.cacheWriteCost.toFixed(5)}</span>
+        </div>${cost.pricing.hasCacheWrite ? '' : t('js.01contextprogress.8d9d318a')}`;
       }
     }
     return `
       <div class="context-tooltip-row" style="margin-top:6px;border-top:1px solid var(--border);padding-top:6px;font-weight:600">
-        <span>会话累计 Token${su.estimated ? ' <span style="font-size:10px;color:var(--text-tertiary);font-weight:normal">(估算)</span>' : ''}</span><span></span>
+        <span>${t('js.01contextprogress.ca74f2d0')} Token${su.estimated ? t('js.01contextprogress.21b0756e') : ''}</span><span></span>
       </div>
-      <div class="context-tooltip-row"><span>　输入</span><span>${fmt(su.prompt)}</span></div>
-      <div class="context-tooltip-row"><span>　输出</span><span>${fmt(su.completion)}</span></div>
-      <div class="context-tooltip-row"><span>　总计</span><span>${fmt(su.total)}</span></div>
-      <div class="context-tooltip-row"><span>　缓存命中（已报告输入）</span><span>${cacheLabel}</span></div>
-      ${lastCache ? `<div class="context-tooltip-row"><span>　最近请求命中</span><span>${lastCache.reported ? `${fmt(lastCache.cached)} (${lastCache.prompt > 0 ? (Math.min(1, lastCache.cached / lastCache.prompt) * 100).toFixed(1) : '0.0'}%)` : '接口未返回缓存数据'}</span></div>` : ''}
-      ${su.cacheCreation > 0 ? `<div class="context-tooltip-row"><span>　缓存创建</span><span>${fmt(su.cacheCreation || 0)}</span></div>` : ''}
+      <div class="context-tooltip-row"><span>${t('js.01contextprogress.d3180749')}</span><span>${fmt(su.prompt)}</span></div>
+      <div class="context-tooltip-row"><span>${t('js.01contextprogress.43de17d6')}</span><span>${fmt(su.completion)}</span></div>
+      <div class="context-tooltip-row"><span>${t('js.01contextprogress.bdab692d')}</span><span>${fmt(su.total)}</span></div>
+      <div class="context-tooltip-row"><span>${t('js.01contextprogress.2d557074')}</span><span>${cacheLabel}</span></div>
+      ${lastCache ? `<div class="context-tooltip-row"><span>${t('js.01contextprogress.b11fdc38')}</span><span>${lastCache.reported ? `${fmt(lastCache.cached)} (${lastCache.prompt > 0 ? (Math.min(1, lastCache.cached / lastCache.prompt) * 100).toFixed(1) : '0.0'}%)` : t('v3.bridge.fbc808f3')}</span></div>` : ''}
+      ${su.cacheCreation > 0 ? `<div class="context-tooltip-row"><span>${t('js.01contextprogress.b8042eef')}</span><span>${fmt(su.cacheCreation || 0)}</span></div>` : ''}
       ${perModelRows}
       ${costRow}
     `;

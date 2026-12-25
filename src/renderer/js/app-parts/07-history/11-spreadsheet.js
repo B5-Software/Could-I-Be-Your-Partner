@@ -24,13 +24,13 @@
   }
 
   window.initSpreadsheet = function(title) {
-    if (!spreadsheetPanel) return { ok: false, error: '数据表格面板元素未找到' };
+    if (!spreadsheetPanel) return { ok: false, error: t('js.11spreadsheet.fa9c0aa9') };
     // Close other panels
     window.setAppPanelOpen('spreadsheet-panel', true);
 
     const { engine } = ensureSpreadsheet();
     if (title) engine.title = title;
-    return { ok: true, message: '数据表格已打开' };
+    return { ok: true, message: t('js.11spreadsheet.8e7ff70b') };
   };
 
   window.spreadsheetSetCells = function(entries) {

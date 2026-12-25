@@ -47,7 +47,7 @@
   settingsHelperOpen.setAttribute('aria-expanded', 'false');
   settingsHelperPage.querySelector('.page-header-actions').append(settingsHelperOpen);
 
-  const settingsHelperText = source => _i18nDict._textMap?.[source] || source;
+  const settingsHelperText = source => source;
   const settingsHelperCaptions = new WeakMap();
 
   function settingsHelperCaption(node, render) {
@@ -61,16 +61,16 @@
   }
 
   function labelSettingsHelper() {
-    settingsHelperPanel.querySelector('header strong').textContent = settingsHelperText('设置助手');
-    settingsHelperPanel.querySelector('p').textContent = settingsHelperText('临时会话，不保存记录。密钥和安全设置请在对应页面修改。');
-    settingsHelperInput.placeholder = settingsHelperText('描述要查找或调整的设置…');
-    settingsHelperInput.setAttribute('aria-label', settingsHelperText('询问设置助手'));
-    settingsHelperSend.textContent = settingsHelperText('发送');
-    settingsHelperFind.textContent = settingsHelperText('查找设置');
-    settingsHelperStop.textContent = settingsHelperText('停止');
-    settingsHelperClose.title = settingsHelperText('关闭');
+    settingsHelperPanel.querySelector('header strong').textContent = settingsHelperText(t('v3.ui.5000b94b'));
+    settingsHelperPanel.querySelector('p').textContent = settingsHelperText(t('js.48settingsassistant.d0d7f4d8'));
+    settingsHelperInput.placeholder = settingsHelperText(t('js.48settingsassistant.e2927abb'));
+    settingsHelperInput.setAttribute('aria-label', settingsHelperText(t('js.48settingsassistant.650836f7')));
+    settingsHelperSend.textContent = settingsHelperText(t('ui.chat.send'));
+    settingsHelperFind.textContent = settingsHelperText(t('js.48settingsassistant.5287e799'));
+    settingsHelperStop.textContent = settingsHelperText(t('ui.chat.stop'));
+    settingsHelperClose.title = settingsHelperText(t('ui.common.close'));
     settingsHelperClose.setAttribute('aria-label', settingsHelperClose.title);
-    settingsHelperOpen.textContent = settingsHelperText(settingsWorkspace.classList.contains('assistant-location') ? '返回设置助手' : '设置助手');
+    settingsHelperOpen.textContent = settingsHelperText(settingsWorkspace.classList.contains('assistant-location') ? t('js.48settingsassistant.80c0e22c') : t('v3.ui.5000b94b'));
   }
 
   function settingsHelperControls() {
@@ -114,7 +114,7 @@
     if (!result?.ok) return;
     if (!settingsHelperPage.classList.contains('active')) window.navigatePage('settings');
     if (!window.activateSettingsTab(result.category)) {
-      settingsHelperMessage(() => settingsHelperText('此设置在当前界面不可用。'), 'system');
+      settingsHelperMessage(() => settingsHelperText(t('js.48settingsassistant.31ca52d1')), 'system');
       return;
     }
     if (settingsHelperNarrow.matches) {
@@ -148,7 +148,7 @@
       if (exact && !result.manual && field.matches('input:not([disabled]),select:not([disabled]),textarea:not([disabled]),button:not([disabled])'))
         field.focus({ preventScroll: true });
       else if (settingsHelperNarrow.matches) settingsHelperOpen.focus({ preventScroll: true });
-      if (result.fieldId && !exact) settingsHelperMessage(() => settingsHelperText('该选项当前隐藏，已定位到所在分组。'), 'system');
+      if (result.fieldId && !exact) settingsHelperMessage(() => settingsHelperText(t('js.48settingsassistant.631edb7f')), 'system');
       settingsHelperHighlightTimer = setTimeout(clearSettingsHelperHighlight, 3200);
     });
   }
@@ -159,7 +159,7 @@
       const result = await window.api.settingsAssistantNavigate(target);
       if (helper !== settingsHelper) return;
       if (result?.ok) showSettingsHelperTarget(result);
-      else settingsHelperMessage(() => settingsHelperText('未找到可定位的设置。'), 'system');
+      else settingsHelperMessage(() => settingsHelperText(t('js.48settingsassistant.d7b31a3b')), 'system');
     } catch (error) {
       if (helper === settingsHelper) settingsHelperMessage(String(error.message || error), 'error');
     }
@@ -178,7 +178,7 @@
       const detail = document.createElement('span');
       settingsHelperCaption(detail, () => {
         const value = entry.value;
-        const text = typeof value === 'boolean' ? settingsHelperText(value ? '已开启' : '已关闭')
+        const text = typeof value === 'boolean' ? settingsHelperText(value ? t('js.02toolgroupmodal.d78cde07') : t('panel.logs.statusDisabled'))
           : typeof value === 'number' ? new Intl.NumberFormat(i18nGetLanguage(), { maximumFractionDigits: 20 }).format(value)
           : typeof value === 'string' ? value : '';
         return [entry.categoryLabel, entry.section, withValues ? text : ''].filter(Boolean).join(' · ');
@@ -187,13 +187,13 @@
       hits.append(row);
     }
     if (!hits.children.length) {
-      settingsHelperCaption(container, () => settingsHelperText('未找到可定位的设置。'));
+      settingsHelperCaption(container, () => settingsHelperText(t('js.48settingsassistant.d7b31a3b')));
       return;
     }
     container.append(hits);
     if (total > hits.children.length) {
       const count = document.createElement('small');
-      settingsHelperCaption(count, () => t('ui.settingsAssistant.matches', '匹配 {count} 项设置', { count: new Intl.NumberFormat(i18nGetLanguage()).format(total) }));
+      settingsHelperCaption(count, () => t('ui.settingsAssistant.matches', { count: new Intl.NumberFormat(i18nGetLanguage()).format(total) }));
       container.append(count);
     }
   }
@@ -225,7 +225,7 @@
     if (type === 'stream-end' && data.fallback) {
       run.streams.get(id)?.article.remove();
       run.streams.delete(id);
-      settingsHelperSetStatus('正在重新请求回复…');
+      settingsHelperSetStatus(t('js.48settingsassistant.1b18804f'));
       return;
     }
     const final = type === 'stream-end';
@@ -236,7 +236,7 @@
     const draft = settingsHelperDraft(run, id);
     if (reasoning) {
       draft.thinking.textContent = final ? reasoning : draft.thinking.textContent + reasoning;
-      const name = data.reasoningKind === 'summary' ? '推理摘要' : '推理内容';
+      const name = data.reasoningKind === 'summary' ? t('ui.reasoning.summary') : t('js.48settingsassistant.9b229b95');
       settingsHelperCaption(draft.summary, () => settingsHelperText(name));
       if (draft.reasoning.hidden && !final) draft.reasoning.open = true;
       draft.reasoning.hidden = false;
@@ -245,16 +245,16 @@
       draft.answer.textContent = final ? content : draft.answer.textContent + content;
       draft.answer.hidden = false;
     }
-    settingsHelperSetStatus(content ? '正在接收回复…' : '正在推理…');
+    settingsHelperSetStatus(content ? t('js.48settingsassistant.77695e97') : t('js.48settingsassistant.84c210c8'));
     settingsHelperScroll();
   }
 
   function settingsHelperTool(run, event) {
     const names = {
-      settings_read: '搜索设置',
-      settings_patch: '修改设置',
-      settings_navigate: '定位设置',
-      settings_reset: '恢复默认设置',
+      settings_read: t('js.48settingsassistant.07f40562'),
+      settings_patch: t('js.48settingsassistant.18e1aab0'),
+      settings_navigate: t('js.48settingsassistant.d2b44afe'),
+      settings_reset: t('js.48settingsassistant.1ee21ad2'),
     };
     if (!Object.hasOwn(names, event.name)) return;
     const name = names[event.name];
@@ -271,7 +271,7 @@
       card = { details, summary, result };
       settingsHelperCaption(summary, () => {
         const state = details.dataset.state;
-        return settingsHelperText(name) + ' · ' + settingsHelperText(state === 'running' ? '执行中' : state === 'error' ? '未完成' : '已完成');
+        return settingsHelperText(name) + ' · ' + settingsHelperText(state === 'running' ? t('ui.tui.toolRunning') : state === 'error' ? t('v3.ui.b61b08ae') : t('panel.quantEvent.qeComplete'));
       });
       run.tools.set(id, card);
     }
@@ -286,8 +286,8 @@
     delete card.result.dataset.settingsCaption;
     card.result.replaceChildren();
     if (running) {
-      settingsHelperCaption(card.result, () => settingsHelperText('正在使用设置工具…'));
-      settingsHelperSetStatus('正在使用设置工具…');
+      settingsHelperCaption(card.result, () => settingsHelperText(t('js.48settingsassistant.39e0b48d')));
+      settingsHelperSetStatus(t('js.48settingsassistant.39e0b48d'));
     } else {
       const entries = result?.entries || result?.changes || result?.matches || (result?.target ? [result] : null);
       if (Array.isArray(entries)) {
@@ -296,8 +296,8 @@
       } else if (failed) {
         // Tool arguments can contain arbitrary model text. Display only the
         // operation status and catalog-backed fields returned by settings tools.
-        settingsHelperCaption(card.result, () => settingsHelperText('请检查设置名称、值或当前可用性。'));
-      } else settingsHelperCaption(card.result, () => settingsHelperText('操作已完成。'));
+        settingsHelperCaption(card.result, () => settingsHelperText(t('js.48settingsassistant.ac444435')));
+      } else settingsHelperCaption(card.result, () => settingsHelperText(t('js.48settingsassistant.abb235fe')));
       if (result?.ok && (event.name === 'settings_patch' || event.name === 'settings_reset')) {
         const language = result.changes?.find(change => change.path === 'language')?.value;
         if (language && typeof i18nSetLanguage === 'function') i18nSetLanguage(language);
@@ -338,7 +338,7 @@
     settingsHelperInput.focus();
     settingsHelperControls();
     settingsHelperMessages.replaceChildren();
-    settingsHelperMessage(() => settingsHelperText('可以直接查找设置，也可以让我调整或恢复可以编辑的选项。'), 'system');
+    settingsHelperMessage(() => settingsHelperText(t('js.48settingsassistant.04977fa2')), 'system');
     helper.unsubscribe = window.api.onBackendEvent(event => {
       if (event.key !== helper.key || helper !== settingsHelper || !helper.run) return;
       const run = helper.run;
@@ -389,11 +389,11 @@
     const run = helper?.run;
     if (!run) return;
     run.stopping = true;
-    settingsHelperSetStatus('正在停止…');
+    settingsHelperSetStatus(t('panel.quantExecution.leStopBusy'));
     settingsHelperControls();
     try {
       const result = await window.api.backendRequest('stop', helper.key);
-      if (!result?.ok) throw Error(result?.error || settingsHelperText('设置助手请求失败'));
+      if (!result?.ok) throw Error(result?.error || settingsHelperText(t('v3.bridge.f38bfeba')));
     } catch (error) {
       if (helper !== settingsHelper || helper.run !== run) return;
       run.stopping = false;
@@ -411,7 +411,7 @@
     try {
       const result = await window.api.settingsAssistantCatalog({ query, limit: 8 });
       if (helper !== settingsHelper) return;
-      if (!result?.ok) throw Error(result?.error || settingsHelperText('未找到可定位的设置。'));
+      if (!result?.ok) throw Error(result?.error || settingsHelperText(t('js.48settingsassistant.d7b31a3b')));
       const card = settingsHelperMessage('', 'assistant');
       settingsHelperTargets(card, result.entries || [], result.total);
       settingsHelperScroll();
@@ -438,17 +438,17 @@
     helper.run = run;
     settingsHelperInput.value = '';
     settingsHelperMessage(safeText, 'user');
-    settingsHelperSetStatus('等待模型回复…');
+    settingsHelperSetStatus(t('js.48settingsassistant.d9e3b537'));
     settingsHelperControls();
     try {
       const result = await window.api.backendRequest('sendMessage', helper.key, safeText);
-      if (!result?.ok && !run.reportedError) throw Error(result?.error || settingsHelperText('设置助手请求失败'));
+      if (!result?.ok && !run.reportedError) throw Error(result?.error || settingsHelperText(t('v3.bridge.f38bfeba')));
     } catch (error) {
       if (helper === settingsHelper && !run.reportedError) settingsHelperMessage(String(error.message || error), 'error');
     } finally {
       helper.run = null;
       if (helper === settingsHelper) {
-        settingsHelperSetStatus(run.stopping ? '已停止' : '');
+        settingsHelperSetStatus(run.stopping ? t('panel.quantStrategy.nsStopped') : '');
         for (const card of run.tools.values()) if (card.details.dataset.state === 'running') {
           card.details.dataset.state = 'error';
           card.summary.textContent = settingsHelperCaptions.get(card.summary)();

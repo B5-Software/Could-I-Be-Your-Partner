@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 
 const mainDir = require('node:path').resolve(__dirname, '..');
 
@@ -147,7 +148,7 @@ module.exports = function registerPcbIpc({
     } catch (e) {
       return {
         ok: false,
-        error: 'PCB 自动保存失败，窗口保持打开: ' + e.message,
+        error: _t('main.ipc.pcb.autoSaveFailed') + e.message,
       };
     }
     if (pcbEdaWindow && !pcbEdaWindow.isDestroyed()) {
@@ -164,7 +165,7 @@ module.exports = function registerPcbIpc({
     if (!pcbEdaWindow || pcbEdaWindow.isDestroyed()) {
       return {
         ok: false,
-        error: 'CIBYP-PCB-EDA 窗口未打开，请先调用 initPcbEda',
+        error: _t('main.ipc.pcb.windowNotOpenInit'),
       };
     }
     try {
@@ -197,13 +198,13 @@ module.exports = function registerPcbIpc({
   // ---- dialogs ----
   ipcMain.handle('pcbeda:saveProjectDialog', async () => {
     if (!pcbEdaWindow || pcbEdaWindow.isDestroyed())
-      return { ok: false, error: 'PCB-EDA 窗口未打开' };
+      return { ok: false, error: _t('main.ipc.pcb.windowNotOpen') };
     const result = await dialog.showSaveDialog(pcbEdaWindow, {
-      title: '保存 PCB 工程',
+      title: _t('main.ipc.pcb.saveTitle'),
       defaultPath: 'project.cipypcb',
       filters: [
-        { name: 'CIBYP PCB 工程 (单文件)', extensions: ['cipypcb'] },
-        { name: 'CIBYP PCB 多文件工程 (清单)', extensions: ['cibypcbproj'] },
+        { name: _t('main.ipc.pcb.filterSingle'), extensions: ['cipypcb'] },
+        { name: _t('main.ipc.pcb.filterMulti'), extensions: ['cibypcbproj'] },
         { name: 'JSON', extensions: ['json'] },
         { name: 'All Files', extensions: ['*'] },
       ],
@@ -214,13 +215,13 @@ module.exports = function registerPcbIpc({
 
   ipcMain.handle('pcbeda:loadProjectDialog', async () => {
     if (!pcbEdaWindow || pcbEdaWindow.isDestroyed())
-      return { ok: false, error: 'PCB-EDA 窗口未打开' };
+      return { ok: false, error: _t('main.ipc.pcb.windowNotOpen') };
     const result = await dialog.showOpenDialog(pcbEdaWindow, {
-      title: '打开 PCB 工程 / 导入 EDA 文件',
+      title: _t('main.ipc.pcb.openTitle'),
       properties: ['openFile'],
       filters: [
         {
-          name: '所有支持的格式',
+          name: _t('main.ipc.pcb.filterAllSupported'),
           extensions: [
             'cipypcb',
             'cibypcbproj',
@@ -233,14 +234,14 @@ module.exports = function registerPcbIpc({
           ],
         },
         {
-          name: 'CIBYP PCB 工程',
+          name: _t('main.ipc.pcb.filterProject'),
           extensions: ['cipypcb', 'cibypcbproj', 'json'],
         },
         {
-          name: 'KiCad 工程/网表',
+          name: _t('main.ipc.pcb.filterKicad'),
           extensions: ['kicad_pcb', 'net', 'kicad_net'],
         },
-        { name: 'CSV 网表', extensions: ['csv', 'txt'] },
+        { name: _t('main.ipc.pcb.filterCsv'), extensions: ['csv', 'txt'] },
         { name: 'All Files', extensions: ['*'] },
       ],
     });
@@ -250,9 +251,9 @@ module.exports = function registerPcbIpc({
 
   ipcMain.handle('pcbeda:exportDirDialog', async (_, defaultName) => {
     if (!pcbEdaWindow || pcbEdaWindow.isDestroyed())
-      return { ok: false, error: 'PCB-EDA 窗口未打开' };
+      return { ok: false, error: _t('main.ipc.pcb.windowNotOpen') };
     const result = await dialog.showOpenDialog(pcbEdaWindow, {
-      title: '选择导出目录',
+      title: _t('main.ipc.pcb.selectExportDir'),
       defaultPath: defaultName || 'gerber',
       properties: ['openDirectory', 'createDirectory'],
     });
@@ -262,10 +263,10 @@ module.exports = function registerPcbIpc({
 
   ipcMain.handle('pcbeda:saveFileDialog', async (_, defaultName, filterName) => {
     if (!pcbEdaWindow || pcbEdaWindow.isDestroyed())
-      return { ok: false, error: 'PCB-EDA 窗口未打开' };
+      return { ok: false, error: _t('main.ipc.pcb.windowNotOpen') };
     const ext = (defaultName || 'export').split('.').pop();
     const result = await dialog.showSaveDialog(pcbEdaWindow, {
-      title: '导出文件',
+      title: _t('main.ipc.pcb.exportFileTitle'),
       defaultPath: defaultName || 'export',
       filters: [
         { name: filterName || 'File', extensions: [ext || '*'] },
@@ -278,20 +279,20 @@ module.exports = function registerPcbIpc({
 
   ipcMain.handle('pcbeda:importFileDialog', async () => {
     if (!pcbEdaWindow || pcbEdaWindow.isDestroyed())
-      return { ok: false, error: 'PCB-EDA 窗口未打开' };
+      return { ok: false, error: _t('main.ipc.pcb.windowNotOpen') };
     const result = await dialog.showOpenDialog(pcbEdaWindow, {
-      title: '导入网表 / 其他 EDA 文件',
+      title: _t('main.ipc.pcb.importNetlistTitle'),
       properties: ['openFile'],
       filters: [
         {
-          name: '所有支持的格式',
+          name: _t('main.ipc.pcb.filterAllSupported'),
           extensions: ['kicad_pcb', 'net', 'kicad_net', 'csv', 'txt', 'cipypcb', 'json'],
         },
         {
-          name: 'KiCad 工程/网表',
+          name: _t('main.ipc.pcb.filterKicad'),
           extensions: ['kicad_pcb', 'net', 'kicad_net'],
         },
-        { name: 'CSV 网表', extensions: ['csv', 'txt'] },
+        { name: _t('main.ipc.pcb.filterCsv'), extensions: ['csv', 'txt'] },
         { name: 'All Files', extensions: ['*'] },
       ],
     });
@@ -338,7 +339,7 @@ module.exports = function registerPcbIpc({
   ipcMain.handle('pcbeda:loadProject', async (_, filePath) => {
     try {
       if (!(await toolFiles.exists(filePath)))
-        return { ok: false, error: '文件不存在: ' + filePath };
+        return { ok: false, error: _t('main.ipc.pcb.fileNotFound') + filePath };
       const lower = filePath.toLowerCase();
       let r;
       if (lower.endsWith('.cibypcbproj')) {
@@ -378,7 +379,7 @@ module.exports = function registerPcbIpc({
   // 批量导出文件（Gerber 套装等），可选打 zip 包
   ipcMain.handle('pcbeda:exportFiles', async (_, dirPath, files, zipName) => {
     try {
-      if (!dirPath) return { ok: false, error: '未指定导出目录' };
+      if (!dirPath) return { ok: false, error: _t('main.ipc.pcb.noExportDir') };
       if (!Array.isArray(files)) return { ok: false, error: 'files must be array' };
       if (!(await toolFiles.exists(dirPath))) await toolFiles.mkdir(dirPath, { recursive: true });
       const written = [];
@@ -395,7 +396,7 @@ module.exports = function registerPcbIpc({
       let zipPath = null;
       if (zipName) {
         const AdmZip = requireAdmZip();
-        if (!AdmZip) return { ok: false, error: 'adm-zip 不可用，无法打包' };
+        if (!AdmZip) return { ok: false, error: _t('main.ipc.pcb.admZipUnavailable') };
         const zip = new AdmZip();
         for (const f of files) {
           const name = path.basename(f.name || 'unnamed');
@@ -439,11 +440,11 @@ module.exports = function registerPcbIpc({
   // Agent 驱动的一站式导出：Gerber 套装（可选 zip）
   ipcMain.handle('pcbeda:exportGerber', async (_, dirPath, baseName, options, zipName) => {
     try {
-      if (!dirPath) return { ok: false, error: '未指定导出目录' };
+      if (!dirPath) return { ok: false, error: _t('main.ipc.pcb.noExportDir') };
       const res = await _pcbExec(
         `window.pcbGetGerberFiles(${JSON.stringify(baseName || 'pcb')}, ${JSON.stringify(options || {})})`,
       );
-      if (!res || !res.ok) return res || { ok: false, error: 'Gerber 生成失败' };
+      if (!res || !res.ok) return res || { ok: false, error: _t('main.ipc.pcb.gerberFailed') };
       if (!(await toolFiles.exists(dirPath))) await toolFiles.mkdir(dirPath, { recursive: true });
       const written = [];
       for (const f of res.files) {
@@ -454,7 +455,7 @@ module.exports = function registerPcbIpc({
       let zipPath = null;
       if (zipName) {
         const AdmZip = requireAdmZip();
-        if (!AdmZip) return { ok: false, error: 'adm-zip 不可用，无法打包' };
+        if (!AdmZip) return { ok: false, error: _t('main.ipc.pcb.admZipUnavailable') };
         const zip = new AdmZip();
         for (const f of res.files) {
           zip.addFile(
@@ -512,10 +513,10 @@ module.exports = function registerPcbIpc({
           extra = 'obj';
           break;
         default:
-          return { ok: false, error: '未知导出类型: ' + kind };
+          return { ok: false, error: _t('main.ipc.pcb.unknownExportType') + kind };
       }
       const res = await _pcbExec(script);
-      if (!res || !res.ok) return res || { ok: false, error: '导出失败' };
+      if (!res || !res.ok) return res || { ok: false, error: _t('main.ipc.pcb.exportFailed') };
       if (extra === 'obj') {
         // 文件名不含 .obj 时 replace 不匹配 → MTL 覆盖 OBJ（实测数据损坏）；并同步 OBJ 内 mtllib 名
         if (!/\.obj$/i.test(filePath)) filePath = filePath + '.obj';
@@ -532,7 +533,7 @@ module.exports = function registerPcbIpc({
         await toolFiles.mkdir(toolFiles.dirname(filePath), { recursive: true });
       if (isBase64) {
         const b64 = String(res.dataUrl || '').replace(/^data:image\/\w+;base64,/, '');
-        if (!b64) return { ok: false, error: 'PNG 数据为空（渲染层未返回图像）' };
+        if (!b64) return { ok: false, error: _t('main.ipc.pcb.pngEmpty') };
         await toolFiles.write(filePath, Buffer.from(b64, 'base64'));
       } else {
         await toolFiles.write(filePath, res.content != null ? res.content : res.svg || '', 'utf-8');
@@ -547,7 +548,7 @@ module.exports = function registerPcbIpc({
   ipcMain.handle('pcbeda:importFile', async (_, filePath) => {
     try {
       if (!(await toolFiles.exists(filePath)))
-        return { ok: false, error: '文件不存在: ' + filePath };
+        return { ok: false, error: _t('main.ipc.pcb.fileNotFound') + filePath };
       const content = await toolFiles.read(filePath, 'utf-8');
       return await _pcbExec(
         `window.pcbImportData(${JSON.stringify(path.basename(filePath))}, ${JSON.stringify(content)})`,

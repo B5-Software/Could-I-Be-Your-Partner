@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-import labels from '../../shared/quant-exchange-labels.json';
+import { hasPanelKey, panelGetter, panelText } from './i18n';
 import { walletStatus } from './wallet-panel';
 import { closeIconSvg } from './wizard-dialog';
 
@@ -71,7 +71,7 @@ type PerformancePage = {
     coveredOrders: number;
     totalOrders: number;
     gapCount: number;
-    gaps: { orderId: string; reason: keyof typeof labels.en }[];
+    gaps: { orderId: string; reason: string }[];
     performance:
       | (Record<(typeof performanceFields)[number], string | null> & { unsettledCount: number })
       | null;
@@ -210,18 +210,17 @@ export function openExchange(options: {
   subscribe: (listener: (event: Record<string, unknown>) => void) => unknown;
 }): void {
   const language = options.language();
-  const dictionary =
-    labels[language.startsWith('de') ? 'de' : language.startsWith('en') ? 'en' : 'zh'];
-  const t = (key: keyof typeof labels.en) => esc(dictionary[key]);
+  const tv = panelGetter('quantExchange', language);
+  const t = (key: string) => esc(panelText('quantExchange', key, language));
   const status = (key: string) =>
     esc(
-      Object.hasOwn(dictionary, key)
-        ? dictionary[key as keyof typeof labels.en]
+      hasPanelKey('quantExchange', key, language)
+        ? panelText('quantExchange', key, language)
         : walletStatus(language, key),
     );
   const d = document.createElement('dialog');
   d.className = 'quant-dialog le-dialog quant-exchange-dialog';
-  const button = (key: keyof typeof labels.en, action: string, attrs = '') =>
+  const button = (key: string, action: string, attrs = '') =>
     '<button type="button" data-ex="' + action + '" ' + attrs + '>' + t(key) + '</button>';
   const closeButton = () =>
     '<button type="button" class="quant-close-btn" data-ex="close" aria-label="' +
@@ -318,7 +317,7 @@ export function openExchange(options: {
     if (grantTpsl.checked) grantPostOnly.checked = false;
     grantPostOnly.disabled = grantTpsl.checked;
     q('[data-ex-grant-count]').textContent =
-      dictionary[fix && grantAmend.checked ? 'maxOperations' : 'maxOrders'];
+      tv(fix && grantAmend.checked ? 'maxOperations' : 'maxOrders');
   };
   grantTransport.addEventListener('change', showGrantTransport);
   grantAmend.addEventListener('change', showGrantTransport);
@@ -340,7 +339,7 @@ export function openExchange(options: {
     setOrderField('[data-ex-direction-field]', stop);
     setOrderField('[data-ex-tpsl-field]', tpsl);
     q('[data-ex-limit-label]').textContent =
-      dictionary[tpsl ? 'takeProfitPrice' : stop ? 'executionLimit' : 'price'];
+      tv(tpsl ? 'takeProfitPrice' : stop ? 'executionLimit' : 'price');
     q('[data-ex-stop-hint]').hidden = !stop;
     q('[data-ex-tpsl-hint]').hidden = !tpsl;
     const postOnly = q<HTMLInputElement>('[data-ex-order] [name=postOnly]');
@@ -609,9 +608,9 @@ export function openExchange(options: {
           : '';
       } catch (cause) {
         error.textContent =
-          cause instanceof Error && Object.hasOwn(dictionary, cause.message)
-            ? dictionary[cause.message as keyof typeof dictionary]
-            : dictionary.EXCHANGE_FILLS_RESPONSE;
+          cause instanceof Error && hasPanelKey('quantExchange', cause.message, language)
+            ? tv(cause.message)
+            : tv('EXCHANGE_FILLS_RESPONSE');
         error.hidden = false;
       } finally {
         fills.removeAttribute('aria-busy');
@@ -718,13 +717,13 @@ export function openExchange(options: {
       ready: 'fixReady',
       disconnected: 'fixDisconnected',
     } as const;
-    q('[data-ex-fix-status]').textContent = dictionary[key[next?.phase || 'idle']];
+    q('[data-ex-fix-status]').textContent = tv(key[next?.phase || 'idle']);
     q('[data-ex-fix-notice]').innerHTML = next?.error
       ? status(next.error)
       : next?.lastSequence && next.phase === 'ready'
         ? t('fixSequence') + ' · ' + esc(next.lastSequence)
         : '';
-    q('[data-ex=fixToggle]').textContent = dictionary[fixOpen() ? 'fixClose' : 'fixConnect'];
+    q('[data-ex=fixToggle]').textContent = tv(fixOpen() ? 'fixClose' : 'fixConnect');
     const select = q<HTMLSelectElement>('[data-ex-order] [name=transport]');
     const native = q<HTMLOptionElement>('[data-ex-order] [name=transport] option[value=fix]');
     native.disabled = next?.phase !== 'ready';
@@ -753,7 +752,7 @@ export function openExchange(options: {
     d.dataset.exMode = env;
     q('[data-ex-env-banner]').hidden = env !== 'live';
     q('[data-ex-product]').textContent =
-      history.product + ' · ' + (history.configured ? dictionary.configured : dictionary.connect);
+      history.product + ' · ' + (history.configured ? tv('configured') : tv('connect'));
     orderForm.hidden = !history.configured || !replacementPanel.hidden;
     q('[data-ex=disconnect]').hidden = !history.configured;
     q('[data-ex=funding]').hidden = !history.configured;
@@ -765,7 +764,7 @@ export function openExchange(options: {
     q('[data-ex-watch]').hidden = !history.configured && !recoveryPending;
     const watchButton = q<HTMLButtonElement>('[data-ex=watch]');
     watchButton.hidden = !history.configured;
-    watchButton.textContent = dictionary[watchEnabled ? 'watchDisable' : 'watchEnable'];
+    watchButton.textContent = tv(watchEnabled ? 'watchDisable' : 'watchEnable');
     const watchKey = {
       off: 'watchEnable',
       idle: 'watchIdle',
@@ -774,7 +773,7 @@ export function openExchange(options: {
       fallback: 'watchFallback',
     } as const;
     q('[data-ex-watch-status]').textContent =
-      watchEnabled && watch ? dictionary[watchKey[watch.phase]] : dictionary.watchIdle;
+      watchEnabled && watch ? tv(watchKey[watch.phase]) : tv('watchIdle');
     q('[data-ex-watch-status]').hidden = !watchEnabled;
     q('[data-ex-watch-notice]').innerHTML = [
       recoveryPending ? t('watchRecovery').replace('{count}', esc(recoveryPending)) : '',

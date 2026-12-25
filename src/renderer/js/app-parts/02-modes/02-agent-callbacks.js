@@ -24,18 +24,18 @@
           const iconHtml = data.icon ? `<i class="fa-solid ${data.icon}"></i>` : '<i class="fa-solid fa-star"></i>';
           const _lang = (typeof i18nGetLanguage === 'function' ? i18nGetLanguage() : 'zh-CN');
           const _isZh = (_lang === 'zh-CN');
-          const position = data.isReversed ? (_isZh ? '逆位' : 'Reversed') : (_isZh ? '正位' : 'Upright');
+          const position = data.isReversed ? (_isZh ? t('panel.entropyObservatory.tarotReversed') : 'Reversed') : (_isZh ? t('panel.entropyObservatory.tarotUpright') : 'Upright');
           const _cardName = _isZh ? data.name : (data.nameEn || data.name);
           const meaning = data.isReversed ? data.meaningOfReversed : data.meaningOfUpright;
           const eSource = data.entropySource || 'CSPRNG';
           const isTRNG = eSource.startsWith('TRNG');
           const trngBadge = isTRNG ? '<span class="trng-badge" style="margin-left:6px;font-size:9px;padding:1px 6px"><i class="fa-solid fa-satellite-dish"></i> TRNG</span>' : '';
-          agentTarot.innerHTML = `${iconHtml}<span>${_isZh ? '命运之牌：' : 'Tarot: '}${_cardName}(${position})</span>${trngBadge}`;
+          agentTarot.innerHTML = `${iconHtml}<span>${_isZh ? t('js.02agentcallbacks.97901813') : 'Tarot: '}${_cardName}(${position})</span>${trngBadge}`;
           agentTarot.title = `${_cardName}(${position}) - ${meaning || ''} [${eSource}]`;
           agentTarot.classList.toggle('tarot3d-clickable', tarotDraw3D.isEnabled());
           // Add system message for tarot card
-          const entropyNote = isTRNG ? (_isZh ? ' [TRNG 硬件真随机]' : ' [TRNG Hardware Random]') : '';
-          addSystemMessage(`${_isZh ? '抽取了命运之牌：' : 'Drew Tarot: '}${_cardName}(${position})${_isZh ? '（' : ' ('}${data.nameEn}${_isZh ? '）' : ')'}${entropyNote}\n${meaning || ''}`);
+          const entropyNote = isTRNG ? (_isZh ? t('js.02agentcallbacks.2fae249b') : ' [TRNG Hardware Random]') : '';
+          addSystemMessage(`${_isZh ? t('js.02agentcallbacks.0f49a781') : 'Drew Tarot: '}${_cardName}(${position})${_isZh ? '（' : ' ('}${data.nameEn}${_isZh ? '）' : ')'}${entropyNote}\n${meaning || ''}`);
           tarotDraw3D.playFateCardDraw(data);
         }
         break;
@@ -66,7 +66,7 @@
         break;
       case 'optimize-tools-start':
         if (!isActive()) break;
-        addThinkingIndicatorWithText('正在优化工具选择...');
+        addThinkingIndicatorWithText(t('js.02agentcallbacks.cbabd473'));
         break;
       case 'optimize-tools-end':
         if (!isActive()) break;
@@ -97,11 +97,11 @@
       case 'sub-agent-start': {
         if (!isActive()) break;
         const tarotPart = tarotVisible && data.tarot
-          ? ` - 命运之牌: ${data.tarot.name}${data.tarot.isReversed ? '(逆位)' : '(正位)'}${data.tarot?.entropySource?.startsWith('TRNG') ? ' [TRNG]' : ''}`
+          ? `${t('js.02agentcallbacks.9f74f9a9')}${data.tarot.name}${data.tarot.isReversed ? t('js.02agentcallbacks.fa663a6a') : t('js.02agentcallbacks.3c5a55bf')}${data.tarot?.entropySource?.startsWith('TRNG') ? ' [TRNG]' : ''}`
           : '';
         addSubAgentCard({
           id: data.id,
-          title: `子代理启动${tarotPart}`,
+          title: t('js.02agentcallbacks.c34a2e0f', { p0: tarotPart }),
           task: data.task,
           startTime: data.startTime,
           status: 'running'
@@ -141,12 +141,12 @@
           const session = sessionManager?.getByAgent(ag);
           if (sessionManager && session) sessionManager.bufferUiEvent(session, { type: 'present-file', data });
           // 系统通知：文件呈递（后台会话也要提醒）
-          sendAppNotification('present', 'Agent 向您呈递文件', data?.title || data?.filename || '请查看文件内容');
+          sendAppNotification('present', t('js.02agentcallbacks.5cf7faa4'), data?.title || data?.filename || t('js.02agentcallbacks.8c450424'));
           break;
         }
         addFilePresentCard(data);
         // 系统通知：文件呈递
-        sendAppNotification('present', 'Agent 向您呈递文件', data?.title || data?.filename || '请查看文件内容');
+        sendAppNotification('present', t('js.02agentcallbacks.5cf7faa4'), data?.title || data?.filename || t('js.02agentcallbacks.8c450424'));
         break;
     }
     if (isActive()) updateContextProgress();
@@ -164,18 +164,17 @@
       return;
     }
     if (status === 'working') {
-      agentStatus.innerHTML = '<i class="fa-solid fa-circle"></i> 工作中... <span id="work-duration" style="margin-left:6px;font-variant-numeric:tabular-nums">00:00</span>';
+      agentStatus.innerHTML = t('js.02agentcallbacks.28765b87');
       agentStatus.className = 'agent-status working';
       if (btnStop) btnStop.classList.remove('hidden');
       // 热对话：工作时发送按钮保持可见
       // 启动工作时长计时器
       if (window._workTimer) { clearInterval(window._workTimer); }
-      window._workStartTime = Date.now();
-      const durEl = document.getElementById('work-duration');
+      window._workStartTime = ag._runStartedAt || ag._workStartAt || Date.now();
       const updateDur = () => {
         const el = document.getElementById('work-duration');
         if (!el || !window._workStartTime) return;
-        const sec = Math.floor((Date.now() - window._workStartTime) / 1000);
+        const sec = Math.max(0, Math.floor((Date.now() - (ag._runStartedAt || window._workStartTime)) / 1000));
         const mm = String(Math.floor(sec / 60)).padStart(2, '0');
         const ss = String(sec % 60).padStart(2, '0');
         el.textContent = `${mm}:${ss}`;
@@ -183,7 +182,7 @@
       updateDur();
       window._workTimer = setInterval(updateDur, 1000);
     } else {
-      agentStatus.innerHTML = '<i class="fa-solid fa-circle"></i> 待命中';
+      agentStatus.innerHTML = t('js.02agentcallbacks.672a3c21');
       agentStatus.className = 'agent-status';
       // 仅当 Agent 完成 且 语音播报也完成时才隐藏停止按钮
       refreshChatStopButton();
@@ -211,7 +210,7 @@
       return {
         spread: {
           id: 'single',
-          name: '单张牌',
+          name: t('js.02agentcallbacks.8463b4ee'),
           nameEn: 'Single Card',
           description: '',
           cardCount: 1,
@@ -251,7 +250,7 @@
         }
       }
     } else if (status === 'denied') {
-      updateToolCallResult(name, { ok: false, error: '用户拒绝了操作' }, true, callId);
+      updateToolCallResult(name, { ok: false, error: t('js.02agentcallbacks.08b84479') }, true, callId);
       updateContextProgress();
     }
     window.api.webControlPushToolCall(name, args, status, typeof result === 'string' ? result : JSON.stringify(result || ''));

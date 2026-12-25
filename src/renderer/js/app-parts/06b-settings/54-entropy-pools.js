@@ -16,10 +16,10 @@
     let timer, polling = false, lastActivity = '';
 
     const sourceName = source => source.device || ({
-      os: label('os', '系统随机数'), drand: 'drand Quicknet',
-      hardware: label('hardware', '已配置的 TRNG 设备'), device: label('deviceShort', '本地 RNG 端点'),
+      os: label('os', t('ui.entropy.os')), drand: 'drand Quicknet',
+      hardware: label('hardware', t('ui.entropy.hardware')), device: label('deviceShort', t('ui.entropy.deviceShort')),
     })[source.kind];
-    const sampleStatus = source => source.status === 'used' ? label('used', '已混入') : label('unavailable', '本次不可用');
+    const sampleStatus = source => source.status === 'used' ? label('used', t('js.54entropypools.c3e6db26')) : label('unavailable', t('js.54entropypools.e4b648cc'));
     const deviceColors = ['#159c88', '#2a8eb0', '#71883b', '#987535', '#b65d79', '#8162ba'];
 
     function markSource(element, source, devices) {
@@ -79,13 +79,13 @@
 
     const devices = () => [...new Set(form.elements.device.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean))];
     function deviceCount() {
-      section.querySelector('[data-entropy-device-count]').textContent = label('deviceCount', '{count} 个设备', { count: devices().length });
+      section.querySelector('[data-entropy-device-count]').textContent = label('deviceCount', t('js.54entropypools.9c4745c1'), { count: devices().length });
     }
 
     function render() {
       const pools = saved.pools || [];
       select.replaceChildren(...pools.map(pool => new Option(pool.name, pool.id)));
-      if (draft || !pools.length) select.add(new Option(label('none', '选择熵池'), ''));
+      if (draft || !pools.length) select.add(new Option(label('none', t('js.54entropypools.c8ca67e2')), ''));
       select.value = draft ? '' : id;
       const pool = pools.find(pool => pool.id === id);
       form.hidden = !draft && !pool;
@@ -138,7 +138,7 @@
           if (live.checked) await rpc('test', { id });
           await refreshReport();
         } catch (error) {
-          if (live.checked) status.textContent = label('error', '熵池操作失败') + ' · ' + (error.message || error);
+          if (live.checked) status.textContent = label('error', t('js.54entropypools.7661db78')) + ' · ' + (error.message || error);
         } finally {
           polling = false;
           schedule();
@@ -156,7 +156,7 @@
       try {
         await task();
       } catch (error) {
-        status.textContent = label('error', '熵池操作失败') + ' · ' + (error.message || error);
+        status.textContent = label('error', t('js.54entropypools.7661db78')) + ' · ' + (error.message || error);
       } finally {
         busy = false;
         fields();
@@ -178,7 +178,7 @@
       if (!pools.some(pool => pool.id === id)) id = saved.activePoolId || pools[0]?.id || '';
       render();
       await refreshReport();
-      status.textContent = label('saved', '熵池设置已保存');
+      status.textContent = label('saved', t('js.54entropypools.60303886'));
     }
 
     select.addEventListener('change', () => {
@@ -204,7 +204,7 @@
       void work(async () => {
         const paths = devices();
         if (paths.length > 6 || paths.some(path => !/^\/dev\/[a-z\d/_-]{1,160}$/i.test(path))) {
-          status.textContent = label('invalidDevices', '最多填写 6 个 /dev 下的随机数设备路径');
+          status.textContent = label('invalidDevices', t('js.54entropypools.b569c09a'));
           return;
         }
         const previous = id;
@@ -223,10 +223,10 @@
       });
     });
     testButton.addEventListener('click', () => void work(async () => {
-      status.textContent = label('testing', '正在采样已保存的输入源…');
+      status.textContent = label('testing', t('js.54entropypools.3871488f'));
       await rpc('test', { id });
       await refreshReport();
-      status.textContent = label('tested', '采样完成');
+      status.textContent = label('tested', t('js.54entropypools.90d054b2'));
     }));
     removeButton.addEventListener('click', () => void work(async () => {
       const active = saved.source === 'pool' ? saved.activePoolId : '';

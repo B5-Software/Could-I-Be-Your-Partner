@@ -9,7 +9,7 @@
     const text = document.getElementById('history-progress-text');
     if (fill) fill.style.width = '0%';
     if (count) count.textContent = `0 / ${total}`;
-    if (text) text.textContent = '正在解析历史记录…';
+    if (text) text.textContent = t('js.04historyreplay.924ddbb1');
     modal.classList.remove('hidden');
   }
 
@@ -87,7 +87,7 @@
         }
         if (needChunking) {
           const isLast = end >= total;
-          updateHistoryProgress(done, total, isLast ? '渲染完成，正在收尾…' : `已渲染 ${done}/${total} 条消息`);
+          updateHistoryProgress(done, total, isLast ? t('js.04historyreplay.aab9383c') : t('js.04historyreplay.c391b426', { p0: done, p1: total }));
           await yieldHistoryUI();
         }
       }
@@ -101,7 +101,7 @@
   // 从历史会话重建 Chat UI（供会话切换、pending-resume 和其他场景使用）
   // 返回 Promise<boolean>（true=完整完成，false=被新的切换取消）。
   async function rebuildChatUIFromHistory(conv, opts = {}) {
-    setTitlebarTitle(agent.conversationTitle || conv?.title || '未命名对话');
+    setTitlebarTitle(agent.conversationTitle || conv?.title || t('ui.archive.unknown'));
     updateContextProgress();
     // 切换到 chat 页（可选跳过，例如后台预同步）
     if (opts.navigate !== false) navigatePage('chat');
@@ -137,7 +137,7 @@
         if (!rec || !rec.id) continue;
         addSubAgentCard({
           id: rec.id,
-          title: rec.task ? `子代理：${String(rec.task).slice(0, 20)}` : '子代理',
+          title: rec.task ? t('js.04historyreplay.9847289f', { p0: String(rec.task).slice(0, 20) }) : t('ui.tui.subagentLabel'),
           task: rec.task || '',
           startTime: rec.startTime || Date.now(),
           status: rec.status || 'done'

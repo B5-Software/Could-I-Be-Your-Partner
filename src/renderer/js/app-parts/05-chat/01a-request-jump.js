@@ -23,7 +23,29 @@
     timeEl.className = 'request-jump-time';
     meta.append(counter, timeEl);
     preview.append(heading, excerpt, meta);
-    rail.append(stops, preview);
+    const pageButtons = [-1, 1].map(direction => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'request-jump-more ' + (direction < 0 ? 'earlier' : 'later');
+      button.hidden = true;
+      button.addEventListener('click', () => {
+        hidePreview();
+        const step = Math.max(15, stops.clientHeight - 15);
+        stops.scrollBy({ top: direction * step, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+      });
+      return button;
+    });
+    rail.append(stops, ...pageButtons, preview);
+    function updateOverflow() {
+      const overflow = rail.clientHeight >= 62 && stops.scrollHeight > rail.clientHeight + 1;
+      rail.classList.toggle('is-overflowing', overflow);
+      const before = overflow && stops.scrollTop > 1;
+      const after = overflow && stops.scrollTop + stops.clientHeight < stops.scrollHeight - 1;
+      rail.classList.toggle('has-earlier', before);
+      rail.classList.toggle('has-later', after);
+      pageButtons[0].hidden = !before;
+      pageButtons[1].hidden = !after;
+    }
     transcript.before(rail);
 
     let entries = [], active = null, showing = null, selectedTop = null, frame = 0, pendingStops = false;
@@ -79,7 +101,7 @@
       }
       excerpt.textContent = reply;
       excerpt.hidden = !reply;
-      counter.textContent = t('ui.requestJump.counter', '{index} / {total}', {
+      counter.textContent = t('ui.requestJump.counter', {
         index: index + 1,
         total: entries.length,
       });
@@ -170,7 +192,7 @@
         entry.target = target;
         const next = stops.children[entries.length];
         if (next !== entry.button) stops.insertBefore(entry.button, next || null);
-        if (entry.index !== entries.length) entry.button.setAttribute('aria-label', t('ui.requestJump.entry', '请求 {index}', {
+        if (entry.index !== entries.length) entry.button.setAttribute('aria-label', t('ui.requestJump.entry', {
           index: entries.length + 1,
         }));
         entry.index = entries.length;
@@ -185,6 +207,7 @@
         markers.delete(message);
       }
       rail.hidden = !entries.length;
+      updateOverflow();
       if (!active && entries.length) setActive(entries[0]);
       if (showing) updatePreview();
       queueActive();
@@ -197,6 +220,7 @@
       rail.style.height = Math.max(0, transcript.clientHeight - 16) + 'px';
       const previewWidth = Math.min(300, Math.max(180, Math.floor((transcript.clientWidth - 44) * 0.52)));
       shell.style.setProperty('--request-jump-preview-width', previewWidth + 'px');
+      updateOverflow();
       positionPreview();
       queueActive();
     });
@@ -218,7 +242,21 @@
       queueStops();
     }).observe(transcript, { childList: true });
     transcript.addEventListener('scroll', queueActive, { passive: true });
-    stops.addEventListener('scroll', positionPreview, { passive: true });
+    stops.addEventListener('scroll', () => {
+      updateOverflow();
+      if (showing) {
+        const button = showing.button, pos = button.offsetTop - stops.scrollTop;
+        if (pos + button.offsetHeight < 0 || pos >= stops.clientHeight) hidePreview();
+        else positionPreview();
+      }
+    }, { passive: true });
+    rail.addEventListener('wheel', e => {
+      if (!rail.classList.contains('is-overflowing') || e.ctrlKey || !e.deltaY) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const scale = e.deltaMode === 1 ? 15 : e.deltaMode === 2 ? stops.clientHeight : 1;
+      stops.scrollTop += e.deltaY * scale;
+    }, { passive: false });
     stops.addEventListener('pointerleave', hidePreview);
     rail.addEventListener('focusout', event => { if (!rail.contains(event.relatedTarget)) hidePreview(); });
     rail.addEventListener('keydown', event => {
@@ -228,13 +266,19 @@
         return;
       }
       const index = entries.findIndex(entry => entry.button === event.target);
-      const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: entries.length - 1 }[event.key];
+      const step = Math.max(1, Math.floor(stops.clientHeight / 15) - 1);
+      const next = { ArrowDown: index + 1, ArrowUp: index - 1, PageUp: index - step, PageDown: index + step, Home: 0, End: entries.length - 1 }[event.key];
       if (index < 0 || next === undefined) return;
       event.preventDefault();
       entries[Math.max(0, Math.min(entries.length - 1, next))].button.focus();
     });
     const localize = () => {
-      rail.setAttribute('aria-label', t('ui.requestJump', '定位请求'));
+      rail.setAttribute('aria-label', t('ui.requestJump'));
+      pageButtons.forEach((button, i) => {
+        button.title = t(i ? 'ui.requestJump.later' : 'ui.requestJump.earlier');
+        button.setAttribute('aria-label', button.title);
+      });
+      for (const entry of entries) entry.index = -1;
       syncStops();
     };
     localize();

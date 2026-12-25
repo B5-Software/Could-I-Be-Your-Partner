@@ -452,3 +452,53 @@ test(
     assert.equal(ctx.terminals.list(agent).length, 0);
   },
 );
+
+test('ordinary steps with identical plugin context retain images and never manufacture a new user turn', async t => {
+  const { host, ctx, directory } = await fixture(t);
+  const { augmentRequest } = require('../../src/main/ds-compat/service-setup');
+  const id = 'stable-plugin-context';
+  await host.agentsService.sync([{ key: id, cwd: directory, status: 'running' }]);
+  const options = { sessionKey:id, cibypAgentStep:true };
+  const before = ctx.systemPrompt.assemble.bind(ctx.systemPrompt);
+  let note = 'Reference snapshot';
+  ctx.systemPrompt.assemble = async (...args) => ({ ...await before(...args), contexts: note ? [{name:'test',text:note}] : [] });
+  const messages = [
+    {role:'system',content:'baseline'},
+    {role:'user',content:[{type:'text',text:'review'},{type:'image_url',image_url:{url:'data:image/png;base64,AQ=='}}],metadata:{messageId:'u'}},
+  ];
+  const first = (await augmentRequest(host,messages,options)).messages;
+  assert.ok(first[1].content.some(m => m.type === 'image_url'));
+  assert.equal(first.filter(m => m.role === 'user').length, 1);
+  assert.equal(messages[1].content.length, 2);
+  for (let i = 0; i < 4; i++) {
+    messages.push({role:'assistant',content:'read',metadata:{messageId:'a'+i}}, {role:'tool',content:'ok',tool_call_id:'tool'+i,metadata:{messageId:'t'+i}});
+    const next = (await augmentRequest(host, messages, options)).messages;
+    assert.deepEqual(next.slice(0, 2), first);
+    assert.equal(next.filter(m => m.role === 'user').length, 1);
+    assert.equal(JSON.stringify(next).split('Reference snapshot').length, 2);
+  }
+  const run = async () => (await augmentRequest(host, messages, options)).messages;
+  const original = await run();
+  const {ContextManager} = require('../../src/renderer/js/context-manager');
+  const working = new ContextManager();
+  working.loadFromHistory(messages);
+  await augmentRequest(host, messages.slice(0,2), options, working);
+  assert.deepEqual((await augmentRequest(host,messages,options,working)).messages,original);
+  const reopened = new ContextManager();
+  reopened.loadFromHistory([],JSON.parse(JSON.stringify(working.exportWorkingState())));
+  assert.deepEqual((await augmentRequest(host,messages,options,reopened)).messages,original);
+  note = 'New snapshot';
+  messages.push({ role:'tool', content:'more', metadata:{messageId:'new'} });
+  const revised = await run();
+  assert.deepEqual(revised.slice(0, original.length), original);
+  assert.match(revised.at(-1).content, /New snapshot/);
+  note = '';
+  messages.push({ role:'tool', content:'complete', metadata:{messageId:'done'} });
+  const revoked = await run();
+  assert.deepEqual(revoked.slice(0, revised.length), revised);
+  assert.match(revoked.at(-1).content, /no longer active/);
+  assert.deepEqual(await run(), revoked);
+  assert.equal(revoked.filter(m => m.role === 'user').length, 1);
+  messages.splice(1, 0, {role:'user', content:'summary', metadata:{kind:'compaction-checkpoint',at:123}});
+  assert.doesNotMatch(JSON.stringify(await run()), /Reference snapshot|New snapshot|no longer active/);
+});

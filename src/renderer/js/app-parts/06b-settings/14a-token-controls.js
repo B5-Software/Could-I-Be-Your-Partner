@@ -19,19 +19,19 @@
     const nf = n => Number(n).toLocaleString();
     const box = document.getElementById('token-allocation');
     box.replaceChildren();
-    for (const [title, amount] of [['当前会话容量', limits.contextTokens], ['单次输出预留', limits.outputTokens], ['可用输入空间', limits.inputTokens], ['工具定义上限', adaptive ? limits.toolTokens : null]]) {
+    for (const [title, amount] of [[t('v3.bridge.956e8e2c'), limits.contextTokens], [t('v3.bridge.39d0c325'), limits.outputTokens], [t('v3.bridge.060e0d66'), limits.inputTokens], [t('v3.bridge.0c5ced2a'), adaptive ? limits.toolTokens : null]]) {
       const cell = document.createElement('div');
       const name = document.createElement('span'); name.textContent = title;
-      const number = document.createElement('strong'); number.textContent = amount == null ? '完整加载' : nf(amount);
+      const number = document.createElement('strong'); number.textContent = amount == null ? t('v3.bridge.e6bc5b93') : nf(amount);
       cell.append(name, number); box.append(cell);
     }
     const source = document.createElement('p'); source.className = 'setting-hint';
-    source.textContent = `当前 ${currentMode === 'code' ? 'Code' : currentMode === 'babe' ? 'Babe' : 'Chat'} 会话，${limits.source === 'pool' ? '按所选模型池条目' : limits.source === 'session' ? '按会话模型容量' : '按默认模型容量'}计算。工具、系统提示词和对话共用输入空间；工具数值为估算。${limits.outputTokens < limits.requestedOutput ? ' 输出上限已按小窗口收敛，设置值仍保留。' : ''}`;
+    source.textContent = `${t('js.14atokencontrols.f3c2d821')}${currentMode === 'code' ? 'Code' : currentMode === 'babe' ? 'Babe' : 'Chat'}${t('js.14atokencontrols.b51dd6dc')}${limits.source === 'pool' ? t('js.14atokencontrols.605214e1') : limits.source === 'session' ? t('js.14atokencontrols.b8d96f42') : t('js.14atokencontrols.7a76aaf5')}${t('js.14atokencontrols.71dc2907')}${limits.outputTokens < limits.requestedOutput ? t('js.14atokencontrols.2ed140ba') : ''}`;
     box.append(source);
     const hint = document.getElementById('tool-selection-settings-hint');
     hint.textContent = s.autoOptimizeToolSelection && s.decision?.enabled && s.decision?.usages?.toolSelection !== false
-      ? 'System One 工具选择已启用：根据任务预加载；失败时使用本地候选。按需搜索继续补充遗漏。'
-      : s.autoOptimizeToolSelection ? '当前使用本地候选预加载。要使用 System One，请在「System One 决策模型」中开启服务及工具选择；两项加载开关可以同时启用。' : '任务预加载已关闭；按需发现仍可搜索工具。开启自动工具选择后，可使用 System One 或本地候选预加载。';
+      ? t('js.14atokencontrols.613abcc8')
+      : s.autoOptimizeToolSelection ? t('js.14atokencontrols.c595829c') : t('js.14atokencontrols.e7f1a124');
   }
   window.refreshTokenSettings = refreshTokenSettings;
 

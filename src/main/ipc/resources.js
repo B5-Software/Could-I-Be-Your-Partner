@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 
 const path = require('node:path');
 
@@ -101,7 +102,7 @@ module.exports = function registerResourcesIpc({
       const r = await dialog.showOpenDialog(getMainWindow(), {
         properties: ['openDirectory', 'createDirectory'],
         defaultPath: vmService.workspaceRoot || undefined,
-        title: '选择工作区根目录（宿主侧权威副本）',
+        title: _t('main.ipc.res.pickWorkspaceRoot'),
       });
       if (r.canceled || !r.filePaths.length) return { ok: false, canceled: true };
       getSettings().runtime = getSettings().runtime || {};
@@ -177,7 +178,7 @@ module.exports = function registerResourcesIpc({
   ipcMain.handle('vm:forwardPort', async (_, guestPort) => {
     try {
       const inst = vmService.instance;
-      if (!inst || inst.state !== 'ready') return { ok: false, error: '虚拟机未就绪' };
+      if (!inst || inst.state !== 'ready') return { ok: false, error: _t('main.ipc.res.vmNotReady') };
       return { ok: true, ...(await vmService.forwardPort(Number(guestPort))) };
     } catch (e) {
       return { ok: false, error: e.message };
@@ -196,7 +197,7 @@ module.exports = function registerResourcesIpc({
   }));
   // 一键开启 Windows Hypervisor Platform（需要管理员，会弹 UAC）
   ipcMain.handle('vm:enableWhpx', async () => {
-    if (process.platform !== 'win32') return { ok: false, error: '仅 Windows 需要该操作' };
+    if (process.platform !== 'win32') return { ok: false, error: _t('main.ipc.res.winOnly') };
     try {
       const { spawn } = require('child_process');
       const ps = [
@@ -207,12 +208,12 @@ module.exports = function registerResourcesIpc({
       ];
       await new Promise((resolve, reject) => {
         const p = spawn('powershell.exe', ps, { windowsHide: true });
-        p.on('exit', (code) => (code === 0 ? resolve() : reject(new Error('DISM 退出码 ' + code))));
+        p.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(_t('main.ipc.res.dismExitCode') + code))));
         p.on('error', reject);
       });
       return {
         ok: true,
-        note: '功能已申请开启（若刚开启则需重启一次才能使用 WHPX 加速）',
+        note: _t('main.ipc.res.whpxRequested'),
       };
     } catch (e) {
       return { ok: false, error: e.message };
@@ -224,7 +225,7 @@ module.exports = function registerResourcesIpc({
       const r = await dialog.showOpenDialog(getMainWindow(), {
         properties: ['openDirectory', 'createDirectory'],
         defaultPath: vmService.assetsDir,
-        title: '选择虚拟机资源目录（QEMU / 镜像 / 实例数据）',
+        title: _t('main.ipc.res.pickVmDir'),
       });
       if (r.canceled || !r.filePaths.length) return { ok: false, canceled: true };
       getSettings().runtime = getSettings().runtime || {};
@@ -302,12 +303,12 @@ module.exports = function registerResourcesIpc({
   ipcMain.handle('vm:downloadFile', async (_, payload) => {
     try {
       const p = payload || {};
-      if (!p.url) return { ok: false, error: '请填写下载链接' };
+      if (!p.url) return { ok: false, error: _t('main.ipc.res.enterDownloadUrl') };
       const inst = vmService.instance;
       if (!inst || inst.state !== 'ready')
         return {
           ok: false,
-          error: '请先启动虚拟机（运行位置=虚拟机时会自动启动）',
+          error: _t('main.ipc.res.startVmFirst'),
         };
       return await vmService.downloadFileToVm(p);
     } catch (e) {
@@ -383,7 +384,7 @@ module.exports = function registerResourcesIpc({
   );
   ipcMain.handle('resources:voiceModels:chooseDir', async () => {
     const res = await dialog.showOpenDialog(getMainWindow(), {
-      title: '选择语音模型下载目录',
+      title: _t('main.ipc.res.pickVoiceDir'),
       properties: ['openDirectory', 'createDirectory'],
       defaultPath: voiceModelManager.dir,
     });
@@ -412,22 +413,22 @@ module.exports = function registerResourcesIpc({
   // ---- 可选运行时组件（Code-OSS / FFmpeg / OCR / Tor / CJK 字体，中国高速镜像按需下载）----
   ipcMain.handle('resources:components:status', () => {
     try {
-      if (!runtimeComponents) return { ok: false, error: '组件管理器未初始化' };
+      if (!runtimeComponents) return { ok: false, error: _t('main.ipc.res.compManagerNotInit') };
       return { ok: true, ...runtimeComponents.status() };
     } catch (e) {
       return { ok: false, error: e.message };
     }
   });
   ipcMain.handle('resources:components:download', async (_, id) => {
-    if (!runtimeComponents) return { ok: false, error: '组件管理器未初始化' };
+    if (!runtimeComponents) return { ok: false, error: _t('main.ipc.res.compManagerNotInit') };
     return runtimeComponents.download(String(id || ''));
   });
   ipcMain.handle('resources:components:cancel', (_, id) => {
-    if (!runtimeComponents) return { ok: false, error: '组件管理器未初始化' };
+    if (!runtimeComponents) return { ok: false, error: _t('main.ipc.res.compManagerNotInit') };
     return runtimeComponents.cancel(String(id || ''));
   });
   ipcMain.handle('resources:components:delete', async (_, id) => {
-    if (!runtimeComponents) return { ok: false, error: '组件管理器未初始化' };
+    if (!runtimeComponents) return { ok: false, error: _t('main.ipc.res.compManagerNotInit') };
     return runtimeComponents.deleteComponent(String(id || ''));
   });
   ipcMain.handle('resources:components:fontFaces', () => {

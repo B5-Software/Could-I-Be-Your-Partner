@@ -108,8 +108,8 @@
           ? 'fa-solid fa-spinner fa-spin tool-group-icon'
           : (failed > 0 ? 'fa-solid fa-triangle-exclamation tool-group-icon' : 'fa-solid fa-layer-group tool-group-icon');
       }
-      const label = t('ui.tools.group', '调用了 {total} 个工具，{success} 个成功，{failed} 个失败', { total: count, success, failed }) +
-        (pending ? t('ui.tools.groupPending', '，{count} 个执行中', { count: pending }) : '');
+      const label = t('ui.tools.group', { total: count, success, failed }) +
+        (pending ? t('ui.tools.groupPending', { count: pending }) : '');
       const caption = summary.querySelector('.tool-group-caption');
       if (caption && caption.textContent !== label) caption.textContent = label;
       const liveEl = summary.querySelector('.tool-group-live');
@@ -172,7 +172,7 @@
     button.type = 'button';
     button.className = 'tool-call-disclosure';
     button.setAttribute('aria-expanded', 'false');
-    button.setAttribute('aria-label', t('ui.toolDetails', '工具调用详情') + ' · ' + description);
+    button.setAttribute('aria-label', t('ui.toolDetails') + ' · ' + description);
     button.innerHTML = '<i class="fa-solid fa-chevron-right" aria-hidden="true"></i>';
     header.append(button);
   }
@@ -226,7 +226,7 @@
     el.innerHTML = `
       <div class="tool-call-header">
         <i class="fa-solid fa-gear fa-spin"></i>
-        <span>${escapeHtml(t('ui.tools.call', '调用工具 · {name}', { name: displayName }))}</span>
+        <span>${escapeHtml(t('ui.tools.call', { name: displayName }))}</span>
         <span class="trng-badge" style="display:none"><i class="fa-solid fa-satellite-dish"></i> TRNG</span>
       </div>
       ${argsStr ? `<div class="tool-call-args">${escapeHtml(argsStr)}</div>` : ''}

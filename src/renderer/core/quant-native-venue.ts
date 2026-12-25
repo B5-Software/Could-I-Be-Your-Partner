@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 import catalog from '../../shared/quant-native-venues.json';
-import labels from '../../shared/quant-source-labels.json';
+import { panelLabels } from './i18n';
 import type { QuantNativeSource } from '../../shared/quant-types';
 
 export const nativeVenueLabel = (key?: string): string =>
@@ -19,5 +19,5 @@ export function nativeVenueOptions(selected = 'coinbase'): string {
 }
 
 export function nativeSourceLanguage(language: string) {
-  return labels[language.startsWith('de') ? 'de' : language.startsWith('en') ? 'en' : 'zh'];
+  return panelLabels('quantSource', language);
 }

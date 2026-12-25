@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
+const { t: __i18nT } = require('../shared/i18n.cjs');
 // Presentation bridge for the 100% pure-Rust native GUI V3.
 // Carries compact JSONL presentation values only; never loads Electron.
 const { randomUUID } = require('node:crypto');
@@ -7,45 +8,143 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const vm = require('node:vm');
 const { presentation } = require('../shared/reasoning');
+const { presentation: userPresentation } = require('../shared/attachments');
 const { sessionStats } = require('./session-stats.cjs');
-const { nativeFields, settingValue, routeSpecialSave, sectionAction, sectionData, sectionForm, handleSectionFormSubmit, handleRichSectionAction } = require('./settings.cjs');
-const { createPanelsState, handlePanelsOp, handleDesktopToolCall, formatTriggerSummary } = require('./panels-bridge.cjs');
+const { createPanelsState, handlePanelsOp, handleDesktopToolCall, cancelGames, formatTriggerSummary } = require('./panels-bridge.cjs');
 const { buildQuantDetailFrame, handleQuantOp } = require('./quant-bridge.cjs');
 
-function rows(view) {
+function normalizeAttachments(files) {
+  if (!Array.isArray(files)) return [];
+  const out = [];
+  for (const f of files) {
+    if (!f || typeof f !== 'object') continue;
+    const filePath = String(f.hostPath || f.path || '');
+    const name = String(f.name || (filePath ? path.basename(filePath) : '') || 'file').trim();
+    if (!name) continue;
+    const rawSize = Number(f.size);
+    const size = Number.isFinite(rawSize) && rawSize > 0 ? Math.round(rawSize) : 0;
+    const isImage = Boolean(f.isImage || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name));
+    out.push({ name, path: filePath, size, isImage });
+  }
+  return out;
+}
+
+function summarizeToolArgs(args) {
+  if (args == null) return '';
+  if (typeof args === 'string') return args.replace(/\s+/g, ' ').trim().slice(0, 140);
+  if (typeof args !== 'object') return String(args).slice(0, 140);
+  for (const key of ['path', 'filePath', 'command', 'cmd', 'query', 'url', 'pattern']) {
+    const val = args[key];
+    if (typeof val === 'string' && val.trim()) {
+      return `${key}: ${val.replace(/\s+/g, ' ').trim()}`.slice(0, 140);
+    }
+  }
+  const parts = [];
+  for (const [k, v] of Object.entries(args)) {
+    if (v == null || v === '') continue;
+    const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : JSON.stringify(v);
+    parts.push(`${k}: ${s}`);
+    if (parts.join(', ').length >= 140) break;
+  }
+  return parts.join(', ').slice(0, 140);
+}
+
+function formatToolDetail(name, args, status, result) {
+  const payload = {
+    tool: name || __i18nT("v3.nav.tools"),
+    status: status || 'done',
+    ...(args !== undefined ? { args } : {}),
+    ...(result !== undefined && result !== null ? { result } : {}),
+  };
+  try {
+    return JSON.stringify(payload, null, 2).slice(0, 262144);
+  } catch {
+    return String(result ?? args ?? '').slice(0, 262144);
+  }
+}
+
+function editableMessage(m) {
+  return m?.metadata?.messageId && ['user', 'assistant', 'tool'].includes(m.role)
+    && !['context-update', 'compaction-checkpoint'].includes(m.metadata.kind);
+}
+
+const rowCache = new WeakMap();
+
+function rows(view, liveToolList = []) {
   const result = [];
   const calls = new Map();
+  const seenToolIds = new Set();
+  const localImage = file => typeof file === 'string' && path.isAbsolute(file)
+    && !/^[\\/]{2}/.test(file) && /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(file);
+  const defaultToolLabel = __i18nT("v3.nav.tools");
   for (const m of view.messages || []) {
     if (m.metadata?.kind === 'context-update') continue;
-    for (const t of m.tool_calls || []) if (t.id) calls.set(t.id, t.function?.name || t.name);
+    for (const t of m.tool_calls || []) {
+      if (t.id) calls.set(t.id, { name: t.function?.name || t.name, args: t.function?.arguments ?? t.args });
+    }
     const role = m.role;
-    const content = m.metadata?.displayContent ?? m.content;
+    const callMeta = role === 'tool' ? calls.get(m.tool_call_id) : undefined;
+    if (role === 'tool' && m.tool_call_id) seenToolIds.add(String(m.tool_call_id));
+    const meta = m.metadata;
+    const cached = rowCache.get(m);
+    if (
+      cached &&
+      cached.role === role &&
+      cached.content === m.content &&
+      cached.attachments === m.attachments &&
+      cached.name === m.name &&
+      cached.toolCallId === m.tool_call_id &&
+      cached.timestamp === m.timestamp &&
+      cached.createdAt === m.createdAt &&
+      cached.reasoning === m.reasoning &&
+      cached.reasoningContent === m.reasoning_content &&
+      cached.reasoningSummary === m.reasoning_summary &&
+      cached.meta === meta &&
+      cached.metaDisplay === meta?.displayContent &&
+      cached.metaKind === meta?.kind &&
+      cached.metaId === meta?.messageId &&
+      cached.metaExcluded === meta?.contextExcluded &&
+      cached.metaAttachments === meta?.attachments &&
+      cached.metaTs === meta?.timestamp &&
+      cached.callName === callMeta?.name &&
+      cached.callArgs === callMeta?.args &&
+      (role !== 'tool' || cached.toolLabel === defaultToolLabel)
+    ) {
+      if (cached.row) result.push(cached.row);
+      continue;
+    }
+    const display = role === 'user' ? userPresentation(m) : null;
+    const content = display?.content ?? m.metadata?.displayContent ?? m.content;
     let text = Array.isArray(content)
       ? content
           .filter((p) => p.type === 'text')
           .map((p) => p.text)
           .join('\n')
       : String(content ?? '');
-    const files = m.metadata?.attachments || m.attachments || [];
-    const localImage = file => typeof file === 'string' && path.isAbsolute(file)
-      && !/^[\\/]{2}/.test(file) && /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(file);
+    const files = display?.attachments?.length ? display.attachments : m.metadata?.attachments || m.attachments || [];
+    const attachments = role === 'user' || role === 'assistant' ? normalizeAttachments(files) : [];
     const images = files.filter(f => f.isImage).map(f => f.hostPath || f.path).filter(localImage);
     let detail = role === 'tool' ? text : '';
-    if (role === 'tool' && (m.name || calls.get(m.tool_call_id)) === 'generateImage') {
+    let toolName = role === 'tool' ? String(m.name || callMeta?.name || defaultToolLabel) : '';
+    let toolStatus = role === 'tool' ? 'done' : '';
+    if (role === 'tool') {
+      let generatedImage = false;
       try {
-        const generated = JSON.parse(text);
-        if (generated.ok && localImage(generated.path)) {
-          images.push(generated.path);
-          text = path.basename(generated.path);
+        const parsed = JSON.parse(text);
+        if (parsed?.ok === false || (parsed?.error && !parsed?.ok)) toolStatus = 'error';
+        if (toolName === 'generateImage' && parsed?.ok && localImage(parsed.path)) {
+          images.push(parsed.path);
+          text = path.basename(parsed.path);
           // Do not transfer an embedded data URL on every stream update.
-          detail = generated.path;
+          detail = parsed.path;
+          generatedImage = true;
         }
-      } catch { /* Keep the original error response. */ }
+      } catch { /* Keep the original response. */ }
+      if (!generatedImage && callMeta?.args !== undefined) {
+        detail = formatToolDetail(toolName, callMeta.args, toolStatus, detail);
+      }
+      text = toolName + '   ' + text.replace(/\s+/g, ' ').slice(0, 180);
     }
-    if (role === 'tool')
-      text = (m.name || '工具') + '   ' + text.replace(/\s+/g, ' ').slice(0, 180);
-    if (m.metadata?.attachments?.length)
-      text += '\n' + m.metadata.attachments.map((a) => '↳ ' + a.name).join('\n');
     const reasoning = role === 'assistant' && presentation(m).reasoning;
     let time = '';
     const ts = m.timestamp || m.createdAt || m.metadata?.timestamp;
@@ -55,11 +154,81 @@ function rows(view) {
         time = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
       }
     }
-    if (text.trim() || reasoning || images.length)
-      result.push({ role, text, ...(images.length ? { images } : {}), ...(detail && detail !== text ? {detail: detail.slice(0, 262144)} : {}), ...(reasoning ? { reasoning } : {}), ...(time ? { time } : {}) });
+    const row = (text.trim() || reasoning || images.length || attachments.length)
+      ? {
+          role,
+          text,
+          ...(editableMessage(m) ? { id: String(m.metadata.messageId), editable: true }
+            : role === 'tool' && m.tool_call_id ? { id: String(m.tool_call_id) } : {}),
+          ...(m.metadata?.contextExcluded ? { excluded: true } : {}),
+          ...(role === 'tool' ? { toolName, toolStatus } : {}),
+          ...(images.length ? { images } : {}),
+          ...(attachments.length ? { attachments } : {}),
+          ...(detail && detail !== text ? { detail: detail.slice(0, 262144) } : {}),
+          ...(reasoning ? { reasoning } : {}),
+          ...(time ? { time } : {}),
+        }
+      : null;
+    rowCache.set(m, {
+      role,
+      content: m.content,
+      attachments: m.attachments,
+      name: m.name,
+      toolCallId: m.tool_call_id,
+      timestamp: m.timestamp,
+      createdAt: m.createdAt,
+      reasoning: m.reasoning,
+      reasoningContent: m.reasoning_content,
+      reasoningSummary: m.reasoning_summary,
+      meta,
+      metaDisplay: meta?.displayContent,
+      metaKind: meta?.kind,
+      metaId: meta?.messageId,
+      metaExcluded: meta?.contextExcluded,
+      metaAttachments: meta?.attachments,
+      metaTs: meta?.timestamp,
+      callName: callMeta?.name,
+      callArgs: callMeta?.args,
+      toolLabel: role === 'tool' ? defaultToolLabel : '',
+      row,
+    });
+    if (row) result.push(row);
   }
-  if (view.unadmittedInput?.text) result.push({ role: 'user', text: view.unadmittedInput.text });
-  for (const msg of view.pendingHotMessages || []) result.push({ role: 'user', text: msg.text });
+  const unadmittedAtt = normalizeAttachments(view.unadmittedInput?.attachments);
+  if (view.unadmittedInput?.text || unadmittedAtt.length)
+    result.push({
+      role: 'user',
+      text: String(view.unadmittedInput?.text || ''),
+      ...(unadmittedAtt.length ? { attachments: unadmittedAtt } : {}),
+    });
+  for (const msg of view.pendingHotMessages || []) {
+    const hotAtt = normalizeAttachments(msg.attachments);
+    result.push({
+      role: 'user',
+      text: String(msg.text || ''),
+      ...(hotAtt.length ? { attachments: hotAtt } : {}),
+    });
+  }
+  for (const t of liveToolList || []) {
+    if (!t || !t.name || t.name === 'runSubAgent') continue;
+    if (t.id && seenToolIds.has(String(t.id))) continue;
+    const status = ['running', 'done', 'denied', 'error'].includes(t.status) ? t.status : 'running';
+    const argsSummary = summarizeToolArgs(t.args);
+    const resultSummary = typeof t.result === 'string' && t.result.trim()
+      ? t.result.replace(/\s+/g, ' ').trim().slice(0, 140)
+      : '';
+    const preview = status === 'running' ? argsSummary : (resultSummary || argsSummary);
+    const text = (preview ? `${t.name}   ${preview}` : String(t.name)).slice(0, 196);
+    const detail = formatToolDetail(t.name, t.args, status, t.result);
+    result.push({
+      role: 'tool',
+      ...(t.id ? { id: String(t.id) } : {}),
+      toolName: String(t.name),
+      toolStatus: status,
+      text,
+      ...(detail && detail !== text ? { detail } : {}),
+    });
+  }
   const stream = view.activeStream;
   if (stream && (stream.content || stream.reasoning) && !stream.finalized)
     result.push({ role: 'stream', text: stream.content || '', reasoning: stream.reasoning || '' });
@@ -69,8 +238,8 @@ function rows(view) {
 async function fileAttachment(file, call, upload) {
   if (!file) return [];
   const stat = await fs.stat(file);
-  if (!stat.isFile()) throw new Error('请选择有效文件');
-  if (stat.size > 100 * 1024 * 1024) throw new Error('文件大小不能超过 100 MiB');
+  if (!stat.isFile()) throw new Error(__i18nT("v3.bridge.2cf0d51b"));
+  if (stat.size > 100 * 1024 * 1024) throw new Error(__i18nT("v3.bridge.d0b8a142"));
   const name = path.basename(file);
   const ext = path.extname(name).toLowerCase();
   const mime = {'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.gif':'image/gif','.webp':'image/webp','.bmp':'image/bmp','.svg':'image/svg+xml'}[ext] || '';
@@ -88,7 +257,7 @@ async function fileAttachment(file, call, upload) {
   }
   if (typeof upload === 'function') {
     const saved = await upload(name, await fs.readFile(file));
-    if (!saved?.ok || !saved.path) throw Error(saved?.error || '附件导入失败');
+    if (!saved?.ok || !saved.path) throw Error(saved?.error || __i18nT("v3.bridge.732e48f5"));
     attachment.path = saved.path;
     return [attachment];
   }
@@ -100,7 +269,12 @@ async function fileAttachment(file, call, upload) {
       return [{ ...attachment, path: saved.path || file }];
     }
   }
-  throw new Error('请选择不超过 256 KB 的文本文件，或先连接本地服务上传大文件');
+  throw new Error(__i18nT("v3.bridge.a2c36d4f"));
+}
+
+function resolveConfiguredEffort(llm = {}) {
+  const active = (llm.pool || []).find((e) => e?.id === llm.activeEntryId);
+  return String(active?.effort || llm.reasoningEffort || '');
 }
 
 function modelMenu(llm = {}, key) {
@@ -114,7 +288,8 @@ let managedFontDir;
 function appearance(settings = {}) {
   const theme = settings.theme || {};
   const fonts = settings.fonts || {};
-  const latin = [fonts.en, fonts.de].find(name => ['Inter', 'Source Sans 3', 'Noto Sans'].includes(name));
+  const order = /^de(?:[-_]|$)/i.test(settings.language || '') ? [fonts.de, fonts.en] : [fonts.en, fonts.de];
+  const latin = order.find(name => ['Inter', 'Source Sans 3', 'Noto Sans'].includes(name));
   return {
     themeMode: String(theme.mode || 'system'), dark: theme.mode === 'dark',
     contentWidth: Number(theme.contentWidth || 1280), density: String(theme.density || 'compact'),
@@ -148,30 +323,21 @@ let cachedToolDefs = null;
 async function loadStaticToolDefs() {
   if (cachedToolDefs) return cachedToolDefs;
   try {
-    const file = path.resolve(__dirname, '../renderer/js/tools-def.js');
-    const source = await fs.readFile(file, 'utf8');
-    const sandbox = { console: { warn() {}, error() {}, log() {} } };
-    vm.createContext(sandbox);
-    vm.runInContext(
-      source +
-        '\nglobalThis.__defs = typeof TOOL_DEFINITIONS !== "undefined" ? TOOL_DEFINITIONS : [];\nglobalThis.__cats = typeof CATEGORY_META !== "undefined" ? CATEGORY_META : {}; globalThis.__toolApi = {getAllToolDefinitions, filterToolDefsByConfig, isToolEnabledForSettings, isConfigGatedTool, registerMcpTools, registerDsPluginTools, clearDsPluginTools};',
-      sandbox,
-      { timeout: 1500 },
-    );
+    const toolsDef = require('../renderer/js/tools-def.js');
     cachedToolDefs = {
-      api: sandbox.__toolApi,
-      defs: Array.isArray(sandbox.__defs)
-        ? sandbox.__defs.map((t) => ({
+      api: toolsDef,
+      defs: Array.isArray(toolsDef.TOOL_DEFINITIONS)
+        ? toolsDef.TOOL_DEFINITIONS.map((t) => ({
             name: String(t.name || ''),
             desc: String(t.desc || ''),
-            category: String(t.category || '其他'),
+            category: String(t.category || __i18nT("v3.ui.1a26edf9")),
             sensitive: !!t.sensitive,
           }))
         : [],
       cats:
-        sandbox.__cats && typeof sandbox.__cats === 'object'
+        toolsDef.CATEGORY_META && typeof toolsDef.CATEGORY_META === 'object'
           ? Object.fromEntries(
-              Object.entries(sandbox.__cats).map(([k, v]) => [k, String(v?.desc || '')]),
+              Object.entries(toolsDef.CATEGORY_META).map(([k, v]) => [k, String(v?.desc || '')]),
             )
           : {},
     };
@@ -200,6 +366,7 @@ async function home(dir, send) {
   }
   const key = 'v3:' + randomUUID();
   const settings = await read('settings.json');
+  if (settings?.runtime?.location === 'vm') return false;
   setLanguage(settings?.language);
   const items = Object.values(index?.entries || {})
     .filter((h) => h?.id)
@@ -208,16 +375,26 @@ async function home(dir, send) {
         String(a.updatedAt || a.createdAt || ''),
       ),
     )
-    .map((h) => ({ id: h.id, title: h.title || '未命名对话' }));
-  write({ type: 'view', key, title: '新对话' });
+    .map((h) => ({ id: h.id, title: h.title || __i18nT("ui.frontend.untitled") }));
+  write({ type: 'view', key, title: __i18nT("ui.frontend.new"), effort: resolveConfiguredEffort(settings?.llm) });
   write({ type: 'sidebar', items });
   write({ ...modelMenu(settings?.llm, key), ...appearance(settings || {}) });
   write({ type: 'parked' });
   return true;
 }
 
+function historyDate(value) {
+  if (!value) return '';
+  const d = new Date(value);
+  if (!Number.isFinite(d.getTime())) return String(value);
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function makeBridge(call, send, initialKey = '', extra = {}) {
-  const { setLanguage, write } = require('./i18n.cjs').createLocale(send);
+  const { setLanguage, write, translate, getLanguage } = require('./i18n.cjs').createLocale(send);
+  const avatars = require('./avatars.cjs').createAvatarController(call, write, extra);
+  const keyboard = require('./keyboard.cjs').controller(write, extra.imeProfile);
   let key = '',
     mode = 'chat',
     selected = 0,
@@ -226,6 +403,7 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
     menuVersion = 0,
     loading = false;
   let toolMode = 'chat';
+  let lastLoadedTools = null;
   let knowledgeVersion = 0, memoryVersion = 0;
   let codeWorkspace = '';
   let historyVersion = 0;
@@ -235,6 +413,7 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
   let selectedSuper = '';
   let settingsVersion = 0;
   let settingChoices = {};
+  let contextModel;
   let imageProviders = [];
   const sectionVersions = new Map();
   const sectionOptions = new Map();
@@ -247,13 +426,16 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
     const id = assistantKey;
     const seq = ++assistantVersion;
     if (!id) return;
-    const data = await call('getView', id, { includeDisplay: false, includeWorking: false });
+    const data = await call('getView', id, { includeDisplay: false, includeWorking: false, includeAgentDetails: false });
     if (id !== assistantKey || seq !== assistantVersion) return;
     write({ type: 'settings_assistant_data', busy: !!data.session?.busy, items: rows(data) });
   }
   const panelsState = extra.panelsState || createPanelsState();
   const known = new Map(),
     created = new Set();
+  const liveTools = new Map();
+  let liveToolSeq = 0;
+  let toolTimer = null;
 
   async function sidebar() {
     const seq = ++menuVersion;
@@ -271,62 +453,102 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
       if (!s.title && !s.conversationId && !s.busy && !created.has(s.key)) continue;
       items.push({
         id: s.key,
-        title: s.title || (s.temporary ? '临时会话' : mode === 'babe' ? 'Babe 对话' : '新对话'),
+        title: s.title || (s.temporary ? __i18nT("v3.bridge.bf207520") : mode === 'babe' ? __i18nT("v3.bridge.8d9b594e") : __i18nT("ui.frontend.new")),
         live: true,
         busy: !!s.busy,
         temp: !!s.temporary,
       });
     }
     for (const h of history || [])
-      if (h.id && !opened.has(h.id)) items.push({ id: h.id, title: h.title || '未命名对话' });
+      if (h.id && !opened.has(h.id)) items.push({ id: h.id, title: h.title || __i18nT("ui.frontend.untitled") });
     write({ type: 'sidebar', mode, items });
   }
 
-  async function view() {
-    const current = key,
-      seq = ++version;
+  async function view(navigation, committed) {
+    const current = navigation?.key || key;
+    const seq = ++version;
     if (!current) return;
-    const data = await call('getView', current, { includeDisplay: false, includeWorking: false });
-    if (seq !== version || current !== key) return;
-    if (!data?.session) throw new Error('会话已关闭，请新建对话');
+    if (current === key && toolTimer) {
+      clearTimeout(toolTimer);
+      toolTimer = null;
+    }
+    const data = committed || await call('getView', current, { includeDisplay: false, includeWorking: false, includeAgentDetails: false });
+    if (navigation ? navigation.turn !== selected : seq !== version || current !== key) return;
+    if (!data?.session) throw new Error(__i18nT("v3.bridge.4ea70a0e"));
+    // Commit the active key, mode and workspace together only after a successful load.
+    if (navigation) {
+      ++version;
+      key = current;
+      mode = navigation.mode;
+      if (mode === 'code') codeWorkspace = navigation.workspace;
+      Promise.resolve(extra.desktop?.request?.('window:toolHost', 'attach', key)).catch(() => {});
+    }
     const s = data.session,
       pending = data.pendingInteraction;
+    const map = liveTools.get(current);
+    let liveList = [];
+    if (map) {
+      for (const m of data.messages || []) {
+        if (m.role === 'tool' && m.tool_call_id) map.delete(String(m.tool_call_id));
+      }
+      if (!s.busy) {
+        liveTools.delete(current);
+      } else {
+        liveList = [...map.values()];
+      }
+    }
     const prompt = pending
       ? { id: pending.id, kind: pending.kind, detail: JSON.stringify(pending.payload, null, 2) }
       : null;
     const compact = data.stats?.compaction;
     const stats = sessionStats(s, data.stats);
+    const { model, provider, poolEntryId, contextLength } = data.llmOverride || {};
+    const override = Object.entries({ model, provider, poolEntryId, contextLength }).filter(([, v]) => v != null);
+    contextModel = { key: current, override: Object.fromEntries(override) };
     write({
       type: 'view',
       key,
       mode: s.mode || mode,
-      title: s.title || (s.temporary ? '临时会话' : '新对话'),
+      minimal: s.minimalMode === true,
+      title: s.title || (s.temporary ? __i18nT("v3.bridge.bf207520") : __i18nT("ui.frontend.new")),
       temp: !!s.temporary,
       busy: !!s.busy,
       model: s.model || '',
       workspace: s.codeWorkspacePath || s.workspacePath || '',
+      approvalDefault: data.approvalDefault || 'ask',
+      approvalOverride: data.approvalOverride || null,
       effort: data.llmOverride?.reasoningEffort || s.reasoningEffort || '',
       tarot: s.tarotCard?.name || '',
       contextUsed: stats.used + stats.reserve,
       contextMax: stats.max,
       stats,
-      messages: rows(data),
+      messages: rows(data, liveList),
       prompt,
-      info: compact?.phase === 'running' ? '正在压缩上下文…' : s.lastError || '',
+      info: compact?.phase === 'queued' ? __i18nT('ui.compaction.queued') : compact?.phase === 'running' ? __i18nT("v3.bridge.bbedee46") : s.lastError || '',
     });
   }
 
   async function models() {
     const revision = settingsVersion;
-    const current = key,
-      settings = (await call('getSettings')) || {};
+    const current = key;
+    const [config, voice] = await Promise.all([
+      call('getSettings'),
+      call('ipc:invoke', 'voice:getStatus').catch(() => null),
+    ]);
+    const settings = config || {};
     const { llm = {} } = settings;
     if (current === key) {
-      if (revision === settingsVersion) setLanguage(settings.language);
+      if (revision === settingsVersion) {
+        setLanguage(settings.language);
+        keyboard.configure(settings.ime);
+      }
+      avatars.sync(settings).catch(error);
       write({
         ...modelMenu(llm, key),
+        micReady: !!(voice?.ok && voice.supported !== false && settings.voice?.sttEnabled !== false &&
+          (voice.capabilities?.stt ? voice.capabilities.stt.ready !== false : voice.modelsReady === true)),
         aiName: String(settings?.aiPersona?.name || 'Partner'),
-        runtime: settings?.runtime?.location === 'vm' ? 'VM' : '本机',
+        runtime: settings?.runtime?.location === 'vm' ? 'VM' : __i18nT("ui.frontend.host"),
         ...appearance(settings),
         codeWorkspace: String(settings?.codeMode?.lastWorkspace || ''),
       });
@@ -335,43 +557,148 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
 
   const error = (e) => write({ type: 'error', text: String(e?.message || e).slice(0, 600) });
 
-  async function select(id = '', live = false, temp = false, workspace = '') {
-    const turn = ++selected;
+  async function sessionModels(targetKey = key) {
+    const current = targetKey;
+    if (!current) return;
+    let res = null;
+    try {
+      res = await call('getSessionModels', current);
+    } catch {
+      const settings = (await call('getSettings').catch(() => ({}))) || {};
+      const llm = settings.llm || {};
+      const configuredEffort = resolveConfiguredEffort(llm) || 'off';
+      res = {
+        busy: false,
+        selected: llm.activeEntryId || '',
+        model: llm.model || '',
+        effort: configuredEffort,
+        defaultEffort: configuredEffort,
+        variants: [],
+        entries: (llm.pool || [])
+          .filter((e) => e?.enabled !== false && e?.model && e?.id)
+          .map((e) => ({
+            id: e.id,
+            label: e.label || e.model,
+            model: e.model,
+            provider: e.provider || 'openai-compat',
+            default: e.id === llm.activeEntryId,
+          })),
+      };
+    }
+    if (current !== key) return;
+    write({
+      type: 'session_models',
+      key: current,
+      busy: !!res?.busy,
+      selected: String(res?.selected || ''),
+      model: String(res?.model || ''),
+      effort: String(res?.effort || 'off'),
+      defaultEffort: String(res?.defaultEffort || 'off'),
+      variants: Array.isArray(res?.variants)
+        ? res.variants.map((v) => ({
+            id: String(v?.id || ''),
+            label: String(v?.label || v?.id || ''),
+          }))
+        : [],
+      entries: Array.isArray(res?.entries)
+        ? res.entries.map((e) => ({
+            id: String(e?.id || ''),
+            label: String(e?.label || e?.model || ''),
+            model: String(e?.model || ''),
+            provider: String(e?.provider || ''),
+            default: !!e?.default,
+          }))
+        : [],
+    });
+  }
+
+  async function select(id = '', live = false, temp = false, workspace = '', turn = ++selected, nextMode = mode) {
     loading = true;
     try {
-      if (live && !known.has(id)) throw new Error('会话已失效');
-      if (mode === 'code') {
-        if (workspace) codeWorkspace = workspace;
-        else if (live) codeWorkspace = known.get(id)?.workspacePath || codeWorkspace;
-        if (!codeWorkspace) codeWorkspace = (await call('getSettings'))?.codeMode?.lastWorkspace || '';
+      if (live && !known.has(id)) throw new Error(__i18nT("v3.bridge.51b3f50b"));
+      if (nextMode === 'code') {
+        workspace ||= (live && known.get(id)?.workspacePath) || codeWorkspace || (await call('getSettings'))?.codeMode?.lastWorkspace || '';
       }
+      if (turn !== selected) return;
       let next = id;
       if (!live) {
         next = initialKey || 'v3:' + randomUUID();
         initialKey = '';
-        await call('createSession', { key: next, mode, temporary: temp, ephemeral: temp, ...(mode === 'code' ? { workspacePath: codeWorkspace, codeWorkspacePath: codeWorkspace } : {}) });
+        const sessionOpts = { key: next, mode: nextMode, temporary: temp, ephemeral: temp, ...(nextMode === 'code' ? { workspacePath: workspace, codeWorkspacePath: workspace } : {}) };
+        await call('createSession', sessionOpts);
         created.add(next);
+        if (!id && (nextMode !== 'code' || workspace)) {
+          await call('initialize', sessionOpts, { includeView: false }).catch((err) => {
+            if (!/Unknown backend method|unexpected initialize/i.test(String(err?.message || err))) {
+              throw err;
+            }
+          });
+        }
         if (id) {
-          const loaded = await call('openHistory', next, id);
+          const loaded = await call('openHistory', next, id, { includeDisplay: false });
           if (!loaded?.ok) {
             await call('close', next);
             created.delete(next);
-            throw new Error(loaded?.error || '无法打开会话');
+            throw new Error(loaded?.error || __i18nT("v3.bridge.ab0e25b0"));
           }
         }
       }
       if (turn !== selected) return;
-      key = next;
-      Promise.resolve(extra.desktop?.request?.('window:toolHost', 'attach', key)).catch(() => {});
-      await view();
-      await sidebar();
+      await view({ key: next, mode: nextMode, workspace, turn });
+      if (turn !== selected) return;
+      await sidebar().catch(error);
       models().catch(error);
+      sessionModels(next).catch(() => {});
     } finally {
       if (turn === selected) loading = false;
     }
   }
 
+  // Reserve the navigation before any asynchronous lookup. A slow workspace lookup
+  // must not switch the active session back after a later click.
+  async function changeMode(msg) {
+    const turn = ++selected;
+    const nextMode = ['chat', 'code', 'babe'].includes(msg.mode) ? msg.mode : 'chat';
+    const historyId = msg.op === 'history_open' ? String(msg.id || '') : '';
+    loading = true;
+    try {
+      const workspace = nextMode === 'code'
+        ? String(msg.workspace || codeWorkspace || (await call('getSettings'))?.codeMode?.lastWorkspace || '') : '';
+      const sessions = await call('listSessions');
+      if (turn !== selected) return;
+      const matches = (sessions || []).filter(s => s.mode === nextMode && (!s.profile || s.profile === 'default')
+        && (!historyId || s.conversationId === historyId)
+        && (!workspace || String(s.workspacePath || s.codeWorkspacePath || '') === workspace));
+      const existing = matches.find(s => s.key === key) || matches.at(-1);
+      if (existing) known.set(existing.key, existing);
+      await select(existing?.key || historyId, !!existing, false, workspace, turn, nextMode);
+    } catch (error) {
+      if (turn !== selected) return;
+      write({ type: 'mode_error', mode, text: String(error.message || error) });
+    } finally {
+      if (turn === selected) loading = false;
+    }
+  }
+
+  let todoRevision = 0;
+  function showTodos(value) {
+    // getTodos returns the shared runtime array. The disk store also publishes
+    // revisioned { items } snapshots after writes from any frontend.
+    const items = Array.isArray(value) ? value : value?.items;
+    if (!Array.isArray(items)) return;
+    ++todoRevision;
+    write({
+      type: 'todo_data',
+      items: items.map((t) => ({
+        id: String(t.id ?? ''),
+        text: String(t.text || ''),
+        done: !!t.done,
+      })),
+    });
+  }
+
   function event(e) {
+    if (e.type === 'todo') return showTodos(e);
     if (assistantKey && e.key === assistantKey) {
       if (e.type === 'agent-message' && e.messageType === 'settings-navigate') {
         write({ type: 'settings_assistant_target', category: String(e.data?.category || e.data?.tab || ''), text: String(e.data?.label || '') });
@@ -383,6 +710,47 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
     if (e.type === 'connection') {
       write({ type: 'connection', online: e.connected });
       if (!e.connected) return;
+    }
+    if (e.type === 'tool-call') {
+      if (!e.key || e.name === 'runSubAgent') return;
+      let map = liveTools.get(e.key);
+      if (!map) {
+        map = new Map();
+        liveTools.set(e.key, map);
+      }
+      let mapKey = e.callId ? String(e.callId) : '';
+      if (!mapKey && e.status !== 'running') {
+        for (const [k, v] of [...map.entries()].reverse()) {
+          if (v.name === e.name && v.status === 'running') {
+            mapKey = k;
+            break;
+          }
+        }
+      }
+      if (!mapKey) mapKey = `anon:${++liveToolSeq}`;
+      const prev = map.get(mapKey);
+      map.set(mapKey, {
+        id: e.callId ? String(e.callId) : prev?.id || '',
+        name: String(e.name || prev?.name || __i18nT("v3.nav.tools")),
+        args: e.args !== undefined ? e.args : prev?.args,
+        status: String(e.status || 'running'),
+        result: e.result !== undefined ? e.result : prev?.result,
+      });
+      if (e.key === key && !loading && !toolTimer) {
+        toolTimer = setTimeout(() => {
+          toolTimer = null;
+          if (!loading) view().catch(error);
+        }, 30);
+      }
+      return;
+    }
+    if (e.type === 'session-closed') liveTools.delete(e.key);
+    if (e.type === 'status' && e.status === 'interrupted') {
+      liveTools.delete(e.key);
+      if (key === e.key) {
+        ++version;
+        write({ type: 'interrupted', key });
+      }
     }
     if (e.type === 'stream-chunk') {
       const reasoning = presentation(e.data).reasoning;
@@ -432,7 +800,10 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
       ].includes(e.type)
     )
       return;
-    if (e.type === 'settingsChanged') models().catch(error);
+    if (e.type === 'settingsChanged') {
+      models().catch(error);
+      sessionModels().catch(() => {});
+    }
     if (timer) return;
     timer = setTimeout(() => {
       timer = null;
@@ -443,6 +814,7 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
 
   async function command(msg) {
     try {
+      if (msg.op === 'ime') return keyboard.command(msg);
       if (msg.op === 'session_stats') {
         const id = String(msg.id || '');
         if (!known.has(id) && id !== key) return;
@@ -452,30 +824,23 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         return;
       }
       if (msg.op === 'new') return await select('', false, !!msg.temp);
-      if (msg.op === 'open') return await select(msg.id, !!msg.live);
-      if (msg.op === 'history_open') {
-        mode = ['chat','code','babe'].includes(msg.mode) ? msg.mode : 'chat';
-        if (mode === 'code') codeWorkspace = String(msg.workspace || codeWorkspace || (await call('getSettings'))?.codeMode?.lastWorkspace || '');
-        const sessions = await call('listSessions');
-        const existing = (sessions || []).find(s => s.mode === mode && s.conversationId === msg.id && (!s.profile || s.profile === 'default') && (mode !== 'code' || s.workspacePath === codeWorkspace));
-        if (existing) { known.set(existing.key, existing); return await select(existing.key, true); }
-        return await select(msg.id, false, false, codeWorkspace);
-      }
-      if (msg.op === 'switch_mode') {
-        const nextMode = ['chat', 'code', 'babe'].includes(msg.mode) ? msg.mode : 'chat';
-        mode = nextMode;
-        const sessions = (await call('listSessions')) || [];
-        const existing = sessions.find(
-          (s) => s.mode === mode && (!s.profile || s.profile === 'default'),
-        );
-        if (existing) {
-          known.set(existing.key, existing);
-          await select(existing.key, true, false);
-        } else {
-          await select('', false, false);
+      if (msg.op === 'env_install') {
+        const turn = ++selected;
+        try {
+          if (extra.remoteStatus?.().connected) throw Error(__i18nT("v3.bridge.5be9769e"));
+          const { buildInstallPrompt } = require('../shared/environment-panel');
+          const kinds = [...new Set(String(msg.kinds || '').split(','))];
+          const text = buildInstallPrompt(kinds);
+          if (!text) throw Error(__i18nT("agent.toolReturn.unknown_action"));
+          await select('', false, false, '', turn, 'chat');
+          if (turn === selected) await command({ op: 'send', key, text });
+        } catch (err) {
+          if (turn === selected) write({ type: 'mode_error', mode, text: translate(String(err.message || err)) });
         }
         return;
       }
+      if (msg.op === 'open') return await select(msg.id, !!msg.live);
+      if (msg.op === 'history_open' || msg.op === 'switch_mode') return await changeMode(msg);
       if (msg.op === 'close_session') {
         const target = String(msg.id || '');
         if (!target) return;
@@ -487,14 +852,23 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
       }
       if (msg.op === 'delete_history') {
         const result = await call('deleteHistory', msg.mode || mode, msg.id, msg.workspace || codeWorkspace);
-        if (result === false || result?.ok === false) throw Error(result?.error || '删除历史失败');
+        if (result === false || result?.ok === false) throw Error(result?.error || __i18nT("v3.bridge.d48cb93c"));
+        await sidebar();
+        write({ type: 'history_dirty' });
+        return;
+      }
+      if (msg.op === 'session_title') {
+        const title = String(msg.title || '').trim();
+        if (!msg.id || msg.id !== key || !title) return;
+        const result = await call('setTitle', msg.id, title);
+        if (result?.ok === false) throw Error(result.error || __i18nT("v3.bridge.6c2e49c5"));
         await sidebar();
         write({ type: 'history_dirty' });
         return;
       }
       if (msg.op === 'history_rename' || msg.op === 'history_topics') {
         const result = msg.op === 'history_topics' ? await call('ipc:invoke', 'history:setTopics', msg.id, msg.topics) : await call('renameHistory', msg.mode || mode, msg.id, msg.title, msg.workspace || codeWorkspace);
-        if (result === false || result?.ok === false) throw Error(result?.error || '保存历史失败');
+        if (result === false || result?.ok === false) throw Error(result?.error || __i18nT("v3.bridge.6c2e49c5"));
         await sidebar(); write({ type: 'history_dirty' }); return;
       }
       if (msg.op === 'history_load') {
@@ -503,25 +877,38 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         const workspace = targetMode === 'code' ? String(msg.workspace || codeWorkspace || (await call('getSettings'))?.codeMode?.lastWorkspace || '') : '';
         const query = String(msg.query || '').trim();
         const field = msg.field === 'content' ? 'content' : 'title';
-        const page = Math.max(0, Number(msg.page || 0));
+        const page = Math.max(0, Math.trunc(Number(msg.page)) || 0);
         const limit = 40;
+        const taggedOnly = msg.view === 'topics';
+        const topic = taggedOnly ? String(msg.topic || '') : '';
+        const counts = new Map();
+        let index;
+        if (taggedOnly || !query) {
+          index = (await call('listHistory', targetMode, workspace)) || [];
+          if (taggedOnly) {
+            for (const row of index) for (const label of row.topics || [])
+              counts.set(label, (counts.get(label) || 0) + 1);
+            index = index.filter(row => topic ? row.topics?.includes(topic) : row.topics?.length);
+          }
+        }
         let list;
         let total = 0;
         let hasMore = false;
         const snippets = {};
         if (query) {
-          const result = await call('ipc:invoke', 'history:search', { mode: targetMode, field, query, workspacePath: workspace, taggedOnly: msg.view === 'topics', offset: page * limit, limit });
-          if (result?.ok === false) throw Error(result.error || '历史搜索失败');
+          const result = await call('ipc:invoke', 'history:search', { mode: targetMode, field, query, workspacePath: workspace, taggedOnly, topic, offset: page * limit, limit });
+          if (result?.ok === false) throw Error(result.error || __i18nT("v3.bridge.e1c35413"));
           list = result?.results || [];
           total = Number(result?.total ?? list.length);
-          hasMore = list.length >= limit || (page + 1) * limit < total;
+          hasMore = result?.hasMore ?? ((page + 1) * limit < total);
           for (const item of list) {
-            if (item.id && item.snippet) snippets[String(item.id)] = String(item.snippet).slice(0, 140);
+            const snippet = item.snippets?.[0];
+            const sample = snippet ? [snippet.pre, snippet.hit, snippet.post].join('') : item.snippet;
+            if (item.id && sample) snippets[String(item.id)] = String(sample).replace(/\s+/g, ' ').slice(0, 140);
           }
         } else {
-          const all = (await call('listHistory', targetMode, workspace)) || [];
-          total = all.length;
-          list = all.slice(page * limit, (page + 1) * limit);
+          total = index.length;
+          list = index.slice(page * limit, (page + 1) * limit);
           hasMore = (page + 1) * limit < total;
         }
         if (seq !== historyVersion) return;
@@ -531,15 +918,27 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
           total,
           hasMore,
           snippets,
+          topicCounts: [...counts.entries()].sort((a, b) => b[1] - a[1]),
           items: list.map((h) => ({
             id: String(h.id || ''),
-            title: String(h.title || '未命名对话'),
-            updatedAt: String(h.updatedAt || h.createdAt || ''),
+            title: String(h.title || __i18nT("ui.frontend.untitled")),
+            updatedAt: historyDate(h.updatedAt || h.createdAt),
+            status: String(h.status || ''),
+            workingMs: Math.max(0, Math.round(Number(h.workingMs) || 0)),
             count: Number(h.messageCount || 0),
             topics: Array.isArray(h.topics) ? h.topics : [],
             workspace: h.workspacePath || workspace,
           })),
         });
+        return;
+      }
+      if (msg.op === 'avatar_action') {
+        try {
+          await avatars.action(msg);
+          write({ type: 'avatar_result', action: msg.action, token: msg.token });
+        } catch (err) {
+          write({ type: 'avatar_result', action: msg.action, token: msg.token, error: translate(String(err.message || err)) });
+        }
         return;
       }
       if (msg.op === 'babe_load') {
@@ -549,17 +948,22 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
           type: 'babe_data',
           name: String(settings?.babe?.name || 'Babe'),
           persona: String(settings?.babe?.personality || ''),
-          stage: String(rel?.stageLabel || rel?.stage || '初识'),
-          mood: String(rel?.mood || '平静自在'),
+          stage: String(rel?.stage || 'strangers'),
+          mood: String(rel?.mood || 'calm'),
+          unavailable: !rel || rel.ok === false,
+          paused: rel?.enabled === false,
+          hideMetrics: settings?.babe?.relationship?.showMetrics === false,
           affection: Number(rel?.metrics?.affection ?? 30),
           trust: Number(rel?.metrics?.trust ?? 20),
-          familiarity: Number(rel?.metrics?.familiarity ?? 15),
+          familiarity: Number(rel?.metrics?.familiarity ?? 5),
           revision: Number(rel?.revision ?? 0),
-          daysTogether: Number(rel?.daysTogether ?? 1),
-          nextStageHint: String(rel?.nextStageHint || ''),
-          milestones: Array.isArray(rel?.milestones) ? rel.milestones : [],
+          daysTogether: Number(rel?.daysTogether ?? 0),
+          nextStageHint: rel?.next?.stage ? (rel.next.eligible ? __i18nT("v3.bridge.325e0459") : __i18nT("v3.bridge.5d428a46")) : '',
+          milestones: Array.isArray(rel?.milestones) ? rel.milestones.map(m => ({
+            stage: String(m.kind || m.stage || ''), date: m.at ? new Date(m.at).toLocaleDateString(settings?.language || 'zh-CN') : '',
+          })) : [],
           memories: Array.isArray(rel?.memories)
-            ? rel.memories.slice(0, 30).map((m) => ({
+            ? rel.memories.slice().reverse().map((m) => ({
                 id: String(m.id || ''),
                 kind: String(m.kind || 'shared'),
                 content: String(m.content || ''),
@@ -569,77 +973,45 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         });
         return;
       }
-      if (msg.op === 'code_tree') {
-        const dir = String(msg.path || '');
-        const res = dir
-          ? await call('ipc:invoke', 'fs:listDirectory', dir)
-          : await call('ipc:invoke', 'workspace:getFileTree', msg.depth || 2).catch(() => null);
-        const entries = Array.isArray(res?.entries)
-          ? res.entries
-          : Array.isArray(res?.items)
-            ? res.items
-            : Array.isArray(res)
-              ? res
-              : [];
-        write({
-          type: 'code_tree',
-          root: String(res?.path || res?.root || dir || ''),
-          entries: entries.slice(0, 200).map((e) => ({
-            name: String(e.name || path.basename(e.path || '')),
-            path: String(e.path || ''),
-            isDir: !!(e.isDir || e.isDirectory || e.type === 'directory'),
-          })),
-        });
-        return;
-      }
-      if (msg.op === 'code_read') {
-        const file = String(msg.path || '');
-        if (!file) return;
-        const res = await call('ipc:invoke', 'fs:readFile', file);
-        write({
-          type: 'code_file',
-          path: file,
-          content: String(res?.content ?? res?.text ?? '').slice(0, 200_000),
-          truncated: String(res?.content ?? res?.text ?? '').length > 200_000,
-          error: res?.ok === false ? String(res?.error || '读取失败') : '',
-        });
-        return;
-      }
-      if (msg.op === 'code_write') {
-        const previous = await call('ipc:invoke', 'fs:readFile', msg.path);
-        if (!previous?.ok || (typeof msg.original === 'string' && String(previous.content ?? previous.text ?? '') !== msg.original)) throw Error('文件已变化，请重新读取后编辑');
-        const res = await call('ipc:invoke', 'fs:writeFile', msg.path, String(msg.content ?? ''));
-        if (res?.ok === false) throw Error(res.error || '保存失败');
-        write({
-          type: 'note',
-          key,
-          text: res?.ok === false ? res?.error || '保存失败' : '文件已保存',
-        });
-        write({ type: 'record_saved', id: msg.path });
-        return await command({ op: 'code_read', path: msg.path });
-      }
-      if (msg.op === 'code_run') {
-        const res = await call('ipc:invoke', 'code:runShell', String(msg.command || ''), msg.cwd || codeWorkspace, undefined, { sessionKey: key });
-        write({
-          type: 'code_output',
-          output: String(res?.output ?? res?.stdout ?? '') + (res?.stderr ? '\n' + res.stderr : ''),
-          exitCode: Number(res?.exitCode ?? res?.code ?? 0),
-        });
-        return;
+      if (msg.op.startsWith('code_') && msg.op !== 'code_open_codeoss') {
+        const ipc = (channel,...args) => call('ipc:invoke',channel,...args);
+        const root = codeWorkspace || msg.workspace || (msg.op === 'code_tree' && !msg.path
+          ? (await call('getSettings'))?.codeMode?.lastWorkspace : '') || '';
+        if (await require('./code-panel.cjs').runCode(msg.op,msg,{
+          ipc, write, key:msg.key || key, state:panelsState, workspace:root,
+        })) return;
       }
       if (msg.op === 'code_open_codeoss') {
         if (typeof extra.openCodeOSS === 'function') {
-          const url = await extra.openCodeOSS(msg.workspace);
-          write({ type: 'open_surface', page: 'codeoss', url });
+          const workspace = String(
+            msg.workspace ||
+              codeWorkspace ||
+              (await call('getSettings').catch(() => ({})))?.codeMode?.lastWorkspace ||
+              '',
+          ).trim();
+          const res = await extra.openCodeOSS(workspace);
+          const url = typeof res === 'string' ? res.trim() : String(res?.webUrl || res?.url || '').trim();
+          if (!url) {
+            write({
+              type: 'note',
+              key,
+              text: String(
+                (typeof res === 'object' && res?.error) ||
+                  __i18nT("v3.bridge.aea339d3"),
+              ),
+            });
+          } else {
+            write({ type: 'open_surface', page: 'codeoss', url });
+          }
         } else {
-          write({ type: 'note', key, text: 'Code-OSS 独立服务不可用' });
+          write({ type: 'note', key, text: __i18nT("v3.bridge.a367e2b4") });
         }
         return;
       }
       if (msg.op === 'babe_proactive') {
-        if (mode !== 'babe' || !key) throw Error('请先打开 Babe 会话');
-        const result = await call('agentAction', key, 'proactiveSend', ['关心用户今天过得怎么样']);
-        if (result?.ok === false) throw Error(result.error || '主动消息失败');
+        if (mode !== 'babe' || !key) throw Error(__i18nT("v3.bridge.de295a98"));
+        const result = await call('agentAction', key, 'proactiveSend', [__i18nT("v3.bridge.8f55b3c0")]);
+        if (result?.ok === false) throw Error(result.error || __i18nT("v3.bridge.8336caa1"));
         await view();
         return;
       }
@@ -651,8 +1023,8 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         return await select('', false, false);
       }
       if (msg.op === 'quant_new') {
-        const created = await call('quant:request', 'workspace.create', { name: String(msg.name || '新量化策略'), ...(msg.venue ? { venue: msg.venue } : {}) });
-        if (!created?.id) throw Error('量化项目创建失败');
+        const created = await call('quant:request', 'workspace.create', { name: String(msg.name || __i18nT("v3.bridge.152b36b1")), ...(msg.venue ? { venue: msg.venue } : {}) });
+        if (!created?.id) throw Error(__i18nT("v3.bridge.7071d9de"));
         write({ type: 'record_saved', id: '' });
         return await command({ op: 'quant_load', id: created.id });
       }
@@ -720,12 +1092,12 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
       }
       if (msg.op === 'super_save_config') {
         await call('superagent:request', 'configure', msg.config || {});
-        write({ type: 'note', key, text: '已保存 SuperAgent 运行偏好' });
+        write({ type: 'note', key, text: __i18nT("v3.bridge.55e046c8") });
         return await command({ op: 'super_load' });
       }
       if (msg.op === 'super_create') {
         await call('superagent:request', 'submit', { operationId: 'v3-' + randomUUID(), text: String(msg.text || ''), mode: msg.mode || 'chat', ...(msg.id ? { taskId: msg.id } : {}), ...(msg.workspace ? { workspacePath: msg.workspace } : {}) });
-        write({ type: 'note', key, text: '已派发 SuperAgent 任务' });
+        write({ type: 'note', key, text: __i18nT("v3.bridge.a1ae6c42") });
         return await command({ op: 'super_load' });
       }
       if (msg.op === 'super_detail') {
@@ -764,7 +1136,7 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         selectedQuant = active;
         const projects = list.map((w) => ({
           id: String(w.id || ''),
-          name: String(w.name || w.title || w.symbol || '策略'),
+          name: String(w.name || w.title || w.symbol || __i18nT("v3.bridge.f3c49831")),
           symbol: String(w.product || ''),
           venue: String(w.venue || ''),
           cash: String(w.id === active ? current.paper?.cash ?? '' : ''),
@@ -776,11 +1148,11 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
           type: 'quant_data',
           projects,
           selectedId: active,
-          riskStatus: risk ? `已用 ${risk.total ?? 0} / ${risk.limit ?? '不限'} 签名` : '风控状态不可用',
-          walletStatus: wallet?.wallets?.length ? `${wallet.wallets.length} 个钱包 · ${wallet.wallets.filter(w => w.unlocked).length} 已解锁` : '未配置钱包',
+          riskStatus: risk ? __i18nT("v3.bridgeFmt.5e7fb090", { p0: risk.total ?? 0, p1: risk.limit ?? __i18nT("v3.bridge.unlimited") }) : __i18nT("v3.bridge.2bbd068c"),
+          walletStatus: wallet?.wallets?.length ? __i18nT("v3.bridgeFmt.07a42120", { p0: wallet.wallets.length, p1: wallet.wallets.filter(w => w.unlocked).length }) : __i18nT("v3.bridge.976811a5"),
           candles,
           quote: current?.quote?.price == null ? '' : String(current.quote.price),
-          marketStatus: current?.lastError || (current?.quote ? '行情已读取' : '暂无行情，点击刷新读取'),
+          marketStatus: current?.lastError || (current?.quote ? __i18nT("v3.bridge.90d23db2") : __i18nT("v3.bridge.15711385")),
           venues: (capabilities?.venues || []).map(v => typeof v === 'string' ? v : v.id).filter(Boolean),
         });
         if (active && current) {
@@ -804,21 +1176,50 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
           call('ipc:invoke', 'computer:permissions').catch(() => null),
         ]);
         if (requestedMode !== toolMode) return;
+        let items, schemas;
         if (api) {
-          api.registerMcpTools(mcpTools?.tools || []);
-          api.clearDsPluginTools();
-          for (const plugin of pluginTools?.plugins || []) api.registerDsPluginTools(plugin.id, plugin.name, plugin.tools || [], Object.fromEntries((plugin.tools || []).map(t => [t.name, t.schema])));
+          const prevMcpTools = api.MCP_DYNAMIC_TOOLS ? api.MCP_DYNAMIC_TOOLS.slice() : null;
+          const prevMcpSchemas = api.MCP_DYNAMIC_SCHEMAS ? { ...api.MCP_DYNAMIC_SCHEMAS } : null;
+          const prevDsTools = api.DS_PLUGIN_TOOLS ? api.DS_PLUGIN_TOOLS.slice() : null;
+          const prevDsSchemas = api.DS_PLUGIN_SCHEMAS ? { ...api.DS_PLUGIN_SCHEMAS } : null;
+          try {
+            api.registerMcpTools(mcpTools?.tools || []);
+            api.clearDsPluginTools();
+            for (const plugin of pluginTools?.plugins || []) api.registerDsPluginTools(plugin.id, plugin.name, plugin.tools || [], Object.fromEntries((plugin.tools || []).map(t => [t.name, t.schema])));
+            items = api.filterToolDefsByConfig(api.getAllToolDefinitions(requestedMode), settings).map((d) => ({ name: d.name, desc: d.desc, category: d.category, pluginName: d.pluginName || '', sensitive: !!d.sensitive, enabled: api.isToolEnabledForSettings(d.name, settings), locked: !!api.isConfigGatedTool(d.name), compatTier: String(d.compatTier || ''), optimized: !!d.optimized }));
+            const enabledMap = Object.fromEntries(items.map(t => [t.name, t.enabled]));
+            schemas = api.getToolSchemas(enabledMap, requestedMode);
+          } finally {
+            if (prevMcpTools) {
+              api.MCP_DYNAMIC_TOOLS.length = 0;
+              api.MCP_DYNAMIC_TOOLS.push(...prevMcpTools);
+            }
+            if (prevMcpSchemas) {
+              for (const k of Object.keys(api.MCP_DYNAMIC_SCHEMAS)) delete api.MCP_DYNAMIC_SCHEMAS[k];
+              Object.assign(api.MCP_DYNAMIC_SCHEMAS, prevMcpSchemas);
+            }
+            if (prevDsTools) {
+              api.DS_PLUGIN_TOOLS.length = 0;
+              api.DS_PLUGIN_TOOLS.push(...prevDsTools);
+            }
+            if (prevDsSchemas) {
+              for (const k of Object.keys(api.DS_PLUGIN_SCHEMAS)) delete api.DS_PLUGIN_SCHEMAS[k];
+              Object.assign(api.DS_PLUGIN_SCHEMAS, prevDsSchemas);
+            }
+          }
+        } else {
+          items = defs.map((d) => ({ name: d.name, desc: d.desc, category: d.category, pluginName: d.pluginName || '', sensitive: !!d.sensitive, enabled: settings.tools?.[d.name] !== false, locked: false, compatTier: String(d.compatTier || ''), optimized: !!d.optimized }));
         }
-        const items = (api ? api.filterToolDefsByConfig(api.getAllToolDefinitions(requestedMode), settings) : defs).map((d) => ({ name: d.name, desc: d.desc, category: d.category, sensitive: !!d.sensitive, enabled: api ? api.isToolEnabledForSettings(d.name, settings) : settings.tools?.[d.name] !== false, locked: !!api?.isConfigGatedTool(d.name), compatTier: String(d.compatTier || ''), optimized: !!d.optimized }));
+        lastLoadedTools = new Set(items.filter((t) => !t.locked).map((t) => t.name));
         write({
           type: 'tools_data',
           autoOptimize: !!settings?.autoOptimizeToolSelection,
           permissions: permissions ? { ready: !!permissions.ready, location: permissions.location, accessibility: permissions.accessibility, screen: permissions.screen } : null,
           auth: [!!settings.toolAuthGranted?.playwright, !!settings.toolAuthGranted?.computerUse],
-          categories: Object.entries(cats).map(([name, desc]) => ({ name, desc })),
+          toolCategories: cats,
           mcpCount: (mcpTools?.tools || []).length,
-          schemaTokens: items.filter((t) => t.enabled).length * 180,
-          optimizationSummary: settings?.autoOptimizeToolSelection ? '· 自动按需加载' : '',
+          schemaTokens: schemas ? Math.ceil(JSON.stringify(schemas).length / 4) : 0,
+          optimizationSummary: settings?.autoOptimizeToolSelection ? __i18nT("v3.bridge.60129813") : '',
           items,
         });
         return;
@@ -828,6 +1229,7 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         const names = Array.isArray(msg.names) ? msg.names : [msg.name];
         const { api } = await loadStaticToolDefs();
         const allowed = new Set(api?.getAllToolDefinitions(toolMode).filter(d => !api.isConfigGatedTool(d.name)).map(d => d.name) || []);
+        if (lastLoadedTools) for (const name of lastLoadedTools) allowed.add(name);
         const nextTools = { ...(current?.tools || {}) };
         for (const name of names) if (allowed.has(name)) nextTools[name] = !!msg.enabled;
         await call('ipc:invoke', 'settings:set', { tools: nextTools });
@@ -838,7 +1240,7 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         return await command({ op: 'tools_load' });
       }
       if (msg.op === 'tools_revoke') {
-        if (!['playwright', 'computerUse'].includes(msg.category)) throw Error('未知授权类别');
+        if (!['playwright', 'computerUse'].includes(msg.category)) throw Error(__i18nT("v3.bridge.ee8ea4ba"));
         await call('ipc:invoke', 'settings:set', { toolAuthGranted: { [msg.category]: false } });
         return await command({ op: 'tools_load' });
       }
@@ -857,7 +1259,8 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
             enabled: s.enabled !== false,
             bundled: !!s.bundled,
             overrides_bundled: !!(s.overridesBundled || (s.name && BUNDLED_SKILLS.some((b) => b.name === s.name) && !s.bundled)),
-            scripts_count: Array.isArray(s.scripts) ? s.scripts.length : Number(s.scriptsCount || 0),
+            kind: String(s.type || ''),
+            scripts_count: Array.isArray(s.scripts) ? s.scripts.filter(file => /\.(js|mjs|cjs|py|sh|bash|zsh|ps1|bat|cmd)$/i.test(String(file?.name || file || ''))).length : Number(s.scriptsCount || 0),
           })),
         });
         return;
@@ -870,16 +1273,16 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         for (const file of Array.isArray(msg.paths) ? msg.paths : []) {
           try {
             const read = await call('ipc:invoke', 'fs:readFile', file);
-            if (!read?.ok) throw Error(read?.error || '读取失败');
+            if (!read?.ok) throw Error(read?.error || __i18nT("v3.bridge.d9f607a2"));
             const scripts = await context.skillApi.collectSkillScripts(path.dirname(file));
             const payload = context.skillApi.buildStandardSkillFromMarkdown(file, String(read.content || '').replace(/\r\n/g, '\n'), scripts);
             const user = await call('ipc:invoke', 'skills:list');
             const existing = (user?.skills || user || []).find(s => s.sourcePath === file);
             const result = existing ? await call('ipc:invoke', 'skills:update', existing.id, payload) : await call('ipc:invoke', 'skills:create', payload);
-            if (!result || result.ok === false) throw Error(result?.error || '导入失败');
+            if (!result || result.ok === false) throw Error(result?.error || __i18nT("v3.bridge.a01a8d53"));
           } catch (error) { failures.push(`${path.basename(file)}: ${error.message}`); }
         }
-        write({ type: 'note', key, text: failures.length ? failures.join('；') : 'Skill 导入完成' });
+        write({ type: 'note', key, text: failures.length ? failures.join('；') : __i18nT("v3.bridge.b39770c2") });
         return await command({ op: 'skills_load' });
       }
       if (msg.op === 'skills_delete') {
@@ -903,7 +1306,7 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
           type: 'knowledge_data',
           items: list.slice(0, 100).map((k) => ({
             id: String(k.id || ''),
-            title: String(k.title || k.source || '知识条目').slice(0, 120),
+            title: String(k.title || k.source || __i18nT("v3.bridge.8cacb5b9")).slice(0, 120),
             content: String(k.content || k.text || '').slice(0, 300),
           })),
         });
@@ -914,25 +1317,25 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         for (const file of Array.isArray(msg.paths) ? msg.paths : []) {
           try {
             const result = await call('ipc:invoke', 'knowledge:importFile', file, msg.workspace || '');
-            if (!result?.ok) throw Error(result?.error || '导入失败');
+            if (!result?.ok) throw Error(result?.error || __i18nT("v3.bridge.a01a8d53"));
             const title = result.fileName || path.basename(file);
             await call('ipc:invoke', 'knowledge:add', { title, content: result.content });
-            if (result.images?.length) await call('ipc:invoke', 'knowledge:add', { title: `${title} - 图片`, content: `图片文件：${result.images.join(', ')}` });
+            if (result.images?.length) await call('ipc:invoke', 'knowledge:add', { title: __i18nT("v3.bridgeFmt.993dae1c", { p0: title }), content: __i18nT("v3.bridgeFmt.6f0b0d9f", { p0: result.images.join(', ') }) });
           } catch (error) { failures.push(`${path.basename(file)}: ${error.message}`); }
         }
-        write({ type: 'note', key, text: failures.length ? failures.join('；') : '知识库导入完成' });
+        write({ type: 'note', key, text: failures.length ? failures.join('；') : __i18nT("v3.bridge.05f77d6a") });
         return await command({ op: 'knowledge_load', query: msg.query || '' });
       }
       if (msg.op === 'knowledge_detail') {
         const data = await call('ipc:invoke', 'knowledge:search', '');
         const item = (data?.items || data?.results || data || []).find(k => k.id === msg.id);
-        if (!item) throw Error('知识条目不存在');
+        if (!item) throw Error(__i18nT("v3.bridge.e21cf7fe"));
         write({ type: 'knowledge_detail', id: item.id, title: item.title, text: String(item.content || '').slice(0, 262144) });
         return;
       }
       if (msg.op === 'knowledge_add') {
         await call('ipc:invoke', 'knowledge:add', {
-          title: String(msg.title || '笔记'),
+          title: String(msg.title || __i18nT("v3.note.defaultTitle")),
           content: String(msg.content || ''),
         });
         return await command({ op: 'knowledge_load', query: msg.query || '' });
@@ -974,7 +1377,7 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
             .map((m) => ({
               id: String(m.id || ''),
               content: String(m.content || m.text || '').slice(0, 600),
-              kind: String(m.category || m.kind || '记忆'),
+              kind: String(m.category || m.kind || __i18nT("v3.cat.memory")),
             })),
         });
         return;
@@ -987,7 +1390,7 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
       if (msg.op === 'memory_delete') {
         if (msg.auto) {
           const result = await call('ipc:invoke', 'automatic-memory:remove', { id: msg.id, revision: msg.revision });
-          if (!result?.ok) throw Error(result?.conflict ? '记忆发生变化，请刷新后重试' : '删除失败');
+          if (!result?.ok) throw Error(result?.conflict ? __i18nT("v3.bridge.18bd2a83") : __i18nT("v3.bridge.72250c59"));
         }
         else await call('ipc:invoke', 'memory:delete', msg.id);
         return await command({ op: 'memory_load', query: msg.query || '' });
@@ -996,9 +1399,9 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         const data = { content: String(msg.content || ''), tags: Array.isArray(msg.tags) ? msg.tags : [] };
         if (msg.auto) {
           const result = await call('ipc:invoke', 'automatic-memory:edit', { id: msg.id, content: data.content, revision: msg.revision });
-          if (!result?.ok) throw Error(result?.conflict ? '记忆发生变化，请刷新后重试' : '保存失败');
+          if (!result?.ok) throw Error(result?.conflict ? __i18nT("v3.bridge.18bd2a83") : __i18nT("ui.mcp.saveFailed"));
         } else await call('ipc:invoke', 'memory:update', { id: msg.id, data });
-        write({ type: 'note', key, text: '记忆已保存' });
+        write({ type: 'note', key, text: __i18nT("v3.bridge.a2c61c30") });
         write({ type: 'record_saved', id: String(msg.id || '') });
         return await command({ op: 'memory_load', query: msg.query || '' });
       }
@@ -1029,7 +1432,7 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
             : undefined,
           items: list.map((a) => ({
             id: String(a.id || ''),
-            name: String(a.name || a.title || '触发任务'),
+            name: String(a.name || a.title || __i18nT("v3.bridge.2db3fa49")),
             trigger: String(a.trigger?.type || a.schedule || ''),
             triggerSummary: formatTriggerSummary(a.trigger),
             deliveryMode: String(a.deliveryMode || a.target || 'new'),
@@ -1047,7 +1450,7 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
       }
       if (msg.op === 'automation_run') {
         await call('ipc:invoke', 'automation:run', msg.id);
-        write({ type: 'note', key, text: '已触发执行' });
+        write({ type: 'note', key, text: __i18nT("v3.bridge.6239745c") });
         return;
       }
       if (msg.op === 'automation_delete') {
@@ -1055,32 +1458,37 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         return await command({ op: 'automation_load' });
       }
       if (msg.op === 'todo_load') {
-        const res = await call('getTodos').catch(() => ({ items: [] }));
-        write({
-          type: 'todo_data',
-          items: (res?.items || []).map((t) => ({
-            id: String(t.id ?? ''),
-            text: String(t.text || ''),
-            done: !!t.done,
-          })),
-        });
+        const revision = ++todoRevision;
+        const current = await call('getTodos');
+        if (revision === todoRevision) showTodos(current);
         return;
       }
-      if (msg.op === 'todo_add') {
-        await call('ipc:invoke', 'todo:mutate', { action: 'add', text: String(msg.text || '') });
-        return await command({ op: 'todo_load' });
-      }
-      if (msg.op === 'todo_update') {
-        await call('ipc:invoke', 'todo:mutate', { action: 'update', id: Number(msg.id), text: String(msg.text || '') });
-        return await command({ op: 'todo_load' });
-      }
-      if (msg.op === 'todo_toggle') {
-        await call('toggleTodo', Number(msg.id));
-        return await command({ op: 'todo_load' });
-      }
-      if (msg.op === 'todo_delete') {
-        await call('ipc:invoke', 'todo:mutate', { action: 'remove', id: Number(msg.id) });
-        return await command({ op: 'todo_load' });
+      if (['todo_add', 'todo_update', 'todo_toggle', 'todo_delete', 'todo_clear_done'].includes(msg.op)) {
+        const id = Number(msg.id);
+        const text = String(msg.text || '');
+        const mutate = (args) => call('ipc:invoke', 'todo:mutate', args);
+        const revision = ++todoRevision;
+        let res;
+        if (msg.op === 'todo_clear_done') {
+          const before = await call('getTodos');
+          const selected = new Set((msg.ids || []).map(Number));
+          const operations = (Array.isArray(before) ? before : before?.items || [])
+            .filter((item) => item.done && selected.has(item.id))
+            .map((item) => ({ action: 'remove', id: item.id }));
+          for (let i = 0; i < operations.length; i += 200) {
+            res = await mutate({ operations: operations.slice(i, i + 200) });
+            if (res?.ok === false) break;
+          }
+        } else if (msg.op === 'todo_add') res = await mutate({ action: 'add', text });
+        else if (msg.op === 'todo_update') res = await mutate({ action: 'update', id, text });
+        else if (msg.op === 'todo_toggle') res = await call('toggleTodo', id);
+        else res = await mutate({ action: 'remove', id });
+        if (revision === todoRevision) {
+          if (Array.isArray(res?.items)) showTodos(res);
+          else await command({ op: 'todo_load' });
+        }
+        if (res?.ok === false) throw new Error(res.error || res.results?.find(r => !r.ok)?.error || __i18nT('v3.bridge.223fb3c8'));
+        return;
       }
       if (msg.op === 'terminal_load') {
         const res = await call('ipc:invoke', 'terminal:list').catch(() => ({ terminals: [] }));
@@ -1089,7 +1497,7 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
           type: 'terminal_data',
           items: list.map((t) => ({
             id: String(t.id ?? ''),
-            title: String(t.lastCommand || '终端 ' + t.id),
+            title: String(t.lastCommand || __i18nT("v3.bridge.beb0c9a1") + t.id),
             cwd: String(t.cwd || ''),
             shell: String(t.shellName || ''),
           })),
@@ -1100,7 +1508,7 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         const res = await call('ipc:invoke', 'terminal:make', String(msg.cwd || ''), {
           sessionKey: key || undefined,
         });
-        if (!res?.ok) throw new Error(res?.error || '创建终端失败');
+        if (!res?.ok) throw new Error(res?.error || __i18nT("v3.bridge.4b9a34ca"));
         const id = String(res.terminalId ?? '');
         write({ type: 'terminal_created', id, cwd: String(res.cwd || '') });
         await command({ op: 'terminal_load' });
@@ -1155,58 +1563,7 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         return await command({ op: 'terminal_load' });
       }
       if (msg.op === 'session_models') {
-        const current = key;
-        if (!current) return;
-        let res = null;
-        try {
-          res = await call('getSessionModels', current);
-        } catch {
-          const settings = (await call('getSettings').catch(() => ({}))) || {};
-          const llm = settings.llm || {};
-          res = {
-            busy: false,
-            selected: llm.activeEntryId || '',
-            model: llm.model || '',
-            effort: llm.reasoningEffort || 'off',
-            defaultEffort: llm.reasoningEffort || 'off',
-            variants: [],
-            entries: (llm.pool || [])
-              .filter((e) => e?.enabled !== false && e?.model && e?.id)
-              .map((e) => ({
-                id: e.id,
-                label: e.label || e.model,
-                model: e.model,
-                provider: e.provider || 'openai-compat',
-                default: e.id === llm.activeEntryId,
-              })),
-          };
-        }
-        if (current !== key) return;
-        write({
-          type: 'session_models',
-          key: current,
-          busy: !!res?.busy,
-          selected: String(res?.selected || ''),
-          model: String(res?.model || ''),
-          effort: String(res?.effort || 'off'),
-          defaultEffort: String(res?.defaultEffort || 'off'),
-          variants: Array.isArray(res?.variants)
-            ? res.variants.map((v) => ({
-                id: String(v?.id || ''),
-                label: String(v?.label || v?.id || ''),
-              }))
-            : [],
-          entries: Array.isArray(res?.entries)
-            ? res.entries.map((e) => ({
-                id: String(e?.id || ''),
-                label: String(e?.label || e?.model || ''),
-                model: String(e?.model || ''),
-                provider: String(e?.provider || ''),
-                default: !!e?.default,
-              }))
-            : [],
-        });
-        return;
+        return await sessionModels();
       }
       if (msg.op === 'downloads_load') {
         if (msg.start) await call('ipc:invoke', 'aria2:start').catch(() => {});
@@ -1230,10 +1587,10 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
           const f0 = d?.files?.[0];
           const rawName = f0?.path
             ? String(f0.path).split(/[\\/]/).pop()
-            : String(f0?.uris?.[0]?.uri || d?.name || '下载任务').split('/').pop();
+            : String(f0?.uris?.[0]?.uri || d?.name || __i18nT("v3.bridge.1ed8c078")).split('/').pop();
           return {
             id: String(d?.gid || d?.id || ''),
-            name: rawName || '下载任务',
+            name: rawName || __i18nT("v3.bridge.1ed8c078"),
             status: String(d?.status || ''),
             progress: total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0,
             completed,
@@ -1253,13 +1610,13 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
       }
       if (msg.op === 'downloads_add') {
         const url = String(msg.url || '').trim();
-        if (!url) throw new Error('请输入下载链接');
+        if (!url) throw new Error(__i18nT("v3.bridge.547529c0"));
         await call('ipc:invoke', 'aria2:start');
         const opts = {};
         if (msg.filename) opts.out = String(msg.filename).trim();
         if (msg.dir) opts.dir = String(msg.dir).trim();
         const res = await call('ipc:invoke', 'aria2:add-uri', url, opts);
-        if (res?.ok === false) throw new Error(res.error || '添加下载失败');
+        if (res?.ok === false) throw new Error(res.error || __i18nT("v3.bridge.57f7a933"));
         return await command({ op: 'downloads_load', start: false });
       }
       if (msg.op === 'downloads_action') {
@@ -1277,73 +1634,63 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         }
         return await command({ op: 'downloads_load', start: false });
       }
-      if (msg.op === 'msg_manager_load') {
+      if (['msg_manager_load', 'msg_manager_preview', 'msg_manager_apply'].includes(msg.op)) {
         const current = key;
-        if (!current) return;
-        const data = await call('getView', current, { includeDisplay: true, includeWorking: false });
-        if (current !== key || !data?.session) return;
-        const rawMap = new Map(
-          (data.messages || []).map((m) => [m.metadata?.messageId, m]),
-        );
-        const items = (data.displayMessages || [])
-          .filter(
-            (m) =>
-              m?.id &&
-              ['user', 'assistant', 'tool'].includes(m.role) &&
-              !['context-update', 'compaction-checkpoint'].includes(rawMap.get(m.id)?.metadata?.kind),
-          )
-          .map((m) => ({
-            id: String(m.id),
-            role: String(m.role),
-            content:
-              typeof m.content === 'string'
-                ? m.content.slice(0, 400)
-                : Array.isArray(m.content)
-                  ? m.content
-                      .filter((p) => p?.type === 'text')
-                      .map((p) => p.text)
-                      .join('\n')
-                      .slice(0, 400)
-                  : '',
-            excluded: rawMap.get(m.id)?.metadata?.contextExcluded === true,
-          }));
-        write({ type: 'msg_manager_data', key: current, busy: !!data.session.busy, items });
-        return;
-      }
-      if (msg.op === 'msg_manager_preview') {
-        const current = key;
-        if (!current) return;
-        const ids = Array.isArray(msg.ids) ? msg.ids.map(String) : [];
-        if (!ids.length) {
-          write({ type: 'msg_manager_preview', key: current, text: '' });
+        if (!current || (msg.key && msg.key !== current)) throw new Error(__i18nT('ui.messageEdit.stale'));
+        const revision = msg.revision;
+        const send = (type, body) => {
+          if (current === key) write({ type, key: current, revision, ...body });
+        };
+        const load = async () => {
+          const data = await call('getView', current, { includeDisplay: false, includeWorking: false, includeAgentDetails: false });
+          if (!data?.session) throw new Error(__i18nT('ui.messageEdit.stale'));
+          const items = (data.messages || []).filter(editableMessage).map((m) => {
+            const content = m.role === 'user' ? userPresentation(m).content : m.metadata?.displayContent ?? m.content;
+            return {
+              id: String(m.metadata.messageId),
+              role: m.role,
+              content: (Array.isArray(content)
+                ? content.filter((part) => part?.type === 'text').map((part) => part.text).join('\n')
+                : String(content || '')).slice(0, 400) || __i18nT('ui.messageEdit.emptyMessage'),
+              excluded: m.metadata.contextExcluded === true,
+            };
+          });
+          return { items, busy: !!data.session.busy };
+        };
+        if (msg.op === 'msg_manager_load') {
+          send('msg_manager_data', await load());
           return;
         }
-        const plan = await call('getMessageEditPlan', current, ids, String(msg.scope || 'both'));
-        if (current !== key) return;
-        const total = Number(plan?.totalRemoved ?? plan?.removedCount ?? ids.length);
-        const rawCount = Number(plan?.rawRemovedCount ?? plan?.removedRaw ?? total);
-        const kept = Number(plan?.keptRawCount ?? plan?.keptCount ?? 0);
-        write({
-          type: 'msg_manager_preview',
-          key: current,
-          text: `选中 ${ids.length} 条，包含关联消息共 ${total} 条；将移除 ${rawCount} 条原始上下文。\n保留前 ${kept} 条上下文及系统提示原文，后续缓存由模型服务重新计算。`,
-        });
-        return;
-      }
-      if (msg.op === 'msg_manager_apply') {
-        const current = key;
-        if (!current) return;
-        const ids = Array.isArray(msg.ids) ? msg.ids.map(String) : [];
-        if (!ids.length) return;
-        const res = await call('editMessages', current, ids, String(msg.scope || 'both'));
-        if (res?.ok === false) throw new Error(res.error || '删除消息失败');
+        let ids = Array.isArray(msg.ids) ? msg.ids.map(String) : [];
+        if (!ids.length) throw new Error(__i18nT('ui.messageEdit.empty'));
+        const scope = msg.scope || 'both';
+        if (msg.op === 'msg_manager_preview') {
+          if (msg.fromHere) {
+            // Include calls without a visible bubble. Freeze exactly this set at confirmation.
+            const { items } = await load();
+            const start = items.findIndex((m) => m.id === ids[0]);
+            if (start < 0) throw new Error(__i18nT('ui.messageEdit.stale'));
+            ids = items.slice(start).map((m) => m.id);
+          }
+          const plan = await call('getMessageEditPlan', current, ids, scope);
+          const text = __i18nT('v3.bridgeFmt.737660eb', {
+            p0: plan.selectedCount, p1: plan.affectedCount,
+            p2: plan.rawContextCount, p3: plan.preservedPrefixCount,
+          });
+          send('msg_manager_preview', { ids, text, warning: plan.retainedInSummary ? __i18nT('ui.messageEdit.summary') : '' });
+          return;
+        }
+        const res = await call('editMessages', current, ids, scope);
+        if (!res?.ok) throw new Error(res?.error || __i18nT('ui.messageEdit.failed'));
         if (current === key) {
-          await view();
-          await command({ op: 'msg_manager_load' });
+          liveTools.delete(current);
+          await view(undefined, res.view);
+          send('msg_manager_saved', {});
         }
         return;
       }
       if (msg.op === 'settings_load') {
+        const { nativeFields } = require('./settings.cjs');
         const version = ++settingsVersion;
         const [catalog, settings, loc, images, vm] = await Promise.all([
           call('settings:catalog'),
@@ -1354,6 +1701,7 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         ]);
         if (version !== settingsVersion) return;
         setLanguage(settings.language);
+        keyboard.configure(settings.ime);
         settingChoices = {};
         imageProviders = images?.providers || [];
         if (imageProviders.length) {
@@ -1363,13 +1711,20 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
             settingChoices['imageGen.imageSize'] = [...new Set([settings.imageGen?.imageSize, ...preset.sizes].filter(Boolean))].map(value => ({ value, label: value }));
         }
         if (vm?.variants?.length) settingChoices['runtime.vm.variant'] = vm.variants.map(v => ({
-          value: v.id, label: v.label + (v.installed ? '（已安装）' : ''),
+          value: v.id, label: v.label + (v.installed ? __i18nT("v3.bridge.17e8b600") : ''),
         }));
+        const cards = require('../shared/settings-overview')(settings, require('../shared/token-policy'),
+          ['en', 'de'].includes(settings.language) ? settings.language : 'zh-CN',
+          translate);
+        const summaries = new Map(cards.map(([id, , , value]) => [id, id === 'theme' || id === 'runtime' ? translate(value) : value]));
         write({
           type: 'settings_data',
-          categories: (catalog?.categories || []).map((c) => ({
+          categories: (catalog?.categories || []).filter(c => c.id !== 'general').map((c) => ({
             id: String(c.id || ''),
-            label: String(c.label || c.id || ''),
+            label: String(c.labels?.[getLanguage()] || c.label || c.id || ''),
+            help: translate('ui.settingsHelp.' + c.id, c.help || ''),
+            keywords: translate('ui.settingsKeywords.' + c.id, c.keywords || ''),
+            summary: summaries.get(c.id) || '',
           })),
           fields: nativeFields(catalog, settings, settingChoices),
           location: String(loc?.location || 'host'),
@@ -1397,23 +1752,96 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         });
         return;
       }
+      if (msg.op === 'terminal_shell_check' || msg.op === 'terminal_shell_pick') {
+        const location = msg.location === 'vm' ? 'vm' : 'host';
+        try {
+          await settingsQueue;
+          if (msg.op === 'terminal_shell_pick') {
+            const selected = await call('ipc:invoke', 'terminal:pickShell', location);
+            if (selected?.canceled) return;
+            if (!selected?.ok || !selected.file) throw Error(selected?.error || __i18nT("v3.bridge.a8f85525"));
+            await command({ op: 'settings_set', path: location === 'vm' ? 'terminal.vm.customShellPath' : 'terminal.customShellPath', value: selected.file });
+            return;
+          }
+          const result = await call('ipc:invoke', 'terminal:shellInfo', location);
+          if (!result?.ok) throw Error(result?.error || __i18nT("v3.bridge.20da6713"));
+          const args = result.args?.length ? ' ' + JSON.stringify(result.args) : '';
+          write({ type: 'terminal_shell', location, text: result.file + args });
+        } catch (err) {
+          write({ type: 'terminal_shell', location, error: translate(String(err.message || err)) });
+        }
+        return;
+      }
+      if (msg.op === 'splash_reset_css') {
+        try {
+          await call('ipc:invoke', 'app:reset-custom-css');
+          write({ type: 'splash_css_reset', ok: true });
+        } catch {
+          write({ type: 'splash_css_reset', ok: false });
+        }
+        return;
+      }
+      if (msg.op === 'splash_emergency_host') {
+        await call('ipc:invoke', 'vm:emergencyHostMode').catch(() => {});
+        write({ type: 'splash_boot', ready: true, vmMode: false });
+        return;
+      }
+      if (msg.op === 'quit') {
+        await settingsQueue.catch(() => {});
+        if (typeof msg.closeToTray === 'string' && ['ask', 'always', 'never'].includes(msg.closeToTray)) {
+          await call('ipc:invoke', 'settings:set', { closeToTray: msg.closeToTray }).catch(() => {});
+        }
+        if (msg.shutdownOwner === true && extra.shared) {
+          await call('backend:shutdown').catch(() => {});
+        }
+        if (typeof extra.onQuit === 'function') extra.onQuit(!!msg.force);
+        return;
+      }
       if (msg.op === 'settings_set') {
+        const { settingValue, routeSpecialSave } = require('./settings.cjs');
         const save = settingsQueue.then(async () => {
           const [settings, catalog] = await Promise.all([call('getSettings'), call('settings:catalog')]);
           const patch = {};
           const value = settingValue(catalog, settings, msg.path, msg.value, settingChoices);
           setNested(patch, msg.path, value);
           const result = await routeSpecialSave(call, msg.path, value, patch, settings, imageProviders);
-          if (result?.ok === false) throw Error(result.error || '设置保存失败');
+          if (result?.ok === false) throw Error(result.error || __i18nT("v3.bridge.8878363b"));
           if (msg.path === 'language') setLanguage(value);
+          if (msg.path.startsWith('fonts.') || msg.path === 'language') {
+            // Apply immediately, without waiting for the rest of the settings panel.
+            const latest = await call('getSettings');
+            write({ type: 'fonts_changed', ...appearance(latest) });
+          }
+          if (msg.path === 'theme.frontend' && (value === 'v1' || value === 'v2') && typeof extra.onSwitchFrontend === 'function') {
+            extra.onSwitchFrontend(value);
+          }
           if (msg.editor) write({ type: 'record_saved', id: msg.path });
-          write({ type: 'note', key, text: '设置已保存' });
+          write({ type: 'note', key, text: __i18nT("v3.bridge.cb84a961") });
           await command({ op: 'settings_load' });
+          if (msg.path === 'closeToTray' || msg.path === 'trayEnabled') {
+            const latest = await call('getSettings').catch(() => null);
+            if (latest) {
+              write({
+                type: 'tray_prefs',
+                trayEnabled: latest.trayEnabled !== false,
+                closeToTray: String(latest.closeToTray || 'ask'),
+              });
+            }
+          }
+          if (msg.path.startsWith('babe.')) await command({ op: 'babe_load' });
+          if (msg.path.startsWith('terminal.') && msg.path !== 'terminal.abortStrategy') {
+            write({ type: 'terminal_shell', location: msg.path.startsWith('terminal.vm.') ? 'vm' : 'host',
+              text: translate(__i18nT("v3.bridge.c492ef47")) });
+          }
+          const category = /^(llm\.|toolExposure\.)/.test(msg.path) ? 'context'
+            : /^(budget\.|imageGen\.dailyMaxImages|decision\.dailyMaxCalls)/.test(msg.path) ? 'budget' : '';
+          if (category && sectionVersions.has(category)) await command({ op: 'settings_section', category });
         });
         settingsQueue = save.catch(() => {});
         return await save;
       }
       if (msg.op === 'form_request') {
+        const { sectionForm } = require('./settings.cjs');
         let current = {};
         if (msg.category === 'knowledge' && msg.action === 'edit') {
           const data = await call('ipc:invoke', 'knowledge:search', '').catch(() => []);
@@ -1431,17 +1859,18 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         return;
       }
       if (msg.op === 'form_submit') {
+        const { handleSectionFormSubmit } = require('./settings.cjs');
         try {
           let res;
           if (msg.action === 'totp-setup') {
             if (!enrollment || enrollment.category !== msg.category || Date.now() >= enrollment.until)
-              throw Error('验证已过期，请重新设置');
+              throw Error(__i18nT("v3.bridge.1e81b84e"));
             const { TOTP, Secret } = require('otpauth');
             const token = String(msg.values?.code || '').trim();
             const { secret } = enrollment;
             const authenticator = new TOTP({ secret: Secret.fromBase32(secret) });
             if (!/^\d{6}$/.test(token) || authenticator.validate({ token, window: 1 }) === null)
-              throw Error('验证码无效，请重新输入');
+              throw Error(__i18nT("v3.bridge.e92f6722"));
             if (msg.category === 'email') res = await call('ipc:invoke', 'email:saveTOTPSecret', secret);
             else {
               res = await call('ipc:invoke', 'settings:set', { webControl: { totpSecret: secret } });
@@ -1449,12 +1878,19 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
             }
             if (res?.ok !== false) enrollment = undefined;
           } else {
-            res = await handleSectionFormSubmit(call, String(msg.category || ''), String(msg.action || ''), String(msg.target || ''), msg.values || {});
+            res = await handleSectionFormSubmit(call, String(msg.category || ''), String(msg.action || ''), String(msg.target || ''), msg.values || {}, {
+              language: getLanguage(), remote: !!extra.remoteStatus?.().connected,
+            });
           }
-          if (res?.ok === false) throw Error(res.error || '提交失败');
-          write({ type: 'form_result', close: true, status: '已保存' });
+          if (res?.ok === false) throw Error(res.error || __i18nT("v3.bridge.d05232f1"));
+          write({ type: 'form_result', close: true, status: __i18nT("ui.settingsSearch.saved") });
+          if (res?.message) write({ type: 'note', key, text: String(res.message) });
           if (msg.category === 'knowledge') await command({ op: 'knowledge_load', query: '' });
-          else if (msg.category === 'code') await command({ op: 'code_tree', path: msg.target || codeWorkspace });
+          else if (msg.category === 'code') {
+            write({type:'code_mutation',key,action:msg.action,path:msg.target,root:res.dir,file:res.file});
+            await command({ op: 'code_tree', path: res.dir || codeWorkspace, expand: res.dir !== codeWorkspace });
+            if (msg.action === 'new-file') await command({op:'code_read',path:res.file});
+          }
           else if (msg.category === 'llm') { await command({ op: 'settings_load' }); await models(); }
           if (msg.category && !['knowledge', 'code', 'theme', 'onboarding'].includes(msg.category))
             await command({ op: 'settings_section', category: msg.category });
@@ -1464,6 +1900,7 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         return;
       }
       if (msg.op === 'settings_section' || msg.op === 'settings_section_action') {
+        const { sectionData, sectionAction, handleRichSectionAction } = require('./settings.cjs');
         const category = String(msg.category || '');
         const version = (sectionVersions.get(category) || 0) + 1;
         sectionVersions.set(category, version);
@@ -1480,31 +1917,56 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         if (filter) opts[filter] = String(msg.target || '');
         if (pagination) opts.offset = Math.max(0, Number(msg.target) || 0);
         sectionOptions.set(category, opts);
-        let failure = '';
+        let failure = '', actionError = '', snapshot, checkResult;
         try {
-          if (action && !filter && !pagination && action !== 'refresh' && action !== 'budget-refresh') {
-            let result = await handleRichSectionAction(call, category, action, msg.target, msg.selectedIds || [], { ...opts, desktop: extra.desktop });
-            if (result === null) result = await sectionAction(call, category, action, msg.target);
-            if (result?.__openForm) {
-              if (!current()) return;
-              if (action === 'totp-setup') {
-                enrollment = { category, secret: result.__openForm.fields[0].value, until: Date.now() + 300_000 };
-              }
-              write({ type: 'form_open', form: result.__openForm });
-              return;
-            }
-            if (result?.ok === false) throw Error(result.error || '操作失败');
-            if (result?.message || ['email-test', 'llm-test', 'playwright-test', 'sandbox-probe'].includes(action))
-              write({ type: 'note', key, text: String(result?.message || '测试成功') });
-            if (category === 'llm') { await command({ op: 'settings_load' }); await models(); }
+          if (['ai', 'user', 'babe'].includes(category)) {
+            if (category === 'babe') await command({ op: 'babe_load' });
+            await avatars.load();
+            return;
           }
-          const section = await sectionData(call, category, opts, { desktop: extra.desktop });
+          if (action && !filter && !pagination && action !== 'refresh' && action !== 'budget-refresh') {
+            try {
+              let result = await handleRichSectionAction(call, category, action, msg.target, msg.selectedIds || [], {
+                ...opts, desktop: extra.desktop, language: getLanguage(), remote: !!extra.remoteStatus?.().connected,
+              });
+              if (result === null) result = await sectionAction(call, category, action, msg.target);
+              if (result?.__openForm) {
+                if (!current()) return;
+                if (action === 'totp-setup') {
+                  enrollment = { category, secret: result.__openForm.fields[0].value, until: Date.now() + 300_000 };
+                }
+                write({ type: 'form_open', form: result.__openForm });
+                return;
+              }
+              if (result?.__checkResult) checkResult = result.__checkResult;
+              if (result?.ok === false) actionError = String(result.error || __i18nT("panel.superAgent.error"));
+              if (category === 'app-data') snapshot = result?.snapshot;
+              if (result?.message || ['email-test', 'llm-test', 'playwright-test', 'sandbox-probe'].includes(action))
+                write({ type: 'note', key, text: String(result?.message || __i18nT("v3.bridge.94b6e63d")) });
+              if (category === 'llm' && result?.ok !== false) { await command({ op: 'settings_load' }); await models(); }
+            } catch (err) {
+              actionError = String(err.message || err);
+            }
+          }
+          const section = await sectionData(call, category, opts, {
+            desktop: extra.desktop,
+            snapshot,
+            checkResult,
+            language: getLanguage(),
+            translate,
+            remote: !!extra.remoteStatus?.().connected,
+            override: contextModel?.key === key ? contextModel.override : undefined,
+          });
+          if (actionError) {
+            section.error = section.error || actionError;
+            if (current()) write({ type: 'note', key, text: actionError });
+          }
           if (current()) write({ type: 'rich_section', section });
         } catch (error) {
           failure = String(error.message || error);
-          if (current()) write({ type: 'rich_section', section: { category, title: '加载失败', error: failure, rows: [] } });
+          if (current()) write({ type: 'rich_section', section: { category, title: __i18nT("v3.bridge.f6b7a41e"), error: failure, rows: [] } });
         } finally {
-          if (current()) write({ type: 'settings_section_data', category, error: failure, items: [] });
+          if (current()) write({ type: 'settings_section_data', category, error: failure || actionError, items: [] });
         }
         return;
       }
@@ -1526,25 +1988,32 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         return;
       }
       if (msg.op === 'settings_assistant_send' || msg.op === 'settings_assistant_stop') {
-        if (!assistantKey) throw Error('设置助手尚未连接');
+        if (!assistantKey) throw Error(__i18nT("v3.bridge.6f17347b"));
         const id = assistantKey;
         const result = msg.op === 'settings_assistant_stop' ? await call('stop', id) : await call('sendMessage', id, String(msg.text || ''));
-        if (result?.ok === false) throw Error(result.error || '设置助手请求失败');
+        if (result?.ok === false) throw Error(result.error || __i18nT("v3.bridge.f38bfeba"));
         if (assistantKey === id) await assistantView();
         return;
       }
       if (msg.op === 'set_workspace') {
-        if (key && msg.path) {
-          await call('setWorkspace', key, String(msg.path), { local: true });
-          if (mode === 'code') { codeWorkspace = String(msg.path); await sidebar(); }
-          await view();
+        const current = msg.key || key;
+        if (current && current === key && msg.path) {
+          const result = await call('setWorkspace', current, String(msg.path), { local: true });
+          if (!result?.ok) throw new Error(result?.error || __i18nT('ui.workspace.unavailable'));
+          if (key !== current) return;
+          if (mode === 'code') {
+            codeWorkspace = result.workspacePath || String(msg.path);
+            await sidebar();
+            if (key === current) await command({ op: 'code_tree', key: current, path: codeWorkspace, resetRoot: true });
+          }
+          if (key === current) await view();
         }
         return;
       }
       if (msg.op === 'open_workspace') {
         let target = String(msg.path || '').trim();
         if (!target && key) {
-          const current = await call('getView', key, { includeDisplay: false, includeWorking: false }).catch(() => null);
+          const current = await call('getView', key, { metadataOnly: true }).catch(() => null);
           target = current?.session?.codeWorkspacePath || current?.session?.workspacePath || '';
           if (!target && mode !== 'code') {
             const prep = await call('prepareWorkspace', key, null, { create: true }).catch(() => null);
@@ -1554,7 +2023,7 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         }
         if (!target && mode === 'code') target = codeWorkspace || '';
         const res = await call('ipc:invoke', 'workspace:openInExplorer', target || undefined);
-        if (res?.ok === false) throw new Error(res.error || '打开工作目录失败');
+        if (res?.ok === false) throw new Error(res.error || __i18nT("v3.bridge.36986b8c"));
         return;
       }
       if (msg.op === 'open_surface') {
@@ -1586,7 +2055,7 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
       if (await handlePanelsOp(msg.op, msg, { call, write, panelsState, getKey: () => key, getMode: () => mode, getWorkspace: () => codeWorkspace, emitView: view, reloadBabe: () => command({ op: 'babe_load' }) })) return;
       if (msg.op === 'memory_clear_auto') return await command({ op: 'memory_load', query: msg.query || '' });
 
-      if (!key || key !== msg.key) throw new Error('当前会话已切换');
+      if (!key || key !== msg.key) throw new Error(__i18nT("v3.bridge.61a48bb7"));
       const target = key;
       let answer;
       switch (msg.op) {
@@ -1600,8 +2069,15 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
           answer = await call('sendMessage', target, msg.text, files, { background: true });
           break;
         }
+        case 'approval':
+          answer = await call('setSessionApproval', target, msg.policy);
+          break;
         case 'model':
           answer = await call('selectSessionModel', target, msg.id);
+          break;
+        case 'minimal':
+          if (mode === 'babe') throw Error(__i18nT("v3.ui.3ca253c7"));
+          answer = await call('setMinimalMode', target, msg.enabled === true);
           break;
         case 'effort':
           answer = await call('setSessionReasoning', target, msg.effort || null);
@@ -1614,10 +2090,9 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
           answer = await call('stop', target);
           break;
         case 'compact': {
-          write({ type: 'note', key, text: '正在压缩上下文…' });
           const compact = await call('agentAction', target, 'compactNow', [msg.text]);
           answer = compact.result;
-          write({ type: 'note', key: target, text: answer?.message || '压缩完成' });
+          write({ type: 'note', key: target, text: answer?.queued ? __i18nT('ui.compaction.queued') : answer?.message || __i18nT("v3.bridge.cd6980f3") });
           break;
         }
         case 'undo': {
@@ -1628,10 +2103,10 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         }
         case 'answer': {
           const p = (
-            await call('getView', target, { includeDisplay: false, includeWorking: false })
+            await call('getView', target, { metadataOnly: true })
           ).pendingInteraction;
           if (!p || p.id !== msg.id || p.scope === 'quant-questionnaire')
-            throw new Error('请求已变更，请重新确认');
+            throw new Error(__i18nT("v3.bridge.1f72d69d"));
           const response =
             p.kind === 'questions'
               ? { answers: String(msg.text || '').split('\n') }
@@ -1644,9 +2119,9 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
           break;
         }
         default:
-          throw new Error('未知操作');
+          throw new Error(__i18nT("agent.toolReturn.unknown_action"));
       }
-      if (answer?.ok === false) throw new Error(answer.error || answer.message || '操作未完成');
+      if (answer?.ok === false) throw new Error(answer.error || answer.message || __i18nT("v3.bridge.223fb3c8"));
       if (msg.op === 'send') write({ type: 'accepted', key: target });
       if (target === key) await view();
       if (msg.op === 'model') {
@@ -1656,12 +2131,16 @@ function makeBridge(call, send, initialKey = '', extra = {}) {
         await command({ op: 'session_models' });
       }
     } catch (e) {
+      if (msg.op?.startsWith('msg_manager_')) {
+        write({ type: 'msg_manager_error', revision: msg.revision, key: msg.key || key, text: String(e?.message || e).slice(0, 600) });
+        return;
+      }
       if (msg.op === 'send')
         write({ type: 'rejected', key: msg.key, text: msg.text, file: msg.file, ...(Array.isArray(msg.files) ? { files: msg.files } : {}) });
       error(e);
     }
   }
-  return { event, command, select, sidebar, view, created };
+  return { event, command, select, sidebar, view, created, dispose: keyboard.shutdown };
 }
 
 async function main() {
@@ -1686,7 +2165,25 @@ async function main() {
   let bridge;
   const panelsState = createPanelsState();
   const publish = (channel, payload) => {
-    if (channel === 'agent:session-event') bridge?.event(payload);
+    if (channel === 'agent:session-event') {
+      if (payload.type === 'session-closed' || (payload.type === 'status' && payload.status === 'interrupted')) cancelGames(panelsState, payload.key);
+      bridge?.event(payload);
+    }
+    if (channel === 'backend:shutting-down') write({ type: 'backend_shutdown' });
+    if (channel === 'tray:state') {
+      write({ type: 'tray_prefs', ownerTray: Boolean(payload?.managed) });
+    }
+    if (
+      channel === 'vm:state' ||
+      channel === 'vm:progress' ||
+      channel === 'vm:serial' ||
+      channel === 'vm:boot-begin' ||
+      channel === 'vm:boot-ready' ||
+      channel === 'vm:boot-failed' ||
+      channel === 'vm:error'
+    ) {
+      write({ type: 'splash_vm', channel, data: payload });
+    }
     if (channel === 'settings:changed') write({ type: 'settings_dirty' });
     if (channel === 'resources:components:progress' && payload?.componentId === 'ui-fonts' && payload.phase === 'done')
       write({ type: 'fonts_changed' });
@@ -1701,25 +2198,24 @@ async function main() {
       bridge?.event({ type: 'reconnected' });
     }
     if (channel === 'window:toolCall') {
-      const res = handleDesktopToolCall(payload, write, panelsState);
-      if (payload?.id !== undefined) {
-        Promise.resolve(
-          owner.desktop?.request?.('window:toolHost', 'result', payload.id, res),
-        ).catch(() => {});
-      }
+      // A game invitation stays pending until its actual user decision.
+      Promise.resolve().then(() => handleDesktopToolCall(payload, write, panelsState))
+        .catch(error => ({ ok: false, error: error.message }))
+        .then(result => payload?.id === undefined ? undefined :
+          owner.desktop?.request?.('window:toolHost', 'result', payload.id, result)).catch(() => {});
     }
-    if (channel === 'cas:state') write({ type: 'cas_state', ...payload });
+    if (channel === 'cas:state') require('./cas.cjs').publishCas(panelsState, write, payload);
     if (channel === 'ds:approvalRequest') {
       write({
         type: 'ds_approval',
         id: String(payload?.id || ''),
-        title: String(payload?.title || payload?.pluginName || '插件权限请求'),
+        title: String(payload?.title || payload?.pluginName || __i18nT("v3.ui.22ee7468")),
         text: String(payload?.detail || payload?.message || ''),
         permissions: Array.isArray(payload?.permissions) ? payload.permissions.join(', ') : String(payload?.permissions || ''),
       });
     }
     if (channel === 'updates:state') write({ type: 'updates_state', ...payload });
-    if (channel === 'todo:state') void bridge?.command({ op: 'todo_load' });
+    if (channel === 'todo:state') bridge?.event({ type: 'todo', items: payload?.items });
     if (channel === 'usage:changed') void bridge?.command({ op: 'chat_meta_load' });
     if (channel === 'mcp:servers-changed' || channel === 'plugins:changed') {
       void bridge?.command({ op: 'tools_load' });
@@ -1730,6 +2226,10 @@ async function main() {
     }
   };
   const native = async (op, payload) => {
+    if (op === 'notify' && payload?.title) {
+      write({ type: 'notification', title: String(payload.title).slice(0, 63), text: String(payload.body || '').slice(0, 255) });
+      return { ok: true };
+    }
     if (op === 'surface' && payload?.command === 'open' && payload?.page) {
       write({
         type: 'open_surface',
@@ -1742,9 +2242,9 @@ async function main() {
     if (op === 'path' && typeof payload === 'string' && payload) {
       try {
         const res = await require('../main/services/open-directory').openDirectory(payload);
-        return res?.ok === false ? res.error || '打开目录失败' : '';
+        return res?.ok === false ? res.error || __i18nT("v3.bridge.6651d083") : '';
       } catch (e) {
-        return e.message || '打开目录失败';
+        return e.message || __i18nT("v3.bridge.6651d083");
       }
     }
     return { ok: true, canceled: true, filePaths: [] };
@@ -1752,15 +2252,56 @@ async function main() {
   const owner = await localOwner(publish, native);
   const call = (method, ...args) => (remote || owner).call(method, ...args);
 
+  let shuttingDown = false;
+  let bootPollTimer = null;
+  const shutdown = (force = false) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    clearInterval(bootPollTimer);
+    bootPollTimer = null;
+    cancelGames(panelsState);
+    bridge?.dispose();
+    code.close();
+    remote?.close();
+    const ownsBackend = !!owner.backend;
+    owner.close({ force });
+    if (!ownsBackend) {
+      process.exit(0);
+      return;
+    }
+    if (force) {
+      const fallback = setTimeout(() => process.exit(0), 3000);
+      fallback.unref?.();
+    }
+  };
+
   bridge = makeBridge(call, write, initialKey, {
+    imeProfile: dir,
     shared: !!owner.client,
     desktop: owner.desktop,
     panelsState,
+    onQuit: (force) => shutdown(force),
+    onSwitchFrontend: (frontend) => {
+      write({ type: 'note', key: '', text: __i18nT("v3.bridgeFmt.3403aae1", { p0: frontend.toUpperCase() }) });
+      void require('../main/core/app-launcher')
+        .launchFrontend(frontend, {
+          userData: dir,
+          resources: process.env.CIBYP_PACKAGED_RESOURCES || undefined,
+        })
+        .catch((err) => write({ type: 'error', text: err.message || __i18nT("v3.bridge.9afe8a62") }));
+    },
     upload: (name, bytes) => require('./desktop.cjs').saveUpload(remote || owner, name, bytes),
     remoteStatus: () => ({ connected: !!remote, url: remote?.client.url || '' }),
     openCodeOSS: async (workspace) => {
       const res = await code.open(remote || owner, workspace);
-      return res?.url || '';
+      if (res?.ok === false) return { ok: false, error: res.error || __i18nT("v3.bridge.58fe4ce0") };
+      const url = String(res?.webUrl || res?.url || '').trim();
+      if (!url)
+        return {
+          ok: false,
+          error: res?.error || __i18nT("v3.bridge.aea339d3"),
+        };
+      return { ok: true, url };
     },
     connectRemote: async (opts) => {
       const next = await remoteClient(opts, publish);
@@ -1778,16 +2319,47 @@ async function main() {
 
   write({ type: 'connection', online: true, shared: !!owner.client, ownerPid: owner.pid });
   Promise.resolve(owner.desktop?.request?.('window:toolHost', 'ready')).catch(() => {});
-  await bridge.command({ op: 'new' });
-  Promise.all([
+  const bootMetadata = Promise.all([
     call('getSettings').catch(() => ({})),
     call('ipc:invoke', 'agent:get-pending-session').catch(() => null),
+    call('snapshot', { metadataOnly: true }).catch(() => null),
+    call('boot:state').catch(() => ({ ready: true })),
+    call('ipc:invoke', 'runtime:getLocation').catch(() => ({ location: 'host' })),
   ])
-    .then(([settings, pending]) => {
+    .then(async ([settings, pending, snap, bootState, loc]) => {
+      const vmMode = loc?.location === 'vm';
+      const vmStatus = vmMode ? await call('ipc:invoke', 'vm:status').catch(() => null) : null;
+      const bootReady = bootState?.ready !== false;
+      write({
+        type: 'splash_boot',
+        ready: bootReady,
+        vmMode,
+        status: vmStatus || null,
+      });
+      if (!bootReady && !shuttingDown) {
+        bootPollTimer = setInterval(() => {
+          if (shuttingDown) {
+            clearInterval(bootPollTimer);
+            bootPollTimer = null;
+            return;
+          }
+          call('boot:state')
+            .then((next) => {
+              if (next?.ready !== false) {
+                clearInterval(bootPollTimer);
+                bootPollTimer = null;
+                write({ type: 'splash_boot', ready: true, vmMode });
+              }
+            })
+            .catch(() => {});
+        }, 400);
+        bootPollTimer.unref?.();
+      }
       write({
         type: 'tray_prefs',
-        trayEnabled: !!settings?.trayEnabled,
-        closeToTray: String(settings?.closeToTray || 'never'),
+        trayEnabled: settings?.trayEnabled !== false,
+        closeToTray: String(settings?.closeToTray || 'ask'),
+        ownerTray: Boolean(snap?.trayManaged),
       });
       write({
         type: 'onboarding_status',
@@ -1806,7 +2378,7 @@ async function main() {
           type: 'pending_recovery',
           items: items.slice(0, 8).map((p) => ({
             id: String(p.id || ''),
-            title: String(p.title || '未完成会话'),
+            title: String(p.title || __i18nT("v3.bridge.3c101790")),
             mode: String(p.mode || 'chat'),
             updated_at: String(p.updatedAt || ''),
           })),
@@ -1814,19 +2386,28 @@ async function main() {
       }
     })
     .catch(() => {});
+  await bridge.command({ op: 'new' });
+  void bootMetadata;
   const input = require('node:readline').createInterface({
     input: process.stdin,
     crlfDelay: Infinity,
   });
+  let quitPromise = null;
   input.on('close', () => {
-    code.close();
-    remote?.close();
-    owner.close();
-    process.exit(0);
+    if (quitPromise) {
+      void quitPromise.finally(() => shutdown(true));
+    } else {
+      shutdown(false);
+    }
   });
   input.on('line', (line) => {
     try {
-      void bridge.command(JSON.parse(line));
+      const msg = JSON.parse(line);
+      if (msg?.op === 'quit') {
+        quitPromise = Promise.resolve(bridge.command(msg)).catch(() => {});
+        return;
+      }
+      void bridge.command(msg);
     } catch (e) {
       write({ type: 'error', text: e.message });
     }

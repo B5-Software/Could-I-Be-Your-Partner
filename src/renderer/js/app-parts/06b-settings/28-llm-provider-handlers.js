@@ -28,7 +28,7 @@
       const result = await window.api.chatGPTModels();
       if (!result.ok || !result.models?.length) {
         updateLLMProviderFields(provider);
-        chatGPTStatusText(result.error || '账号没有可用模型');
+        chatGPTStatusText(result.error || t('js.28llmproviderhandlers.2ba1d9ee'));
         return;
       }
       const model = result.models.find(model => model.id === s.llm.model) || result.models[0];
@@ -112,7 +112,7 @@
     // 刷新模型列表，过滤为仅显示免费模型
     await refreshZenModels(s.llm.model);
     const hint = document.getElementById('zen-model-hint');
-    if (hint) hint.textContent = '已使用免登录公共 Key（public），仅可调用限时免费模型';
+    if (hint) hint.textContent = t('js.28llmproviderhandlers.3b1ca3a1');
   });
 
   // OpenAI/Anthropic compatible models refresh button

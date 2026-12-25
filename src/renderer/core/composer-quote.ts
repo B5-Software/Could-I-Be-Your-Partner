@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+import { t } from './i18n';
 type Quote = { text: string; role: 'assistant' | 'user'; time: string };
 type Session = { mode: 'chat' | 'code' | 'babe'; active: boolean; draftQuote?: Quote[] };
 
@@ -11,7 +12,7 @@ function quoteCard(quote: Quote): HTMLElement {
   icon.setAttribute('aria-hidden', 'true');
   header.append(
     icon,
-    [quote.role === 'user' ? '我' : 'AI', quote.time].filter(Boolean).join(' · '),
+    [quote.role === 'user' ? t('v3.ui.34f201bc') : 'AI', quote.time].filter(Boolean).join(' · '),
   );
   const body = document.createElement('div');
   body.className = 'message-quote-text';
@@ -39,8 +40,8 @@ export function renderDraftQuote(session: Session, revealLast = false): void {
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'btn-icon quote-remove';
-    remove.title = '取消引用';
-    remove.setAttribute('aria-label', `移除第 ${index + 1} 段引用`);
+    remove.title = t('core.composerquote.8c14df8a');
+    remove.setAttribute('aria-label', t('core.composerquote.27cd2a4c', { p0: String(index + 1) }));
     remove.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
     remove.addEventListener('click', () => {
       if (draftQuote.length === 1) clearDraftQuote(session, draftQuote);

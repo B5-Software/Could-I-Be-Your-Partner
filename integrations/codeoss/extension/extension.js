@@ -5,6 +5,20 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const WebSocket = require('ws');
 
+const _extLabels =
+  typeof CIBYP_CODEOSS_EXT_LABELS !== 'undefined' && CIBYP_CODEOSS_EXT_LABELS
+    ? CIBYP_CODEOSS_EXT_LABELS
+    : null;
+function extT(key, params) {
+  const raw = String(vscode.env?.language || 'zh-CN').toLowerCase();
+  const lang = raw.startsWith('de') ? 'de' : raw.startsWith('en') ? 'en' : 'zh-CN';
+  let str = _extLabels?.[lang]?.[key] ?? _extLabels?.['zh-CN']?.[key] ?? key;
+  if (params) {
+    str = str.replace(/\{(\w+)\}/g, (m, k) => (k in params ? String(params[k]) : m));
+  }
+  return str;
+}
+
 let toolbarTerminal;
 let toolbarShellKey;
 async function openWorkspaceTerminal(bridge) {
@@ -279,7 +293,7 @@ class Changes {
         'vscode.diff',
         item.snapshot,
         item.uri,
-        `${path.basename(item.uri.path)} · CIBYP 修改`,
+        extT('diffTitle', { name: path.basename(item.uri.path) }),
       );
   }
   accept(item) {
@@ -294,7 +308,7 @@ class Changes {
     const document = await vscode.workspace.openTextDocument(item.uri);
     if (document.isDirty || document.getText() !== item.after) {
       void vscode.window.showWarningMessage(
-        '这份文件在 AI 修改后又发生了变化，请在差异视图中手动合并，避免覆盖后续编辑。',
+        extT('revertConflict'),
       );
       return { ok: false, conflict: true };
     }
@@ -306,8 +320,8 @@ class Changes {
         new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)),
         item.before,
       );
-    if (!(await vscode.workspace.applyEdit(edit))) throw new Error('撤销修改失败');
-    if (item.before !== null && !(await document.save())) throw new Error('撤销内容保存失败');
+    if (!(await vscode.workspace.applyEdit(edit))) throw new Error(extT('revertApplyFailed'));
+    if (item.before !== null && !(await document.save())) throw new Error(extT('revertSaveFailed'));
     this.accept(item);
   }
   async read(params) {
@@ -351,7 +365,7 @@ class Changes {
         handled: true,
         result: {
           ok: false,
-          error: '文件含有未保存的编辑。请先保存，或在 IDE 中确认合并后重试；AI 未覆盖编辑内容。',
+          error: extT('writeDirty'),
           conflict: true,
           documentVersion: doc.version,
         },
@@ -365,7 +379,7 @@ class Changes {
     if (doc && readVersion && readVersion !== doc.version)
       return {
         handled: true,
-        result: { ok: false, error: '文件在读取后发生了变化，请重新读取再修改。', conflict: true },
+        result: { ok: false, error: extT('writeStale'), conflict: true },
       };
     let before = null;
     if (!doc) {
@@ -394,14 +408,14 @@ class Changes {
       edit.insert(uri, new vscode.Position(0, 0), content);
     }
     if (!(await vscode.workspace.applyEdit(edit)))
-      return { handled: true, result: { ok: false, error: 'IDE 拒绝应用文件修改' } };
+      return { handled: true, result: { ok: false, error: extT('writeRejected') } };
     doc ||= await vscode.workspace.openTextDocument(uri);
     const saved = await doc.save();
     this.record(uri, before, doc.getText());
     if (!saved)
       return {
         handled: true,
-        result: { ok: false, error: '文件修改已进入编辑器，但保存失败，请在 IDE 中检查。' },
+        result: { ok: false, error: extT('writeSaveFailed') },
       };
     this.readVersions.set(documentKey(uri), doc.version);
     return {
@@ -495,13 +509,14 @@ async function activate(context) {
   bridge.handlers.set('ide.openWorkspace', async (params) => {
     const dirty = vscode.workspace.textDocuments.filter((document) => document.isDirty);
     if (dirty.length) {
+      const saveAndSwitch = extT('saveAndSwitch');
       const answer = await vscode.window.showWarningMessage(
-        '切换工作区前，需要处理未保存的文件。',
+        extT('dirtyBeforeSwitch'),
         { modal: true },
-        '保存并切换',
-        '取消',
+        saveAndSwitch,
+        extT('cancel'),
       );
-      if (answer !== '保存并切换' || !(await vscode.workspace.saveAll(true)))
+      if (answer !== saveAndSwitch || !(await vscode.workspace.saveAll(true)))
         return { cancelled: true };
     }
     setTimeout(
@@ -525,10 +540,9 @@ async function activate(context) {
   const focusAgent = (draft) => bridge.request('agent.focus', { draft });
   const commands = {
     'cibyp.agent.focus': () => focusAgent(),
-    'cibyp.agent.explain': () => focusAgent('解释当前选中的代码，包括作用、潜在问题和改进建议。'),
-    'cibyp.agent.refactor': () =>
-      focusAgent('重构当前选中的代码，保持功能一致，改善结构并验证修改。'),
-    'cibyp.agent.review': () => focusAgent('审查当前工作区的 Git 变更，找出实际缺陷并说明影响。'),
+    'cibyp.agent.explain': () => focusAgent(extT('promptExplain')),
+    'cibyp.agent.refactor': () => focusAgent(extT('promptRefactor')),
+    'cibyp.agent.review': () => focusAgent(extT('promptReview')),
     'cibyp.agent.settings': () => bridge.request('app.settings'),
   };
   for (const [command, handler] of Object.entries(commands))

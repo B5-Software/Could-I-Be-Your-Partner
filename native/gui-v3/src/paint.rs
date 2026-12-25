@@ -6,7 +6,15 @@ use std::{collections::HashMap, fs::File, mem::size_of, ptr::null_mut, sync::Onc
 use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*};
 
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));
+mod markdown;
+pub mod syntax;
+mod cas;
+pub use cas::number as cas_number;
+mod prose;
+mod transcript;
+pub use transcript::TextSelection;
 mod text;
+pub use prose::{draw_markdown, layout_markdown, measure_markdown};
 pub const LICENSE: &str = include_str!(concat!(env!("OUT_DIR"), "/tabler-license.txt"));
 pub type Ink = u32;
 
@@ -199,12 +207,6 @@ pub const LEFT: u32 = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
 pub const RIGHT: u32 = DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
 pub const WRAP: u32 = DT_WORDBREAK | DT_EDITCONTROL | DT_EXPANDTABS;
 
-#[derive(Clone, Debug)]
-pub struct PlotSeries {
-    pub color: Ink,
-    pub points: Vec<(f64, f64)>,
-}
-
 #[derive(Clone, Copy, Default)]
 pub struct CandleOptions {
     pub show_volume: bool,
@@ -253,46 +255,24 @@ fn build_shadow_slices(
     dark: bool,
 ) -> ShadowSlices {
     let base = if dark { 0x000000 } else { 0x0f172a };
-    let steps = ((blur_px.round() as i32) / 3).clamp(5, 14);
-    let pad = (blur_px * 0.65 + y_off_px.abs()).ceil() as i32 + 2;
-    let corner = pad + rad_px.max(2);
+    // A blurred straight edge follows the normal CDF. Sample it once into
+    // the cached nine-slice texture, using distance to a rounded rectangle
+    // at the corners. CSS shadow blur has a standard deviation of blur / 2.
+    let sigma = (blur_px * 0.5).max(0.5);
+    let pad = (sigma * 3.0 + y_off_px.abs()).ceil() as i32 + 1;
+    let corner = pad + rad_px.max(2) + y_off_px.abs().ceil() as i32;
     let size = corner * 2 + 1;
     let mut full = sk::Pixmap::new(size as u32, size as u32).unwrap();
-    let bx = pad as f32;
-    let by = pad as f32 + y_off_px;
-    let bw = (size - pad * 2) as f32;
-    let bh = (size - pad * 2) as f32;
-    let brad = rad_px as f32;
-
-    let mut weights = Vec::with_capacity(steps as usize);
-    let mut sum = 0.0f32;
-    for i in 1..=steps {
-        let u = i as f32 / steps as f32;
-        let w = (-(u * u) * 3.1).exp();
-        weights.push((u, w));
-        sum += w;
-    }
-    let mut pix = full.as_mut();
-    for &(u, w) in weights.iter().rev() {
-        let layer_a = 1.0 - (1.0 - peak_alpha.clamp(0.0, 0.85)).powf(w / sum);
-        let a8 = (layer_a * 255.0).round().clamp(0.0, 255.0) as u8;
-        if a8 == 0 {
-            continue;
-        }
-        let spread = u * blur_px * 0.58;
-        let x = bx - spread;
-        let y = by - spread * 0.55;
-        let ww = bw + spread * 2.0;
-        let hh = bh + spread * 1.55;
-        let rr = (brad + spread * 0.55).min(ww * 0.5).min(hh * 0.5);
-        if let Some(path) = rounded_path(x, y, ww, hh, rr) {
-            let mut p = sk::Paint {
-                anti_alias: true,
-                ..Default::default()
-            };
-            p.set_color_rgba8(base as u8, (base >> 8) as u8, (base >> 16) as u8, a8);
-            pix.fill_path(&path, &p, sk::FillRule::Winding, sk::Transform::identity(), None);
-        }
+    let radius = rad_px as f32;
+    let straight = (corner - pad) as f32 - radius;
+    for (i, pixel) in full.pixels_mut().iter_mut().enumerate() {
+        let dx = ((i as i32 % size - corner) as f32).abs() - straight;
+        let dy = ((i as i32 / size - corner) as f32 - y_off_px).abs() - straight;
+        let dist = dx.max(dy).min(0.) + dx.max(0.).hypot(dy.max(0.)) - radius;
+        let z = dist / sigma;
+        let alpha = peak_alpha / (1. + (1.5976 * z + 0.07056 * z * z * z).exp());
+        let a = (alpha * 255.).round() as u8;
+        *pixel = sk::ColorU8::from_rgba(base as u8, (base >> 8) as u8, (base >> 16) as u8, a).premultiply();
     }
     let tl = copy_sub_pixmap(&full, 0, 0, corner, corner);
     let tr = copy_sub_pixmap(&full, corner + 1, 0, corner, corner);
@@ -328,6 +308,129 @@ fn pixmap_mut(bits: *mut u8, width: i32, height: i32, gdi_dirty: &mut bool) -> s
     }
 }
 
+const MAX_WRAP_ITEMS: usize = 2048;
+
+struct WrapEntry {
+    text: String,
+    width: i32,
+    size: i32,
+    weight: i32,
+    last_use: u64,
+    lines: Vec<(usize, usize)>,
+}
+
+#[derive(Default)]
+struct WrapCache {
+    buckets: HashMap<u64, Vec<WrapEntry>>,
+    count: usize,
+    clock: u64,
+}
+
+impl WrapCache {
+    fn hash(text: &str, width: i32, size: i32, weight: i32) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in text.bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        for v in [width as u32, size as u32, weight as u32] {
+            for b in v.to_le_bytes() {
+                h ^= b as u64;
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        h
+    }
+
+    fn find(&mut self, hash: u64, text: &str, width: i32, size: i32, weight: i32) -> Option<usize> {
+        let bucket = self.buckets.get_mut(&hash)?;
+        let idx = bucket.iter().position(|e| {
+            e.width == width && e.size == size && e.weight == weight && e.text == text
+        })?;
+        self.clock = self.clock.wrapping_add(1);
+        bucket[idx].last_use = self.clock;
+        Some(idx)
+    }
+
+    fn take_lines(&mut self, hash: u64, idx: usize) -> Vec<(usize, usize)> {
+        if let Some(bucket) = self.buckets.get_mut(&hash)
+            && let Some(entry) = bucket.get_mut(idx)
+        {
+            return std::mem::take(&mut entry.lines);
+        }
+        Vec::new()
+    }
+
+    fn put_lines(&mut self, hash: u64, idx: usize, lines: Vec<(usize, usize)>) {
+        if let Some(bucket) = self.buckets.get_mut(&hash)
+            && let Some(entry) = bucket.get_mut(idx)
+        {
+            entry.lines = lines;
+        }
+    }
+
+    fn insert(&mut self, hash: u64, text: &str, width: i32, size: i32, weight: i32, lines: Vec<(usize, usize)>) -> usize {
+        if self.count >= MAX_WRAP_ITEMS {
+            self.evict_oldest();
+        }
+        self.clock = self.clock.wrapping_add(1);
+        self.count += 1;
+        let bucket = self.buckets.entry(hash).or_default();
+        bucket.push(WrapEntry {
+            text: text.to_owned(),
+            width,
+            size,
+            weight,
+            last_use: self.clock,
+            lines,
+        });
+        bucket.len() - 1
+    }
+
+    fn evict_oldest(&mut self) {
+        if self.count == 0 {
+            return;
+        }
+        let mut stamps = Vec::with_capacity(self.count);
+        for bucket in self.buckets.values() {
+            for e in bucket {
+                stamps.push(e.last_use);
+            }
+        }
+        stamps.sort_unstable();
+        let cutoff = stamps[(stamps.len() * 35 / 100).min(stamps.len() - 1)];
+        let mut removed = 0usize;
+        self.buckets.retain(|_, bucket| {
+            let mut i = 0;
+            while i < bucket.len() {
+                if bucket[i].last_use <= cutoff {
+                    bucket.swap_remove(i);
+                    removed += 1;
+                } else {
+                    i += 1;
+                }
+            }
+            !bucket.is_empty()
+        });
+        self.count = self.count.saturating_sub(removed);
+    }
+}
+
+#[inline]
+pub(crate) fn blend_premul_u32(dst: u32, src_premul: u32) -> u32 {
+    let a = src_premul >> 24;
+    if a == 0 {
+        return dst;
+    }
+    if a == 255 {
+        return 0xff00_0000 | src_premul;
+    }
+    let inv = 256 - a;
+    let rb = (((dst & 0x00ff_00ff) * inv) >> 8) & 0x00ff_00ff;
+    let g = (((dst & 0x0000_ff00) * inv) >> 8) & 0x0000_ff00;
+    0xff00_0000 | (rb + (src_premul & 0x00ff_00ff)) | (g + (src_premul & 0x0000_ff00))
+}
+
 pub struct Canvas {
     pub dc: HDC,
     bitmap: HBITMAP,
@@ -342,15 +445,20 @@ pub struct Canvas {
     pub font_dir: String,
     pub missing_cjk: bool,
     private_fonts: Vec<Vec<u16>>,
-    fonts: HashMap<(i32, i32, bool, bool), HFONT>,
+    fonts: HashMap<(i32, i32, bool, bool, bool), HFONT>,
     clip: RECT,
     labels: text::LabelCache,
+    pub transcript: transcript::Transcript,
+    wrap_cache: WrapCache,
     sprites: HashMap<(&'static str, Ink, i32), sk::Pixmap>,
     logo_cache: HashMap<(i32, i32, i32), sk::Pixmap>,
     shadow_cache: HashMap<(i32, i32, i32, u16, bool), ShadowSlices>,
+    ring_cache: HashMap<(i32, Ink, Ink, u16, u16, u16), sk::Pixmap>,
     width_cache: HashMap<(String, i32, i32, bool), i32>,
+    graph: Option<cas::Graph>,
     media_cache: HashMap<String, sk::Pixmap>,
     media_order: Vec<String>,
+    opacity_buf: Vec<u8>,
     #[allow(dead_code)]
     landscape: Option<(i32, i32, bool, sk::Pixmap)>,
 }
@@ -401,15 +509,59 @@ impl Canvas {
                 private_fonts: Vec::new(),
                 clip: RECT { left: 0, top: 0, right: w, bottom: h },
                 labels: text::LabelCache::default(),
+                transcript: transcript::Transcript::default(),
+                wrap_cache: WrapCache::default(),
                 fonts: HashMap::new(),
                 sprites: HashMap::new(),
                 logo_cache: HashMap::new(),
                 shadow_cache: HashMap::new(),
+                ring_cache: HashMap::new(),
                 width_cache: HashMap::new(),
+                graph: None,
                 media_cache: HashMap::new(),
                 media_order: Vec::new(),
+                opacity_buf: Vec::new(),
                 landscape: None,
             })
+        }
+    }
+    pub fn resize(&mut self, w: i32, h: i32) -> bool {
+        if w < 1 || h < 1 || w as i64 * h as i64 > 64_000_000 {
+            return false;
+        }
+        if self.width == w && self.height == h {
+            return true;
+        }
+        unsafe {
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as _,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut data = null_mut();
+            let bitmap = CreateDIBSection(self.dc, &info, DIB_RGB_COLORS, &mut data, null_mut(), 0);
+            if bitmap.is_null() || data.is_null() {
+                if !bitmap.is_null() {
+                    DeleteObject(bitmap);
+                }
+                return false;
+            }
+            let old_bmp = SelectObject(self.dc, bitmap);
+            DeleteObject(old_bmp);
+            self.bitmap = bitmap;
+            self.bits = data.cast();
+            self.width = w;
+            self.height = h;
+            self.clip = RECT { left: 0, top: 0, right: w, bottom: h };
+            self.gdi_dirty = false;
+            true
         }
     }
     pub fn scale(&self, v: i32) -> i32 {
@@ -455,21 +607,22 @@ impl Canvas {
         }
     }
     pub fn font(&mut self, size: i32, weight: i32) -> HFONT {
-        self.script_font(size, weight, false, crate::i18n::translated() || self.latin_font != "Segoe UI")
+        let use_latin = crate::i18n::translated() && self.font_family == "Microsoft YaHei";
+        self.script_font(size, weight, false, use_latin, true)
     }
     fn font_face(&mut self, size: i32, weight: i32, mono: bool) -> HFONT {
-        self.script_font(size, weight, mono, true)
+        self.script_font(size, weight, mono, true, true)
     }
     fn text_font(&mut self, text: &str, size: i32, weight: i32, mono: bool) -> HFONT {
         let latin = text.is_ascii() || !text.chars().any(text::is_cjk);
-        self.script_font(size, weight, mono, latin)
+        self.script_font(size, weight, mono, latin, true)
     }
-    fn script_font(&mut self, size: i32, weight: i32, mono: bool, latin: bool) -> HFONT {
+    fn script_font(&mut self, size: i32, weight: i32, mono: bool, latin: bool, cleartype: bool) -> HFONT {
         let h = self.scale(size);
         let family = if latin { &self.latin_font } else if self.missing_cjk { "Microsoft YaHei" } else { &self.font_family };
         *self
             .fonts
-            .entry((size, weight, mono, latin))
+            .entry((size, weight, mono, latin, cleartype))
             .or_insert_with(|| unsafe {
                 let face = if mono {
                     "Cascadia Code"
@@ -488,7 +641,7 @@ impl Canvas {
                     DEFAULT_CHARSET as _,
                     OUT_TT_ONLY_PRECIS as _,
                     0,
-                    ANTIALIASED_QUALITY as _,
+                    if cleartype { CLEARTYPE_QUALITY } else { ANTIALIASED_QUALITY } as _,
                     if mono { FIXED_PITCH } else { VARIABLE_PITCH } as _,
                     wide(face).as_ptr(),
                 )
@@ -522,6 +675,11 @@ impl Canvas {
     ) -> i32 {
         if text.is_empty() || a.w <= 0 {
             return 0;
+        }
+        if (align & DT_CALCRECT) == 0
+            && let Some(height) = self.draw_label(a, text, size, weight, ink, align, mono, extra_px)
+        {
+            return height;
         }
         let extra = self.scale(extra_px);
         let font = self.text_font(text, size, weight, mono);
@@ -571,9 +729,18 @@ impl Canvas {
         if text.is_empty() || a.w <= 0 {
             return 0;
         }
-        if !mono && (align & DT_CALCRECT) == 0
-            && let Some(height) = self.draw_label(a, text, size, weight, ink, align) {
-            return height;
+        if (align & DT_CALCRECT) == 0 {
+            let r_px = self.rect(a);
+            if r_px.right <= self.clip.left
+                || r_px.left >= self.clip.right
+                || r_px.bottom <= self.clip.top
+                || r_px.top >= self.clip.bottom
+            {
+                return logical(self.scale(size), self.dpi);
+            }
+            if let Some(height) = self.draw_label(a, text, size, weight, ink, align, mono, 0) {
+                return height;
+            }
         }
         let font = self.text_font(text, size, weight, mono);
         let mut rect = self.rect(a);
@@ -595,8 +762,150 @@ impl Canvas {
             logical(height, self.dpi)
         }
     }
+    /// Match CSS writing-mode: vertical-rl and text-orientation: mixed. CJK
+    /// characters stay upright, while each Latin run is shaped as one label.
+    pub fn vertical_extent(&mut self, label: &str) -> i32 {
+        text::runs(label).map(|run| {
+            if run.starts_with(text::is_cjk) { run.chars().count() as i32 * 14 }
+            else { self.width_of(run, 12, SEMIBOLD) }
+        }).sum()
+    }
+
+    pub fn vertical_label(&mut self, area: R, label: &str, ink: Ink) {
+        let mut y = area.y;
+        self.with_clip(area, |p| {
+            for run in text::runs(label) {
+                if run.starts_with(text::is_cjk) {
+                    for letter in run.chars() {
+                        let mut buf = [0; 4];
+                        p.text(r(area.x, y, area.w, 14), letter.encode_utf8(&mut buf), 12, SEMIBOLD, ink, CENTER);
+                        y += 14;
+                    }
+                } else {
+                    let len = p.width_of(run, 12, SEMIBOLD);
+                    let font = p.script_font(12, SEMIBOLD, false, true, false);
+                    let words: Vec<u16> = run.encode_utf16().collect();
+                    let q = p.rect(r(area.x, y, area.w, len));
+                    unsafe {
+                        let saved = SaveDC(p.dc);
+                        if saved == 0 { continue; }
+                        SetGraphicsMode(p.dc, GM_ADVANCED);
+                        let matrix = XFORM {
+                            eM11: 0., eM12: 1., eM21: -1., eM22: 0.,
+                            eDx: q.right as f32, eDy: q.top as f32,
+                        };
+                        if SetWorldTransform(p.dc, &matrix) != 0 {
+                            SelectObject(p.dc, font);
+                            SetTextColor(p.dc, swap(ink));
+                            let mut rect = RECT { left: 0, top: 0, right: q.bottom - q.top + 2, bottom: q.right - q.left };
+                            DrawTextW(p.dc, words.as_ptr(), words.len() as i32, &mut rect, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                            p.gdi_dirty = true;
+                        }
+                        RestoreDC(p.dc, saved);
+                    }
+                    y += len;
+                }
+            }
+        });
+    }
+
     pub fn width_of(&mut self, s: &str, size: i32, weight: i32) -> i32 {
         self.width_of_face(s, size, weight, false)
+    }
+    pub(super) fn width_px(&mut self, s: &str, size: i32, weight: i32, mono: bool) -> i32 {
+        let factor = if text::cacheable(s, size) { text::SCALE } else { 1 };
+        let mut measure = |run: &str| unsafe {
+            let mut stack = [0u16; 256];
+            let heap: Vec<u16>;
+            let words: &[u16] = if run.len() <= 256 {
+                let mut n = 0usize;
+                for u in run.encode_utf16() {
+                    if n >= stack.len() {
+                        break;
+                    }
+                    stack[n] = u;
+                    n += 1;
+                }
+                &stack[..n]
+            } else {
+                heap = run.encode_utf16().collect();
+                &heap
+            };
+            let mut extent = SIZE::default();
+            let is_latin = mono || run.is_ascii() || !run.chars().any(text::is_cjk);
+            let f = SelectObject(self.dc, self.script_font(size * factor, weight, mono, is_latin, false));
+            GetTextExtentPoint32W(self.dc, words.as_ptr(), words.len() as _, &mut extent);
+            SelectObject(self.dc, f);
+            extent.cx
+        };
+        let width: i32 = if factor == 1 { measure(s) } else { text::runs(s).map(measure).sum() };
+        (width + factor - 1) / factor
+    }
+    pub(super) fn fit_chars_px(&mut self, text: &str, limit_px: i32, size: i32, weight: i32, mono: bool) -> usize {
+        if text.is_empty() || limit_px <= 0 {
+            return 0;
+        }
+        let factor = if text::cacheable(text, size) { text::SCALE } else { 1 };
+        let mut remaining = limit_px.saturating_mul(factor);
+        let mut bytes_fit = 0usize;
+        let run_iter: Box<dyn Iterator<Item = &str>> = if factor == 1 {
+            Box::new(std::iter::once(text))
+        } else {
+            Box::new(text::runs(text))
+        };
+        for run in run_iter {
+            let mut stack = [0u16; 256];
+            let heap: Vec<u16>;
+            let words: &[u16] = if run.len() <= 256 {
+                let mut n = 0usize;
+                for u in run.encode_utf16() {
+                    if n >= stack.len() {
+                        break;
+                    }
+                    stack[n] = u;
+                    n += 1;
+                }
+                &stack[..n]
+            } else {
+                heap = run.encode_utf16().collect();
+                &heap
+            };
+            let is_latin = mono || run.is_ascii() || !run.chars().any(text::is_cjk);
+            let mut n_fit: i32 = 0;
+            let mut extent = SIZE::default();
+            unsafe {
+                let f = SelectObject(self.dc, self.script_font(size * factor, weight, mono, is_latin, false));
+                GetTextExtentExPointW(
+                    self.dc,
+                    words.as_ptr(),
+                    words.len() as _,
+                    remaining,
+                    &mut n_fit,
+                    null_mut(),
+                    &mut extent,
+                );
+                SelectObject(self.dc, f);
+            }
+            if n_fit >= words.len() as i32 && extent.cx <= remaining {
+                remaining -= extent.cx;
+                bytes_fit += run.len();
+            } else {
+                let target_u16 = n_fit.max(0) as usize;
+                let mut u16_acc = 0usize;
+                let mut utf8_acc = 0usize;
+                for ch in run.chars() {
+                    let u = ch.len_utf16();
+                    if u16_acc + u > target_u16 {
+                        break;
+                    }
+                    u16_acc += u;
+                    utf8_acc += ch.len_utf8();
+                }
+                bytes_fit += utf8_acc;
+                break;
+            }
+        }
+        bytes_fit
     }
     pub fn width_of_face(&mut self, s: &str, size: i32, weight: i32, mono: bool) -> i32 {
         if s.len() <= 128
@@ -604,17 +913,7 @@ impl Canvas {
         {
             return cached;
         }
-        let factor = if !mono && text::cacheable(s, size) { text::SCALE } else { 1 };
-        let mut measure = |run: &str| unsafe {
-            let words: Vec<u16> = run.encode_utf16().collect();
-            let mut extent = SIZE::default();
-            let f = SelectObject(self.dc, self.text_font(run, size * factor, weight, mono));
-            GetTextExtentPoint32W(self.dc, words.as_ptr(), words.len() as _, &mut extent);
-            SelectObject(self.dc, f);
-            extent.cx
-        };
-        let width = if factor == 1 { measure(s) } else { text::runs(s).map(measure).sum() };
-        let res = logical((width + factor - 1) / factor, self.dpi);
+        let res = logical(self.width_px(s, size, weight, mono), self.dpi);
         if s.len() <= 128 {
             if self.width_cache.len() > 1024 {
                 self.width_cache.clear();
@@ -641,6 +940,164 @@ impl Canvas {
             f(self);
             self.clip = previous;
             RestoreDC(self.dc, dc);
+        }
+    }
+    pub fn with_opacity(&mut self, area: R, opacity: f32, paint: impl FnOnce(&mut Self)) {
+        if opacity <= 0.001 {
+            return;
+        }
+        if opacity >= 0.999 {
+            paint(self);
+            return;
+        }
+        let q = self.rect(area);
+        let x = q.left.max(self.clip.left);
+        let y = q.top.max(self.clip.top);
+        let w = q.right.min(self.clip.right) - x;
+        let h = q.bottom.min(self.clip.bottom) - y;
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        if self.gdi_dirty {
+            unsafe {
+                GdiFlush();
+            }
+            self.gdi_dirty = false;
+        }
+        let stride_bytes = self.width as usize * 4;
+        let row_bytes = w as usize * 4;
+        let h_u = h as usize;
+        let start_bytes = y as usize * stride_bytes + x as usize * 4;
+        let need = row_bytes * h_u;
+        let mut before = std::mem::take(&mut self.opacity_buf);
+        if before.len() < need {
+            before.resize(need, 0);
+        }
+        {
+            let pixels = unsafe {
+                std::slice::from_raw_parts(self.bits, stride_bytes * self.height as usize)
+            };
+            for (dst_row, src_row) in before[..need]
+                .chunks_exact_mut(row_bytes)
+                .zip(pixels[start_bytes..].chunks(stride_bytes).take(h_u))
+            {
+                dst_row.copy_from_slice(&src_row[..row_bytes]);
+            }
+        }
+        paint(self);
+        if self.gdi_dirty {
+            unsafe {
+                GdiFlush();
+            }
+            self.gdi_dirty = false;
+        }
+        let a = (opacity.clamp(0.0, 1.0) * 256.0).round() as u16;
+        let ia = 256 - a;
+        let dst_bytes = unsafe {
+            std::slice::from_raw_parts_mut(self.bits, stride_bytes * self.height as usize)
+        };
+        for (old_row, dst_row) in before[..need]
+            .chunks_exact(row_bytes)
+            .zip(dst_bytes[start_bytes..].chunks_mut(stride_bytes).take(h_u))
+        {
+            let dst_row = &mut dst_row[..row_bytes];
+            for (&s, d) in old_row.iter().zip(dst_row.iter_mut()) {
+                *d = ((s as u16 * ia + *d as u16 * a) >> 8) as u8;
+            }
+        }
+        if before.capacity() <= 4_194_304 && self.opacity_buf.capacity() < before.capacity() {
+            self.opacity_buf = before;
+        }
+    }
+    pub fn copy_bgra_rect(&mut self, rect: RECT, bg: Ink) -> Option<(i32, i32, Vec<u32>)> {
+        let rw = rect.right - rect.left;
+        let rh = rect.bottom - rect.top;
+        if rw <= 0 || rh <= 0 || rw > 8192 || rh > 8192 {
+            return None;
+        }
+        if self.gdi_dirty {
+            unsafe {
+                GdiFlush();
+            }
+            self.gdi_dirty = false;
+        }
+        let mut out = vec![bg & 0x00ff_ffff; (rw as usize) * (rh as usize)];
+        let sx0 = rect.left.max(0);
+        let sy0 = rect.top.max(0);
+        let sx1 = rect.right.min(self.width);
+        let sy1 = rect.bottom.min(self.height);
+        if sx0 < sx1 && sy0 < sy1 {
+            let src = unsafe {
+                std::slice::from_raw_parts(
+                    self.bits.cast::<u32>(),
+                    (self.width as usize) * (self.height as usize),
+                )
+            };
+            let copy_w = (sx1 - sx0) as usize;
+            for sy in sy0..sy1 {
+                let dy = (sy - rect.top) as usize;
+                let dx = (sx0 - rect.left) as usize;
+                let src_off = (sy as usize) * (self.width as usize) + sx0 as usize;
+                let dst_off = dy * (rw as usize) + dx;
+                out[dst_off..dst_off + copy_w].copy_from_slice(&src[src_off..src_off + copy_w]);
+            }
+        }
+        Some((rw, rh, out))
+    }
+    pub fn draw_bgra_fit(&mut self, dest: R, src_w: u32, src_h: u32, bgra: &[u8]) {
+        if dest.w <= 0 || dest.h <= 0 || src_w == 0 || src_h == 0 {
+            return;
+        }
+        let needed = (src_w as usize).saturating_mul(src_h as usize).saturating_mul(4);
+        if bgra.len() < needed {
+            return;
+        }
+        let target = self.rect(dest);
+        let tw = target.right - target.left;
+        let th = target.bottom - target.top;
+        if tw <= 0 || th <= 0 {
+            return;
+        }
+        let scale = (tw as f64 / src_w as f64).min(th as f64 / src_h as f64);
+        let dw = (src_w as f64 * scale).round().max(1.0) as i32;
+        let dh = (src_h as f64 * scale).round().max(1.0) as i32;
+        let dx = target.left + (tw - dw) / 2;
+        let dy = target.top + (th - dh) / 2;
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as _,
+                biWidth: src_w as i32,
+                biHeight: -(src_h as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        unsafe {
+            if self.gdi_dirty {
+                GdiFlush();
+            }
+            let old_mode = SetStretchBltMode(self.dc, HALFTONE);
+            SetBrushOrgEx(self.dc, 0, 0, null_mut());
+            StretchDIBits(
+                self.dc,
+                dx,
+                dy,
+                dw,
+                dh,
+                0,
+                0,
+                src_w as i32,
+                src_h as i32,
+                bgra.as_ptr().cast(),
+                &info,
+                DIB_RGB_COLORS,
+                SRCCOPY,
+            );
+            SetStretchBltMode(self.dc, old_mode);
+            self.gdi_dirty = true;
         }
     }
     pub fn fill(&mut self, a: R, c: Ink) {
@@ -726,10 +1183,7 @@ impl Canvas {
             return;
         }
         if s <= 0. {
-            if let Some(rect) = sk::Rect::from_xywh(x, y, w, h) {
-                self.pixels()
-                    .fill_rect(rect, &p, sk::Transform::identity(), None)
-            }
+            self.alpha_rect(b, c, alpha);
             return;
         }
         if let Some(path) = rounded_path(x, y, w, h, s) {
@@ -740,6 +1194,76 @@ impl Canvas {
                 sk::Transform::identity(),
                 None,
             );
+        }
+    }
+    fn alpha_rect(&mut self, b: RECT, c: Ink, alpha: u8) {
+        if alpha == 0 {
+            return;
+        }
+        let x0 = b.left.max(self.clip.left);
+        let y0 = b.top.max(self.clip.top);
+        let x1 = b.right.min(self.clip.right);
+        let y1 = b.bottom.min(self.clip.bottom);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let a = alpha as u32;
+        let sr = ((c >> 16) & 0xff) * a / 255;
+        let sg = ((c >> 8) & 0xff) * a / 255;
+        let sb = (c & 0xff) * a / 255;
+        let src_premul = (a << 24) | (sr << 16) | (sg << 8) | sb;
+        let stride = self.width as usize;
+        let data = unsafe {
+            if self.gdi_dirty {
+                GdiFlush();
+                self.gdi_dirty = false;
+            }
+            std::slice::from_raw_parts_mut(self.bits.cast::<u32>(), stride * self.height as usize)
+        };
+        for y in y0..y1 {
+            let row = &mut data[y as usize * stride + x0 as usize..y as usize * stride + x1 as usize];
+            for dst in row {
+                *dst = blend_premul_u32(*dst, src_premul);
+            }
+        }
+    }
+    fn blit_pixmap_premul(&mut self, src: &sk::Pixmap, dst_x: i32, dst_y: i32) {
+        let sw = src.width() as i32;
+        let sh = src.height() as i32;
+        let x0 = dst_x.max(self.clip.left);
+        let y0 = dst_y.max(self.clip.top);
+        let x1 = (dst_x + sw).min(self.clip.right);
+        let y1 = (dst_y + sh).min(self.clip.bottom);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let stride = self.width as usize;
+        let data = unsafe {
+            if self.gdi_dirty {
+                GdiFlush();
+                self.gdi_dirty = false;
+            }
+            std::slice::from_raw_parts_mut(self.bits.cast::<u32>(), stride * self.height as usize)
+        };
+        let src_px = src.pixels();
+        let sw_u = sw as usize;
+        for y in y0..y1 {
+            let sy = (y - dst_y) as usize;
+            let sx0 = (x0 - dst_x) as usize;
+            let count = (x1 - x0) as usize;
+            let dst_off = y as usize * stride + x0 as usize;
+            let src_off = sy * sw_u + sx0;
+            for (dst, p) in data[dst_off..dst_off + count]
+                .iter_mut()
+                .zip(&src_px[src_off..src_off + count])
+            {
+                let a = p.alpha();
+                if a == 0 {
+                    continue;
+                }
+                let s = u32::from_ne_bytes([p.red(), p.green(), p.blue(), a]);
+                *dst = blend_premul_u32(*dst, s);
+            }
         }
     }
     fn opaque_panel(&mut self, b: RECT, radius: f32, c: Ink) {
@@ -810,6 +1334,9 @@ impl Canvas {
             return;
         }
         let q = self.rect(b);
+        if q.right <= self.clip.left || q.bottom <= self.clip.top || q.left >= self.clip.right || q.top >= self.clip.bottom {
+            return;
+        }
         let bw = q.right - q.left;
         let bh = q.bottom - q.top;
         if bw <= 0 || bh <= 0 {
@@ -834,8 +1361,8 @@ impl Canvas {
         let corner = slices.corner;
         let mid_w = outer_w - corner * 2;
         let mid_h = outer_h - corner * 2;
-        let mut pix = pixmap_mut(self.bits, self.width, self.height, &mut self.gdi_dirty);
         if mid_w < 0 || mid_h < 0 {
+            let mut pix = pixmap_mut(self.bits, self.width, self.height, &mut self.gdi_dirty);
             let paint = sk::PixmapPaint {
                 quality: sk::FilterQuality::Bilinear,
                 ..Default::default()
@@ -852,24 +1379,106 @@ impl Canvas {
             );
             return;
         }
-        let paint = sk::PixmapPaint {
-            quality: sk::FilterQuality::Nearest,
-            ..Default::default()
+        let slices_ref = self.shadow_cache.get(&key).unwrap();
+        let clip = self.clip;
+        let stride = self.width as usize;
+        let data = unsafe {
+            if self.gdi_dirty {
+                GdiFlush();
+                self.gdi_dirty = false;
+            }
+            std::slice::from_raw_parts_mut(self.bits.cast::<u32>(), stride * self.height as usize)
         };
-        let id = sk::Transform::identity();
-        pix.draw_pixmap(outer_x, outer_y, slices.tl.as_ref(), &paint, id, None);
-        pix.draw_pixmap(outer_x + outer_w - corner, outer_y, slices.tr.as_ref(), &paint, id, None);
-        pix.draw_pixmap(outer_x, outer_y + outer_h - corner, slices.bl.as_ref(), &paint, id, None);
-        pix.draw_pixmap(outer_x + outer_w - corner, outer_y + outer_h - corner, slices.br.as_ref(), &paint, id, None);
+        let blit_corner = |data: &mut [u32], src: &sk::Pixmap, dst_x: i32, dst_y: i32| {
+            let sw = src.width() as i32;
+            let sh = src.height() as i32;
+            let x0 = dst_x.max(clip.left);
+            let y0 = dst_y.max(clip.top);
+            let x1 = (dst_x + sw).min(clip.right);
+            let y1 = (dst_y + sh).min(clip.bottom);
+            if x0 >= x1 || y0 >= y1 {
+                return;
+            }
+            let src_px = src.pixels();
+            let sw_u = sw as usize;
+            for y in y0..y1 {
+                let sy = (y - dst_y) as usize;
+                let sx0 = (x0 - dst_x) as usize;
+                let count = (x1 - x0) as usize;
+                let dst_off = y as usize * stride + x0 as usize;
+                let src_off = sy * sw_u + sx0;
+                for (dst, p) in data[dst_off..dst_off + count]
+                    .iter_mut()
+                    .zip(&src_px[src_off..src_off + count])
+                {
+                    let a = p.alpha();
+                    if a == 0 {
+                        continue;
+                    }
+                    let s = u32::from_ne_bytes([p.red(), p.green(), p.blue(), a]);
+                    *dst = blend_premul_u32(*dst, s);
+                }
+            }
+        };
+        blit_corner(data, &slices_ref.tl, outer_x, outer_y);
+        blit_corner(data, &slices_ref.tr, outer_x + outer_w - corner, outer_y);
+        blit_corner(data, &slices_ref.bl, outer_x, outer_y + outer_h - corner);
+        blit_corner(data, &slices_ref.br, outer_x + outer_w - corner, outer_y + outer_h - corner);
         if mid_w > 0 {
-            let sx = mid_w as f32;
-            pix.draw_pixmap(0, 0, slices.top.as_ref(), &paint, sk::Transform::from_scale(sx, 1.0).post_translate((outer_x + corner) as f32, outer_y as f32), None);
-            pix.draw_pixmap(0, 0, slices.bot.as_ref(), &paint, sk::Transform::from_scale(sx, 1.0).post_translate((outer_x + corner) as f32, (outer_y + outer_h - corner) as f32), None);
+            let x0 = (outer_x + corner).max(clip.left);
+            let x1 = (outer_x + corner + mid_w).min(clip.right);
+            if x0 < x1 {
+                for (src, dst_y) in [
+                    (&slices_ref.top, outer_y),
+                    (&slices_ref.bot, outer_y + outer_h - corner),
+                ] {
+                    let y0 = dst_y.max(clip.top);
+                    let y1 = (dst_y + corner).min(clip.bottom);
+                    let src_px = src.pixels();
+                    for y in y0..y1 {
+                        let p = src_px[(y - dst_y) as usize];
+                        let a = p.alpha();
+                        if a == 0 {
+                            continue;
+                        }
+                        let s = u32::from_ne_bytes([p.red(), p.green(), p.blue(), a]);
+                        let row = &mut data[y as usize * stride + x0 as usize..y as usize * stride + x1 as usize];
+                        for dst in row {
+                            *dst = blend_premul_u32(*dst, s);
+                        }
+                    }
+                }
+            }
         }
         if mid_h > 0 {
-            let sy = mid_h as f32;
-            pix.draw_pixmap(0, 0, slices.left.as_ref(), &paint, sk::Transform::from_scale(1.0, sy).post_translate(outer_x as f32, (outer_y + corner) as f32), None);
-            pix.draw_pixmap(0, 0, slices.right.as_ref(), &paint, sk::Transform::from_scale(1.0, sy).post_translate((outer_x + outer_w - corner) as f32, (outer_y + corner) as f32), None);
+            let y0 = (outer_y + corner).max(clip.top);
+            let y1 = (outer_y + corner + mid_h).min(clip.bottom);
+            if y0 < y1 {
+                for (src, dst_x) in [
+                    (&slices_ref.left, outer_x),
+                    (&slices_ref.right, outer_x + outer_w - corner),
+                ] {
+                    let x0 = dst_x.max(clip.left);
+                    let x1 = (dst_x + corner).min(clip.right);
+                    if x0 >= x1 {
+                        continue;
+                    }
+                    let sx0 = (x0 - dst_x) as usize;
+                    let count = (x1 - x0) as usize;
+                    let src_px = &src.pixels()[sx0..sx0 + count];
+                    for y in y0..y1 {
+                        let dst_off = y as usize * stride + x0 as usize;
+                        for (dst, p) in data[dst_off..dst_off + count].iter_mut().zip(src_px) {
+                            let a = p.alpha();
+                            if a == 0 {
+                                continue;
+                            }
+                            let s = u32::from_ne_bytes([p.red(), p.green(), p.blue(), a]);
+                            *dst = blend_premul_u32(*dst, s);
+                        }
+                    }
+                }
+            }
         }
     }
     pub fn shadow_sm(&mut self, b: R, rad: i32, dark: bool) {
@@ -930,27 +1539,28 @@ impl Canvas {
             None,
         );
     }
+    #[allow(dead_code)]
     pub fn toggle_switch(&mut self, b: R, on: bool, c: Colors) {
         self.toggle_switch_anim(b, if on { 1.0 } else { 0.0 }, c);
     }
     pub fn toggle_switch_anim(&mut self, b: R, t: f32, c: Colors) {
         let t = t.clamp(0.0, 1.0);
-        let off_track = if c.dark { 0x3a3f4b } else { 0xd1d5de };
+        let off_track = if c.dark { 0x3a3f4b } else { 0xe3e4e6 };
         let track = mix_color(c.accent, off_track, 1.0 - t);
-        self.round(b, b.h / 2, track);
+        let border = if c.dark { c.line } else { 0xd4d5d9 };
+        self.panel(b, b.h / 2, mix_color(border, c.accent, t), track);
         let knob = (b.h - 6).max(10);
         let x0 = b.x + 3;
         let x1 = b.right() - knob - 3;
         let kx = (x0 as f32 + (x1 - x0) as f32 * t).round() as i32;
         let kr = r(kx, b.y + 3, knob, knob);
-        self.shadow_sm(kr, knob / 2, c.dark);
-        self.round(kr, knob / 2, 0xffffff);
+        self.round(kr, knob / 2, mix_color(c.sub, 0xffffff, t));
     }
     pub fn qr_matrix(&mut self, area: R, rows: &[String], c: Colors) {
         self.panel(area, 8, c.line, 0xffffff);
         let n = rows.len() as i32;
         if n <= 0 {
-            self.text(area, crate::i18n::tr("QR 不可用"), 11, NORMAL, c.muted, CENTER);
+            self.text(area, crate::i18n::tr("v3.ui.63ad3c95"), 11, NORMAL, c.muted, CENTER);
             return;
         }
         let inner = area.pad(8);
@@ -981,7 +1591,7 @@ impl Canvas {
         self.panel(area, 8, c.line_light, c.surface);
         let inner = area.pad(12);
         if values.is_empty() || inner.w < 40 || inner.h < 40 {
-            self.text(inner, crate::i18n::tr("暂无统计数据"), 11, NORMAL, c.muted, CENTER);
+            self.text(inner, crate::i18n::tr("v3.ui.9cf5deae"), 11, NORMAL, c.muted, CENTER);
             return;
         }
         let max_v = values.iter().copied().fold(0.0f64, f64::max).max(1e-6);
@@ -1045,7 +1655,7 @@ impl Canvas {
         self.panel(area, 8, c.line_light, c.surface);
         let inner = area.pad(10);
         if cells.is_empty() {
-            self.text(inner, crate::i18n::tr("暂无熵源采样活动"), 11, NORMAL, c.muted, CENTER);
+            self.text(inner, crate::i18n::tr("v3.ui.3584cf63"), 11, NORMAL, c.muted, CENTER);
             return;
         }
         let cols = (inner.w / 18).max(8) as usize;
@@ -1107,68 +1717,12 @@ impl Canvas {
                 pix.fill_path(&path, &p, sk::FillRule::Winding, sk::Transform::identity(), None);
             }
         }
-        self.text(r(area.x + 14, area.y + 10, area.w - 28, 20), &crate::i18n::ui_format!("熵源观测台 · {source}", "Entropy monitor · {source}", "Entropiemonitor · {source}"), 12, SEMIBOLD, 0xe2e8f0, LEFT);
-        self.mono_text(r(area.x + 14, area.bottom() - 26, area.w - 28, 18), &crate::i18n::ui_format!("Shannon {shannon:.3} bits/byte · 1 比特占比 {:.1}%", "Shannon {shannon:.3} bits/byte · Ones {:.1}%", "Shannon {shannon:.3} Bits/Byte · Einsen {:.1}%", bits_ratio * 100.0), 10, NORMAL, 0x94a3b8, LEFT);
-    }
-    pub fn draw_polyline_plot(&mut self, area: R, series: &[PlotSeries], x_bounds: (f64, f64), y_bounds: (f64, f64), c: Colors) {
-        self.panel(area, 8, c.line, c.bg);
-        let inner = area.pad(14);
-        if inner.w < 30 || inner.h < 30 {
-            return;
-        }
-        let (x0, x1) = (x_bounds.0, if (x_bounds.1 - x_bounds.0).abs() < 1e-9 { x_bounds.0 + 1.0 } else { x_bounds.1 });
-        let (y0, y1) = (y_bounds.0, if (y_bounds.1 - y_bounds.0).abs() < 1e-9 { y_bounds.0 + 1.0 } else { y_bounds.1 });
-        let q = self.rect(inner);
-        let (px0, py0, pw, ph) = (q.left as f32, q.top as f32, (q.right - q.left) as f32, (q.bottom - q.top) as f32);
-        // Axes if 0 is in range
-        if x0 <= 0.0 && x1 >= 0.0 {
-            let ax = inner.x + (((0.0 - x0) / (x1 - x0)) * inner.w as f64).round() as i32;
-            self.fill(r(ax, inner.y, 1, inner.h), c.line);
-        }
-        if y0 <= 0.0 && y1 >= 0.0 {
-            let ay = inner.bottom() - (((0.0 - y0) / (y1 - y0)) * inner.h as f64).round() as i32;
-            self.fill(r(inner.x, ay, inner.w, 1), c.line);
-        }
-        let stroke = sk::Stroke {
-            width: 2.0 * self.dpi as f32 / 96.0,
-            line_cap: sk::LineCap::Round,
-            line_join: sk::LineJoin::Round,
-            ..Default::default()
-        };
-        let mut pix = self.pixels();
-        for s in series {
-            let mut pb = sk::PathBuilder::new();
-            let mut open = false;
-            for &(x, y) in &s.points {
-                if !x.is_finite() || !y.is_finite() {
-                    open = false;
-                    continue;
-                }
-                let sx = px0 + ((x - x0) / (x1 - x0)) as f32 * pw;
-                let sy = py0 + (1.0 - ((y - y0) / (y1 - y0)) as f32) * ph;
-                if sy < py0 - 200.0 || sy > py0 + ph + 200.0 {
-                    open = false;
-                    continue;
-                }
-                if !open {
-                    pb.move_to(sx, sy);
-                    open = true;
-                } else {
-                    pb.line_to(sx, sy);
-                }
-            }
-            if let Some(path) = pb.finish() {
-                let mut paint = sk::Paint { anti_alias: true, ..Default::default() };
-                paint.set_color_rgba8(s.color as u8, (s.color >> 8) as u8, (s.color >> 16) as u8, 255);
-                pix.stroke_path(&path, &paint, &stroke, sk::Transform::identity(), None);
-            }
-        }
-        self.mono_text(r(inner.x, inner.y, 120, 14), &format!("{y1:.2}"), 9, NORMAL, c.muted, LEFT);
-        self.mono_text(r(inner.x, inner.bottom() - 14, 120, 14), &format!("{y0:.2}"), 9, NORMAL, c.muted, LEFT);
-        self.mono_text(r(inner.right() - 120, inner.bottom() - 14, 120, 14), &format!("{x1:.2}"), 9, NORMAL, c.muted, RIGHT);
+        self.text(r(area.x + 14, area.y + 10, area.w - 28, 20), &crate::i18n::tf("v3.fmt.d3d67861", &[("source", source)]), 12, SEMIBOLD, 0xe2e8f0, LEFT);
+        self.mono_text(r(area.x + 14, area.bottom() - 26, area.w - 28, 18), &crate::i18n::tf("v3.fmt.5b00fe23", &[("shannon", &format!("{shannon:.3}")), ("p0", &format!("{:.1}", bits_ratio * 100.0))]), 10, NORMAL, 0x94a3b8, LEFT);
     }
     fn cache_media(&mut self, key: String, map: sk::Pixmap) {
-        if self.media_cache.len() >= 32 && !self.media_cache.contains_key(&key)
+        let limit = if key.starts_with("png:avatar-") { 80 } else { 32 };
+        if self.media_cache.len() >= limit && !self.media_cache.contains_key(&key)
             && let Some(old) = self.media_order.first().cloned()
         {
             self.media_order.remove(0);
@@ -1217,7 +1771,14 @@ impl Canvas {
         if bytes.is_empty() || area.w <= 2 || area.h <= 2 {
             return false;
         }
-        let cache_key = format!("png:{key}:{}", bytes.len());
+        let pos = self.rect(area);
+        let size = self.scale(area.w.min(area.h)).max(1);
+        let x = self.clip.left.max(pos.left);
+        let y = self.clip.top.max(pos.top);
+        let w = self.clip.right.min(pos.left + size) - x;
+        let h = self.clip.bottom.min(pos.top + size) - y;
+        if w <= 0 || h <= 0 { return true; }
+        let cache_key = format!("png:{key}:{size}:{rad}");
         let sprite = if let Some(hit) = self.media_cache.remove(&cache_key) {
             hit
         } else {
@@ -1246,9 +1807,24 @@ impl Canvas {
                 let pb = (raw[s + 2] as u16 * a as u16 / 255) as u8;
                 *px = sk::PremultipliedColorU8::from_rgba(pb, pg, pr, a).unwrap();
             }
-            map
+            // Rasterize a thumbnail once, including its circular mask. Neither the
+            // mask nor its intermediate buffer should be the size of the window.
+            let Some(mut scaled) = sk::Pixmap::new(size as u32, size as u32) else { return false; };
+            let mask = if rad > 0 {
+                let Some(mut mask) = sk::Mask::new(size as u32, size as u32) else { return false; };
+                if let Some(path) = rounded_path(0., 0., size as f32, size as f32, size as f32 / 2.) {
+                    mask.fill_path(&path, sk::FillRule::Winding, true, sk::Transform::identity());
+                }
+                Some(mask)
+            } else { None };
+            let paint = sk::PixmapPaint { quality: sk::FilterQuality::Bicubic, ..Default::default() };
+            scaled.draw_pixmap(0, 0, map.as_ref(), &paint,
+                sk::Transform::from_scale(size as f32 / info.width as f32, size as f32 / info.height as f32), mask.as_ref());
+            scaled
         };
-        self.draw_bitmap(&sprite, area, rad, 1.0, (0.0, 0.0));
+        let trimmed = (w < size || h < size).then(|| copy_sub_pixmap(&sprite, x - pos.left, y - pos.top, w, h));
+        self.pixels().draw_pixmap(x, y, trimmed.as_ref().unwrap_or(&sprite).as_ref(),
+            &sk::PixmapPaint::default(), sk::Transform::identity(), None);
         self.cache_media(cache_key, sprite);
         true
     }
@@ -1285,57 +1861,93 @@ impl Canvas {
         let norm: Vec<f64> = pts.iter().map(|v| 1.0 - (v - min_v) / span).collect();
         self.sparkline(inner, &norm, stroke_c, fill_c);
     }
-    pub fn circle_ring(&mut self, a: R, ratio: f32, track: Ink, fill: Ink) {
+    pub fn draw_context_ring(&mut self, a: R, track: Ink, color: Ink, total_frac: f32, used_frac: f32, thickness: f32) {
         let q = self.rect(a);
-        let cx = (q.left + q.right) as f32 / 2.0;
-        let cy = (q.top + q.bottom) as f32 / 2.0;
-        let rad = ((q.right - q.left).min(q.bottom - q.top) as f32 / 2.0) - 2.0;
-        if rad <= 1.0 {
+        let size = (q.right - q.left).min(q.bottom - q.top);
+        if size < 4 {
             return;
         }
-        let stroke = sk::Stroke {
-            width: 2.2 * self.dpi as f32 / 96.0,
-            line_cap: sk::LineCap::Round,
-            ..Default::default()
-        };
-        let mut paint = sk::Paint {
-            anti_alias: true,
-            ..Default::default()
-        };
-        let mut pb = sk::PathBuilder::new();
-        for i in 0..=40 {
-            let ang = i as f32 * std::f32::consts::TAU / 40.0;
-            let px = cx + rad * ang.cos();
-            let py = cy + rad * ang.sin();
-            if i == 0 {
-                pb.move_to(px, py);
-            } else {
-                pb.line_to(px, py);
-            }
+        if q.right <= self.clip.left || q.left >= self.clip.right || q.bottom <= self.clip.top || q.top >= self.clip.bottom {
+            return;
         }
-        pb.close();
-        if let Some(path) = pb.finish() {
-            paint.set_color_rgba8(track as u8, (track >> 8) as u8, (track >> 16) as u8, 255);
-            self.pixels()
-                .stroke_path(&path, &paint, &stroke, sk::Transform::identity(), None);
+        let thick_px = thickness * self.dpi as f32 / 96.0;
+        let total_q = (total_frac.clamp(0.0, 1.0) * 1000.0).round() as u16;
+        let used_q = (used_frac.clamp(0.0, 1.0) * 1000.0).round() as u16;
+        let thick_q = (thick_px * 10.0).round() as u16;
+        let key = (size, track, color, total_q, used_q, thick_q);
+        if self.ring_cache.len() >= 32 && !self.ring_cache.contains_key(&key) {
+            self.ring_cache.clear();
         }
-        self.ring_arc(a, ratio, fill);
+        if let std::collections::hash_map::Entry::Vacant(e) = self.ring_cache.entry(key) {
+            let Some(mut map) = sk::Pixmap::new(size as u32, size as u32) else {
+                return;
+            };
+            let cx = size as f32 / 2.0;
+            let cy = size as f32 / 2.0;
+            let rad = (size as f32 - thick_px) / 2.0;
+            let stroke = sk::Stroke {
+                width: thick_px,
+                line_cap: if thickness >= 4.0 { sk::LineCap::Butt } else { sk::LineCap::Round },
+                ..Default::default()
+            };
+            let draw_arc = |pm: &mut sk::PixmapMut<'_>, ratio: f32, ink: Ink| {
+                let clamped = ratio.clamp(0.0, 1.0);
+                if clamped <= 0.0 || rad <= 1.0 {
+                    return;
+                }
+                let mut pb = sk::PathBuilder::new();
+                let steps = ((clamped * 64.0).ceil() as usize).max(2);
+                for i in 0..=steps {
+                    let frac = (i as f32 / steps as f32) * clamped;
+                    let ang = -std::f32::consts::FRAC_PI_2 + frac * std::f32::consts::TAU;
+                    let px_x = cx + rad * ang.cos();
+                    let px_y = cy + rad * ang.sin();
+                    if i == 0 {
+                        pb.move_to(px_x, px_y);
+                    } else {
+                        pb.line_to(px_x, px_y);
+                    }
+                }
+                if clamped >= 1.0 {
+                    pb.close();
+                }
+                if let Some(path) = pb.finish() {
+                    let mut p = sk::Paint { anti_alias: true, ..Default::default() };
+                    // Store in GDI BGRA byte order for zero-swap blitting.
+                    p.set_color_rgba8(ink as u8, (ink >> 8) as u8, (ink >> 16) as u8, 255);
+                    pm.stroke_path(&path, &p, &stroke, sk::Transform::identity(), None);
+                }
+            };
+            let mut pm = map.as_mut();
+            draw_arc(&mut pm, 1.0, track);
+            draw_arc(&mut pm, total_frac, mix_color(track, color, 0.32));
+            draw_arc(&mut pm, used_frac, color);
+            e.insert(map);
+        }
+        let sprite = self.ring_cache.remove(&key).unwrap();
+        self.blit_pixmap_premul(&sprite, q.left, q.top);
+        self.ring_cache.insert(key, sprite);
     }
-    pub fn ring_arc(&mut self, a: R, ratio: f32, fill: Ink) {
+    pub fn circle_ring(&mut self, a: R, ratio: f32, track: Ink, fill: Ink) {
+        self.ring_arc(a, 1.0, track, 2.2);
+        self.ring_arc(a, ratio, fill, 2.2);
+    }
+    pub fn ring_arc(&mut self, a: R, ratio: f32, fill: Ink, width: f32) {
         let q = self.rect(a);
         let cx = (q.left + q.right) as f32 / 2.0;
         let cy = (q.top + q.bottom) as f32 / 2.0;
-        let rad = ((q.right - q.left).min(q.bottom - q.top) as f32 / 2.0) - 2.0;
+        let thickness = width * self.dpi as f32 / 96.0;
+        let rad = ((q.right - q.left).min(q.bottom - q.top) as f32 - thickness) / 2.0;
         let clamped = ratio.clamp(0.0, 1.0);
         if clamped > 0.0 && rad > 1. {
             let stroke = sk::Stroke {
-                width: 2.2 * self.dpi as f32 / 96.0,
-                line_cap: sk::LineCap::Round,
+                width: thickness,
+                line_cap: if width >= 4.0 { sk::LineCap::Butt } else { sk::LineCap::Round },
                 ..Default::default()
             };
             let mut paint = sk::Paint { anti_alias: true, ..Default::default() };
             let mut pb = sk::PathBuilder::new();
-            let steps = ((clamped * 40.0).ceil() as usize).max(2);
+            let steps = ((clamped * 64.0).ceil() as usize).max(2);
             for i in 0..=steps {
                 let frac = (i as f32 / steps as f32) * clamped;
                 let ang = -std::f32::consts::FRAC_PI_2 + frac * std::f32::consts::TAU;
@@ -1346,6 +1958,9 @@ impl Canvas {
                 } else {
                     pb.line_to(px, py);
                 }
+            }
+            if clamped >= 1.0 {
+                pb.close();
             }
             if let Some(path) = pb.finish() {
                 paint.set_color_rgba8(fill as u8, (fill >> 8) as u8, (fill >> 16) as u8, 255);
@@ -1381,7 +1996,7 @@ impl Canvas {
             self.sparkline(inner, &curve, c.primary, c.tint);
             self.text(
                 r(inner.x, inner.bottom() - 20, inner.w, 18),
-                crate::i18n::tr("暂无实时 K 线，连接数据源或选择策略项目后自动刷新"),
+                crate::i18n::tr("v3.ui.1510e355"),
                 11,
                 NORMAL,
                 c.muted,
@@ -1528,8 +2143,13 @@ impl Canvas {
     pub fn icon(&mut self, name: &'static str, a: R, color: Ink) {
         let size = self.scale(a.w.min(a.h)).max(1);
         let pos = self.rect(a);
+        let x = self.clip.left.max(pos.left);
+        let y = self.clip.top.max(pos.top);
+        let w = self.clip.right.min(pos.left + size) - x;
+        let h = self.clip.bottom.min(pos.top + size) - y;
+        if w <= 0 || h <= 0 { return; }
         let key = (name, color, size);
-        let sprite = self.sprites.entry(key).or_insert_with(|| {
+        self.sprites.entry(key).or_insert_with(|| {
             let svg = if name == "logo" {
                 include_str!("logo.svg").to_owned()
             } else {
@@ -1549,15 +2169,9 @@ impl Canvas {
             }
             map
         });
-        let paint = sk::PixmapPaint::default();
-        pixmap_mut(self.bits, self.width, self.height, &mut self.gdi_dirty).draw_pixmap(
-            pos.left,
-            pos.top,
-            sprite.as_ref(),
-            &paint,
-            sk::Transform::identity(),
-            None,
-        );
+        let sprite = self.sprites.remove(&key).unwrap();
+        self.blit_pixmap_premul(&sprite, pos.left, pos.top);
+        self.sprites.insert(key, sprite);
     }
     pub fn draw_app_logo(&mut self, a: R, rad: i32) {
         let Some(logo) = app_logo_pixmap() else {
@@ -1628,6 +2242,109 @@ impl Canvas {
         );
         self.landscape = Some(sprite);
     }
+    pub fn linear_gradient_rect(&mut self, a: R, top_left: Ink, bottom_right: Ink) {
+        if a.w <= 0 || a.h <= 0 {
+            return;
+        }
+        let b = self.rect(a);
+        let (x, y, w, h) = (
+            b.left as f32,
+            b.top as f32,
+            (b.right - b.left) as f32,
+            (b.bottom - b.top) as f32,
+        );
+        // 160deg CSS linear gradient vector (matching splash.html).
+        let rad = 160.0f32.to_radians();
+        let (dx, dy) = (rad.sin(), -rad.cos());
+        let len = (w * dx.abs() + h * dy.abs()) * 0.5;
+        let (cx, cy) = (x + w * 0.5, y + h * 0.5);
+        let c1 = sk::Color::from_rgba8(top_left as u8, (top_left >> 8) as u8, (top_left >> 16) as u8, 255);
+        let c2 = sk::Color::from_rgba8(bottom_right as u8, (bottom_right >> 8) as u8, (bottom_right >> 16) as u8, 255);
+        let stops = [sk::GradientStop::new(0.0, c1), sk::GradientStop::new(1.0, c2)];
+        let Some(shader) = sk::LinearGradient::new(
+            sk::Point::from_xy(cx - dx * len, cy - dy * len),
+            sk::Point::from_xy(cx + dx * len, cy + dy * len),
+            stops.to_vec(),
+            sk::SpreadMode::Pad,
+            sk::Transform::identity(),
+        ) else {
+            self.fill(a, bottom_right);
+            return;
+        };
+        let paint = sk::Paint {
+            shader,
+            anti_alias: true,
+            ..Default::default()
+        };
+        if let Some(rect) = sk::Rect::from_xywh(x, y, w, h) {
+            self.pixels()
+                .fill_rect(rect, &paint, sk::Transform::identity(), None);
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn spinner_ring(
+        &mut self,
+        cx: i32,
+        cy: i32,
+        diameter: i32,
+        stroke: i32,
+        track: Ink,
+        accent: Ink,
+        angle_deg: f32,
+        opacity: f32,
+    ) {
+        let fcx = self.scale(cx) as f32;
+        let fcy = self.scale(cy) as f32;
+        let radius = ((self.scale(diameter) as f32) * 0.5 - (self.scale(stroke) as f32) * 0.5).max(2.0);
+        let width = (self.scale(stroke) as f32).max(1.5);
+        let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let stroke_style = sk::Stroke {
+            width,
+            line_cap: sk::LineCap::Round,
+            ..Default::default()
+        };
+        let mut pb = sk::PathBuilder::new();
+        pb.push_circle(fcx, fcy, radius);
+        if let Some(path) = pb.finish() {
+            let mut tp = sk::Paint {
+                anti_alias: true,
+                ..Default::default()
+            };
+            tp.set_color_rgba8(track as u8, (track >> 8) as u8, (track >> 16) as u8, (alpha as f32 * 0.45) as u8);
+            self.pixels().stroke_path(&path, &tp, &stroke_style, sk::Transform::identity(), None);
+        }
+        let mut apb = sk::PathBuilder::new();
+        let start = angle_deg.to_radians();
+        let sweep = 95.0f32.to_radians();
+        let steps = 20;
+        for i in 0..=steps {
+            let t = start + sweep * (i as f32 / steps as f32);
+            let px_x = fcx + radius * t.cos();
+            let px_y = fcy + radius * t.sin();
+            if i == 0 {
+                apb.move_to(px_x, px_y);
+            } else {
+                apb.line_to(px_x, px_y);
+            }
+        }
+        if let Some(path) = apb.finish() {
+            let mut ap = sk::Paint {
+                anti_alias: true,
+                ..Default::default()
+            };
+            ap.set_color_rgba8(accent as u8, (accent >> 8) as u8, (accent >> 16) as u8, alpha);
+            self.pixels().stroke_path(&path, &ap, &stroke_style, sk::Transform::identity(), None);
+        }
+    }
+    pub fn present(&mut self, dst: HDC) {
+        unsafe {
+            if self.gdi_dirty {
+                GdiFlush();
+                self.gdi_dirty = false;
+            }
+            BitBlt(dst, 0, 0, self.width, self.height, self.dc, 0, 0, SRCCOPY);
+        }
+    }
     #[allow(dead_code)]
     pub fn save(&self, path: &str) -> Result<(), Box<dyn std::error::Error>> {
         let data = unsafe {
@@ -1647,7 +2364,7 @@ impl Canvas {
     }
 }
 
-fn app_logo_pixmap() -> Option<&'static sk::Pixmap> {
+pub fn app_logo_pixmap() -> Option<&'static sk::Pixmap> {
     static LOGO: OnceLock<Option<sk::Pixmap>> = OnceLock::new();
     LOGO.get_or_init(|| {
         let root = crate::assets::root().ok()?;
@@ -1836,209 +2553,6 @@ fn push_text_blocks<'a>(out: &mut Vec<MdBlock<'a>>, text: &'a str) {
     }
 }
 
-fn table_col_widths(p: &mut Canvas, rows: &[Vec<&str>], max_w: i32) -> Vec<i32> {
-    let cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
-    let mut widths = vec![56i32; cols];
-    for (ri, row) in rows.iter().enumerate() {
-        let weight = if ri == 0 { SEMIBOLD } else { NORMAL };
-        for (ci, cell) in row.iter().enumerate() {
-            let cw = p.width_of(cell, 13, weight) + 22;
-            widths[ci] = widths[ci].max(cw);
-        }
-    }
-    let total: i32 = widths.iter().sum();
-    if total > max_w && total > 0 {
-        let scale = max_w as f32 / total as f32;
-        for w in &mut widths {
-            *w = ((*w as f32 * scale).round() as i32).max(48);
-        }
-    }
-    widths
-}
-
-pub fn measure_markdown(p: &mut Canvas, text: &str, w: i32) -> i32 {
-    let blocks = split_markdown(text);
-    if blocks.is_empty() {
-        return 22;
-    }
-    let mut y = 0;
-    for b in blocks {
-        match b {
-            MdBlock::Code(_, code) => {
-                let h = p.draw_text_face(
-                    r(0, 0, (w - 24).max(40), 100000),
-                    if code.is_empty() { " " } else { code },
-                    12,
-                    NORMAL,
-                    0,
-                    DT_CALCRECT | WRAP,
-                    true,
-                );
-                y += h.max(18) + 34;
-            }
-            MdBlock::Table(rows) => {
-                let row_h = 31;
-                y += rows.len() as i32 * row_h + 16;
-            }
-            MdBlock::Rule => {
-                y += 12;
-            }
-            MdBlock::Heading(h) => {
-                let txt = clean_inline_md(h);
-                let th = p.text(r(0, 0, w, 10000), &txt, 16, BOLD, 0, DT_CALCRECT | WRAP);
-                y += th.max(22) + 8;
-            }
-            MdBlock::Quote(q) => {
-                let txt = clean_inline_md(q);
-                let th = p.text(r(0, 0, (w - 16).max(40), 10000), &txt, 14, NORMAL, 0, DT_CALCRECT | WRAP);
-                y += th.max(20) + 6;
-            }
-            MdBlock::Bullet(li) => {
-                let txt = clean_inline_md(li);
-                let th = p.text(r(0, 0, (w - 16).max(40), 10000), &txt, 14, NORMAL, 0, DT_CALCRECT | WRAP);
-                y += th.max(20) + 3;
-            }
-            MdBlock::Para(t) => {
-                if t.is_empty() {
-                    y += 8;
-                } else {
-                    let txt = clean_inline_md(t);
-                    let th = p.text(r(0, 0, w, 10000), &txt, 14, NORMAL, 0, DT_CALCRECT | WRAP);
-                    y += th.max(20) + 4;
-                }
-            }
-        }
-    }
-    y.max(22)
-}
-
-pub fn draw_markdown(p: &mut Canvas, x: i32, y0: i32, w: i32, text: &str, c: Colors) {
-    draw_markdown_interactive(p, x, y0, w, text, c, None);
-}
-
-pub fn draw_markdown_interactive(
-    p: &mut Canvas,
-    x: i32,
-    y0: i32,
-    w: i32,
-    text: &str,
-    c: Colors,
-    mut code_copies: Option<&mut Vec<(R, String)>>,
-) -> i32 {
-    let mut y = y0;
-    for b in split_markdown(text) {
-        match b {
-            MdBlock::Code(lang, code) => {
-                let code_txt = if code.is_empty() { " " } else { code };
-                let ch = p
-                    .draw_text_face(
-                        r(0, 0, (w - 24).max(40), 100000),
-                        code_txt,
-                        12,
-                        NORMAL,
-                        0,
-                        DT_CALCRECT | WRAP,
-                        true,
-                    )
-                    .max(18);
-                let box_r = r(x, y + 2, w, ch + 28);
-                p.panel(box_r, 8, c.line, c.surface);
-                p.text(
-                    r(box_r.x + 12, box_r.y + 4, box_r.w - 72, 18),
-                    if lang.is_empty() { "code" } else { lang },
-                    11,
-                    SEMIBOLD,
-                    c.muted,
-                    LEFT,
-                );
-                if let Some(copies) = code_copies.as_deref_mut() {
-                    let cb = r(box_r.right() - 56, box_r.y + 3, 46, 18);
-                    p.round(cb, 4, c.raised);
-                    p.text(cb, crate::i18n::tr("复制"), 10, MEDIUM, c.sub, CENTER);
-                    copies.push((cb, code.to_owned()));
-                }
-                p.mono_text(
-                    r(box_r.x + 12, box_r.y + 22, box_r.w - 24, ch + 2),
-                    code_txt,
-                    12,
-                    NORMAL,
-                    c.ink,
-                    WRAP,
-                );
-                y += ch + 34;
-            }
-            MdBlock::Rule => {
-                p.fill(r(x, y + 5, w, 1), c.line_light);
-                y += 12;
-            }
-            MdBlock::Table(rows) => {
-                let widths = table_col_widths(p, &rows, w);
-                let row_h = 31;
-                let total_w: i32 = widths.iter().sum();
-                let mut ty = y + 8;
-                for (ri, row) in rows.iter().enumerate() {
-                    let mut tx = x;
-                    let is_head = ri == 0;
-                    let bg = if is_head { c.raised } else { c.bg };
-                    for (ci, &cw) in widths.iter().enumerate() {
-                        let cell_txt = row.get(ci).copied().unwrap_or("");
-                        p.fill(r(tx, ty, cw + 1, row_h + 1), c.line);
-                        p.fill(r(tx + 1, ty + 1, (cw - 1).max(1), row_h - 1), bg);
-                        p.text(
-                            r(tx + 11, ty, (cw - 20).max(10), row_h),
-                            cell_txt,
-                            13,
-                            if is_head { SEMIBOLD } else { NORMAL },
-                            c.ink,
-                            LEFT,
-                        );
-                        tx += cw;
-                    }
-                    ty += row_h;
-                }
-                let _ = total_w;
-                y = ty + 8;
-            }
-            MdBlock::Heading(h) => {
-                let txt = clean_inline_md(h);
-                let th = p
-                    .text(r(x, y + 2, w, 10000), &txt, 16, BOLD, c.ink, WRAP)
-                    .max(22);
-                y += th + 8;
-            }
-            MdBlock::Quote(q) => {
-                let txt = clean_inline_md(q);
-                let th = p
-                    .text(r(0, 0, (w - 22).max(40), 10000), &txt, 14, NORMAL, 0, DT_CALCRECT | WRAP)
-                    .max(20);
-                p.round(r(x, y + 2, w, th + 6), 4, c.surface);
-                p.fill(r(x, y + 2, 2, th + 6), c.accent);
-                p.text(r(x + 12, y + 5, (w - 20).max(40), th), &txt, 14, NORMAL, c.sub, WRAP);
-                y += th + 10;
-            }
-            MdBlock::Bullet(li) => {
-                let txt = clean_inline_md(li);
-                p.round(r(x + 4, y + 9, 4, 4), 2, c.muted);
-                let th = p
-                    .text(r(x + 15, y, (w - 15).max(40), 10000), &txt, 14, NORMAL, c.ink, WRAP)
-                    .max(20);
-                y += th + 3;
-            }
-            MdBlock::Para(t) => {
-                if t.is_empty() {
-                    y += 8;
-                } else {
-                    let txt = clean_inline_md(t);
-                    let th = p
-                        .text(r(x, y, w, 10000), &txt, 14, NORMAL, c.ink, WRAP)
-                        .max(20);
-                    y += th + 4;
-                }
-            }
-        }
-    }
-    (y - y0).max(22)
-}
 
 impl Drop for Canvas {
     fn drop(&mut self) {

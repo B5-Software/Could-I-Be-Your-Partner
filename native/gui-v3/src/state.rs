@@ -4,6 +4,12 @@ use crate::paint::{Ink, R, parse_hex_color};
 use serde::Deserialize;
 use std::collections::HashMap;
 
+pub const OCCLUDE_INPUT: u8 = 1;
+pub const OCCLUDE_INLINE: u8 = 2;
+pub const OCCLUDE_FIND: u8 = 4;
+pub const OCCLUDE_RECORD: u8 = 8;
+pub const OCCLUDE_ALL: u8 = 0x0f;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Page {
     #[default]
@@ -20,6 +26,21 @@ pub enum Page {
     History,
     Settings,
     About,
+}
+
+impl Page {
+    pub fn for_mode(mode: &str) -> Self {
+        match mode { "code" => Self::Code, "babe" => Self::Babe, _ => Self::Chat }
+    }
+
+    pub fn mode(self) -> Option<&'static str> {
+        match self {
+            Self::Chat => Some("chat"),
+            Self::Babe => Some("babe"),
+            Self::Code => Some("code"),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -43,6 +64,7 @@ pub enum Modal {
     ResourceMonitor,
     SettingsAssistant,
     ToolsGroup,
+    AvatarStudio,
     RecordEditor,
     Attachments,
     Windows,
@@ -65,6 +87,7 @@ pub enum Modal {
 pub enum Popover {
     #[default]
     None,
+    Approval,
     Reasoning,
     Model,
 }
@@ -104,6 +127,7 @@ pub enum InlineTarget {
     CasExpr,
     CasPlot2d,
     CasPlot3d,
+    CasSlider,
     SsFormula,
     CodeSearch,
     CodeFilter,
@@ -114,6 +138,9 @@ pub enum InlineTarget {
     QuantChatInput,
     QuantRisk(String),
     BabeMemoryEdit(String),
+    AvatarPrompt,
+    AvatarName,
+    AvatarRename(String),
     QuestionCustom(usize),
 }
 
@@ -131,6 +158,9 @@ pub struct Item {
 #[serde(default)]
 pub struct HistoryRow {
     pub id: String,
+    pub status: String,
+    #[serde(rename = "workingMs")]
+    pub working_ms: u64,
     pub title: String,
     #[serde(rename = "updatedAt")]
     pub updated_at: String,
@@ -192,6 +222,8 @@ pub struct ToolItem {
     pub name: String,
     pub desc: String,
     pub category: String,
+    #[serde(rename = "pluginName")]
+    pub plugin_name: String,
     #[serde(rename = "sensitive")]
     pub sensitive: bool,
     pub enabled: bool,
@@ -311,7 +343,10 @@ pub struct ManagedMsg {
 #[serde(default)]
 pub struct SettingCategory {
     pub id: String,
+    pub summary: String,
     pub label: String,
+    pub help: String,
+    pub keywords: String,
 }
 
 #[derive(Deserialize, Clone, Default)]
@@ -332,6 +367,12 @@ pub struct SettingField {
     pub value: String,
     pub options: Vec<SettingOption>,
     pub section: String,
+    pub intro: String,
+    #[serde(rename = "introSpacing")]
+    pub intro_spacing: i32,
+    pub toggle: String,
+    pub width: i32,
+    pub rows: i32,
     pub help: String,
     pub placeholder: String,
     pub multiline: bool,
@@ -377,24 +418,39 @@ pub struct SettingsSection {
     pub error: String,
 }
 
+#[derive(Deserialize, Clone, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct AttachmentItem {
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+    #[serde(rename = "isImage")]
+    pub is_image: bool,
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Entry {
     pub id: String,
+    pub editable: bool,
     pub role: String,
     pub text: String,
     pub detail: String,
     pub reasoning: String,
     pub time: String,
+    #[serde(rename = "toolName", alias = "tool_name")]
     pub tool_name: String,
+    #[serde(rename = "toolStatus")]
+    pub tool_status: String,
     pub excluded: bool,
     pub images: Vec<String>,
     pub files: Vec<String>,
+    pub attachments: Vec<AttachmentItem>,
     pub sub_agent: Option<serde_json::Value>,
     #[serde(skip)]
     pub pane: Thought,
     #[serde(skip)]
-    pub measured: Option<(i32, i32, i32, i32)>,
+    pub measured: Option<(i32, i32, i32, i32, i32, bool)>,
 }
 
 #[derive(Deserialize)]
@@ -417,6 +473,10 @@ pub struct Frame {
     pub text: String,
     pub reasoning: String,
     pub workspace: String,
+    #[serde(rename = "approvalDefault")]
+    pub approval_default: String,
+    #[serde(rename = "approvalOverride")]
+    pub approval_override: Option<String>,
     pub effort: String,
     pub tarot: String,
     #[serde(rename = "contextUsed")]
@@ -539,9 +599,12 @@ pub enum Action {
     Fold,
     Search,
     Palette,
+    PaletteActivate(usize),
+    CompactNow,
     PaletteRun(usize),
     MoreNav,
     Nav(Page),
+    QuitApp,
     Mode(String),
     Pick(usize),
     CloseSession(usize),
@@ -560,9 +623,13 @@ pub enum Action {
     Send,
     Stop,
     Down,
+    CopySelection,
+    QuoteSelection,
+    SelectAllText,
     Copy(usize),
     ThoughtToggle(usize),
     JumpMessage(usize),
+    RequestPage(i32),
     ToolDetail(usize),
     Idea(usize),
     Prompt,
@@ -575,6 +642,8 @@ pub enum Action {
     Noop,
     OpenReasoningPopover,
     OpenModelPicker,
+    OpenApproval,
+    SetApproval(Option<String>),
     ClosePopover,
     SetEffort(String),
     ResetEffort,
@@ -593,6 +662,9 @@ pub enum Action {
     OpenWorkspaceFolder,
     ToggleRemoteDialog,
     OpenOsk,
+    OskKey(&'static str, char),
+    OskCandidate(usize),
+    OskDrag(bool),
     // Chrome / Session context / Mentions / Slash / Media / Dock / Interactions
     SessionMenu(usize, i32, i32),
     SessionMenuAction(usize, &'static str),
@@ -629,11 +701,19 @@ pub enum Action {
     CasTab(u8),
     CasEval,
     CasQuick(String),
+    CasPlot(u8, String),
+    CasCopy(String),
     CasClear,
-    CasToggleSteps,
+    CasToggleSteps(String),
     CasZoom(i32),
     CasResetView,
     CasDelete(String),
+    CasStyle(String, String, String),
+    CasFile(&'static str),
+    CasGraph,
+    CasSlider(usize),
+    CasAddSlider,
+    CasRemoveSlider(String),
     CanvasClear,
     CanvasExport,
     SsSelect(usize, usize),
@@ -661,6 +741,7 @@ pub enum Action {
     BabeRelToggle,
     BabeProactive,
     BabeMemorySave(String),
+    CancelInline,
     BabeMemoryDelete(String),
     BabeResetRel,
     // Code
@@ -739,6 +820,7 @@ pub enum Action {
     ToolAutoToggle,
     ToolToggle(String, bool),
     ToolGroup(String),
+    ToolCategoryToggle(String, bool),
     ToolGroupToggle(bool),
     ToolsRefresh,
     ToolRevoke(&'static str),
@@ -799,13 +881,23 @@ pub enum Action {
     MsgMgrDelete,
     // Settings & Inline Input
     SettingCategory(String),
+    TerminalSettingsTarget,
+    TerminalShellCheck,
+    TerminalShellPick,
+    NotificationTest,
+    AvatarLegacy,
+    AvatarStudio(String),
+    AvatarSelect(bool),
+    AvatarCommand(&'static str, String),
     SettingToggle(String, bool),
     SettingOption(String, String),
     SettingSliderDown(SettingSlider),
     SettingSelect(String),
+    ToggleProvider(String),
     SettingEditText(String),
     SettingClear(String),
     SettingBgColor(Ink),
+    PickColor { background: bool },
     SettingScheme(Ink, Ink),
     SettingThemeMode(&'static str),
     SettingsSearch,
@@ -819,8 +911,8 @@ pub enum Action {
     MonitorPause,
     MonitorSort(usize),
     MonitorStat(usize),
-    MonitorPosition(usize),
-    MonitorPeriod(u32),
+    MonitorPosition,
+    MonitorPeriod,
     InlineFocus(InlineTarget, String),
     RemoteDisconnect,
     RemoteConnectSubmit,
@@ -856,6 +948,8 @@ pub struct Thought {
     pub anchor: Option<(usize, i32)>,
     pub rect: R,
     pub painted: usize,
+    pub body_cache: Option<(i32, i32, usize, i32)>,
+    pub overflows: bool,
 }
 
 #[allow(dead_code)]
@@ -890,6 +984,8 @@ impl Entry {
 
 pub struct State {
     pub page: Page,
+    pub keyboard: Box<crate::ui_types::KeyboardState>,
+    pub pending_mode: Option<Page>,
     pub drawer: Drawer,
     pub mode: String,
     pub more_nav_open: bool,
@@ -938,6 +1034,8 @@ pub struct State {
     pub chat_search_idx: usize,
     pub reasoning_open: bool,
     pub modal: Modal,
+    pub approval_default: String,
+    pub approval_override: Option<String>,
     pub popover: Popover,
     pub anim: crate::anim::Anim,
     pub cmd_selected: usize,
@@ -955,17 +1053,25 @@ pub struct State {
     pub palette_open: bool,
     pub filter: String,
     pub list_offset: usize,
+    pub list_scroll: i32,
+    pub list_max: i32,
     pub page_scroll: i32,
+    pub modal_scroll: i32,
+    pub modal_scroll_max: i32,
+    pub palette_reveal: bool,
     pub model_offset: usize,
     pub anchor: Option<(usize, i32)>,
     pub draft: Draft,
+    pub draft_file_sizes: HashMap<String, u64>,
     pub hits: Vec<(R, Action)>,
+    pub overlay_rects: Vec<(R, u8)>,
     pub hover: Option<Action>,
     pub lines: i32,
     pub focused: bool,
     pub input: R,
     pub search: R,
     pub inline_rect: R,
+    pub edit_bgs: [Ink; 4],
     pub inline_target: Option<InlineTarget>,
     pub inline_value: String,
     pub chat: R,
@@ -977,6 +1083,7 @@ pub struct State {
     pub preview: bool,
     // Babe
     pub babe_name: String,
+    pub avatars: Box<crate::ui_types::AvatarState>,
     pub babe_stage: String,
     pub babe_mood: String,
     pub babe_affection: f32,
@@ -1051,6 +1158,7 @@ pub struct State {
     pub tool_permissions: String,
     // Skills
     pub skills: Vec<SkillItem>,
+    pub skills_loading: bool,
     // Knowledge
     pub knowledge: Vec<KnowledgeItem>,
     pub knowledge_query: String,
@@ -1070,9 +1178,14 @@ pub struct State {
     pub history_query: String,
     // Drawers
     pub todo_filter: &'static str,
+    pub todo_viewport: R,
+    pub todo_scroll: i32,
+    pub todo_max: i32,
     pub todos: Vec<TodoItem>,
     pub terminals: Vec<TerminalItem>,
     pub terminal_selected: String,
+    pub terminal_vm: Option<bool>,
+    pub shell_status: String,
     pub terminal_output: String,
     pub term_screens: HashMap<String, crate::term::TermScreen>,
     pub term_viewport: R,
@@ -1092,8 +1205,13 @@ pub struct State {
     pub mm_filter: String,
     pub mm_summary: String,
     pub mm_loading: bool,
+    pub mm_revision: u64,
+    pub mm_ready: bool,
+    pub mm_saving: bool,
+    pub mm_warning: String,
     // Settings
     pub setting_categories: Vec<SettingCategory>,
+    pub expanded_providers: std::collections::HashSet<String>,
     pub setting_fields: Vec<SettingField>,
     pub setting_drag: Option<SettingSlider>,
     pub setting_cat: String,
@@ -1117,7 +1235,7 @@ pub struct State {
     pub metrics_json: serde_json::Value,
     pub owner_pid: Option<u32>,
     pub monitor: crate::desktop_metrics::Monitor,
-    pub monitor_paused: bool,
+    pub monitor_frozen: Option<Box<crate::desktop_metrics::Monitor>>,
     pub monitor_sort: usize,
     pub monitor_desc: bool,
     pub monitor_scroll: i32,
@@ -1125,7 +1243,6 @@ pub struct State {
     pub monitor_position: usize,
     pub monitor_period: u32,
     pub monitor_fps: Option<f64>,
-    pub monitor_paint_ms: Option<f64>,
     // Queue of surfaces requested by backend/Agent
     pub pending_surface: Option<(String, String, String)>,
     // Extended V2-parity sub-states (boxed to keep State small on stack)
@@ -1148,6 +1265,9 @@ pub struct State {
     pub sidebar_dragging: bool,
     pub close_to_tray_pref: String,
     pub tray_enabled: bool,
+    pub tray_prefs_known: bool,
+    pub owner_tray: bool,
+    pub camera: Box<crate::ui_types::CameraState>,
 }
 
 impl Default for State {
@@ -1157,6 +1277,10 @@ impl Default for State {
 }
 
 impl State {
+    pub fn approval_policy(&self) -> &str {
+        self.approval_override.as_deref().unwrap_or(&self.approval_default)
+    }
+
     pub fn effort_ratio(&self) -> f32 {
         if self.session_variants.len() < 2 {
             return 0.0;
@@ -1178,16 +1302,38 @@ impl State {
         &self.session_variants[idx].id
     }
 
+    pub fn set_input(&mut self, rect: R, bg: Ink) {
+        self.input = rect;
+        self.edit_bgs[0] = bg;
+    }
+
+    pub fn set_search(&mut self, rect: R, bg: Ink) {
+        self.search = rect;
+        self.edit_bgs[1] = bg;
+    }
+
+    pub fn set_inline(&mut self, rect: R, bg: Ink) {
+        self.inline_rect = rect;
+        self.edit_bgs[2] = bg;
+    }
+
+    pub fn set_record_rect(&mut self, rect: R, bg: Ink) {
+        self.record.rect = rect;
+        self.edit_bgs[3] = bg;
+    }
+
     pub fn new() -> Self {
         Self {
             page: Page::Chat,
+            keyboard: Box::default(),
+            pending_mode: None,
             drawer: Drawer::None,
             mode: "chat".into(),
             more_nav_open: false,
             narrow_open: false,
             key: String::new(),
             model: String::new(),
-            title: "新对话".into(),
+            title: crate::i18n::tr("ui.frontend.new").into(),
             workspace: String::new(),
             effort: String::new(),
             tarot: String::new(),
@@ -1218,7 +1364,7 @@ impl State {
             animations: true,
             modal_animations: true,
             ai_name: "Partner".into(),
-            runtime_label: "本机".into(),
+            runtime_label: crate::i18n::tr("ui.frontend.host").into(),
             app_version: "1.10.0-alpha.11".into(),
             builtins_count: 0,
             inspector_open: false,
@@ -1229,6 +1375,8 @@ impl State {
             chat_search_idx: 0,
             reasoning_open: false,
             modal: Modal::None,
+            approval_default: "ask".into(),
+            approval_override: None,
             popover: Popover::None,
             anim: crate::anim::Anim::new(),
             cmd_selected: 0,
@@ -1246,17 +1394,25 @@ impl State {
             palette_open: false,
             filter: String::new(),
             list_offset: 0,
+            list_scroll: 0,
+            list_max: 0,
             page_scroll: 0,
+            modal_scroll: 0,
+            modal_scroll_max: 0,
+            palette_reveal: false,
             model_offset: 0,
             anchor: None,
             draft: Draft::default(),
+            draft_file_sizes: HashMap::new(),
             hits: Vec::new(),
+            overlay_rects: Vec::new(),
             hover: None,
             lines: 1,
             focused: false,
             input: R::default(),
             search: R::default(),
             inline_rect: R::default(),
+            edit_bgs: [0xffffff; 4],
             inline_target: None,
             inline_value: String::new(),
             chat: R::default(),
@@ -1267,8 +1423,9 @@ impl State {
             offline: false,
             preview: false,
             babe_name: "Babe".into(),
-            babe_stage: "初识".into(),
-            babe_mood: "平静自在".into(),
+            avatars: Box::default(),
+            babe_stage: crate::i18n::tr("v3.babe.defaultStage").into(),
+            babe_mood: crate::i18n::tr("v3.babe.defaultMood").into(),
             babe_affection: 30.0,
             babe_trust: 20.0,
             babe_familiarity: 15.0,
@@ -1324,7 +1481,7 @@ impl State {
             quant_projects: Vec::new(),
             quant_selected: 0,
             quant_risk: "paper".into(),
-            quant_wallet: "未初始化".into(),
+            quant_wallet: crate::i18n::tr("v3.quant.uninitialized").into(),
             quant_candles: Vec::new(),
             quant_quote: String::new(),
             quant_market_status: String::new(),
@@ -1336,6 +1493,7 @@ impl State {
             tool_auth: [false; 2],
             tool_permissions: String::new(),
             skills: Vec::new(),
+            skills_loading: false,
             knowledge: Vec::new(),
             knowledge_query: String::new(),
             memory_auto_tab: false,
@@ -1350,9 +1508,14 @@ impl State {
             history_rows: Vec::new(),
             history_query: String::new(),
             todo_filter: "all",
+            todo_viewport: R::default(),
+            todo_scroll: 0,
+            todo_max: 0,
             todos: Vec::new(),
             terminals: Vec::new(),
             terminal_selected: String::new(),
+            terminal_vm: None,
+            shell_status: String::new(),
             terminal_output: String::new(),
             term_screens: HashMap::new(),
             term_viewport: R::default(),
@@ -1371,10 +1534,15 @@ impl State {
             mm_filter: String::new(),
             mm_summary: String::new(),
             mm_loading: false,
+            mm_revision: 0,
+            mm_ready: false,
+            mm_saving: false,
+            mm_warning: String::new(),
             setting_categories: Vec::new(),
+            expanded_providers: std::collections::HashSet::new(),
             setting_fields: Vec::new(),
             setting_drag: None,
-            setting_cat: "theme".into(),
+            setting_cat: "overview".into(),
             setting_query: String::new(),
             setting_rail_scroll: 0,
             setting_content_scroll: 0,
@@ -1394,7 +1562,7 @@ impl State {
             metrics_json: serde_json::Value::Null,
             owner_pid: None,
             monitor: Default::default(),
-            monitor_paused: false,
+            monitor_frozen: None,
             monitor_sort: 3,
             monitor_desc: true,
             monitor_scroll: 0,
@@ -1402,7 +1570,6 @@ impl State {
             monitor_position: 0,
             monitor_period: 1,
             monitor_fps: None,
-            monitor_paint_ms: None,
             pending_surface: None,
             form: Box::default(),
             rich_sections: HashMap::new(),
@@ -1410,8 +1577,7 @@ impl State {
             quick_delete: Box::default(),
             context_menu: Box::default(),
             dock: Box::new(crate::ui_types::DockState {
-                cas_x_bounds: (-10.0, 10.0),
-                cas_y_bounds: (-10.0, 10.0),
+                cas: crate::ui_types::CasPanel { bounds: crate::ui_types::CAS_BOUNDS, space: crate::ui_types::CAS_SPACE, ..Default::default() },
                 ..Default::default()
             }),
             chat_ext: Box::new(crate::ui_types::ChatExtState {
@@ -1455,6 +1621,9 @@ impl State {
             sidebar_dragging: false,
             close_to_tray_pref: "never".into(),
             tray_enabled: false,
+            tray_prefs_known: false,
+            owner_tray: false,
+            camera: Box::default(),
         }
     }
 
@@ -1467,31 +1636,29 @@ impl State {
             ..Self::new()
         };
         for (idx, title) in [
-            "城市漫步路线规划",
-            "理解 Rust 的所有权机制",
-            "整理本周的阅读笔记",
-            "未来一周的健身计划",
-            "写给春天的一首短诗",
-            "原生桌面客户端设计",
+            "v3.preview.s0",
+            "v3.preview.s1",
+            "v3.preview.s2",
+            "v3.preview.s3",
+            "v3.preview.s4",
+            "v3.preview.s5",
         ]
         .iter()
         .enumerate()
         {
             s.sessions.push(Item {
-                title: title.to_string(),
+                title: crate::i18n::tr(title).to_string(),
                 id: idx.to_string(),
                 ..Default::default()
             })
         }
         if chat {
+            s.chat_ext.request_indices.push(0);
             s.title = s.sessions[0].title.clone();
             s.key = "0".into();
             for (role, t) in [
-                ("user", "想在周末去杭州散步，设计一条安静的半日路线吧。"),
-                (
-                    "assistant",
-                    "可以从北山街出发，沿着西湖北岸慢慢走到孤山。全程约 4 公里。\n\n- 09:00 从断桥出发\n- 10:00 在平湖秋月稍作停留\n- 11:00 走到西泠桥喝茶",
-                ),
+                ("user", crate::i18n::tr("v3.preview.msgUser")),
+                ("assistant", crate::i18n::tr("v3.preview.msgAssistant")),
             ] {
                 s.msgs.push(Entry {
                     role: role.into(),
@@ -1501,6 +1668,40 @@ impl State {
             }
         }
         s
+    }
+
+    pub fn draft_file_size(&mut self, path: &str) -> u64 {
+        if let Some(&sz) = self.draft_file_sizes.get(path) {
+            return sz;
+        }
+        let sz = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        if self.draft_file_sizes.len() > 64 {
+            self.draft_file_sizes.clear();
+        }
+        self.draft_file_sizes.insert(path.to_owned(), sz);
+        sz
+    }
+
+    pub fn showing_overlay(&self) -> bool {
+        self.modal != Modal::None || self.popover != Popover::None
+            || self.anim.closing_modal.is_some() || self.anim.closing_popover.is_some()
+    }
+
+    pub fn over_transcript(&self, x: i32, y: i32) -> bool {
+        matches!(self.page, Page::Chat | Page::Code | Page::Babe)
+            && !self.showing_overlay() && self.chat.hit(x, y)
+            && !(self.keyboard.visible && self.keyboard.area.hit(x,y))
+            && !self.overlay_rects.iter().any(|(area, _)| area.hit(x,y))
+    }
+
+    pub fn message_at(&self, x: i32, y: i32) -> Option<usize> {
+        if !self.over_transcript(x, y) { return None; }
+        self.chat_ext.msg_rects.iter().rev().find_map(|(b, i)| b.hit(x, y).then_some(*i))
+    }
+
+    pub fn bound_modal_scroll(&mut self, content: i32, viewport: i32) {
+        self.modal_scroll_max = (content - viewport).max(0);
+        self.modal_scroll = self.modal_scroll.clamp(0, self.modal_scroll_max);
     }
 
     pub fn hit(&self, x: i32, y: i32) -> Option<Action> {
@@ -1523,13 +1724,23 @@ impl State {
 
     pub fn apply(&mut self, mut f: Frame) {
         let current = f.key == self.key;
+        if f.kind.starts_with("msg_manager_") && (!current || f.extra.get("revision").and_then(serde_json::Value::as_u64) != Some(self.mm_revision)) {
+            return;
+        }
+        if let Some(stats) = &mut f.stats && stats.ticking {
+            // Elapsed since the backend sample, independent of remote clock skew.
+            stats.measured_at = Some(std::time::Instant::now());
+        }
+        if matches!(f.kind.as_str(), "settings_data" | "models" | "fonts_changed") {
+            if let Some(font) = f.extra.get("fontFace").and_then(|v| v.as_str()) { self.font_family = font.into(); }
+            if let Some(font) = f.extra.get("latinFont").and_then(|v| v.as_str()) { self.latin_font = font.into(); }
+        }
         if let Some(dir) = f.extra.get("fontDir").and_then(|v| v.as_str()) {
             self.font_dir = dir.to_owned();
         }
         match f.kind.as_str() {
             "ui_locale" => {
-                let translations = f.extra.remove("translations").unwrap_or_default();
-                crate::i18n::apply(f.extra.get("language").and_then(|v| v.as_str()).unwrap_or_default(), translations);
+                crate::i18n::apply(f.extra.get("language").and_then(|v| v.as_str()).unwrap_or_default());
                 self.rich_sections.clear();
             }
             "connection" => {
@@ -1539,6 +1750,9 @@ impl State {
                     self.owner_pid = u32::try_from(pid).ok();
                 } else if !f.online {
                     self.owner_pid = None;
+                }
+                if !f.online && self.pending_mode.take() == Some(self.page) {
+                    self.page = Page::for_mode(&self.mode);
                 }
                 if let Some(s) = f.shared {
                     self.shared = s
@@ -1557,9 +1771,17 @@ impl State {
                     self.pending_surface = Some((f.page, f.query, f.url));
                 }
             }
+            "mode_error" => {
+                if self.pending_mode == Some(self.page) { self.page = Page::for_mode(&self.mode); }
+                self.pending_mode = None;
+                self.note = f.text;
+            }
             "view" => {
                 if !f.mode.is_empty() {
                     self.mode = f.mode;
+                    if self.pending_mode == Some(Page::for_mode(&self.mode)) {
+                        self.pending_mode = None;
+                    }
                 }
                 if !current {
                     let old = std::mem::replace(&mut self.key, f.key);
@@ -1570,21 +1792,48 @@ impl State {
                         }
                         self.draft = self.drafts.remove(&self.key).unwrap_or_default();
                     }
+                    self.chat_ext.selection = Default::default();
+                    self.chat_ext.msg_rects.clear();
                     self.anchor = None;
+                    self.chat_ext.request_offset = 0;
+                    self.chat_ext.request_active = None;
+                    self.chat_ext.request_selected = None;
                     self.choosing = false;
                     self.models.clear();
+                    self.selected_model_id.clear();
+                    self.session_variants.clear();
+                    self.default_effort.clear();
+                    if f.effort.is_empty() {
+                        self.effort.clear();
+                    }
                     self.model_offset = 0;
                     self.note.clear();
                     self.sending = false;
                 } else {
+                    if self.chat_ext.selection.active() && (f.messages.len() < self.msgs.len()
+                        || f.messages.iter().zip(&self.msgs).any(|(new, old)| {
+                            (!new.id.is_empty() && !old.id.is_empty() && new.id != old.id)
+                                || !new.text.starts_with(&old.text) || !new.reasoning.starts_with(&old.reasoning)
+                        })) {
+                        self.chat_ext.selection = Default::default();
+                    }
                     for (new, old) in f.messages.iter_mut().zip(&mut self.msgs) {
-                        if (new.role == old.role
+                        if (new.id == old.id || old.id.is_empty() || new.id.is_empty() || old.role == "stream")
+                            && (new.role == old.role
                             || (old.role == "stream" && new.role == "assistant"))
                             && new.reasoning.starts_with(&old.reasoning)
                         {
                             if new.text == old.text
                                 && new.reasoning == old.reasoning
                                 && new.role == old.role
+                                && new.tool_name == old.tool_name
+                                && new.tool_status == old.tool_status
+                                && new.images == old.images
+                                && new.attachments == old.attachments
+                                && new.files.is_empty() == old.files.is_empty()
+                                && new.sub_agent.is_some() == old.sub_agent.is_some()
+                                && new.excluded == old.excluded
+                                && (new.time.is_empty() || !old.time.is_empty())
                             {
                                 new.measured = old.measured
                             }
@@ -1603,6 +1852,8 @@ impl State {
                     self.model = f.model;
                 }
                 self.workspace = f.workspace;
+                self.approval_default = if f.approval_default.is_empty() { "ask".into() } else { f.approval_default };
+                self.approval_override = f.approval_override;
                 if !f.effort.is_empty() {
                     self.effort = f.effort;
                     if !self.slider_dragging && !self.session_variants.is_empty() {
@@ -1613,22 +1864,36 @@ impl State {
                 self.context_used = f.context_used;
                 self.context_max = f.context_max;
                 self.chat_ext.stats = f.stats.unwrap_or_default();
+                self.chat_ext.minimal = f.extra.get("minimal").and_then(|v| v.as_bool()).unwrap_or(false);
                 self.temp = f.temp;
                 self.busy = f.busy;
                 self.info = f.info;
                 let stamp = local_hhmm();
-                for m in &mut f.messages {
+                self.chat_ext.request_indices.clear();
+                for (index, m) in f.messages.iter_mut().enumerate() {
+                    if m.role == "user" { self.chat_ext.request_indices.push(index); }
                     if (m.role == "user" || m.role == "assistant") && m.time.is_empty() {
                         m.time = stamp.clone();
                     }
                     if !m.pane.manual {
-                        m.pane.open = m.role == "stream" && m.text.is_empty();
+                        let next_open = m.role == "stream" && m.text.is_empty();
+                        if m.pane.open != next_open {
+                            m.pane.open = next_open;
+                            m.measured = None;
+                        }
                     }
+                }
+                if current && f.messages.len() < self.msgs.len() {
+                    self.anchor = None;
+                    self.chat_ext.request_active = None;
+                    self.chat_ext.request_selected = None;
+                    self.chat_ext.msg_rects.clear();
                 }
                 self.msgs = f.messages;
                 self.prompt = f.prompt;
             }
             "models" if current => {
+                self.chat_ext.mic_ready = f.extra.get("micReady").and_then(|v| v.as_bool()).unwrap_or(false);
                 if let Ok(list) = serde_json::from_value::<Vec<Item>>(f.items.clone()) {
                     self.models = list;
                 }
@@ -1654,8 +1919,6 @@ impl State {
                     self.theme_mode = f.theme_mode;
                     self.dark = self.theme_mode == "dark" || (self.theme_mode == "system" && crate::paint::system_dark());
                 }
-                if let Some(font) = f.extra.get("fontFace").and_then(|v| v.as_str()) { self.font_family = font.into(); }
-                if let Some(font) = f.extra.get("latinFont").and_then(|v| v.as_str()) { self.latin_font = font.into(); }
                 if let Some(bg) = parse_hex_color(&f.bg_color) {
                     self.bg_color = bg;
                 }
@@ -1671,7 +1934,26 @@ impl State {
                 if let Some(ma) = f.modal_animations {
                     self.modal_animations = ma;
                 }
+                if let Some(en) = f.extra.get("trayEnabled").and_then(|v| v.as_bool()) {
+                    self.tray_enabled = en;
+                }
+                if let Some(ct) = f.extra.get("closeToTray").and_then(|v| v.as_str()) {
+                    self.close_to_tray_pref = ct.into();
+                }
                 self.model_offset = 0;
+            }
+            "interrupted" if current => {
+                self.busy = false;
+                self.sending = false;
+                self.prompt = None;
+                let stats = &mut self.chat_ext.stats;
+                stats.working_ms = stats.working_time();
+                stats.run_ms = stats.run_time();
+                stats.measured_at = None;
+                stats.ticking = false;
+                if let Some(entry) = self.sessions.iter_mut().find(|e| e.id == self.key) {
+                    entry.busy = false;
+                }
             }
             "accepted" if current => self.sending = false,
             "rejected" if current => {
@@ -1706,7 +1988,53 @@ impl State {
                 self.note = f.text;
                 if f.kind == "error" { self.setting_loading = false; self.record.saving = false; if self.modal == Modal::SettingsAssistant { self.settings_assistant_busy = false; } }
             }
+            "ime_config" => {
+                if let Ok(config) = serde_json::from_value(f.config) { self.keyboard.configure(config); }
+            }
+            "ime_status" => {
+                self.keyboard.count = f.extra.get("count").and_then(|v| v.as_u64()).unwrap_or_default() as usize;
+            }
+            "ime_error" => self.keyboard.error = f.text,
+            "avatar_data" => {
+                if let Some(raw) = f.extra.remove("profiles")
+                    && let Ok(profiles) = serde_json::from_value(raw) {
+                    self.avatars.profiles = profiles;
+                }
+            }
+            "avatar_library" => {
+                if f.extra.get("replace").and_then(|v| v.as_bool()) == Some(true) {
+                    self.avatars.frames.clear();
+                } else {
+                    self.avatars.frames.retain(|a| a.group != "preset");
+                }
+                if let Some(raw) = f.extra.remove("assets")
+                    && let Ok(assets) = serde_json::from_value::<Vec<crate::ui_types::AvatarAsset>>(raw) {
+                    self.avatars.frames.extend(assets);
+                }
+                self.avatars.presets = serde_json::from_value(f.extra.remove("presets").unwrap_or_default()).unwrap_or_default();
+                self.avatars.local = f.extra.get("local").and_then(|v| v.as_bool()).unwrap_or(false);
+                self.avatars.error.clear();
+            }
+            "avatar_preview" if self.modal == Modal::AvatarStudio
+                && f.extra.get("token").and_then(|v| v.as_u64()) == Some(self.avatars.request) => {
+                if let Some(raw) = f.extra.remove("preview")
+                    && let Ok(preview) = serde_json::from_value::<crate::ui_types::AvatarAsset>(raw) {
+                    self.avatars.name = preview.name.clone();
+                    self.avatars.draft = Some(preview);
+                }
+            }
+            "avatar_result" if f.extra.get("token").and_then(|v| v.as_u64()) == Some(self.avatars.request) => {
+                self.avatars.busy = false;
+                self.avatars.error = f.error;
+                if self.avatars.error.is_empty() && f.extra.get("action").and_then(|v| v.as_str()) == Some("save") {
+                    self.avatars.draft = None;
+                    self.avatars.name.clear();
+                }
+            }
             "babe_data" => {
+                self.chat_ext.babe_unavailable = f.extra.get("unavailable").and_then(|v| v.as_bool()).unwrap_or(false);
+                self.chat_ext.babe_paused = f.paused;
+                self.chat_ext.babe_hide_metrics = f.extra.get("hideMetrics").and_then(|v| v.as_bool()).unwrap_or(false);
                 if !f.name.is_empty() {
                     self.babe_name = f.name;
                 }
@@ -1735,7 +2063,13 @@ impl State {
                     self.chat_ext.babe_memories = list;
                 }
             }
-            "code_tree" => {
+            "code_tree" if current => {
+                if f.extra.get("resetRoot").and_then(|v| v.as_bool()) == Some(true) {
+                    self.code_root = f.root.clone();
+                    self.code_tree_scroll = 0;
+                    self.code_file_path.clear();
+                    self.code_file_content.clear();
+                }
                 if !f.root.is_empty() {
                     if self.code_root.is_empty() { self.code_root = f.root.clone(); }
                     self.code_dir = f.root;
@@ -1828,10 +2162,13 @@ impl State {
                 }
             }
             "tools_data" => {
+                if let Some(categories) = f.extra.remove("toolCategories") {
+                    self.tools_ext.categories = serde_json::from_value(categories).unwrap_or_default();
+                }
                 self.tool_auto_optimize = f.auto_optimize;
                 if let Some(auth) = f.extra.get("auth").and_then(|v| v.as_array()) { for (i, granted) in auth.iter().take(2).enumerate() { self.tool_auth[i] = granted.as_bool().unwrap_or(false); } }
                 if let Some(perms) = f.extra.get("permissions").filter(|v| !v.is_null()) {
-                    self.tool_permissions = crate::i18n::ui_format!("{} · 辅助功能 {} · 屏幕录制 {}", "{} · Accessibility {} · Screen recording {}", "{} · Bedienungshilfen {} · Bildschirmaufnahme {}", if perms["ready"].as_bool() == Some(true) { "已就绪" } else { "需要检查" }, perms["accessibility"].as_str().unwrap_or("未知"), perms["screen"].as_str().unwrap_or("未知"));
+                    self.tool_permissions = crate::i18n::tf("v3.fmt.230e25b1", &[("p0", if perms["ready"].as_bool() == Some(true) { crate::i18n::tr("v3.perms.ready") } else { crate::i18n::tr("v3.perms.check") }), ("p1", perms["accessibility"].as_str().unwrap_or(crate::i18n::tr("v3.perms.unknown"))), ("p2", perms["screen"].as_str().unwrap_or(crate::i18n::tr("v3.perms.unknown")))]);
                 }
                 if let Some(toks) = f.extra.get("schemaTokens").and_then(|v| v.as_u64()) {
                     self.tools_ext.schema_tokens = toks as usize;
@@ -1847,6 +2184,7 @@ impl State {
                 }
             }
             "skills_data" => {
+                self.skills_loading = false;
                 if let Ok(list) = serde_json::from_value::<Vec<SkillItem>>(f.items.clone()) {
                     self.skills = list;
                 }
@@ -1874,6 +2212,8 @@ impl State {
                 }
             }
             "history_data" => {
+                self.history_ext.topic_counts = f.extra.remove("topicCounts")
+                    .and_then(|data| serde_json::from_value(data).ok()).unwrap_or_default();
                 if let Ok(list) = serde_json::from_value::<Vec<HistoryRow>>(f.items.clone()) {
                     self.history_rows = list;
                 }
@@ -1985,7 +2325,6 @@ impl State {
             }
             "msg_manager_data" if current => {
                 self.mm_loading = false;
-                self.busy = f.busy;
                 if let Ok(list) = serde_json::from_value::<Vec<ManagedMsg>>(f.items.clone()) {
                     let valid: std::collections::HashSet<&str> =
                         list.iter().map(|m| m.id.as_str()).collect();
@@ -1995,17 +2334,40 @@ impl State {
             }
             "msg_manager_preview" if current => {
                 self.mm_summary = f.text;
+                self.mm_warning = f.extra.get("warning").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+                if self.modal == Modal::QuickDelete {
+                    self.quick_delete.ids = serde_json::from_value(f.extra.remove("ids").unwrap_or_default()).unwrap_or_default();
+                    self.mm_ready = !self.quick_delete.ids.is_empty();
+                } else {
+                    self.mm_ready = !self.mm_selected.is_empty();
+                }
+            }
+            "msg_manager_error" if current => {
+                self.mm_saving = false;
+                self.mm_ready = false;
+                self.mm_loading = false;
+                self.mm_warning = f.text;
+                self.mm_summary.clear();
+            }
+            "terminal_shell" => {
+                if self.terminal_vm.unwrap_or(false) == (f.location == "vm") {
+                    self.shell_status = if f.error.is_empty() { f.text } else { f.error };
+                }
             }
             "settings_data" => {
+                self.terminal_vm.get_or_insert(f.location == "vm");
                 self.setting_loading = false;
-                if let Some(font) = f.extra.get("fontFace").and_then(|v| v.as_str()) { self.font_family = font.into(); }
-                if let Some(font) = f.extra.get("latinFont").and_then(|v| v.as_str()) { self.latin_font = font.into(); }
                 if let Some(enabled) = f.extra.get("trayEnabled").and_then(|v| v.as_bool()) { self.tray_enabled = enabled; }
                 if let Some(pref) = f.extra.get("closeToTray").and_then(|v| v.as_str()) { self.close_to_tray_pref = pref.into(); }
                 self.setting_categories = f.categories;
                 self.setting_fields = f.fields;
                 if let Some(field) = self.setting_fields.iter().find(|f| f.path == "animations") { self.animations = field.value == "true"; }
                 if let Some(field) = self.setting_fields.iter().find(|f| f.path == "modalAnimations") { self.modal_animations = field.value == "true"; }
+                if let Some(field) = self.setting_fields.iter().find(|f| f.path == "closeToTray")
+                    && !field.value.is_empty()
+                {
+                    self.close_to_tray_pref = field.value.clone();
+                }
                 if let Some(c) = parse_hex_color(&f.accent) {
                     self.accent = c;
                 }
@@ -2042,7 +2404,7 @@ impl State {
                     self.setting_sections.insert(category.into(), SettingsSection {
                         rows: serde_json::from_value(f.items).unwrap_or_default(),
                         loading: false,
-                        error: f.extra.get("error").and_then(|v| v.as_str()).unwrap_or("").into(),
+                        error: f.error,
                     });
                 }
             }
@@ -2129,24 +2491,38 @@ impl State {
                 }
             }
             "cas_state" => {
-                if let Some(out) = f.extra.get("output").and_then(|v| v.as_str()) {
-                    self.dock.cas_output = out.into();
+                use crate::ui_types::{CasScene, DockPanel};
+                let cas = &mut self.dock.cas;
+                let raw = f.extra.remove("scene");
+                let action = f.extra.get("action").and_then(|v| v.as_str()).unwrap_or_default();
+                cas.error = f.error;
+                cas.saved = f.path;
+                if let Some(raw) = raw {
+                    match serde_json::from_value::<CasScene>(raw) {
+                        Ok(scene) => {
+                            if matches!(action, "eval" | "plot" | "load" | "clear") {
+                                cas.scroll = 0;
+                                cas.confirm_clear = false;
+                            }
+                            if cas.drag.is_none() {
+                                cas.bounds = scene.bounds;
+                                cas.space = scene.space;
+                            }
+                            cas.expanded.retain(|id| scene.history.iter().any(|e| e.id == *id));
+                            cas.scene = std::rc::Rc::new(scene);
+                            cas.stamp = cas.stamp.wrapping_add(1);
+                        }
+                        Err(err) => { cas.error = err.to_string(); }
+                    }
                 }
-                if let Some(st) = f.extra.get("steps").and_then(|v| v.as_str()) {
-                    self.dock.cas_steps = st.into();
+                if f.extra.get("openPanel").and_then(|v| v.as_bool()) == Some(true) {
+                    self.dock.active = DockPanel::Cas;
+                    self.dock.minimized.retain(|p| *p != DockPanel::Cas);
+                    self.anim.closing_dock = None;
                 }
-                if let Some(objs) = f.extra.get("objects")
-                    && let Ok(list) = serde_json::from_value(objs.clone())
-                {
-                    self.dock.cas_objects = list;
-                }
-                if let Some(sl) = f.extra.get("sliders")
-                    && let Ok(list) = serde_json::from_value(sl.clone())
-                {
-                    self.dock.cas_sliders = list;
-                }
-                if f.extra.get("open").and_then(|v| v.as_bool()) == Some(true) {
-                    self.dock.active = crate::ui_types::DockPanel::Cas;
+                if let Some(tab) = f.extra.get("tab").and_then(|v| v.as_str()) {
+                    cas.tab = match tab { "3d" => 2, "2d" => 1, _ => 0 };
+                    cas.scroll = 0;
                 }
             }
             "canvas_state" => {
@@ -2237,8 +2613,10 @@ impl State {
                 }
             }
             "tray_prefs" => {
+                self.tray_prefs_known = true;
                 if let Some(en) = f.extra.get("trayEnabled").and_then(|v| v.as_bool()) { self.tray_enabled = en; }
                 if let Some(ct) = f.extra.get("closeToTray").and_then(|v| v.as_str()) { self.close_to_tray_pref = ct.into(); }
+                if let Some(ot) = f.extra.get("ownerTray").and_then(|v| v.as_bool()) { self.owner_tray = ot; }
             }
             "stt_final" => {
                 if !f.text.is_empty() {

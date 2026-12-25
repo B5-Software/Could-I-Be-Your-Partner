@@ -1,29 +1,15 @@
-import securityLabels from '../../shared/wallet-security-labels.json';
-import networkLabels from '../../shared/wallet-network-labels.json';
-import appLabels from '../../shared/wallet-app-labels.json';
-import browserLabels from '../../shared/wallet-browser-labels.json';
-import messageLabels from '../../shared/wallet-message-labels.json';
+import { hasPanelKey, panelText } from './i18n';
 import { WalletMessagesPanel } from './wallet-messages';
 import { WalletAppsPanel } from './wallet-apps';
 import { WalletBrowserPanel } from './wallet-browser';
 import { WalletNetworkPanel } from './wallet-networks';
-import allowanceLabels from '../../shared/wallet-allowance-labels.json';
-import assetLabels from '../../shared/wallet-assets-labels.json';
-import policyLabels from '../../shared/wallet-policy-labels.json';
-import tokenLabels from '../../shared/wallet-token-labels.json';
 import { WalletScopeEditor } from './wallet-scope-editor';
 import { WalletPortfolioPanel, type AllowanceReview } from './wallet-portfolios';
-import portfolioLabels from '../../shared/wallet-portfolio-labels.json';
-import periodLabels from '../../shared/wallet-period-labels.json';
 import { periodNote, openPeriodHistory } from './wallet-periods';
-import agentScopeLabels from '../../shared/wallet-agent-scope-labels.json';
 import { WalletAgentScopePanel } from './wallet-agent-scopes';
 import { walletBudget, type WalletBudgetSnapshot } from '../../shared/wallet-budget';
 import { executionPercent } from '../../shared/quant-execution-format';
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-import rawStatuses from '../../shared/wallet-status.json';
-import emergencyLabels from '../../shared/wallet-emergency-labels.json';
-import exchangeLabels from '../../shared/quant-exchange-labels.json';
 import type { WalletEmergency } from '../../shared/wallet-emergency-types';
 import { executionAmount } from '../../shared/quant-execution-format';
 import {
@@ -34,16 +20,32 @@ import {
   renderStepperHtml,
   updateStepper,
   wireMnemonicControls,
-  wizardLocale,
   wizardText,
 } from './wizard-dialog';
-const statuses: Record<string, Record<string, string>> = rawStatuses;
-const exchangeStatuses: Record<string, Record<string, string>> = exchangeLabels;
+const WALLET_PANEL_DOMAINS = [
+  'walletNetwork',
+  'walletApp',
+  'walletBrowser',
+  'walletMessage',
+  'walletAllowance',
+  'walletAssets',
+  'walletSecurity',
+  'walletPolicy',
+  'walletToken',
+  'walletPortfolio',
+  'walletPeriod',
+  'walletAgentScope',
+  'walletEmergency',
+  'walletMain',
+];
 export function walletStatus(language: string, status: string): string {
-  const key = language.startsWith('de') ? 'de' : language.startsWith('en') ? 'en' : 'zh-CN';
-  return (
-    statuses[key]![status] || exchangeStatuses[key === 'zh-CN' ? 'zh' : key]![status] || status
-  );
+  if (hasPanelKey('walletStatus', status, language)) {
+    return panelText('walletStatus', status, language);
+  }
+  if (hasPanelKey('quantExchange', status, language)) {
+    return panelText('quantExchange', status, language);
+  }
+  return status;
 }
 export type WalletIntent = {
   emergencyBlocked?: boolean;
@@ -170,269 +172,22 @@ type AssetDiscovery = {
     tracked: boolean;
   })[];
 };
-const zh = {
-  ...networkLabels['zh-CN'],
-  ...appLabels['zh-CN'],
-  ...browserLabels['zh-CN'],
-  ...messageLabels['zh-CN'],
-  ...securityLabels['zh-CN'],
-  ...allowanceLabels['zh-CN'],
-  ...assetLabels['zh-CN'],
-  ...policyLabels['zh-CN'],
-  ...tokenLabels['zh-CN'],
-  ...portfolioLabels['zh-CN'],
-  ...periodLabels['zh-CN'],
-  ...agentScopeLabels['zh-CN'],
-  ...emergencyLabels.zh,
-  title: '原生钱包',
-  hint: '在本机创建或导入钱包。加密密钥由独立签名进程使用，不进入模型上下文。',
-  create: '创建钱包',
-  import: '导入钱包',
-  unlock: '解锁',
-  lock: '锁定',
-  backup: '导出加密备份',
-  empty: '尚未添加钱包',
-  name: '钱包名称',
-  password: '本地钱包密码（至少 12 个字符）',
-  kind: '导入格式',
-  key: '私钥',
-  phrase: '助记词',
-  keystore: '加密 Keystore JSON',
-  secret: '钱包密钥材料',
-  sourcePassword: '原 Keystore 密码（留空使用上方密码）',
-  cancel: '取消',
-  save: '保存',
-  close: '关闭',
-  unlocked: '已解锁',
-  locked: '已锁定',
-  duration: '解锁时长',
-  minutes: '15 分钟',
-  hour: '1 小时',
-  session: '直到关闭后台',
-  manual: '默认逐笔实盘授权',
-  automatic: 'Agent 全自动实盘权限',
-  enable: '授权全自动实盘',
-  revoke: '撤销自动实盘权限',
-  scope: '网络范围',
-  mainnet: 'Base 主网 · 8453',
-  testnet: 'Base Sepolia · 84532',
-  both: 'Base 主网与 Sepolia',
-  expiry: '权限有效期',
-  oneHour: '1 小时',
-  day: '24 小时',
-  forever: '直到手动撤销',
-  fee: '每笔估算费用上限（原生币；0 表示不限）',
-  warningTitle: '允许 Agent 连续操作真实资产',
-  warning:
-    '开启后，Agent 可在所选钱包和网络上自动转账、兑换、调用合约和授权代币，不再逐笔弹窗确认。\n\n链上交易不可逆，存在资产损失风险；撤销此权限不会撤回已发出的交易或已生效的合约授权。',
-  read: '我已阅读，继续',
-  confirm: '确认授权',
-  type: '输入 ALLOW LIVE 完成二次确认',
-  backupTitle: '请离线保存助记词',
-  backupHint: '只显示这一次。不要发到聊天中，也不要交给 Agent。关闭后清除此页面中的明文。',
-  history: '实盘交易历史',
-  none: '尚无实盘交易',
-  approve: '授权并签名',
-  deny: '拒绝',
-  reconcile: '对账',
-  native: '真实资产',
-  pending: '等待实盘授权',
-  feeEstimate: 'L2 最高执行费 + L1 估算费（ETH）',
-  balance: '读取 Base 余额',
-  network: '网络',
-  status: '状态',
-  to: '目标地址',
-  value: 'ETH 数额',
-  error: '钱包操作失败',
-  saved: '钱包配置已保存',
-  noSecrets: '私钥、助记词和密码仅在此页面输入。不要通过聊天发送。',
-  insecure: '请使用本机页面、HTTPS 或受保护的 Tor 地址管理钱包。',
-  previous: '上一页',
-  next: '下一页',
-  details: '交易详情',
-  syncFailed: '钱包后台对账暂时失败，记录仍然保留。请检查节点或磁盘状态。',
-};
-type Key = keyof typeof zh;
-const en: Record<Key, string> = {
-  ...networkLabels.en,
-  ...appLabels.en,
-  ...browserLabels.en,
-  ...messageLabels.en,
-  ...allowanceLabels.en,
-  ...assetLabels.en,
-  ...securityLabels.en,
-  ...policyLabels.en,
-  ...tokenLabels.en,
-  ...portfolioLabels.en,
-  ...periodLabels.en,
-  ...agentScopeLabels.en,
-  ...emergencyLabels.en,
-  title: 'Native wallet',
-  hint: 'Create or import locally. Encrypted keys are used by a separate signing process and never enter model context.',
-  create: 'Create wallet',
-  import: 'Import wallet',
-  unlock: 'Unlock',
-  lock: 'Lock',
-  backup: 'Export encrypted backup',
-  empty: 'No wallets yet',
-  name: 'Wallet name',
-  password: 'Local wallet password (12+ characters)',
-  kind: 'Import format',
-  key: 'Private key',
-  phrase: 'Recovery phrase',
-  keystore: 'Encrypted Keystore JSON',
-  secret: 'Wallet key material',
-  sourcePassword: 'Original Keystore password (blank uses the password above)',
-  cancel: 'Cancel',
-  save: 'Save',
-  close: 'Close',
-  unlocked: 'Unlocked',
-  locked: 'Locked',
-  duration: 'Unlock duration',
-  minutes: '15 minutes',
-  hour: '1 hour',
-  session: 'Until backend exits',
-  manual: 'Per-transaction live approval by default',
-  automatic: 'Autonomous live permission',
-  enable: 'Authorize autonomous live',
-  revoke: 'Revoke autonomous live',
-  scope: 'Network scope',
-  mainnet: 'Base Mainnet · 8453',
-  testnet: 'Base Sepolia · 84532',
-  both: 'Base Mainnet and Sepolia',
-  expiry: 'Permission lifetime',
-  oneHour: '1 hour',
-  day: '24 hours',
-  forever: 'Until revoked',
-  fee: 'Estimated fee cap per transaction (native coin; 0 = unlimited)',
-  warningTitle: 'Allow the Agent to operate real assets continuously',
-  warning:
-    'This permission allows continuous transfers, swaps, contract calls and token approvals on the selected wallet and networks without per-transaction confirmation. All assets may be lost; onchain actions are generally irreversible.\n\nContract approvals may remain valid after revoking application permission. Revocation cannot undo broadcasts. The L1 fee is an estimate, not a protocol-enforced maximum.\n\nThis does not unlock the wallet or authorize other accounts/networks. Generic auto-approve, goals and other Agents cannot enable this permission.',
-  read: 'I have read this; continue',
-  confirm: 'Confirm authorization',
-  type: 'Type ALLOW LIVE for the second confirmation',
-  backupTitle: 'Store the recovery phrase offline',
-  backupHint:
-    'Shown once only. Do not put it in chat or give it to an Agent. Closing clears this page.',
-  history: 'Live transaction history',
-  none: 'No live transactions yet',
-  approve: 'Authorize and sign',
-  deny: 'Deny',
-  reconcile: 'Reconcile',
-  native: 'Real assets',
-  pending: 'Live approval required',
-  feeEstimate: 'L2 maximum execution fee + estimated L1 fee (ETH)',
-  balance: 'Read Base balance',
-  network: 'Network',
-  status: 'Status',
-  to: 'Destination',
-  value: 'ETH amount',
-  error: 'Wallet action failed',
-  saved: 'Wallet configuration saved',
-  noSecrets: 'Enter keys, recovery phrases and passwords only here. Never send them through chat.',
-  insecure: 'Manage wallets from a local page, HTTPS or a protected Tor address.',
-  previous: 'Previous',
-  next: 'Next',
-  details: 'Transaction details',
-  syncFailed:
-    'Wallet background reconciliation is unavailable. Records are preserved; check the node or disk.',
-};
-const de: Record<Key, string> = {
-  ...networkLabels.de,
-  ...appLabels.de,
-  ...browserLabels.de,
-  ...messageLabels.de,
-  ...allowanceLabels.de,
-  ...assetLabels.de,
-  ...en,
-  ...securityLabels.de,
-  ...policyLabels.de,
-  ...tokenLabels.de,
-  ...portfolioLabels.de,
-  ...periodLabels.de,
-  ...agentScopeLabels.de,
-  ...emergencyLabels.de,
-  title: 'Native Wallet',
-  hint: 'Wallet lokal erstellen oder importieren. Verschlüsselte Schlüssel werden in einem separaten Signierprozess verwendet und gelangen nicht in den Modellkontext.',
-  create: 'Wallet erstellen',
-  import: 'Wallet importieren',
-  unlock: 'Entsperren',
-  lock: 'Sperren',
-  backup: 'Verschlüsseltes Backup exportieren',
-  empty: 'Noch keine Wallets',
-  name: 'Wallet-Name',
-  password: 'Lokales Wallet-Passwort (mindestens 12 Zeichen)',
-  kind: 'Importformat',
-  key: 'Privater Schlüssel',
-  phrase: 'Wiederherstellungsphrase',
-  keystore: 'Verschlüsseltes Keystore-JSON',
-  secret: 'Wallet-Schlüsselmaterial',
-  sourcePassword: 'Ursprüngliches Keystore-Passwort (leer: obiges Passwort)',
-  cancel: 'Abbrechen',
-  save: 'Speichern',
-  close: 'Schließen',
-  unlocked: 'Entsperrt',
-  locked: 'Gesperrt',
-  duration: 'Entsperrdauer',
-  minutes: '15 Minuten',
-  hour: '1 Stunde',
-  session: 'Bis das Backend endet',
-  manual: 'Standardmäßig jede Live-Transaktion freigeben',
-  automatic: 'Autonome Live-Berechtigung',
-  enable: 'Autonomen Live-Handel autorisieren',
-  revoke: 'Autonome Berechtigung widerrufen',
-  scope: 'Netzwerkbereich',
-  mainnet: 'Base Mainnet · 8453',
-  testnet: 'Base Sepolia · 84532',
-  both: 'Base Mainnet und Sepolia',
-  expiry: 'Gültigkeit',
-  oneHour: '1 Stunde',
-  day: '24 Stunden',
-  forever: 'Bis zum Widerruf',
-  fee: 'Geschätztes Gebührenlimit pro Transaktion (native coin; 0 = unbegrenzt)',
-  warningTitle: 'Agent darf echte Vermögenswerte fortlaufend verwenden',
-  warning:
-    'Diese Berechtigung erlaubt Überweisungen, Swaps, Vertragsaufrufe und Token-Freigaben im gewählten Wallet und Netzwerk ohne Einzelbestätigung. Alle Vermögenswerte können verloren gehen; Onchain-Aktionen sind normalerweise unumkehrbar.\n\nVertragsfreigaben können nach einem Widerruf dieser App-Berechtigung weiterhin gelten. Bereits gesendete Transaktionen lassen sich damit nicht zurücknehmen. Die L1-Gebühr ist eine Schätzung, kein garantiertes Protokolllimit.\n\nDas Wallet wird dadurch nicht entsperrt. Andere Konten und Netzwerke werden nicht freigegeben. Allgemeine automatische Freigaben, Goals und andere Agents können diese Berechtigung nicht aktivieren.',
-  read: 'Gelesen; fortfahren',
-  confirm: 'Autorisierung bestätigen',
-  type: 'Zur zweiten Bestätigung ALLOW LIVE eingeben',
-  backupTitle: 'Wiederherstellungsphrase offline sichern',
-  backupHint:
-    'Nur einmal angezeigt. Nicht im Chat senden oder an einen Agent weitergeben. Beim Schließen wird diese Seite geleert.',
-  history: 'Live-Transaktionsverlauf',
-  none: 'Noch keine Live-Transaktionen',
-  approve: 'Autorisieren und signieren',
-  deny: 'Ablehnen',
-  reconcile: 'Abgleichen',
-  native: 'Echte Vermögenswerte',
-  pending: 'Live-Freigabe erforderlich',
-  feeEstimate: 'Maximale L2-Ausführungsgebühr + geschätzte L1-Gebühr (ETH)',
-  balance: 'Base-Guthaben lesen',
-  network: 'Netzwerk',
-  status: 'Status',
-  to: 'Zieladresse',
-  value: 'ETH-Betrag',
-  error: 'Wallet-Aktion fehlgeschlagen',
-  saved: 'Wallet-Konfiguration gespeichert',
-  noSecrets:
-    'Schlüssel, Wiederherstellungsphrasen und Passwörter nur hier eingeben, niemals im Chat.',
-  insecure: 'Wallets nur lokal, über HTTPS oder eine geschützte Tor-Adresse verwalten.',
-  previous: 'Zurück',
-  next: 'Weiter',
-  details: 'Transaktionsdetails',
-  syncFailed:
-    'Wallet-Abgleich ist vorübergehend nicht verfügbar. Einträge bleiben erhalten; Knoten oder Datenträger prüfen.',
-};
+type Key = string;
+
 const esc = (value: unknown) =>
   String(value ?? '').replace(
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
   );
-export function walletText(language: string, key: Key): string {
-  return (language.startsWith('de') ? de : language.startsWith('en') ? en : zh)[key];
+export function walletText(language: string, key: string): string {
+  for (let i = WALLET_PANEL_DOMAINS.length - 1; i >= 0; i--) {
+    const domain = WALLET_PANEL_DOMAINS[i]!;
+    if (hasPanelKey(domain, key, language)) return panelText(domain, key, language);
+  }
+  return key;
 }
 export function approvalCard(intent: WalletIntent, language: string): string {
-  const t = (key: Key) => {
+  const t = (key: string) => {
     const text = walletText(language, key),
       symbol = intent.nativeSymbol || 'ETH';
     if (key === 'value') return text.replaceAll('ETH', symbol);
@@ -634,13 +389,13 @@ export class WalletPanel {
         });
     });
   }
-  private t(key: Key): string {
+  private t(key: string): string {
     return walletText(this.options.language(), key);
   }
   private call<T = unknown>(action: string, input: Record<string, unknown> = {}): Promise<T> {
     return this.options.request(action, input) as Promise<T>;
   }
-  private btn(key: Key, action: string, id = ''): string {
+  private btn(key: string, action: string, id = ''): string {
     return `<button type="button" data-wallet-action="${action}" data-wallet-id="${id}">${esc(this.t(key))}</button>`;
   }
   private accountCard(w: Wallet): string {
@@ -1541,14 +1296,7 @@ export class WalletPanel {
     return dialog;
   }
   private resetEmergency(): void {
-    const lang = this.options.language();
-    const loc = wizardLocale(lang);
-    const resetSteps =
-      loc === 'en'
-        ? ['Review halt scope', 'Confirm RESET LIVE']
-        : loc === 'de'
-          ? ['Stopp-Bereich prüfen', 'RESET LIVE bestätigen']
-          : ['核查停机与残余风险', '输入 RESET LIVE 确认'];
+    const resetSteps = [this.t('resetStep1'), this.t('resetStep2')];
     const dialog = this.dialog(
       this.t('esReset'),
       '<form class="qw-form">' +
@@ -1629,36 +1377,22 @@ export class WalletPanel {
       return;
     }
     const lang = this.options.language();
-    const loc = wizardLocale(lang);
     const pwdField = (label: string, name: string, attrs: string) =>
       `<label>${esc(label)}<div class="qw-password-wrap"><input type="password" name="${name}" data-secret-input ${attrs}><button type="button" class="qw-password-toggle" data-toggle-pwd="${name}">${esc(wizardText(lang, 'showPassword'))}</button></div></label>`;
 
     let bodyHtml = '';
     if (action === 'create') {
-      const securityBullets =
-        loc === 'en'
-          ? [
-              'Private keys are generated locally and encrypted on disk.',
-              'Signing runs inside an isolated signing process — keys never enter AI model context.',
-              'Your recovery phrase will be displayed once in Step 3 for offline backup.',
-            ]
-          : loc === 'de'
-            ? [
-                'Private Schlüssel werden lokal erzeugt und verschlüsselt gespeichert.',
-                'Signaturen laufen in einem isolierten Prozess — Schlüssel gelangen nie in den Modellkontext.',
-                'Ihre Wiederherstellungsphrase wird in Schritt 3 einmalig für das Offline-Backup angezeigt.',
-              ]
-            : [
-                '私钥与助记词完全在本地生成并采用强加密存储。',
-                '签名由独立签名进程完成，私钥永远不会进入 AI 模型上下文。',
-                '创建完成后将在第 3 步一次性展示助记词卡片，便于离线抄写备份。',
-              ];
+      const securityBullets = [
+        this.t('secBullet1'),
+        this.t('secBullet2'),
+        this.t('secBullet3'),
+      ];
       bodyHtml = `<form class="qw-form">
         <div data-wizard-stepper></div>
         <section class="qw-step" data-wizard-step="0">
           <p class="quant-hint">${esc(this.t('noSecrets'))}</p>
           <ul class="qw-security-list">${securityBullets.map((item) => `<li><span>${esc(item)}</span></li>`).join('')}</ul>
-          <label>${esc(this.t('name'))}<input name="name" maxlength="100" autocomplete="off" placeholder="${loc === 'en' ? 'e.g. Base Main Wallet' : loc === 'de' ? 'z. B. Haupt-Wallet' : '例如：Base 主钱包'}"></label>
+          <label>${esc(this.t('name'))}<input name="name" maxlength="100" autocomplete="off" placeholder="${esc(this.t('namePlaceholder'))}"></label>
         </section>
         <section class="qw-step" data-wizard-step="1" hidden>
           ${pwdField(this.t('password'), 'password', 'minlength="12" required autocomplete="new-password"')}
@@ -1681,34 +1415,19 @@ export class WalletPanel {
           value: 'privateKey',
           tag: 'HEX',
           title: this.t('key'),
-          desc:
-            loc === 'en'
-              ? '64-hex raw EVM private key'
-              : loc === 'de'
-                ? '64-stelliger EVM-Schlüssel'
-                : '0x 开头的 64 位十六进制私钥',
+          desc: this.t('kindKeyDesc'),
         },
         {
           value: 'mnemonic',
           tag: 'BIP-39',
           title: this.t('phrase'),
-          desc:
-            loc === 'en'
-              ? '12 or 24-word recovery phrase'
-              : loc === 'de'
-                ? '12- oder 24-Wort-Phrase'
-                : '12 或 24 个英文单词助记词',
+          desc: this.t('kindMnemonicDesc'),
         },
         {
           value: 'keystore',
           tag: 'V3 JSON',
           title: this.t('keystore'),
-          desc:
-            loc === 'en'
-              ? 'Encrypted Ethereum Keystore JSON'
-              : loc === 'de'
-                ? 'Verschlüsselte Keystore-JSON-Datei'
-                : '标准加密 Keystore JSON 文件内容',
+          desc: this.t('kindKeystoreDesc'),
         },
       ];
       bodyHtml = `<form class="qw-form">
@@ -1803,12 +1522,7 @@ export class WalletPanel {
 
     let createWizard: ReturnType<typeof attachFormWizard> | undefined;
     if (action === 'create') {
-      const steps =
-        loc === 'en'
-          ? ['Security & name', 'Local password', 'Backup phrase']
-          : loc === 'de'
-            ? ['Sicherheit & Name', 'Lokales Passwort', 'Phrase sichern']
-            : ['安全须知与命名', '设置本地加密密码', '备份助记词'];
+      const steps = [this.t('createStep1'), this.t('createStep2'), this.t('createStep3')];
       createWizard = attachFormWizard({
         form,
         language: lang,
@@ -1817,12 +1531,7 @@ export class WalletPanel {
         errorElement: errorNode,
       });
     } else if (action === 'import') {
-      const steps =
-        loc === 'en'
-          ? ['Format & account', 'Key material', 'Local password']
-          : loc === 'de'
-            ? ['Format & Konto', 'Schlüsselmaterial', 'Lokales Passwort']
-            : ['选择格式与账户', '输入密钥材料', '设置本地加密密码'];
+      const steps = [this.t('importStep1'), this.t('importStep2'), this.t('importStep3')];
       const kindSelect = form.querySelector<HTMLSelectElement>('select[name="kind"]')!;
       const kindCards = form.querySelectorAll<HTMLButtonElement>('[data-kind-card]');
       const secretArea = form.querySelector<HTMLTextAreaElement>('textarea[name="secret"]')!;
@@ -1866,12 +1575,7 @@ export class WalletPanel {
         },
       });
     } else if (action === 'password-change') {
-      const steps =
-        loc === 'en'
-          ? ['Current password', 'Set new password']
-          : loc === 'de'
-            ? ['Aktuelles Passwort', 'Neues Passwort']
-            : ['验证当前密码', '设置新密码'];
+      const steps = [this.t('pwdStep1'), this.t('pwdStep2')];
       attachFormWizard({
         form,
         language: lang,
@@ -1980,14 +1684,7 @@ export class WalletPanel {
       }[];
     }>('network.list');
     const networks = items.filter((p) => !p.archived && p.capabilities.autonomous);
-    const lang = this.options.language();
-    const loc = wizardLocale(lang);
-    const authSteps =
-      loc === 'en'
-        ? ['Risk, scope & limits', 'Freeze & type ALLOW LIVE']
-        : loc === 'de'
-          ? ['Risiko, Bereich & Limits', 'Prüfen & ALLOW LIVE']
-          : ['风险告知、范围与限额', '锁定核对并输入 ALLOW LIVE'];
+    const authSteps = [this.t('authStep1'), this.t('authStep2')];
     const dialog = this.dialog(
       this.t('warningTitle'),
       `<form class="qw-form">${renderStepperHtml(authSteps, 0)}<div class="wallet-address-pill"><code>${esc(wallet.address)}</code></div><p class="wallet-warning wallet-warning-danger">${esc(this.t('warning'))}</p><div class="qw-section-card"><label>${esc(this.t('scope'))}<select name="chains">${networks.map((p) => `<option value="${p.id}">${esc(p.name)} · ${p.id}</option>`).join('')}<option value="8453,84532">${esc(this.t('both'))}</option></select></label><label>${esc(this.t('expiry'))}<select name="hours"><option value="24">${esc(this.t('day'))}</option><option value="1">${esc(this.t('oneHour'))}</option><option value="0">${esc(this.t('forever'))}</option></select></label><label>${esc(this.t('fee'))}<input name="maxFeeEth" inputmode="decimal" value="0.01"></label></div><div class="qw-section-card" data-second hidden><label>${esc(this.t('type'))}<input name="ack" autocomplete="off" spellcheck="false" placeholder="ALLOW LIVE"></label></div><p data-error role="alert" hidden></p><footer><button type="button" data-close>${esc(this.t('cancel'))}</button><button type="submit" class="wallet-live-button" data-continue>${esc(this.t('read'))}</button></footer></form>`,

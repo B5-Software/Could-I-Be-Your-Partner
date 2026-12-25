@@ -797,7 +797,10 @@ class CasSession {
 
   // ---- Interactive 2D/3D Plotting & Euclidean Geometry Scene Store ----
   addObject(spec) {
-    const id = spec.id || `obj_${++this._objSeq}`;
+    let id = spec.id;
+    if (!id) {
+      do { id = `obj_${++this._objSeq}`; } while (this.objects.some(o => o.id === id));
+    }
     const existingIdx = this.objects.findIndex((o) => o.id === id);
     const color = spec.color || PALETTE[(existingIdx >= 0 ? existingIdx : this.objects.length) % PALETTE.length];
     const KIND_ALIASES = {
@@ -857,6 +860,9 @@ class CasSession {
       max: Number(max),
       step: Math.max(1e-6, Number(step) || 0.1),
     };
+    if (![entry.min, entry.max, entry.value, entry.step].every(Number.isFinite) || !(entry.max > entry.min))
+      throw Error("Invalid slider bounds");
+    entry.value = Math.min(entry.max, Math.max(entry.min, entry.value));
     if (idx >= 0) this.sliders[idx] = entry;
     else this.sliders.push(entry);
     return entry;
@@ -887,6 +893,9 @@ class CasSession {
 
   loadSnapshot(data) {
     if (!data || typeof data !== 'object') throw new Error('Invalid CIBYP-CAS document');
+    if (!['history', 'objects', 'sliders', 'vars', 'funcs', 'viewport2d', 'viewport3d'].some(k => Object.hasOwn(data,k)) ||
+        ['objects', 'sliders', 'history'].some(k => k in data && (!Array.isArray(data[k]) || data[k].some(item => !item || typeof item !== 'object'))) ||
+        data.objects?.some(item => typeof item.kind !== 'string' || !item.id)) throw Error('Invalid CIBYP-CAS document');
     this.vars.clear();
     this.funcs.clear();
     for (const [k, expr] of Object.entries(data.vars || {})) {
@@ -897,7 +906,8 @@ class CasSession {
     }
     this.history = Array.isArray(data.history) ? data.history.slice(-200) : [];
     this.objects = Array.isArray(data.objects) ? data.objects : [];
-    this.sliders = Array.isArray(data.sliders) ? data.sliders : [];
+    this.sliders = [];
+    for (const slider of data.sliders || []) this.setSlider(slider);
     if (data.viewport2d) this.viewport2d = { ...this.viewport2d, ...data.viewport2d };
     if (data.viewport3d) this.viewport3d = { ...this.viewport3d, ...data.viewport3d };
     return this.snapshot();

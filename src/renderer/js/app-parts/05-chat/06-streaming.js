@@ -77,7 +77,7 @@
         <div class="reasoning-section" style="display:none;">
           <div class="reasoning-header" onclick="this.parentElement.classList.toggle('collapsed')">
             <i class="fa-solid fa-brain"></i>
-            <span>推理过程</span>
+            <span>${t('ui.reasoning.text')}</span>
             <i class="fa-solid fa-chevron-down reasoning-toggle-icon"></i>
           </div>
           <div class="reasoning-content markdown-body"></div>

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 
+import { t } from './i18n';
 type Mirror = (element: HTMLElement) => void;
 const transitions = new WeakMap<HTMLElement, Animation>();
 
@@ -137,7 +138,7 @@ export class DockPanels {
       button.type = 'button';
       button.className = 'panel-tab';
       button.dataset.panelId = id;
-      button.title = `恢复 ${title}`;
+      button.title = t('core.surfaces.8e665f7e', { p0: String(title) });
       button.setAttribute('aria-controls', id);
       const icon = panel.querySelector('h3 i');
       if (icon) button.appendChild(icon.cloneNode(true));

@@ -70,6 +70,30 @@
       this.budget = 4000;
       this.lastStats = null;
     }
+    // Restore ordering and eviction history only. Schemas, permissions and costs
+    // must always come from the currently enabled registry.
+    snapshot() {
+      return {
+        loaded: [...this.loaded].map(([name, entry]) => [name, entry.used]),
+        discovered: [...this.discovered],
+        preferSelection: !!this.preferSelection,
+        clock: this.clock,
+      };
+    }
+    restore(state) {
+      if (!Array.isArray(state?.loaded) || !Array.isArray(state.discovered)) return;
+      this.clock = Number.isSafeInteger(state.clock) && state.clock >= 0 ? state.clock : 0;
+      this.preferSelection = state.preferSelection === true;
+      this.loaded.clear();
+      for (const pair of state.loaded) {
+        if (!Array.isArray(pair)) continue;
+        const [name, used] = pair;
+        const item = this.catalog.get(name);
+        if (item) this.loaded.set(name, { cost: item.cost, used: Number.isSafeInteger(used) && used >= 0 ? used : 0 });
+      }
+      this.discovered = new Set(state.discovered.filter(name => this.catalog.has(name)));
+      this.trim();
+    }
     configure(definitions, schemas, budget = 4000) {
       this.budget = Math.max(cost(DISCOVERY_SCHEMAS) + 64, Math.min(16000, Number(budget) || 4000));
       const byName = new Map(schemas.map((entry) => [entry.function.name, entry]));

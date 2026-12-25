@@ -38,24 +38,24 @@
     "commands": [
       {
         "command": "cibyp.agent.focus",
-        "title": "CIBYP: 打开 Agent",
+        "title": "%ext.codeoss.pkg.focus%",
         "icon": "$(sparkle)"
       },
       {
         "command": "cibyp.agent.explain",
-        "title": "CIBYP: 解释选中代码"
+        "title": "%ext.codeoss.pkg.explain%"
       },
       {
         "command": "cibyp.agent.refactor",
-        "title": "CIBYP: 重构选中代码"
+        "title": "%ext.codeoss.pkg.refactor%"
       },
       {
         "command": "cibyp.agent.review",
-        "title": "CIBYP: 审查工作区变更"
+        "title": "%ext.codeoss.pkg.review%"
       },
       {
         "command": "cibyp.agent.settings",
-        "title": "CIBYP: 模型与预算设置"
+        "title": "%ext.codeoss.pkg.settings%"
       }
     ],
     "menus": {

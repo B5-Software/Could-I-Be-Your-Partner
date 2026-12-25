@@ -60,7 +60,7 @@
     const statusEl = document.getElementById('trng-port-status');
     if (!sel) return;
     const current = sel.value;
-    sel.innerHTML = '<option value="">选择串口...</option>';
+    sel.innerHTML = t('js.43entropysettings.e6dd24aa');
 
     if (result.ok && Array.isArray(result.ports)) {
       result.ports.forEach(p => {
@@ -71,16 +71,16 @@
       });
       if (current) sel.value = current;
       if (statusEl && showStatus) {
-        statusEl.textContent = result.ports.length > 0 ? `发现 ${result.ports.length} 个串口` : '未检测到串口';
+        statusEl.textContent = result.ports.length > 0 ? t('js.43entropysettings.a2c6a267', { p0: result.ports.length }) : t('js.43entropysettings.909d5bd0');
         statusEl.className = 'setting-hint';
       }
       sel.disabled = false;
       return;
     }
 
-    const errMsg = result?.error || '串口列表获取失败';
+    const errMsg = result?.error || t('js.43entropysettings.7759f379');
     if (statusEl && showStatus) {
-      statusEl.textContent = errMsg.includes('serialport') ? 'serialport 未安装，请先安装依赖' : `串口列表失败: ${errMsg}`;
+      statusEl.textContent = errMsg.includes('serialport') ? t('js.43entropysettings.a581fa26') : t('js.43entropysettings.8e3b707f', { p0: errMsg });
       statusEl.className = 'setting-hint warning';
     }
     sel.disabled = true;
@@ -92,14 +92,14 @@
 
   document.getElementById('btn-trng-test')?.addEventListener('click', async () => {
     const el = document.getElementById('trng-test-result');
-    if (el) el.textContent = '正在测试...';
+    if (el) el.textContent = t('js.43entropysettings.2360a4d1');
     const result = await window.api.trngTest();
     if (el) {
       if (result.ok) {
         const r = result.result;
         const _lang3 = (typeof i18nGetLanguage === 'function' ? i18nGetLanguage() : 'zh-CN');
         const _isZh3 = (_lang3 === 'zh-CN');
-        el.textContent = `${_isZh3 ? '连接成功! 抽到: ' : 'Connected! Drew: '}${r.name}${r.orientation === 'reversed' ? ' (Reversed)' : ' (Upright)'} - ${r.entropySource}`;
+        el.textContent = `${_isZh3 ? t('js.43entropysettings.22a6663a') : 'Connected! Drew: '}${r.name}${r.orientation === 'reversed' ? ' (Reversed)' : ' (Upright)'} - ${r.entropySource}`;
         el.className = 'setting-hint success';
         window.dispatchEvent(new CustomEvent('cibyp:entropy-sample', {
           detail: {
@@ -110,7 +110,7 @@
           },
         }));
       } else {
-        el.textContent = `连接失败: ${result.error}`;
+        el.textContent = t('js.43entropysettings.11939106', { p0: result.error });
         el.className = 'setting-hint warning';
         window.dispatchEvent(new CustomEvent('cibyp:entropy-sample', {
           detail: {

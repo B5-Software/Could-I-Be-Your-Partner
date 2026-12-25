@@ -293,12 +293,12 @@
     // Damage
     dealDamage(source, target, amount = 1) {
       target.hp -= amount;
-      this.log(t('game.sanguosha.logDamage', '{name} 受到 {amount} 点伤害 (HP: {hp}/{maxHp})', { name: target.hero.name, amount, hp: target.hp, maxHp: target.maxHp }), 'damage');
+      this.log(t('game.sanguosha.logDamage', { name: target.hero.name, amount, hp: target.hp, maxHp: target.maxHp }), 'damage');
 
       // Jianxiong (曹操 skill)
       if (target.hero.skillFn === 'jianxiong' && source && source.lastPlayedCard) {
         target.hand.push({ ...source.lastPlayedCard, id: Date.now() + Math.random() });
-        this.log(t('game.sanguosha.logJianxiong', '{name} 发动【奸雄】获得造成伤害的牌', { name: target.hero.name }), 'action');
+        this.log(t('game.sanguosha.logJianxiong', { name: target.hero.name }), 'action');
       }
 
       // Fankui (司马懿 skill)
@@ -306,7 +306,7 @@
         const stolen = source.hand.splice(Math.floor(gameRng() * source.hand.length), 1)[0];
         if (stolen) {
           target.hand.push(stolen);
-          this.log(t('game.sanguosha.logFankui', '{name} 发动【反馈】获得 {source} 一张牌', { name: target.hero.name, source: source.hero.name }), 'action');
+          this.log(t('game.sanguosha.logFankui', { name: target.hero.name, source: source.hero.name }), 'action');
         }
       }
 
@@ -326,24 +326,24 @@
         this.removeCardFromHand(player, taoCard.id);
         this.discardCard(taoCard);
         player.hp = 1;
-        this.log(t('game.sanguosha.logTaoSelf', '{name} 使用桃自救 (HP: 1)', { name: player.hero.name }), 'heal');
+        this.log(t('game.sanguosha.logTaoSelf', { name: player.hero.name }), 'heal');
       } else if (redCard && jijiu) {
         this.removeCardFromHand(player, redCard.id);
         this.discardCard(redCard);
         player.hp = 1;
-        this.log(t('game.sanguosha.logJijiuSelf', '{name} 发动【急救】自救 (HP: 1)', { name: player.hero.name }), 'heal');
+        this.log(t('game.sanguosha.logJijiuSelf', { name: player.hero.name }), 'heal');
       } else {
         // Player dies
         player.alive = false;
         player.hp = 0;
-        this.log(t('game.sanguosha.logDead', '{name}({role}) 阵亡！', { name: player.hero.name, role: ROLE_NAMES[player.role] }), 'damage');
+        this.log(t('game.sanguosha.logDead', { name: player.hero.name, role: ROLE_NAMES[player.role] }), 'damage');
 
         // Reward/punishment
         if (player.role === 'fanzei' && source) {
           // Killer draws 3 cards
           const reward = this.drawCards(3);
           source.hand.push(...reward);
-          this.log(t('game.sanguosha.logKillFanzei', '{name} 击杀反贼，摸3张牌', { name: source.hero.name }), 'action');
+          this.log(t('game.sanguosha.logKillFanzei', { name: source.hero.name }), 'action');
         }
         if (player.role === 'zhongchen' && source && source.role === 'zhugong') {
           // Zhugong kills zhongchen: discard all
@@ -352,7 +352,7 @@
           for (const slot of Object.keys(source.equip)) {
             if (source.equip[slot]) { this.discardCard(source.equip[slot]); source.equip[slot] = null; }
           }
-          this.log(t('game.sanguosha.logKillZhongchen', '{name} 误杀忠臣，弃置所有牌', { name: source.hero.name }), 'damage');
+          this.log(t('game.sanguosha.logKillZhongchen', { name: source.hero.name }), 'damage');
         }
 
         this.checkGameOver();
@@ -368,22 +368,22 @@
         if (alive.length === 1 && alive[0].role === 'neijian') {
           this.gameOver = true;
           this.winner = 'neijian';
-          this.log(t('game.sanguosha.neijianWin', '游戏结束！内奸获胜！'));
+          this.log(t('game.sanguosha.neijianWin'));
         } else {
           this.gameOver = true;
           this.winner = 'fanzei';
-          this.log(t('game.sanguosha.fanzeiWin', '游戏结束！反贼获胜！'));
+          this.log(t('game.sanguosha.fanzeiWin'));
         }
       } else if (!alive.some(p => p.role === 'fanzei') && !alive.some(p => p.role === 'neijian')) {
         this.gameOver = true;
         this.winner = 'zhugong';
-        this.log(t('game.sanguosha.zhugongWin', '游戏结束！主公与忠臣获胜！'));
+        this.log(t('game.sanguosha.zhugongWin'));
       }
     }
 
     heal(player, amount = 1) {
       player.hp = Math.min(player.hp + amount, player.maxHp);
-      this.log(t('game.sanguosha.logHeal', '{name} 回复 {amount} 点体力 (HP: {hp}/{maxHp})', { name: player.hero.name, amount, hp: player.hp, maxHp: player.maxHp }), 'heal');
+      this.log(t('game.sanguosha.logHeal', { name: player.hero.name, amount, hp: player.hp, maxHp: player.maxHp }), 'heal');
     }
 
     equipCard(player, card) {
@@ -394,7 +394,7 @@
         this.discardCard(player.equip[slot]);
       }
       player.equip[slot] = card;
-      this.log(t('game.sanguosha.logEquip', '{name} 装备了 {card}', { name: player.hero.name, card: card.name }), 'action');
+      this.log(t('game.sanguosha.logEquip', { name: player.hero.name, card: card.name }), 'action');
     }
 
     // ===== AI Decision Making (LLM-powered) =====
@@ -786,7 +786,7 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
       switch (card.key) {
         case 'sha': {
           player.shaUsedThisTurn = true;
-          this.log(t('game.sanguosha.logUseSha', '{name} 对 {target} 使用了【杀】', { name: player.hero.name, target: target.hero.name }), 'action');
+          this.log(t('game.sanguosha.logUseSha', { name: player.hero.name, target: target.hero.name }), 'action');
           renderPlayPile([card]);
 
           const needShan = player.hero.skillFn === 'wushuang' ? 2 : 1;
@@ -795,7 +795,7 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
           for (let i = 0; i < needShan; i++) {
             let shanCard = null;
             if (target.isHuman) {
-              shanCard = await this.waitForHumanResponse('shan', target, t('game.sanguosha.promptSha', '{name} 对你使用了【杀】，是否使用闪？', { name: player.hero.name }));
+              shanCard = await this.waitForHumanResponse('shan', target, t('game.sanguosha.promptSha', { name: player.hero.name }));
             } else {
               shanCard = await this.aiRespondSha(target);
             }
@@ -803,14 +803,14 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
               this.removeCardFromHand(target, shanCard.id);
               this.discardCard(shanCard);
               blocked++;
-              this.log(t('game.sanguosha.logUseShan', '{name} 使用了闪', { name: target.hero.name }), 'action');
+              this.log(t('game.sanguosha.logUseShan', { name: target.hero.name }), 'action');
             } else {
               break;
             }
           }
 
           if (blocked >= needShan) {
-            this.log(t('game.sanguosha.logDodge', '{name} 成功闪避', { name: target.hero.name }), 'action');
+            this.log(t('game.sanguosha.logDodge', { name: target.hero.name }), 'action');
           } else {
             let dmg = 1;
             if (player.hero.skillFn === 'luoyi' && player.luoyiActive) dmg += 1;
@@ -820,7 +820,7 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
           break;
         }
         case 'shan':
-          this.log(t('game.sanguosha.logUseShan', '{name} 使用了闪', { name: player.hero.name }), 'action');
+          this.log(t('game.sanguosha.logUseShan', { name: player.hero.name }), 'action');
           this.discardCard(card);
           break;
         case 'tao':
@@ -828,21 +828,21 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
           this.discardCard(card);
           break;
         case 'wuzhongshengyou': {
-          this.log(t('game.sanguosha.logWuzhong', '{name} 使用了【无中生有】', { name: player.hero.name }), 'action');
+          this.log(t('game.sanguosha.logWuzhong', { name: player.hero.name }), 'action');
           const drawn = this.drawCards(2);
           player.hand.push(...drawn);
           this.discardCard(card);
           break;
         }
         case 'juedou': {
-          this.log(t('game.sanguosha.logJuedou', '{name} 对 {target} 发起【决斗】', { name: player.hero.name, target: target.hero.name }), 'action');
+          this.log(t('game.sanguosha.logJuedou', { name: player.hero.name, target: target.hero.name }), 'action');
           renderPlayPile([card]);
           let attacker = target, defender = player;
           let resolved = false;
           while (!resolved) {
             let resp;
             if (attacker.isHuman) {
-              resp = await this.waitForHumanResponse('sha_duel', attacker, t('game.sanguosha.promptDuel', '决斗中，请出杀或放弃'));
+              resp = await this.waitForHumanResponse('sha_duel', attacker, t('game.sanguosha.promptDuel'));
             } else {
               resp = await this.aiRespondShan(attacker);
             }
@@ -860,19 +860,19 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
         }
         case 'guohechaiqiao': {
           if (!target) break;
-          this.log(t('game.sanguosha.logGuohe', '{name} 对 {target} 使用【过河拆桥】', { name: player.hero.name, target: target.hero.name }), 'action');
+          this.log(t('game.sanguosha.logGuohe', { name: player.hero.name, target: target.hero.name }), 'action');
           // Remove a random card from target
           if (target.hand.length > 0) {
             const removed = target.hand.splice(Math.floor(gameRng() * target.hand.length), 1)[0];
             this.discardCard(removed);
-            this.log(t('game.sanguosha.logGuoheHand', '拆掉了 {name} 的一张手牌', { name: target.hero.name }), 'action');
+            this.log(t('game.sanguosha.logGuoheHand', { name: target.hero.name }), 'action');
           } else {
             const equipSlots = Object.entries(target.equip).filter(([k, v]) => v);
             if (equipSlots.length > 0) {
               const [slot, equipCard] = equipSlots[Math.floor(gameRng() * equipSlots.length)];
               target.equip[slot] = null;
               this.discardCard(equipCard);
-              this.log(t('game.sanguosha.logGuoheEquip', '拆掉了 {name} 的 {card}', { name: target.hero.name, card: equipCard.name }), 'action');
+              this.log(t('game.sanguosha.logGuoheEquip', { name: target.hero.name, card: equipCard.name }), 'action');
             }
           }
           this.discardCard(card);
@@ -880,29 +880,29 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
         }
         case 'shunshouqianyang': {
           if (!target) break;
-          this.log(t('game.sanguosha.logShunshou', '{name} 对 {target} 使用【顺手牵羊】', { name: player.hero.name, target: target.hero.name }), 'action');
+          this.log(t('game.sanguosha.logShunshou', { name: player.hero.name, target: target.hero.name }), 'action');
           if (target.hand.length > 0) {
             const stolen = target.hand.splice(Math.floor(gameRng() * target.hand.length), 1)[0];
             player.hand.push(stolen);
-            this.log(t('game.sanguosha.logStealHand', '偷走了 {name} 的一张手牌', { name: target.hero.name }), 'action');
+            this.log(t('game.sanguosha.logStealHand', { name: target.hero.name }), 'action');
           }
           this.discardCard(card);
           break;
         }
         case 'nanmanruqin': {
-          this.log(t('game.sanguosha.logNanman', '{name} 使用了【南蛮入侵】', { name: player.hero.name }), 'action');
+          this.log(t('game.sanguosha.logNanman', { name: player.hero.name }), 'action');
           renderPlayPile([card]);
           for (const p of this.otherAlivePlayers(player.index)) {
             let resp;
             if (p.isHuman) {
-              resp = await this.waitForHumanResponse('sha_defend', p, t('game.sanguosha.promptNanman', '南蛮入侵！请出杀或受到伤害'));
+              resp = await this.waitForHumanResponse('sha_defend', p, t('game.sanguosha.promptNanman'));
             } else {
               resp = p.hand.find(c => c.key === 'sha');
             }
             if (resp) {
               this.removeCardFromHand(p, resp.id);
               this.discardCard(resp);
-              this.log(t('game.sanguosha.logDefendSha', '{name} 出杀闪避', { name: p.hero.name }), 'action');
+              this.log(t('game.sanguosha.logDefendSha', { name: p.hero.name }), 'action');
             } else {
               this.dealDamage(player, p);
             }
@@ -911,19 +911,19 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
           break;
         }
         case 'wanjianqifa': {
-          this.log(t('game.sanguosha.logWanjian', '{name} 使用了【万箭齐发】', { name: player.hero.name }), 'action');
+          this.log(t('game.sanguosha.logWanjian', { name: player.hero.name }), 'action');
           renderPlayPile([card]);
           for (const p of this.otherAlivePlayers(player.index)) {
             let resp;
             if (p.isHuman) {
-              resp = await this.waitForHumanResponse('shan', p, t('game.sanguosha.promptWanjian', '万箭齐发！请出闪或受到伤害'));
+              resp = await this.waitForHumanResponse('shan', p, t('game.sanguosha.promptWanjian'));
             } else {
               resp = await this.aiRespondSha(p);
             }
             if (resp) {
               this.removeCardFromHand(p, resp.id);
               this.discardCard(resp);
-              this.log(t('game.sanguosha.logDefendShan', '{name} 使用闪闪避', { name: p.hero.name }), 'action');
+              this.log(t('game.sanguosha.logDefendShan', { name: p.hero.name }), 'action');
             } else {
               this.dealDamage(player, p);
             }
@@ -932,7 +932,7 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
           break;
         }
         case 'taoyuanjieyi': {
-          this.log(t('game.sanguosha.logTaoyuan', '{name} 使用了【桃园结义】', { name: player.hero.name }), 'action');
+          this.log(t('game.sanguosha.logTaoyuan', { name: player.hero.name }), 'action');
           for (const p of this.alivePlayers()) {
             if (p.hp < p.maxHp) this.heal(p, 1);
           }
@@ -958,11 +958,11 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
       player.shaUsedThisTurn = false;
       player.luoyiActive = false;
 
-      this.log(t('game.sanguosha.logTurnStart', '━━━ {name} 的回合 ━━━', { name: player.hero.name }));
+      this.log(t('game.sanguosha.logTurnStart', { name: player.hero.name }));
 
       // Phase 0: 准备阶段
       this.phase = 0;
-      showPhaseBanner(t('game.sanguosha.phasePrepareStage', '准备阶段') + ' - ' + player.hero.name);
+      showPhaseBanner(t('game.sanguosha.phasePrepareStage') + ' - ' + player.hero.name);
       await delay(600);
 
       // Phase 1: 判定阶段
@@ -990,10 +990,10 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
           for (const c of bottom) this.deck.unshift(c);
           for (const c of [...top].reverse()) this.deck.push(c);
         }
-        this.log(t('game.sanguosha.logGuanxing', '{name} 发动【观星】整理了牌堆', { name: player.hero.name }), 'action');
+        this.log(t('game.sanguosha.logGuanxing', { name: player.hero.name }), 'action');
         const drawn2 = this.drawCards(2);
         player.hand.push(...drawn2);
-        this.log(t('game.sanguosha.logDrawCards', '{name} 摸了 2 张牌', { name: player.hero.name }), 'action');
+        this.log(t('game.sanguosha.logDrawCards', { name: player.hero.name }), 'action');
       } else {
         let drawCount = 2;
         if (player.hero.skillFn === 'luoyi') {
@@ -1002,12 +1002,12 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
           } else if (player.hand.filter(c => c.key === 'sha').length > 0) {
             drawCount = 1;
             player.luoyiActive = true;
-            this.log(t('game.sanguosha.logLuoyi', '{name} 发动【裸衣】少摸一张牌', { name: player.hero.name }), 'action');
+            this.log(t('game.sanguosha.logLuoyi', { name: player.hero.name }), 'action');
           }
         }
         const drawn = this.drawCards(drawCount);
         player.hand.push(...drawn);
-        this.log(t('game.sanguosha.logDrawN', '{name} 摸了 {count} 张牌', { name: player.hero.name, count: drawCount }), 'action');
+        this.log(t('game.sanguosha.logDrawN', { name: player.hero.name, count: drawCount }), 'action');
       }
       renderAll();
 
@@ -1082,7 +1082,7 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
             }
             const drawn = this.drawCards(action.cards.length);
             player.hand.push(...drawn);
-            this.log(t('game.sanguosha.logZhiheng', '{name} 发动【制衡】弃 {discard} 张摸 {draw} 张', { name: player.hero.name, discard: action.cards.length, draw: action.cards.length }), 'action');
+            this.log(t('game.sanguosha.logZhiheng', { name: player.hero.name, discard: action.cards.length, draw: action.cards.length }), 'action');
             renderAll();
             await delay(400);
           } else if (action.skillName === '急救') {
@@ -1091,7 +1091,7 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
             this.removeCardFromHand(player, action.card.id);
             this.discardCard(action.card);
             this.heal(player, 1);
-            this.log(t('game.sanguosha.logJijiu', '{name} 发动【急救】回复1血', { name: player.hero.name }), 'action');
+            this.log(t('game.sanguosha.logJijiu', { name: player.hero.name }), 'action');
             renderAll();
             await delay(400);
           } else if (action.skillName === '离间') {
@@ -1107,7 +1107,7 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
           if (!player.hand.find(c => c.id === action.card.id)) continue;
           if (player.shaUsedThisTurn) continue;
           if (!action.target?.alive || !this.isInRange(player, action.target)) continue;
-          this.log(t('game.sanguosha.logSkillSha', '{name} 发动【{skill}】将《{card}》当杀使用', { name: player.hero.name, skill: action.skillName, card: action.card.name }), 'action');
+          this.log(t('game.sanguosha.logSkillSha', { name: player.hero.name, skill: action.skillName, card: action.card.name }), 'action');
           this.removeCardFromHand(player, action.card.id);
           this.discardPile.push(action.card);
           const vsha = { ...action.card, id: Date.now() + Math.random(), key: 'sha', name: `杀(${action.skillName})`, cssClass: 'sg-card-type-sha' };
@@ -1128,7 +1128,7 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
     }
 
     async humanDiscardPhase(player, count) {
-      this.log(t('game.sanguosha.pleaseDiscardN', '请弃 {count} 张牌', { count }));
+      this.log(t('game.sanguosha.pleaseDiscardN', { count }));
       return new Promise((resolve) => {
         this.humanDiscardResolve = resolve;
         this.discardCount = count;
@@ -1166,35 +1166,35 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
 
       // Validation — response-only cards
       if (card.key === 'shan') {
-        this.log(t('game.sanguosha.errShanActive', '【闪】只能在被攻击时使用，不能在出牌阶段主动打出'));
+        this.log(t('game.sanguosha.errShanActive'));
         return;
       }
       if (card.key === 'wuxiekeji') {
-        this.log(t('game.sanguosha.errWuxieActive', '【无懈可击】只能在锦囊牌结算时使用，不能主动打出'));
+        this.log(t('game.sanguosha.errWuxieActive'));
         return;
       }
 
       // Tao can't heal if already at full HP
       if (card.key === 'tao' && player.hp >= player.maxHp) {
-        this.log(t('game.sanguosha.errTaoFullHp', 'HP 已满，无法使用【桃】'));
+        this.log(t('game.sanguosha.errTaoFullHp'));
         return;
       }
 
       // Cards that require an OTHER player as target
       if (card.key === 'juedou' || card.key === 'guohechaiqiao' || card.key === 'shunshouqianyang') {
-        if (!target) { this.log(t('game.sanguosha.errSelectTarget', '请选择目标')); return; }
-        if (target.index === player.index) { this.log(t('game.sanguosha.errNotSelfTarget', '此牌不能对自己使用')); return; }
+        if (!target) { this.log(t('game.sanguosha.errSelectTarget')); return; }
+        if (target.index === player.index) { this.log(t('game.sanguosha.errNotSelfTarget')); return; }
       }
 
       if (card.key === 'sha') {
         const canMulti = player.hero.skillFn === 'paoxiao' || (player.equip.weapon && player.equip.weapon.key === 'zhugenu');
         if (player.shaUsedThisTurn && !canMulti) {
-          this.log(t('game.sanguosha.errShaUsed', '本回合已使用过杀'));
+          this.log(t('game.sanguosha.errShaUsed'));
           return;
         }
-        if (!target) { this.log(t('game.sanguosha.errSelectTarget', '请选择目标')); return; }
-        if (target.index === player.index) { this.log(t('game.sanguosha.errShaSelf', '不能对自己使用【杀】')); return; }
-        if (!this.isInRange(player, target)) { this.log(t('game.sanguosha.errOutOfRange', '目标不在攻击范围内')); return; }
+        if (!target) { this.log(t('game.sanguosha.errSelectTarget')); return; }
+        if (target.index === player.index) { this.log(t('game.sanguosha.errShaSelf')); return; }
+        if (!this.isInRange(player, target)) { this.log(t('game.sanguosha.errOutOfRange')); return; }
       }
 
       await this.executeCard(player, card, target || player);
@@ -1227,19 +1227,19 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
 
         const render = () => {
           overlay.innerHTML = `
-            <div class="sg-guanxing-title"><i class="fa-solid fa-star"></i> ${escapeHtml(t('game.sanguosha.guanxingTitle', '观星——整理牌堆'))}</div>
-            <div class="sg-guanxing-subtitle">${escapeHtml(t('game.sanguosha.guanxingSubtitle', '点击牌可将其移至【置顶】或【置底】，第一张会最先摸到。'))}</div>
+            <div class="sg-guanxing-title"><i class="fa-solid fa-star"></i> ${escapeHtml(t('game.sanguosha.guanxingTitle'))}</div>
+            <div class="sg-guanxing-subtitle">${escapeHtml(t('game.sanguosha.guanxingSubtitle'))}</div>
             <div class="sg-guanxing-row">
               <div class="sg-guanxing-col">
-                <div class="sg-guanxing-label">${escapeHtml(t('game.sanguosha.guanxingRoom', '房内牌（点击→置顶）'))}</div>
+                <div class="sg-guanxing-label">${escapeHtml(t('game.sanguosha.guanxingRoom'))}</div>
                 <div class="sg-guanxing-cards" id="gx-bot">${botCards.map((c, i) => `<div class="sg-card ${c.cssClass||''}" data-z="bot" data-i="${i}"><span class="sg-card-suit ${SUIT_COLORS[c.suit]==='red'?'red':'black'}">${c.suit}</span><span class="sg-card-number">${c.number}</span><span class="sg-card-icon">${c.icon||''}</span><span class="sg-card-name">${c.name}</span></div>`).join('')}</div>
               </div>
               <div class="sg-guanxing-col">
-                <div class="sg-guanxing-label"><i class="fa-solid fa-arrow-up"></i> ${escapeHtml(t('game.sanguosha.guanxingTop', '置顶（次回先摸，点击取回）'))}</div>
+                <div class="sg-guanxing-label"><i class="fa-solid fa-arrow-up"></i> ${escapeHtml(t('game.sanguosha.guanxingTop'))}</div>
                 <div class="sg-guanxing-cards" id="gx-top">${topCards.map((c, i) => `<div class="sg-card ${c.cssClass||''} gx-top-card" data-z="top" data-i="${i}"><span class="sg-card-suit ${SUIT_COLORS[c.suit]==='red'?'red':'black'}">${c.suit}</span><span class="sg-card-number">${c.number}</span><span class="sg-card-icon">${c.icon||''}</span><span class="sg-card-name">${c.name}</span></div>`).join('')}</div>
               </div>
             </div>
-            <button class="sg-hero-select-btn" id="gx-confirm"><i class="fa-solid fa-check"></i> ${escapeHtml(t('ui.common.confirm', '确认'))}</button>
+            <button class="sg-hero-select-btn" id="gx-confirm"><i class="fa-solid fa-check"></i> ${escapeHtml(t('ui.common.confirm'))}</button>
           `;
 
           overlay.querySelectorAll('[data-z="bot"]').forEach(el => {
@@ -1265,18 +1265,18 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
         const prompt = document.createElement('div');
         prompt.className = 'sg-response-prompt';
         prompt.innerHTML = `
-          <div class="sg-response-text"><i class="fa-solid fa-paw"></i> ${escapeHtml(t('game.sanguosha.luoyiPrompt', '【裸衣】是否发动？'))}</div>
-          <div class="sg-response-hint">${escapeHtml(t('game.sanguosha.luoyiHint', '发动：摸取1张牌，本回合杀伤害+1'))}</div>
+          <div class="sg-response-text"><i class="fa-solid fa-paw"></i> ${escapeHtml(t('game.sanguosha.luoyiPrompt'))}</div>
+          <div class="sg-response-hint">${escapeHtml(t('game.sanguosha.luoyiHint'))}</div>
           <div style="display:flex;gap:8px;margin-top:8px;justify-content:center">
-            <button class="sg-response-pass-btn" id="luoyi-yes" style="border-color:var(--sg-accent);color:var(--sg-accent)"><i class="fa-solid fa-paw"></i> ${escapeHtml(t('game.sanguosha.useSkill', '发动'))}</button>
-            <button class="sg-response-pass-btn" id="luoyi-no"><i class="fa-solid fa-xmark"></i> ${escapeHtml(t('game.sanguosha.notUseSkill', '不发动'))}</button>
+            <button class="sg-response-pass-btn" id="luoyi-yes" style="border-color:var(--sg-accent);color:var(--sg-accent)"><i class="fa-solid fa-paw"></i> ${escapeHtml(t('game.sanguosha.useSkill'))}</button>
+            <button class="sg-response-pass-btn" id="luoyi-no"><i class="fa-solid fa-xmark"></i> ${escapeHtml(t('game.sanguosha.notUseSkill'))}</button>
           </div>
         `;
         $('game-container').appendChild(prompt);
         prompt.querySelector('#luoyi-yes').addEventListener('click', () => {
           prompt.remove();
           player.luoyiActive = true;
-          this.log(t('game.sanguosha.logLuoyiActive', '{name} 发动【裸衣】，本回合杀伤害+1', { name: player.hero.name }), 'action');
+          this.log(t('game.sanguosha.logLuoyiActive', { name: player.hero.name }), 'action');
           resolve(1);
         });
         prompt.querySelector('#luoyi-no').addEventListener('click', () => { prompt.remove(); resolve(2); });
@@ -1285,13 +1285,13 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
 
     // ===== 离间 Execution =====
     async executeLijian(source, t1, t2) {
-      this.log(t('game.sanguosha.logLijian', '{name} 发动【离间】，令 {t1} 与 {t2} 决斗', { name: source.hero.name, t1: t1.hero.name, t2: t2.hero.name }), 'action');
+      this.log(t('game.sanguosha.logLijian', { name: source.hero.name, t1: t1.hero.name, t2: t2.hero.name }), 'action');
       let attacker = t1, defender = t2;
       let resolved = false;
       while (!resolved && !this.gameOver) {
         let resp;
         if (attacker.isHuman) {
-          resp = await this.waitForHumanResponse('sha_duel', attacker, t('game.sanguosha.promptLijian', '离间！与 {name} 决斗，出杀继续', { name: defender.hero.name }));
+          resp = await this.waitForHumanResponse('sha_duel', attacker, t('game.sanguosha.promptLijian', { name: defender.hero.name }));
         } else {
           resp = await this.aiRespondShan(attacker);
         }
@@ -1348,16 +1348,16 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
       if (p.equip.horse_def)equipIcons.push(`<span class="sg-equip-icon" title="${p.equip.horse_def.name}"><i class="fa-solid fa-horse"></i></span>`);
 
       // AI players can't see role (except zhugong)
-      const roleText = p.role === 'zhugong' ? t('game.sanguosha.roleZhugong', '主公') : '？';
+      const roleText = p.role === 'zhugong' ? t('game.sanguosha.roleZhugong') : '？';
 
       slot.innerHTML = `
         <div class="sg-hero-portrait">${p.hero.icon}</div>
         <div class="sg-player-name">${p.hero.name}</div>
         <div class="sg-player-role">${roleText}</div>
         <div class="sg-hp-bar">${hpDots.join('')}</div>
-        <div class="sg-player-cards-count">${escapeHtml(t('game.sanguosha.handCount', '手牌: {count}', { count: p.hand.length }))}</div>
+        <div class="sg-player-cards-count">${escapeHtml(t('game.sanguosha.handCount', { count: p.hand.length }))}</div>
         <div class="sg-equip-icons">${equipIcons.join('')}</div>
-        ${!p.alive ? `<div style="color:var(--sg-red);font-size:11px;margin-top:2px">${escapeHtml(t('game.sanguosha.dead', '阵亡'))}</div>` : ''}
+        ${!p.alive ? `<div style="color:var(--sg-red);font-size:11px;margin-top:2px">${escapeHtml(t('game.sanguosha.dead'))}</div>` : ''}
       `;
 
       if (p.alive) {
@@ -1378,7 +1378,7 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
     const player = game.players[game.humanIndex];
     if (!player) return;
 
-    $('my-cards-count').textContent = t('game.sanguosha.handCount', '手牌: {count}', { count: player.hand.length });
+    $('my-cards-count').textContent = t('game.sanguosha.handCount', { count: player.hand.length });
 
     for (const card of player.hand) {
       const el = document.createElement('div');
@@ -1523,9 +1523,9 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
         const label = t(info.key, info.label);
         btnSkill.innerHTML = `<i class="fa-solid fa-bolt"></i> ${escapeHtml(label)}`;
         btnSkill.disabled  = !enabled || info.passive;
-        btnSkill.title     = info.passive ? t('game.sanguosha.passiveSkillHint', '被动技能，不需要手动激活') : t('game.sanguosha.activeSkillHint', '发动【{skill}】', { skill: label });
+        btnSkill.title     = info.passive ? t('game.sanguosha.passiveSkillHint') : t('game.sanguosha.activeSkillHint', { skill: label });
       } else {
-        btnSkill.innerHTML = `<i class="fa-solid fa-bolt"></i> ${escapeHtml(t('game.sanguosha.skill', '技能'))}`;
+        btnSkill.innerHTML = `<i class="fa-solid fa-bolt"></i> ${escapeHtml(t('game.sanguosha.skill'))}`;
         btnSkill.disabled  = !enabled;
       }
     } else {
@@ -1536,7 +1536,7 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
   function enableDiscardMode(enabled, count) {
     discardMode = enabled;
     if (enabled) {
-      showPhaseBanner(t('game.sanguosha.pleaseDiscardN', '请弃 {count} 张牌', { count }));
+      showPhaseBanner(t('game.sanguosha.pleaseDiscardN', { count }));
     }
   }
 
@@ -1547,8 +1547,8 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
     responsePromptEl.className = 'sg-response-prompt';
     responsePromptEl.innerHTML = `
       <div class="sg-response-text">${escapeHtml(msg)}</div>
-      <div class="sg-response-hint">${escapeHtml(t('game.sanguosha.selectCardToRespond', '选择一张手牌进行响应'))}</div>
-      <button class="sg-response-pass-btn"><i class="fa-solid fa-xmark"></i> ${escapeHtml(t('game.sanguosha.giveUpResponse', '放弃响应'))}</button>
+      <div class="sg-response-hint">${escapeHtml(t('game.sanguosha.selectCardToRespond'))}</div>
+      <button class="sg-response-pass-btn"><i class="fa-solid fa-xmark"></i> ${escapeHtml(t('game.sanguosha.giveUpResponse'))}</button>
     `;
     responsePromptEl.querySelector('.sg-response-pass-btn').addEventListener('click', () => {
       game.humanRespond(null);
@@ -1579,21 +1579,21 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
       return;
     }
     gameOverReported = true;
-    const winnerLabel = game.winner === 'neijian' ? t('game.sanguosha.roleNeijian', '内奸')
-      : game.winner === 'fanzei' ? t('game.sanguosha.roleFanzei', '反贼')
-      : game.winner === 'zhugong' ? t('game.sanguosha.roleZhugongAndZhongchen', '主公与忠臣')
+    const winnerLabel = game.winner === 'neijian' ? t('game.sanguosha.roleNeijian')
+      : game.winner === 'fanzei' ? t('game.sanguosha.roleFanzei')
+      : game.winner === 'zhugong' ? t('game.sanguosha.roleZhugongAndZhongchen')
       : game.winner;
     if (window.sanguoshaAPI?.reportResult) {
-      window.sanguoshaAPI.reportResult(t('game.sanguosha.gameOverReport', '三国杀结束：{winner} 获胜！共进行了 {turn} 回合', { winner: winnerLabel, turn: game.turn }));
+      window.sanguoshaAPI.reportResult(t('game.sanguosha.gameOverReport', { winner: winnerLabel, turn: game.turn }));
     }
     const overlay = document.createElement('div');
     overlay.className = 'sg-game-over';
     overlay.innerHTML = `
-      <h1><i class="fa-solid fa-trophy" style="color:var(--sg-accent)"></i> ${escapeHtml(t('game.common.gameOver', '游戏结束'))}</h1>
-      <p>${escapeHtml(t('game.sanguosha.winnerWins', '{winner} 获胜！', { winner: winnerLabel }))}</p>
-      <p>${escapeHtml(t('game.sanguosha.totalTurns', '共进行了 {turn} 回合', { turn: game.turn }))}</p>
-      <button onclick="location.reload()">${escapeHtml(t('game.common.restart', '重新开始'))}</button>
-      <button onclick="window.close()" style="margin-top:8px;background:#555;color:#fff">${escapeHtml(t('game.common.close', '关闭'))}</button>
+      <h1><i class="fa-solid fa-trophy" style="color:var(--sg-accent)"></i> ${escapeHtml(t('game.common.gameOver'))}</h1>
+      <p>${escapeHtml(t('game.sanguosha.winnerWins', { winner: winnerLabel }))}</p>
+      <p>${escapeHtml(t('game.sanguosha.totalTurns', { turn: game.turn }))}</p>
+      <button onclick="location.reload()">${escapeHtml(t('game.common.restart'))}</button>
+      <button onclick="window.close()" style="margin-top:8px;background:#555;color:#fff">${escapeHtml(t('game.common.close'))}</button>
     `;
     document.body.appendChild(overlay);
   }
@@ -1605,12 +1605,12 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
 
     const title = document.createElement('div');
     title.className = 'sg-hero-select-title';
-    title.textContent = t('game.sanguosha.selectHero', '选择你的武将');
+    title.textContent = t('game.sanguosha.selectHero');
 
     const subtitle = document.createElement('div');
     subtitle.className = 'sg-hero-select-subtitle';
     const humanRoleLabel = t('game.sanguosha.role.' + humanRole, ROLE_NAMES[humanRole]);
-    subtitle.textContent = t('game.sanguosha.yourRole', '你的身份：{role}', { role: humanRoleLabel });
+    subtitle.textContent = t('game.sanguosha.yourRole', { role: humanRoleLabel });
 
     const grid = document.createElement('div');
     grid.className = 'sg-hero-grid';
@@ -1637,7 +1637,7 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
 
     const confirmBtn = document.createElement('button');
     confirmBtn.className = 'sg-hero-select-btn';
-    confirmBtn.textContent = t('game.sanguosha.confirmChoice', '确认选择');
+    confirmBtn.textContent = t('game.sanguosha.confirmChoice');
     confirmBtn.disabled = true;
     confirmBtn.addEventListener('click', () => {
       if (selectedHero) {
@@ -1696,7 +1696,7 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
 
       // Bind action buttons
       $('btn-play').addEventListener('click', async () => {
-        if (!selectedCardId) { game.log(t('game.sanguosha.errSelectCardFirst', '请先选择一张牌')); return; }
+        if (!selectedCardId) { game.log(t('game.sanguosha.errSelectCardFirst')); return; }
         const player = game.players[game.humanIndex];
         const card = player.hand.find(c => c.id === selectedCardId);
         if (!card) return;
@@ -1731,38 +1731,38 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
       $('btn-skill').addEventListener('click', async () => {
         const player = game.players[game.humanIndex];
         if (!player || !player.alive || !game.humanPlayResolve) {
-          game.log(t('game.sanguosha.errNotPlayPhase', '现在不是你的出牌阶段'));
+          game.log(t('game.sanguosha.errNotPlayPhase'));
           return;
         }
         const skill = player.hero.skillFn;
 
         // ── 制衡 (孙权): discard selected card, draw same count ─────────
         if (skill === 'zhiheng') {
-          if (!selectedCardId) { game.log(t('game.sanguosha.errSelectCardToDiscard', '请先选一张要弃置的牌（可多次使用）'), 'action'); return; }
+          if (!selectedCardId) { game.log(t('game.sanguosha.errSelectCardToDiscard'), 'action'); return; }
           const card = player.hand.find(c => c.id === selectedCardId);
           if (!card) return;
           game.removeCardFromHand(player, card.id);
           game.discardCard(card);
           const drawn = game.drawCards(1);
           player.hand.push(...drawn);
-          game.log(t('game.sanguosha.logZhihengManual', '{name} 发动【制衡】弃1摸1', { name: player.hero.name }), 'action');
+          game.log(t('game.sanguosha.logZhihengManual', { name: player.hero.name }), 'action');
           selectedCardId = null;
           renderAll();
 
         // ── 仁德 (刘备): give selected card to selected target ──────────
         } else if (skill === 'rende') {
           if (!selectedCardId || selectedTargetIdx === null) {
-            game.log(t('game.sanguosha.errRendeNeedCardTarget', '仁德：请先选一张牌和一个目标'), 'action'); return;
+            game.log(t('game.sanguosha.errRendeNeedCardTarget'), 'action'); return;
           }
           const card = player.hand.find(c => c.id === selectedCardId);
           const target = game.players[selectedTargetIdx];
           if (!card || !target?.alive || target.index === player.index) {
-            game.log(t('game.sanguosha.errInvalidTarget', '目标无效'), 'action'); return;
+            game.log(t('game.sanguosha.errInvalidTarget'), 'action'); return;
           }
           game.removeCardFromHand(player, card.id);
           target.hand.push(card);
           player.rendeParts = (player.rendeParts || 0) + 1;
-          game.log(t('game.sanguosha.logRende', '{name} 发动【仁德】将【{card}】给了 {target}（累计{count}张）', { name: player.hero.name, card: card.name, target: target.hero.name, count: player.rendeParts }), 'action');
+          game.log(t('game.sanguosha.logRende', { name: player.hero.name, card: card.name, target: target.hero.name, count: player.rendeParts }), 'action');
           if (player.rendeParts >= 2 && player.hp < player.maxHp) {
             game.heal(player, 1);
             player.rendeParts = 0;
@@ -1773,30 +1773,30 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
 
         // ── 急救 (华佗): use selected red card as tao to heal self ──────
         } else if (skill === 'jijiu') {
-          if (!selectedCardId) { game.log(t('game.sanguosha.errJijiuNeedRed', '急救：请先选一张红色牌'), 'action'); return; }
+          if (!selectedCardId) { game.log(t('game.sanguosha.errJijiuNeedRed'), 'action'); return; }
           const card = player.hand.find(c => c.id === selectedCardId);
           if (!card) return;
-          if (SUIT_COLORS[card.suit] !== 'red') { game.log(t('game.sanguosha.errJijiuRedOnly', '急救：需要选一张红色牌（♥或♦）'), 'action'); return; }
-          if (player.hp >= player.maxHp) { game.log(t('game.sanguosha.errHpFullJijiu', 'HP已满，无需急救'), 'action'); return; }
+          if (SUIT_COLORS[card.suit] !== 'red') { game.log(t('game.sanguosha.errJijiuRedOnly'), 'action'); return; }
+          if (player.hp >= player.maxHp) { game.log(t('game.sanguosha.errHpFullJijiu'), 'action'); return; }
           game.removeCardFromHand(player, card.id);
           game.discardCard(card);
           game.heal(player, 1);
-          game.log(t('game.sanguosha.logJijiu', '{name} 发动【急救】回复1血', { name: player.hero.name }), 'action');
+          game.log(t('game.sanguosha.logJijiu', { name: player.hero.name }), 'action');
           selectedCardId = null;
           renderAll();
 
         // ── 武圣 (关羽): use selected red card as sha to attack ──────────
         } else if (skill === 'wusheng') {
-          if (!selectedCardId) { game.log(t('game.sanguosha.errWushengNeedRed', '武圣：请先选一张红色牌'), 'action'); return; }
+          if (!selectedCardId) { game.log(t('game.sanguosha.errWushengNeedRed'), 'action'); return; }
           const card = player.hand.find(c => c.id === selectedCardId);
           if (!card) return;
-          if (SUIT_COLORS[card.suit] !== 'red') { game.log(t('game.sanguosha.errWushengRedOnly', '武圣：需要红色牌（♥或♦）'), 'action'); return; }
-          if (selectedTargetIdx === null) { game.log(t('game.sanguosha.errWushengNeedTarget', '武圣：请再选择一个攻击目标'), 'action'); return; }
+          if (SUIT_COLORS[card.suit] !== 'red') { game.log(t('game.sanguosha.errWushengRedOnly'), 'action'); return; }
+          if (selectedTargetIdx === null) { game.log(t('game.sanguosha.errWushengNeedTarget'), 'action'); return; }
           const target = game.players[selectedTargetIdx];
           if (!target?.alive) return;
-          if (!game.isInRange(player, target)) { game.log(t('game.sanguosha.errOutOfRange', '目标不在攻击范围内'), 'action'); return; }
+          if (!game.isInRange(player, target)) { game.log(t('game.sanguosha.errOutOfRange'), 'action'); return; }
           const canMultiW = player.equip.weapon?.key === 'zhugenu';
-          if (player.shaUsedThisTurn && !canMultiW) { game.log(t('game.sanguosha.errShaUsed', '本回合已使用过杀'), 'action'); return; }
+          if (player.shaUsedThisTurn && !canMultiW) { game.log(t('game.sanguosha.errShaUsed'), 'action'); return; }
           game.removeCardFromHand(player, card.id);
           game.discardPile.push(card);
           const vsha = { ...card, id: Date.now() + Math.random(), key: 'sha', name: `杀(武圣)`, cssClass: 'sg-card-type-sha', icon: CARD_TYPES.sha.icon };
@@ -1808,16 +1808,16 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
 
         // ── 龙胆 (赵云): use selected shan card as sha to attack ─────────
         } else if (skill === 'longdan') {
-          if (!selectedCardId) { game.log(t('game.sanguosha.errLongdanNeedShan', '龙胆：请先选一张闪'), 'action'); return; }
+          if (!selectedCardId) { game.log(t('game.sanguosha.errLongdanNeedShan'), 'action'); return; }
           const card = player.hand.find(c => c.id === selectedCardId);
-          if (!card || card.key !== 'shan') { game.log(t('game.sanguosha.errLongdanShanOnly', '龙胆当杀：需要选一张【闪】'), 'action'); return; }
-          if (selectedTargetIdx === null) { game.log(t('game.sanguosha.errLongdanNeedTarget', '龙胆：请再选择一个攻击目标'), 'action'); return; }
+          if (!card || card.key !== 'shan') { game.log(t('game.sanguosha.errLongdanShanOnly'), 'action'); return; }
+          if (selectedTargetIdx === null) { game.log(t('game.sanguosha.errLongdanNeedTarget'), 'action'); return; }
           const target = game.players[selectedTargetIdx];
           if (!target?.alive) return;
-          if (!game.isInRange(player, target)) { game.log(t('game.sanguosha.errOutOfRange', '目标不在攻击范围内'), 'action'); return; }
+          if (!game.isInRange(player, target)) { game.log(t('game.sanguosha.errOutOfRange'), 'action'); return; }
           const canMultiL = player.equip.weapon?.key === 'zhugenu';
-          if (player.shaUsedThisTurn && !canMultiL) { game.log(t('game.sanguosha.errShaUsed', '本回合已使用过杀'), 'action'); return; }
-          game.log(t('game.sanguosha.logLongdan', '{name} 发动【龙胆】将【闪】当杀使用', { name: player.hero.name }), 'action');
+          if (player.shaUsedThisTurn && !canMultiL) { game.log(t('game.sanguosha.errShaUsed'), 'action'); return; }
+          game.log(t('game.sanguosha.logLongdan', { name: player.hero.name }), 'action');
           game.removeCardFromHand(player, card.id);
           game.discardPile.push(card);
           const vshaL = { ...card, id: Date.now() + Math.random(), key: 'sha', name: `杀(龙胆)`, cssClass: 'sg-card-type-sha', icon: CARD_TYPES.sha.icon };
@@ -1831,22 +1831,22 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
         } else if (skill === 'lijian') {
           if (!game.skillState) {
             game.skillState = { skill: 'lijian', step: 1, target1: null };
-            game.log(t('game.sanguosha.lijianStep1', '【离间】第一步：点击一名目标角色（第一人）'), 'action');
+            game.log(t('game.sanguosha.lijianStep1'), 'action');
           } else if (game.skillState.skill === 'lijian' && game.skillState.step === 1) {
-            if (selectedTargetIdx === null) { game.log(t('game.sanguosha.errLijianNeedFirst', '离间：请先点选第一个目标'), 'action'); return; }
+            if (selectedTargetIdx === null) { game.log(t('game.sanguosha.errLijianNeedFirst'), 'action'); return; }
             const t1 = game.players[selectedTargetIdx];
-            if (!t1?.alive || t1.index === player.index) { game.log(t('game.sanguosha.errSelectOther', '请选择其他角色'), 'action'); return; }
+            if (!t1?.alive || t1.index === player.index) { game.log(t('game.sanguosha.errSelectOther'), 'action'); return; }
             game.skillState.target1 = t1;
             game.skillState.step = 2;
             selectedTargetIdx = null;
-            game.log(t('game.sanguosha.lijianLockedFirst', '已锁定 {name}，再点选第二名目标后再次点【离间】', { name: t1.hero.name }), 'action');
+            game.log(t('game.sanguosha.lijianLockedFirst', { name: t1.hero.name }), 'action');
             renderAll();
           } else if (game.skillState.skill === 'lijian' && game.skillState.step === 2) {
-            if (selectedTargetIdx === null) { game.log(t('game.sanguosha.errLijianNeedSecond', '离间：请先点选第二个目标'), 'action'); return; }
+            if (selectedTargetIdx === null) { game.log(t('game.sanguosha.errLijianNeedSecond'), 'action'); return; }
             const t2 = game.players[selectedTargetIdx];
             const t1 = game.skillState.target1;
             if (!t2?.alive || t2.index === player.index || t2.index === t1.index) {
-              game.log(t('game.sanguosha.errSelectDifferent', '请选择不同的角色'), 'action'); return;
+              game.log(t('game.sanguosha.errSelectDifferent'), 'action'); return;
             }
             game.skillState = null;
             selectedTargetIdx = null;
@@ -1856,7 +1856,7 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
           }
 
         } else {
-          game.log(t('game.sanguosha.passiveSkillMsg', '【{skill}】（被动技能，自动生效）', { skill: player.hero.skill }));
+          game.log(t('game.sanguosha.passiveSkillMsg', { skill: player.hero.skill }));
         }
       });
 
@@ -1871,7 +1871,7 @@ ${player.hero.skillFn === 'paoxiao' ? '(咆哮技能：可无限出杀)' : ''}
       }, 1000);
 
       // Start game
-      game.log(t('game.sanguosha.gameStart', '游戏开始！'));
+      game.log(t('game.sanguosha.gameStart'));
       game.executeTurn();
     });
   }

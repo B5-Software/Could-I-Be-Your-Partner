@@ -24,6 +24,7 @@ function createBackendDispatch({
   desktopDialogs,
   lean4Handler,
   product,
+  getTrayManaged,
 }) {
   const channels = new Set(require('../../shared/ipc-capabilities.json'));
   const ipc =
@@ -78,6 +79,7 @@ function createBackendDispatch({
     'getSessionModels',
     'selectSessionModel',
     'setSessionReasoning',
+    'setSessionApproval',
     'prepareWorkspace',
     'uploadAttachment',
   ]);
@@ -187,9 +189,10 @@ function createBackendDispatch({
     }
   }
   if (
-    storageDir &&
+    walletDirectory &&
+    existsSync(join(walletDirectory, 'allowance-monitors')) &&
     require('../services/wallet/portfolio-allowance-monitor').PortfolioAllowanceMonitor.shouldStart(
-      require('node:path').join(storageDir, 'wallet'),
+      walletDirectory,
     )
   ) {
     try {
@@ -199,9 +202,10 @@ function createBackendDispatch({
     }
   }
   if (
-    storageDir &&
+    walletDirectory &&
+    existsSync(join(walletDirectory, 'browser-control.json')) &&
     require('../services/wallet/browser-connector').WalletBrowserConnector.shouldStart(
-      require('node:path').join(storageDir, 'wallet'),
+      walletDirectory,
     )
   ) {
     void Promise.resolve()
@@ -214,7 +218,7 @@ function createBackendDispatch({
     if (!runtime.superAgentService) {
       if (!storageDir) throw Error('SUPER_STORAGE_UNAVAILABLE');
       runtime.superAgentService = new (require('../services/super-agent').SuperAgentService)({
-        directory: require('node:path').join(storageDir, 'superagent'),
+        directory: join(storageDir, 'superagent'),
         runtime,
         publish: (event) => eventBus.publish('agent:session-event', event),
       });
@@ -234,7 +238,7 @@ function createBackendDispatch({
     }
     return runtime.superAgentService;
   };
-  if (storageDir) {
+  if (storageDir && existsSync(join(storageDir, 'superagent'))) {
     try {
       getSuperAgent();
     } catch (error) {
@@ -244,9 +248,7 @@ function createBackendDispatch({
   if (
     quantDirectory &&
     (existsSync(join(quantDirectory, 'coinbase-orders.json')) ||
-      existsSync(
-        require('../services/quant/exchange-order-watch').ExchangeOrderWatch.file(quantDirectory),
-      ))
+      existsSync(join(quantDirectory, 'coinbase-order-watch.json')))
   ) {
     try {
       getQuant().exchange();
@@ -256,6 +258,7 @@ function createBackendDispatch({
   }
   if (
     quantDirectory &&
+    existsSync(join(quantDirectory, 'state.json')) &&
     require('../services/quant/base-history-recorder').BaseHistoryRecorder.shouldStart(
       quantDirectory,
     )
@@ -365,17 +368,20 @@ function createBackendDispatch({
       throw new Error('UNKNOWN_ENTROPY_ACTION');
     }
     if (method === 'wallet:request') return getWallet().request(args[0], args[1]);
-    if (method === 'snapshot')
+    if (method === 'snapshot') {
+      // A connection probe and a native window only need the owner identity,
+      // boot state and event watermark. Do not materialize every transcript.
+      const sessions = args[0]?.metadataOnly === true ? [] : runtime.listSessions();
       return {
-        sessions: runtime.listSessions(),
-        views: Object.fromEntries(
-          runtime.listSessions().map((s) => [s.key, runtime.getView(s.key)]),
-        ),
+        sessions,
+        views: Object.fromEntries(sessions.map((s) => [s.key, runtime.getView(s.key)])),
         boot: bootState?.() || { ready: true },
         platform: process.platform,
         pid: process.pid,
+        trayManaged: Boolean(getTrayManaged?.()),
         features: { quant: true },
       };
+    }
     if (method === 'settings:catalog')
       return require('./settings-catalog').settingsCatalog(await runtime.getSettings());
     if (method === 'chat:appearance') {

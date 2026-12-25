@@ -13,9 +13,9 @@
         // 仅处理属于当前会话的重试事件，避免其他模式会话的重试气泡串进来
         if (info.sessionKey && info.sessionKey !== ag.sessionKey) return;
         const kind = info.kind || 'unknown';
-        const delayTxt = info.delayMs ? `，${Math.round(info.delayMs / 100) / 10}s 后重试` : '';
+        const delayTxt = info.delayMs ? t('js.08codeagentstreams.40f48647', { p0: Math.round(info.delayMs / 100) / 10 }) : '';
         const reasonTxt = info.reason ? `（${info.reason}）` : '';
-        ag.onMessage('system', `LLM 请求失败（${kind}），第 ${info.attempt || 1} 次重试${delayTxt}${reasonTxt}`);
+        ag.onMessage('system', t('js.08codeagentstreams.dbe03599', { p0: kind, p1: info.attempt || 1, p2: delayTxt, p3: reasonTxt }));
       });
     }
     if (window.api.onStreamChunk && !ag._streamChunkUnsub) {
@@ -107,7 +107,7 @@
         } else if (type === 'present-file' && sessionManager) {
           const session = sessionManager.getByAgent(ag);
           if (session) sessionManager.bufferUiEvent(session, { type: 'present-file', data });
-          sendAppNotification('present', 'Agent 向您呈递文件', data?.title || data?.filename || '请查看文件内容');
+          sendAppNotification('present', t('js.02agentcallbacks.5cf7faa4'), data?.title || data?.filename || t('js.02agentcallbacks.8c450424'));
         }
         return;
       }
@@ -231,7 +231,7 @@
           break;
         case 'present-file':
           addFilePresentCard(data);
-          sendAppNotification('present', 'Agent 向您呈递文件', data?.title || data?.filename || '请查看文件内容');
+          sendAppNotification('present', t('js.02agentcallbacks.5cf7faa4'), data?.title || data?.filename || t('js.02agentcallbacks.8c450424'));
           break;
       }
     };

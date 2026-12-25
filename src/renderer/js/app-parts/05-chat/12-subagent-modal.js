@@ -60,7 +60,7 @@
       const ctxColor = ctxPct >= 95 ? 'var(--danger, #e74c3c)' : (ctxPct >= 80 ? 'var(--warning, #f39c12)' : 'var(--accent)');
       const isRunning = liveRec?.status === 'running' || (!liveRec?.endTime);
       const bodyHtml = messages.length === 0
-        ? '<div class="sub-agent-modal-empty">暂无消息记录（子代理可能仍在初始化）</div>'
+        ? t('js.12subagentmodal.7bff17fc')
         : messages.map(m => renderSubAgentMessage(m)).join('');
 
       // 首次渲染：构建整个模态框结构
@@ -71,16 +71,16 @@
           <div class="sub-agent-modal-header">
             <div class="sub-agent-modal-title">
               <i class="fa-solid fa-robot"></i>
-              <span>子代理详情</span>
+              <span>${t('js.12subagentmodal.2e35b805')}</span>
               <span class="sub-agent-modal-running"></span>
               <span class="sub-agent-modal-tarot"></span>
             </div>
             <div class="sub-agent-modal-stats"></div>
-            <button class="btn-icon sub-agent-modal-close" title="关闭"><i class="fa-solid fa-xmark"></i></button>
+            <button class="btn-icon sub-agent-modal-close" title="${t('ui.common.close')}"><i class="fa-solid fa-xmark"></i></button>
           </div>
           <div class="sub-agent-modal-task"></div>
           <div class="sub-agent-modal-context" style="padding:8px 18px;border-bottom:1px solid var(--border);background:var(--bg-tertiary, var(--bg-secondary));font-size:12px;color:var(--text-secondary);display:flex;align-items:center;gap:10px;flex-shrink:0">
-            <span><i class="fa-solid fa-window-maximize" style="color:var(--accent)"></i> 上下文窗口</span>
+            <span><i class="fa-solid fa-window-maximize" style="color:var(--accent)"></i> ${t('ui.frontend.contextLabel')}</span>
             <div style="flex:1;height:6px;background:var(--bg-primary);border-radius:3px;overflow:hidden;border:1px solid var(--border)">
               <div class="ctx-progress-bar" style="height:100%;width:0%;background:var(--accent);transition:width 0.3s"></div>
             </div>
@@ -100,17 +100,17 @@
 
       // 更新统计区（无论首次还是后续）
       const runningEl = modal.querySelector('.sub-agent-modal-running');
-      if (runningEl) runningEl.innerHTML = isRunning ? '<i class="fa-solid fa-circle-notch fa-spin"></i> 运行中' : '';
+      if (runningEl) runningEl.innerHTML = isRunning ? t('js.12subagentmodal.a8785d37') : '';
       const tarotEl = modal.querySelector('.sub-agent-modal-tarot');
-      if (tarotEl) tarotEl.innerHTML = liveRec?.tarot ? `命运之牌: ${escapeHtml(liveRec.tarot.name)}${liveRec.tarot.isReversed ? '(逆位)' : '(正位)'}` : '';
+      if (tarotEl) tarotEl.innerHTML = liveRec?.tarot ? `${t('js.12subagentmodal.a5144647')}${escapeHtml(liveRec.tarot.name)}${liveRec.tarot.isReversed ? t('js.02agentcallbacks.fa663a6a') : t('js.02agentcallbacks.3c5a55bf')}` : '';
 
       const statsEl = modal.querySelector('.sub-agent-modal-stats');
       if (statsEl) statsEl.innerHTML = `
         <span><i class="fa-regular fa-clock"></i> ${fmtDur(liveRec ? ((liveRec.endTime || Date.now()) - liveRec.startTime) : 0)}</span>
-        <span><i class="fa-solid fa-rotate"></i> ${liveRec?.iterations || 0} 轮</span>
-        <span><i class="fa-solid fa-wrench"></i> ${liveRec?.toolUseCount || 0} 次工具</span>
-        <span><i class="fa-solid fa-coins"></i> 输入 ${fmtTok(usage.prompt)} / 输出 ${fmtTok(usage.completion)} / 共 ${fmtTok(usage.total)}</span>
-        ${usage.cached > 0 ? `<span><i class="fa-solid fa-bolt"></i> 缓存命中 ${fmtTok(usage.cached)}</span>` : ''}`;
+        <span><i class="fa-solid fa-rotate"></i> ${liveRec?.iterations || 0} ${t('js.12subagentmodal.f8880e7f')}</span>
+        <span><i class="fa-solid fa-wrench"></i> ${liveRec?.toolUseCount || 0} ${t('js.12subagentmodal.02acc3b1')}</span>
+        <span><i class="fa-solid fa-coins"></i> ${t('v3.bridge.e8850440')} ${fmtTok(usage.prompt)} / ${t('v3.bridge.ded698ae')} ${fmtTok(usage.completion)} / ${t('js.12subagentmodal.3b6ef811')} ${fmtTok(usage.total)}</span>
+        ${usage.cached > 0 ? `<span><i class="fa-solid fa-bolt"></i> ${t('js.12subagentmodal.6b6d3e87')} ${fmtTok(usage.cached)}</span>` : ''}`;
 
       const taskEl = modal.querySelector('.sub-agent-modal-task');
       if (taskEl) taskEl.textContent = liveRec?.task || liveCardRec?.el?.dataset?.subAgentId || '';
@@ -120,7 +120,7 @@
       const pctEl = modal.querySelector('.ctx-pct');
       if (pctEl) { pctEl.textContent = `${ctxPct}%`; pctEl.style.color = ctxColor; }
       const tokEl = modal.querySelector('.ctx-tokens');
-      if (tokEl) tokEl.textContent = `${fmtTok(totalOcc)} / ${fmtTok(effectiveMaxCtx)} (含预留${fmtTok(maxResp)})`;
+      if (tokEl) tokEl.textContent = t('js.12subagentmodal.e8a1ef45', { p0: fmtTok(totalOcc), p1: fmtTok(effectiveMaxCtx), p2: fmtTok(maxResp) });
 
       // 自动滚动到底部（如果有新消息）
       const body = modal.querySelector('.sub-agent-modal-body');
@@ -180,7 +180,7 @@
 
   function renderSubAgentMessage(m) {
     const role = m.role || 'unknown';
-    const roleLabels = { system: '系统', user: '任务', assistant: '子代理', tool: '工具结果' };
+    const roleLabels = { system: t('v3.cat.system'), user: t('html.automationeditor.3172b317'), assistant: t('ui.tui.subagentLabel'), tool: t('v3.ui.93c76f77') };
     const roleIcon = { system: 'fa-gear', user: 'fa-flag', assistant: 'fa-robot', tool: 'fa-wrench' }[role] || 'fa-message';
     // 截断 content：工具结果可能很长，限制显示长度
     let content = typeof m.content === 'string' ? m.content : (Array.isArray(m.content) ? m.content.map(c => typeof c === 'string' ? c : (c?.text || '')).join('') : '');
@@ -204,15 +204,15 @@
           argsStr = argsStr.substring(0, MAX_ARGS);
           argsTruncated = true;
         }
-        html += `<div class="sub-agent-msg-tc"><span class="tc-name">${escapeHtml(tc.function?.name || '')}</span><pre class="tc-args">${escapeHtml(argsStr)}${argsTruncated ? '\n…(已截断)' : ''}</pre></div>`;
+        html += `<div class="sub-agent-msg-tc"><span class="tc-name">${escapeHtml(tc.function?.name || '')}</span><pre class="tc-args">${escapeHtml(argsStr)}${argsTruncated ? t('js.12subagentmodal.e4c43605') : ''}</pre></div>`;
       }
       html += `</div>`;
     }
     if (content) {
-      html += `<div class="sub-agent-msg-content markdown-body">${renderMarkdown(content)}${truncated ? '<div class="sub-agent-msg-truncated">…(内容已截断，完整内容请查看工具返回)</div>' : ''}</div>`;
+      html += `<div class="sub-agent-msg-content markdown-body">${renderMarkdown(content)}${truncated ? t('js.12subagentmodal.51c6cb15') : ''}</div>`;
     }
     if (m.name) {
-      html += `<div class="sub-agent-msg-tool-name">工具: ${escapeHtml(m.name)}</div>`;
+      html += `<div class="sub-agent-msg-tool-name">${t('ui.sidebar.tools')}: ${escapeHtml(m.name)}</div>`;
     }
     html += `</div>`;
     return html;

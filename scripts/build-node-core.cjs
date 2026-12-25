@@ -12,6 +12,8 @@ const workerBuilds = ['quant/research-worker.js'].map((name) =>
     platform: 'node',
     target: 'node24',
     format: 'cjs',
+    charset: 'ascii',
+    minifyWhitespace: true,
     write: false,
     metafile: true,
     legalComments: 'eof',
@@ -19,12 +21,6 @@ const workerBuilds = ['quant/research-worker.js'].map((name) =>
 );
 const root = path.resolve(__dirname, '..'),
   out = path.resolve(process.argv[2] || path.join(root, 'dist/node-core'));
-const sources = Object.fromEntries(
-  ['i18n.js', 'i18n/en.js', 'i18n/de.js'].map((name) => [
-    path.basename(name),
-    fs.readFileSync(path.join(root, 'src/renderer/js', name), 'utf8'),
-  ]),
-);
 const framesDir = path.join(root, 'src/renderer/assets/avatar-frames');
 const frames = Object.fromEntries(
   fs
@@ -43,6 +39,8 @@ require('esbuild')
     platform: 'node',
     target: 'node24',
     format: 'cjs',
+    charset: 'ascii',
+    minifyWhitespace: true,
     external: [
       '@aws-sdk/client-s3',
       'express',
@@ -59,7 +57,6 @@ require('esbuild')
     plugins: [require('./lib/guest-tool-bundle.cjs').sdkMetadataPlugin()],
     define: {
       CIBYP_QUANT_WORKER_SOURCE: JSON.stringify(workerBuilds[0].outputFiles[0].text),
-      CIBYP_I18N_SOURCES: JSON.stringify(sources),
       CIBYP_AVATAR_FRAMES: JSON.stringify(frames),
       'import.meta.url': '__cibypNodeModuleUrl',
     },
@@ -121,7 +118,6 @@ require('esbuild')
     };
     fs.writeFileSync(path.join(out, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
     fs.copyFileSync(path.join(root, 'LICENSE'), path.join(out, 'LICENSE'));
-    fs.writeFileSync(path.join(out, 'i18n-sources.json'), JSON.stringify(sources));
     const notices = [];
     for (const name of Object.keys(result.metafile.inputs)) {
       const match = /^node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(name.replace(/\\/g, '/'));

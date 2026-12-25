@@ -25,28 +25,28 @@
   async function openAvatarStudio(role) {
     const dialog=document.createElement('dialog');
     dialog.className='avatar-studio';
-    dialog.setAttribute('aria-label','头像工坊');
+    dialog.setAttribute('aria-label',t('v3.ui.fbfbe3bc'));
     dialog.innerHTML=`
-      <header><strong><i class="fa-solid fa-wand-magic-sparkles"></i> 头像工坊</strong>
-        <button type="button" aria-label="关闭" data-close><i class="fa-solid fa-xmark"></i></button></header>
+      <header><strong><i class="fa-solid fa-wand-magic-sparkles"></i> ${t('v3.ui.fbfbe3bc')}</strong>
+        <button type="button" aria-label="${t('ui.common.close')}" data-close><i class="fa-solid fa-xmark"></i></button></header>
       <div class="studio-controls">
-        <select aria-label="应用对象" data-role><option value="ai">AI</option><option value="user">User</option><option value="babe">Babe</option></select>
-        <select aria-label="生成类型" data-kind><option value="avatar">头像</option><option value="frame">头像框</option></select>
+        <select aria-label="${t('js.04aavatarstudio.2151f7ff')}" data-role><option value="ai">AI</option><option value="user">User</option><option value="babe">Babe</option></select>
+        <select aria-label="${t('js.04aavatarstudio.503ce158')}" data-kind><option value="avatar">${t('ui.settings.labels.avatar')}</option><option value="frame">${t('v3.ui.9756ba06')}</option></select>
       </div>
       <div class="studio-compose">
         <div data-preview></div>
-        <div><textarea maxlength="2000" rows="3" placeholder="描述风格、配色和细节，例如青瓷、金线与银杏叶"></textarea>
-          <button type="button" class="btn btn-primary" data-generate>生成预览</button>
-          <small>使用设置中的生图模型，每次生成消耗生图额度。</small>
+        <div><textarea maxlength="2000" rows="3" placeholder="${t('v3.ui.d8819429')}"></textarea>
+          <button type="button" class="btn btn-primary" data-generate>${t('v3.ui.b8a3f851')}</button>
+          <small>${t('v3.ui.3689a2a1')}</small>
         </div>
       </div>
       <div class="studio-controls" data-save-row hidden>
-        <input maxlength="60" placeholder="预设名称" aria-label="预设名称"><button type="button" class="btn btn-primary" data-save>保存预设</button>
+        <input maxlength="60" placeholder="${t('v3.ui.a32b088c')}" aria-label="${t('v3.ui.a32b088c')}"><button type="button" class="btn btn-primary" data-save>${t('v3.ui.ce135198')}</button>
       </div>
       <p role="status"></p>
-      <strong>精选头像框</strong>
+      <strong>${t('v3.ui.910dc059')}</strong>
       <div class="studio-curated"></div>
-      <strong>我的预设</strong>
+      <strong>${t('v3.ui.7c663572')}</strong>
       <div class="studio-library"></div>`;
     document.body.append(dialog);
     const $=selector=>dialog.querySelector(selector);
@@ -97,28 +97,28 @@
       });
       showPreview();
       await loadAvatarFrames();
-      status.textContent='已应用到 '+target.querySelector('[value="'+selected+'"]').textContent;
+      status.textContent=t('js.04aavatarstudio.0dd92fa3')+target.querySelector('[value="'+selected+'"]').textContent;
     }
     async function refresh(){
       const items=await request('list');
       library.replaceChildren();
-      if (!items.length) library.textContent='还没有预设。生成预览后可以命名保存。';
+      if (!items.length) library.textContent=t('v3.ui.5fd41ae5');
       for(const item of items){
         const row=document.createElement('div');
         row.className='studio-item';
-        row.innerHTML='<img loading="lazy" alt=""><input maxlength="60" aria-label="预设名称"><span></span><button data-apply>应用</button><button data-rename>改名</button><button data-delete>删除</button>';
+        row.innerHTML=t('js.04aavatarstudio.c55749cc');
         const title=row.querySelector('input');
         title.value=item.name;
         row.querySelector('img').src=window.CibypAvatarSource.resolve(item.path);
-        row.querySelector('span').textContent=item.kind==='avatar'?'头像':'头像框';
+        row.querySelector('span').textContent=item.kind==='avatar'?t('ui.settings.labels.avatar'):t('v3.ui.9756ba06');
         handle(row.querySelector('[data-apply]'),()=>apply(item));
         handle(row.querySelector('[data-rename]'),async()=>{
           await request('rename',{id:item.id,name:title.value});
           await loadAvatarFrames();
-          status.textContent='预设已改名';
+          status.textContent=t('js.04aavatarstudio.e002425c');
         });
         handle(row.querySelector('[data-delete]'),async()=>{
-          if (!window.confirm('删除预设「'+title.value+'」？')) return;
+          if (!window.confirm(t('js.04aavatarstudio.72781043')+title.value+'」？')) return;
           await request('delete',{id:item.id});
           if (_frameUrls.has(item.id)) URL.revokeObjectURL(_frameUrls.get(item.id));
           _frameUrls.delete(item.id);
@@ -141,10 +141,10 @@
     }
     kind.onchange=clearDraft;
     handle($('[data-generate]'),async()=>{
-      if(!prompt.value.trim()) throw Error('请先填写画面描述');
+      if(!prompt.value.trim()) throw Error(t('v3.bridge.ee1f4892'));
       const instruction=kind.value==='avatar'?'Square profile portrait, centered subject, face fully visible within a circular crop, no letters.':'Square circular avatar frame only, intricate ornament in a ring from 70% to 98% of radius, transparent empty center and corners, no face, no text.';
       kind.disabled=true;
-      status.textContent='正在生成…';
+      status.textContent=t('js.04aavatarstudio.3885305c');
       try {
         const result=await window.avatarStudio.generate(instruction+' '+prompt.value.trim());
         if(!dialog.open) return;
@@ -153,7 +153,7 @@
         showPreview();
         $('[data-save-row]').hidden=false;
         name.value=prompt.value.trim().slice(0,24);
-        status.textContent='预览已生成，保存后可应用到任意角色。';
+        status.textContent=t('v3.ui.95cc215d');
       } finally {kind.disabled=false;}
     });
     handle($('[data-save]'),async()=>{
@@ -162,7 +162,7 @@
       clearDraft();
       await refresh();
       await loadAvatarFrames();
-      status.textContent='已保存到我的预设';
+      status.textContent=t('js.04aavatarstudio.1020dc8f');
     });
     $('[data-close]').onclick=()=>dialog.close();
     dialog.onclose=()=>dialog.remove();

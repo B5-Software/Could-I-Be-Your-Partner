@@ -144,17 +144,15 @@ class ContextManager {
     this.invalidateRealBasis();
   }
 
-  // Recall follows its admitted user turn in a Goal. Keep the provider-only
+  // Recall follows each admitted user turn, including turns outside Goal mode. Keep the provider-only
   // copy out of the transcript, checkpoint replay, undo and disk snapshots.
-  setGoalRecall(active, content, revision) {
-    if ((!active && this._hasGoalRecall) || revision !== this._recallRevision) {
+  setGoalRecall(_active, content, revision) {
+    if (revision !== this._recallRevision) {
       if (this._hasGoalRecall) this.invalidateRealBasis();
       this._goalRecall = new WeakMap();
       this._hasGoalRecall = false;
       this._recallRevision = revision;
     }
-    this.setTransientContextSource('自动记忆', active ? '' : content);
-    if (!active) return;
     const turn = this.messages.findLast(m => this._isUserTurn(m));
     if (!turn || this._goalRecall.has(turn)) return;
     if (!content) { this._goalRecall.set(turn, turn); return; }
@@ -177,6 +175,35 @@ class ContextManager {
     this._contextSources.clear();
     this._admittedSources = null;
     this.invalidateRealBasis();
+  }
+
+  addRuntimeUpdate(content, source, changedSources) {
+    // Keep the original history and tool result intact. Only annotate a fresh
+    // result or user turn, never a prefix the model has already seen.
+    const previous = this.messages.at(-1);
+    const target = previous?.metadata?.inlineTo ??
+      (previous?.role === 'tool' || this._isUserTurn(previous) ? previous.metadata?.messageId : null);
+    const inlineTo = target && target !== this._presentedTail ? target : undefined;
+    this.addMessage({
+      role: 'user', content,
+      metadata: { kind: 'context-update', source, at: Date.now(), ...(inlineTo && { inlineTo }), ...(changedSources && { changedSources }) },
+    });
+  }
+
+  _appendForRequest(result, end, memory) {
+    for (let i = 0; i < end; i++) {
+      const m = this.messages[i];
+      const target = m.metadata?.kind === 'context-update' && m.metadata.inlineTo;
+      const previous = result.at(-1);
+      if (target && previous?.metadata?.messageId === target) {
+        const note = '\n\n' + m.content;
+        const content = Array.isArray(previous.content)
+          ? [...previous.content, { type: 'text', text: note }] : previous.content + note;
+        result[result.length - 1] = { ...previous, content };
+      } else {
+        result.push(memory ? this._goalRecall.get(m) || m : m);
+      }
+    }
   }
 
   admitContextUpdates() {
@@ -205,13 +232,11 @@ class ContextManager {
     }
     const changed = [...current].filter(([name, value]) => this._admittedSources.get(name) !== value);
     if (!changed.length) return false;
-    this.addMessage({
-      role: 'user',
-      content: '【运行时上下文更新】以下是系统提供的当前状态，不是用户的新任务。'
-        + '同名来源的完整内容替代该来源先前版本；其他约束与当前任务继续有效。\n\n'
+    this.addRuntimeUpdate(
+      '【运行时状态变化，仅供参考，无需回应】同名状态以此为准。\n\n'
         + changed.map(([name, value]) => `【${name}】\n${value || '该来源已撤销，不再采用先前内容。'}`).join('\n\n'),
-      metadata: { kind: 'context-update', at: Date.now() }
-    });
+      'runtime', changed.map(([name]) => name),
+    );
     this._admittedSources = current;
     return true;
   }
@@ -339,73 +364,124 @@ class ContextManager {
   }
 
   /**
-   * 从历史会话加载消息（同时初始化上下文与历史记录）。
-   * 两个数组共享 conv.messages 的对象引用——上下文管理器后续的修改
-   * 会用 replace-not-mutate 模式替换 messages[i]，不会影响 historyMessages[i]。
-   *
-   * 注意：不恢复 summaries/compactBoundaries——历史记录是完整 transcript，
-   * 上下文管理器会在下次 agentLoop 中按需重新压缩。这样可以避免
-   * "完整 transcript + 旧摘要" 导致上下文溢出。
-   * @param {Array} messages 历史消息数组
+   * A v2 working snapshot owns its contents and ordering, including an empty
+   * context. Only the v1 migration needs to look up transcript IDs. Old files
+   * without any snapshot are imported once as an uncompressed conversation.
    */
   loadFromHistory(messages, workingState) {
-    this._goalRecall = new WeakMap();
-    this._transientSources.clear();
-    this.invalidateRealBasis();
-    const arr = Array.isArray(messages) ? messages.map(msg => ({ ...msg, metadata: { ...msg.metadata, messageId: msg.metadata?.messageId || `msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` } })) : [];
-    this.messages = arr.filter(msg => msg?.metadata?.kind !== 'context-update' && msg?.metadata?.contextExcluded !== true);
-    this._admittedSources = null;
-    this.historyMessages = arr.slice(); // 历史记录独立持有一份引用
-    this.pinnedMessages = [];
-    this.summaries = []; // 清空：上下文管理器会按需重新压缩
-    this.compactBoundaries = [];
-    this.checkpointIndexes = new Set();
-    this.prunedIndexes = new Set();
-    this.checkpointCount = 0;
-    this.compactionLock = null;
-    this.compactionState = null;
-    this._compactionInProgress = false;
-    this.toolSchemaTokens = 0;
-    if (workingState?.version === 1 && Array.isArray(workingState.entries)) {
-      const history = new Map(arr.map(m => [m.metadata.messageId, m]));
-      this.messages = workingState.entries.map(entry => entry.historyId ? history.get(entry.historyId) : entry.message).filter(m => m && typeof m.role === 'string' && m.metadata?.contextExcluded !== true);
-      this.summaries = Array.isArray(workingState.summaries) ? workingState.summaries : [];
-      this.compactBoundaries = Array.isArray(workingState.boundaries) ? workingState.boundaries : [];
-      this.checkpointCount = Number(workingState.checkpointCount) || 0;
-      this.checkpointIndexes = new Set(this.messages.flatMap((m, i) => m.metadata?.kind === 'compaction-checkpoint' ? [i] : []));
-      this.prunedIndexes = new Set((workingState.prunedIndexes || []).filter(i => Number.isInteger(i) && i >= 0 && i < this.messages.length));
-      this.pinnedMessages = (workingState.pinnedMessages || []).filter(i => Number.isInteger(i) && i >= 0 && i < this.messages.length);
-      this.compactionState = workingState.compaction?.phase === 'running' ? null : workingState.compaction || null;
-      if (workingState.systemPrompt?.role === 'system') this.systemPrompt = workingState.systemPrompt;
-      this._admittedSources = Array.isArray(workingState.admittedSources) ? new Map(workingState.admittedSources) : null;
-      this._epochCheckpoint = workingState.epochCheckpoint ?? this.checkpointCount;
+    const transcript = Array.isArray(messages) ? messages.map(msg => ({
+      ...msg,
+      metadata: { ...msg.metadata, messageId: msg.metadata?.messageId || `msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` },
+    })) : [];
+    let working;
+    if (workingState != null) {
+      if (![1, 2].includes(workingState.version ?? 1) || !Array.isArray(workingState.entries))
+        throw new Error('INVALID_WORKING_CONTEXT');
+      const legacy = workingState.version !== 2
+        ? new Map(transcript.map(m => [m.metadata.messageId, m])) : null;
+      working = workingState.entries.map(entry => {
+        const message = legacy && entry?.historyId ? legacy.get(entry.historyId) : entry?.message;
+        if (!message || typeof message.role !== 'string') throw new Error('INVALID_CONTEXT_MESSAGE');
+        return message;
+      });
+    } else {
+      working = transcript.filter(m => m.metadata.kind !== 'context-update' && m.metadata.contextExcluded !== true);
     }
+    this.clear();
+    this.historyMessages = transcript;
+    this.messages = working;
+    if (!workingState) return;
+    const indices = list => Array.isArray(list)
+      ? list.filter(i => Number.isInteger(i) && i >= 0 && i < this.messages.length) : [];
+    this.summaries = Array.isArray(workingState.summaries) ? workingState.summaries.slice() : [];
+    this.compactBoundaries = Array.isArray(workingState.boundaries) ? workingState.boundaries.slice() : [];
+    this.checkpointCount = Number(workingState.checkpointCount) || 0;
+    this.checkpointIndexes = new Set(this.messages.flatMap((m, i) => m.metadata?.kind === 'compaction-checkpoint' ? [i] : []));
+    this.prunedIndexes = new Set(indices(workingState.prunedIndexes));
+    this.pinnedMessages = indices(workingState.pinnedMessages);
+    this.compactionState = ['queued', 'running'].includes(workingState.compaction?.phase) ? null : workingState.compaction || null;
+    if (workingState.systemPrompt?.role === 'system' && typeof workingState.systemPrompt.content === 'string')
+      this.systemPrompt = { ...workingState.systemPrompt };
+    const sources = workingState.admittedSources;
+    if (Array.isArray(sources)) {
+      this._admittedSources = new Map(sources.filter(pair =>
+        Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string'));
+      this._contextSources = new Map(this._admittedSources);
+      this._contextSources.delete('系统提示');
+    }
+    this._latestSystemPrompt = this._admittedSources?.get('系统提示') ?? this.systemPrompt?.content ?? '';
+    this._epochCheckpoint = workingState.epochCheckpoint ?? this.checkpointCount;
+    this._presentedTail = workingState.presentedTail;
+    const plugin = workingState.pluginRuntime;
+    if (Array.isArray(plugin?.notes)) {
+      const anchors = new Set(this.messages.map(m => m.metadata?.messageId).filter(Boolean));
+      this.pluginRuntime = {
+        epoch: plugin.epoch, tail: plugin.tail,
+        notes: plugin.notes.filter(n => anchors.has(n?.id) && typeof n.content === 'string' && typeof n.snapshot === 'string'),
+      };
+    }
+    this.setToolSchemaTokens(workingState.toolSchemaTokens);
+    const multiplier = Number(workingState.tokenCalibration);
+    if (multiplier >= 0.5 && multiplier <= 2) this.tokenCalibration = multiplier;
+    const basis = workingState.realBasis;
+    if (Number.isInteger(basis?.msgCount) && basis.msgCount >= 0 && basis.msgCount <= this.messages.length &&
+        Number.isFinite(basis.promptTokens) && basis.promptTokens > 0 && basis.promptTokens <= 100000000 &&
+        basis.envelopeHash === this._envelopeHash()) this.realBasis = { ...basis };
   }
 
   exportWorkingState() {
-    const history = new Map(this.historyMessages.map(m => [m.metadata?.messageId, m]));
+    let pluginRuntime;
+    if (this.pluginRuntime?.notes?.length) {
+      const anchors = new Set(this.messages.map(m => m.metadata?.messageId).filter(Boolean));
+      const notes = this.pluginRuntime.notes.filter(n => anchors.has(n.id));
+      if (notes.length) pluginRuntime = { ...this.pluginRuntime, notes };
+    }
     return {
-      version: 1,
-      // Unmodified tails reference the transcript; summaries and pruned results are separate.
-      entries: this.messages.map(m => history.get(m.metadata?.messageId) === m ? { historyId: m.metadata.messageId } : { message: m }),
+      pluginRuntime,
+      version: 2,
+      // Immutable messages are shared in memory. Every persisted entry is complete.
+      entries: this.messages.map(message => ({ message })),
       summaries: this.summaries.slice(), boundaries: this.compactBoundaries.slice(),
       checkpointCount: this.checkpointCount, epochCheckpoint: this._epochCheckpoint,
       prunedIndexes: [...this.prunedIndexes], pinnedMessages: this.pinnedMessages.slice(),
       systemPrompt: this.systemPrompt, admittedSources: this._admittedSources ? [...this._admittedSources] : null,
-      compaction: this.compactionState
+      presentedTail: this._presentedTail,
+      toolSchemaTokens: this.toolSchemaTokens,
+      tokenCalibration: this.tokenCalibration,
+      // A provider-only recall or dossier cannot be restored from a disk snapshot.
+      realBasis: !this._hasGoalRecall && this.isRealBasisValid() && ![...this._transientSources.values()].some(Boolean)
+        ? { ...this.realBasis } : null,
+      compaction: ['queued', 'running'].includes(this.compactionState?.phase) ? null : this.compactionState
     };
   }
 
   removeHistoryMessages(ids, { keepHistory = false } = {}) {
     const removed = new Set(ids);
+    // Provider notes attached to a deleted tool/user must not become standalone user turns.
+    for (const { metadata } of this.messages) {
+      if (metadata?.kind === 'context-update' && metadata.inlineTo && removed.has(metadata.inlineTo))
+        removed.add(metadata.messageId);
+    }
     const inSummary = this.messages.some(m => m.metadata?.compactedIds?.some(id => removed.has(id)));
     this.historyMessages = keepHistory
       ? this.historyMessages.map(m => removed.has(m.metadata?.messageId) ? {...m, metadata: {...m.metadata, contextExcluded: true}} : m)
       : this.historyMessages.filter(m => !removed.has(m.metadata?.messageId));
     const old = this.messages, retained = [], positions = new Map();
-    let removedUpdate = false;
+    const readmit = new Set();
+    let unknownUpdate = false;
     old.forEach((message, index) => {
-      if (removed.has(message.metadata?.messageId)) { if (message.metadata?.kind === 'context-update') removedUpdate = true; return; }
+      if (removed.has(message.metadata?.messageId)) {
+        const meta = message.metadata;
+        if (meta?.kind === 'context-update') {
+          if (Array.isArray(meta.changedSources)) {
+            for (const name of meta.changedSources) readmit.add(name);
+          } else if (meta.source === 'runtime') {
+            // Older updates have no key list. Re-announce at the next tail only.
+            for (const name of this._admittedSources?.keys() || []) readmit.add(name);
+          } else if (!meta.source) unknownUpdate = true;
+        }
+        return;
+      }
       positions.set(index, retained.length); retained.push(message);
     });
     const remap = indices => new Set([...indices].filter(i => positions.has(i)).map(i => positions.get(i)));
@@ -413,7 +489,12 @@ class ContextManager {
     this.prunedIndexes = remap(this.prunedIndexes);
     this.pinnedMessages = [...remap(this.pinnedMessages)];
     this.messages = retained;
-    if (removedUpdate) this._admittedSources = null;
+    if (readmit.size && this._admittedSources) {
+      this._admittedSources = new Map(this._admittedSources);
+      for (const name of readmit) this._admittedSources.delete(name);
+    } else if (unknownUpdate && !this.messages.some(m => m.metadata?.kind === 'context-update')) {
+      this._admittedSources = null;
+    }
     if (old.length !== retained.length) this.invalidateRealBasis();
     return { ok: true, removedFromSummary: false, retainedInSummary: inSummary };
   }
@@ -551,7 +632,7 @@ class ContextManager {
     const safeAt = new Set(), pending = new Set();
     for (let i = 0; i < this.messages.length; i++) {
       const m = this.messages[i];
-      if (!pending.size && m?.role !== 'tool') safeAt.add(i);
+      if (!pending.size && m?.role !== 'tool' && !m?.metadata?.inlineTo) safeAt.add(i);
       if (m?.role === 'assistant' && Array.isArray(m.tool_calls)) {
         for (const tc of m.tool_calls) if (tc?.id) pending.add(tc.id);
       }
@@ -562,40 +643,62 @@ class ContextManager {
 
   // A user-role checkpoint, tool image or Goal reminder isn't a new human turn.
   _isUserTurn(msg) {
-    return msg?.role === 'user' && !['context-update', 'compaction-checkpoint'].includes(msg.metadata?.kind)
+    return msg?.role === 'user' && !['context-update', 'compaction-checkpoint', 'agent-message'].includes(msg.metadata?.kind)
       && (typeof msg.content === 'string' || typeof msg.metadata?.displayContent === 'string');
   }
 
-  // Prefer complete recent turns. A very long single agent run can still
-  // compact at a settled step boundary, never between parallel tool results.
-  findCompactRange(policy = this.resolvePolicy()) {
+  _hasNewContent(end, except = -1) {
+    for (let i = 0; i < end; i++) {
+      const m = this.messages[i];
+      if (i !== except && m && !['compaction-checkpoint', 'context-update'].includes(m.metadata?.kind)
+          && (m.tool_calls?.length || (typeof m.content === 'string' ? m.content.trim() : m.content))) return true;
+    }
+    return false;
+  }
+
+  // Keep a complete recent turn when possible. A previous checkpoint followed by
+  // one very long turn must still make progress at a settled tool-batch boundary.
+  findCompactRange(policy = this.resolvePolicy(), force = false) {
     const { safeAt, pending } = this._analyzeToolPairing();
-    if (pending.size) return null;
-    let tail = 0, cut = this.messages.length;
-    while (cut > 0 && tail < policy.retainTokens) {
-      const msg = this.messages[--cut];
-      tail += this.estimateMessageTokens(this._goalRecall.get(msg) || msg);
-    }
+    const n = this.messages.length;
+    if (pending.size || n < 2) return null;
+    const lastUser = this.messages.findLastIndex(m => this._isUserTurn(m));
+    const pressure = this.getTotalTokens() + this.outputReserve >= policy.thresholdTokens;
+    const sizes = this.messages.map(m => this.estimateMessageTokens(this._goalRecall.get(m) || m));
+    const total = sizes.reduce((a, b) => a + b, 0);
+    // A measured API count can disagree with our estimator. In particular a
+    // single large tool response can otherwise put the entire history in the tail.
+    const target = pressure
+      ? Math.min(policy.retainTokens, Math.ceil(total * policy.retainRatio / policy.thresholdRatio))
+      : policy.retainTokens;
+    let tail = 0, cut = n;
+    while (cut > 0 && tail < target) tail += sizes[--cut];
     while (cut > 0 && !safeAt.has(cut)) cut--;
-    if (cut <= 0) return null;
+    if (force && lastUser > 0 && safeAt.has(lastUser) && this._hasNewContent(lastUser)) {
+      if (!cut || lastUser <= cut) return { start: 0, end: lastUser };
+    }
     for (let i = cut; i > 0; i--) {
-      if (safeAt.has(i) && this._isUserTurn(this.messages[i])) return { start: 0, end: i };
+      if (safeAt.has(i) && this._isUserTurn(this.messages[i]) && this._hasNewContent(i)) return { start: 0, end: i };
     }
-    // The oldest turn alone may straddle the budget. Include its answer
-    // instead of leaving an orphan reply immediately after the checkpoint.
-    for (let i = cut + 1; i < this.messages.length; i++) {
-      if (safeAt.has(i) && this._isUserTurn(this.messages[i])) return { start: 0, end: i };
+    // On a short manual request, keep at least the most recent complete step.
+    if (!cut && force) cut = [...safeAt].at(-1) || 0;
+    if (pressure || force || cut) {
+      for (let i = cut + 1; i < n; i++) {
+        if (safeAt.has(i) && this._isUserTurn(this.messages[i]) && this._hasNewContent(i)) return { start: 0, end: i };
+      }
     }
-    return cut < this.messages.length ? { start: 0, end: cut } : null;
+    if (cut && cut < n && this._hasNewContent(cut, lastUser)) return { start: 0, end: cut };
+    // A settled tool batch can itself be larger than the entire tail budget.
+    // Only consume that final batch when it would otherwise block progress.
+    if ((pressure || (force && total > COMPACT_RETAIN_MIN_TOKENS)) && lastUser >= 0 &&
+        lastUser < n - 1 && this._hasNewContent(n, lastUser)) {
+      return { start: 0, end: n };
+    }
+    return null;
   }
 
   findForcedCompactRange() {
-    if (this.messages.length <= 2) return null;
-    const { safeAt, pending } = this._analyzeToolPairing();
-    if (pending.size) return null;
-    const lastUser = this.messages.findLastIndex(m => this._isUserTurn(m));
-    if (lastUser <= 0 || !safeAt.has(lastUser)) return null;
-    return { start: 0, end: lastUser };
+    return this.findCompactRange(this.resolvePolicy(), true);
   }
 
   /**
@@ -699,6 +802,13 @@ class ContextManager {
     return summary ? `[历史摘要]\n${summary}` : null;
   }
 
+  cancelCompaction() {
+    if (!this.compactionLock && this.compactionState?.phase !== 'queued') return;
+    this.compactionLock = null;
+    this._compactionInProgress = false;
+    this.compactionState = null;
+  }
+
   /**
    * LLM-based semantic summarization.
    * LLM 结构化语义摘要（重构版）。
@@ -714,6 +824,7 @@ class ContextManager {
    * @returns {Promise<{ok, message, summary?, fallback?, skipped?, checkpoint?}>}
    */
   async summarizeWithLLM(options = {}) {
+    // Cancellation can invalidate this transaction while the provider is pending.
     // 事务锁：同一 ContextManager 内串行，防止并发摘要互相踩踏
     if (this._compactionInProgress) {
       return { ok: false, message: '已有压缩进行中', skipped: true };
@@ -741,24 +852,19 @@ class ContextManager {
     };
     try {
       const policy = this.resolvePolicy(options.policy);
-      const budgetRange = this.findCompactRange(policy);
-      const recentTurn = options.force ? this.findForcedCompactRange() : null;
-      // Manual compaction ignores the trigger threshold, but respects the
-      // configured suffix when possible and preserves the last human turn.
-      const range = recentTurn && (!budgetRange || recentTurn.end < budgetRange.end)
-        ? recentTurn : budgetRange;
+      const range = this.findCompactRange(policy, !!options.force);
       if (!range) {
         return finish({ ok: true, message: this._analyzeToolPairing().pending.size
           ? '还有工具调用未结束，请稍后重试' : '没有可压缩的早期对话，已保留最近一轮', skipped: true });
       }
       const { start, end } = range;
       const head = this.messages.slice(start, end);
-      if (!head.some(m => m && !['compaction-checkpoint','context-update'].includes(m.metadata?.kind)
-          && (m.tool_calls?.length || (typeof m.content === 'string' ? m.content.trim() : m.content)))) {
-        return finish({ ok: true, message: '上次摘要之后没有可压缩的新内容', skipped: true });
-      }
-      summarizedCount = end - start;
-      retainedCount = this.messages.length - end;
+      // Preserve the active human request verbatim when splitting its tool loop.
+      // Its ID stays out of the checkpoint so deletion and undo remain accurate.
+      const lastUser = this.messages.findLastIndex(m => this._isUserTurn(m));
+      const resume = lastUser >= start && lastUser < end ? this.messages[lastUser] : null;
+      summarizedCount = end - start - (resume ? 1 : 0);
+      retainedCount = this.messages.length - summarizedCount;
       // Appends are safe; a reset, undo, prune or another checkpoint invalidates this prefix.
       const prefix = this.messages.slice(0, end);
       const valid = () => this.compactionLock === transaction && prefix.every((m, i) => this.messages[i] === m);
@@ -794,14 +900,14 @@ class ContextManager {
         '只输出检查点本体，不要任何前言、解释或代码围栏。'
       ].join('\n');
 
-      const headTokens = head.reduce((sum, m) => sum + this.estimateMessageTokens(m), 0);
+      const headTokens = head.reduce((sum, m) => m === resume ? sum : sum + this.estimateMessageTokens(m), 0);
       const maxRetries = Math.min(5, Math.max(0, Math.floor(Number(options.maxRetries ?? 1) || 0)));
       let summary = '';
       let lastError = null;
 
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         if (!valid()) return finish({ ok: false, skipped: true, message: '上下文已变更，已取消旧压缩结果' });
-        report('running', { summarizedCount: end - start, attempt: attempt + 1 });
+        report('running', { summarizedCount, attempt: attempt + 1 });
         let instructionForAttempt = instruction;
         if (attempt > 0) {
           instructionForAttempt += '\n\n（上一版过长。请压缩到原来一半以下，用最精简的要点，只保留接续任务所必需的事实。）';
@@ -810,11 +916,14 @@ class ContextManager {
         let result;
         try {
           result = await this.llmApi.summarizeLLM(replayMessages, {
-            max_tokens: options.maxTokens ?? 2048,
+            ...(options.maxTokens != null && { max_tokens: options.maxTokens }),
             temperature: 0.3,
             sessionKey: options.sessionKey || null,
             tools: options.tools || null,
             purpose: 'compaction',
+            minimalMode: !!options.minimalMode,
+            opencodeTransport: options.opencodeTransport,
+            autoOpencodeHeaders: options.autoOpencodeHeaders,
             // 会话级模型/变体覆盖：压缩与主请求同模型，复用暖前缀缓存
             model: options.model || null,
             poolEntryId: options.poolEntryId || null,
@@ -829,6 +938,11 @@ class ContextManager {
           result = null;
         }
         if (!valid()) return finish({ ok: false, skipped: true, message: '上下文已变更，已取消旧压缩结果' });
+        const finishReason = result?.data?.choices?.[0]?.finish_reason ?? result?.data?.stop_reason;
+        if (finishReason === 'length' || finishReason === 'max_tokens' || result?.data?.status === 'incomplete') {
+          lastError = new Error('摘要未生成完整，已保留原始上下文');
+          continue;
+        }
         const content = (result && result.ok && typeof result.content === 'string' ? result.content : '').trim();
         if (!content) {
           lastError = lastError || new Error(result && result.error ? result.error : '摘要内容为空');
@@ -849,10 +963,10 @@ class ContextManager {
         return finish({ ok: false, message: 'LLM 摘要失败：' + (lastError ? lastError.message : '摘要为空'), fallback: false, error: lastError ? lastError.message : '摘要为空' });
       }
 
-      const applied = this.applyCheckpoint(start, end, summary, { mechanical: false });
+      const applied = this.applyCheckpoint(start, end, summary, { mechanical: false, resume });
       Object.assign(this.compactBoundaries.at(-1), { summarizedCount, headTokens, summaryTokens: this.estimateTokens(summary) });
       retainedCount = this.messages.length - 1;
-      return finish({ ok: true, message: `已生成结构化检查点（压缩 ${end - start} 条消息）`, summary, checkpoint: applied });
+      return finish({ ok: true, message: `已生成结构化检查点（压缩 ${summarizedCount} 条消息）`, summary, checkpoint: applied });
     } catch (error) {
       report('error', { message: error.message || String(error), finishedAt: Date.now() });
       throw error;
@@ -878,7 +992,7 @@ class ContextManager {
         content: '以下是之前对话的摘要:\n' + this.summaries.slice(-3).join('\n---\n')
       });
     }
-    result.push(...this.messages.slice(0, end));
+    this._appendForRequest(result, end, false);
     result.push({ role: 'user', content: instruction });
     return result;
   }
@@ -895,23 +1009,26 @@ class ContextManager {
       content: `${COMPACT_CHECKPOINT_PREAMBLE}\n\n<compacted-summary>\n${text}\n</compacted-summary>`,
       metadata: {
         kind: 'compaction-checkpoint', mechanical: !!meta.mechanical, at: Date.now(),
-        compactedIds: [...new Set(this.messages.slice(start, end).flatMap(m => m.metadata?.compactedIds || (m.metadata?.messageId ? [m.metadata.messageId] : [])))]
+        compactedIds: [...new Set(this.messages.slice(start, end).filter(m => m !== meta.resume).flatMap(m => m.metadata?.compactedIds || (m.metadata?.messageId ? [m.metadata.messageId] : [])))]
       }
     };
-    const shift = indices => new Set([...indices].filter(i => i < start || i >= end).map(i => i >= end ? i - (end - start) + 1 : i));
+    const replacement = meta.resume ? [checkpointMsg, meta.resume] : [checkpointMsg];
+    const count = end - start - (replacement.length - 1);
+    const shift = indices => new Set([...indices].filter(i => i < start || i >= end || this.messages[i] === meta.resume)
+      .map(i => i >= end ? i - (count - 1) : i < start ? i : start + 1));
     this.checkpointIndexes = shift(this.checkpointIndexes);
     this.checkpointIndexes.add(start);
     this.prunedIndexes = shift(this.prunedIndexes);
-    const headPinned = this.pinnedMessages.some(i => i >= start && i < end);
+    const headPinned = this.pinnedMessages.some(i => i >= start && i < end && this.messages[i] !== meta.resume);
     this.pinnedMessages = [...shift(this.pinnedMessages)];
     if (headPinned) this.pinnedMessages.push(start);
-    this.messages.splice(start, end - start, checkpointMsg);
+    this.messages.splice(start, end - start, ...replacement);
     this.checkpointCount++;
     this.compactBoundaries.push({
       timestamp: Date.now(), type: 'checkpoint',
-      start, end, count: end - start
+      start, end, count
     });
-    return { start, end, count: end - start };
+    return { start, end, count };
   }
 
   // manageContext tool handler — synchronous actions only.
@@ -996,7 +1113,8 @@ class ContextManager {
       });
     }
 
-    for (const message of this.messages) result.push(this._goalRecall.get(message) || message);
+    this._appendForRequest(result, this.messages.length, true);
+    this._presentedTail = result.at(-1)?.metadata?.messageId;
     return result;
   }
 
@@ -1098,6 +1216,12 @@ class ContextManager {
   }
 
   clear() {
+    this.pluginRuntime = null;
+    this._presentedTail = undefined;
+    this._epochCheckpoint = -1;
+    this._hasGoalRecall = false;
+    this._recallRevision = undefined;
+    this.tokenCalibration = 1;
     this._goalRecall = new WeakMap();
     this._transientSources.clear();
     this._admittedSources = null;
@@ -1122,6 +1246,14 @@ class ContextManager {
    * 可见聊天记录与持久化历史不动，下一次请求从全新上下文开始。
    */
   clearWorkingContext() {
+    this._contextSources.clear();
+    this.systemPrompt = this._latestSystemPrompt ? { role: 'system', content: this._latestSystemPrompt } : null;
+    this.pluginRuntime = null;
+    this._presentedTail = undefined;
+    this._epochCheckpoint = -1;
+    this._hasGoalRecall = false;
+    this._recallRevision = undefined;
+    this.tokenCalibration = 1;
     this._goalRecall = new WeakMap();
     this._transientSources.clear();
     this._admittedSources = null;

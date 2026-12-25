@@ -311,7 +311,11 @@ function buildLLMRequest(llm, opts) {
   opts = { ...opts, messages: prepareWireMessages(opts.messages || [], llm) };
   const channelLimits = require('./opencode-models').getOpenCodeLimits(llm);
   if (channelLimits) llm = { ...llm, providerLimits: channelLimits };
-  opts = { ...opts, max_tokens: require('../shared/token-policy').requestOutput({ llm }, opts) };
+  // Anthropic Messages requires max_tokens. Other transports can leave room for reasoning.
+  opts = { ...opts,
+    uncappedSummary: opts.purpose === 'compaction' && opts.max_tokens == null,
+    max_tokens: require('../shared/token-policy').requestOutput({ llm }, opts),
+  };
   const provider = llm.provider || 'openai-compat';
   const model = llm.model;
   // 允许调用方（如游戏）通过 opts.reasoningEffort 覆盖全局设置，
@@ -327,11 +331,11 @@ function buildLLMRequest(llm, opts) {
     return {
       url: wire.url, headers, transport: 'openai',
       opencodeSdk: { protocol: wire.transport, body: wire.body },
-      body: { model, messages: opts.messages, tools: opts.tools, tool_choice: opts.tool_choice, max_tokens: opts.max_tokens, temperature: opts.temperature, stream: !!opts.stream },
+      body: { model, messages: opts.messages, tools: opts.tools, tool_choice: opts.tool_choice, ...(!opts.uncappedSummary && { max_tokens: opts.max_tokens }), temperature: opts.temperature, stream: !!opts.stream },
     };
   }
   const zenFree = require('./opencode-models').isOpenCodeFreeModel(llm);
-  const buildOpts = zenFree
+  const buildOpts = zenFree && !opts.isolatedReview
     ? { ...opts, stream: true, tools: mergeFreeTierTools(opts.tools, opts.minimalMode === true) }
     : opts;
 
@@ -403,7 +407,7 @@ function buildOpenAIRequest(llm, opts, reasoningEffort) {
       return message;
     }),
     temperature: opts.temperature ?? llm.temperature,
-    max_tokens: opts.max_tokens ?? llm.maxResponseTokens ?? 8192,
+    ...(!opts.uncappedSummary && { max_tokens: opts.max_tokens ?? llm.maxResponseTokens ?? 8192 }),
     stream: !!opts.stream
   };
   // 流式请求附带 usage 统计（include_usage）→ 流式 Token 统计不再依赖估算
@@ -448,7 +452,7 @@ function buildResponsesRequest(llm, opts, reasoningEffort) {
   const body = {
     model: llm.model,
     input: converted.input,
-    max_output_tokens: opts.max_tokens ?? llm.maxResponseTokens ?? 8192,
+    ...(!opts.uncappedSummary && { max_output_tokens: opts.max_tokens ?? llm.maxResponseTokens ?? 8192 }),
     stream: !!opts.stream,
     // 无状态请求：不写入服务端历史，避免会话上下文污染与隐私残留
     store: false

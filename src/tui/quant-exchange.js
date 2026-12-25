@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
-const labels = require('../shared/quant-exchange-labels.json');
-const { getLanguage } = require('./text');
+const { t, getLanguage } = require('./text');
 const { randomUUID } = require('node:crypto');
 
 class ExchangeBrowser {
@@ -10,8 +9,9 @@ class ExchangeBrowser {
     this.env = 'sandbox';
   }
   t(key) {
-    const dictionary = labels[getLanguage()] || labels.zh;
-    return Object.hasOwn(dictionary, key) ? dictionary[key] : this.parent.ui.status(key);
+    const fullKey = 'panel.quantExchange.' + key;
+    const val = t(fullKey);
+    return val !== fullKey ? val : this.parent.ui.status(key);
   }
   async open(id, offset = 0, note = '', fromModal) {
     const app = this.parent.ui.app;

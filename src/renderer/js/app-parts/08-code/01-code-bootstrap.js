@@ -26,7 +26,7 @@
       if (opened.ok && opened.path) codeWorkspacePath = opened.path;
     } else {
       const wsPathEl = document.getElementById('code-workspace-path');
-      if (wsPathEl) wsPathEl.textContent = '未选择工作区';
+      if (wsPathEl) wsPathEl.textContent = t('ui.code.noWorkspaceSelected');
       const opened = await codeWorkbench.open(null);
       if (opened.ok && opened.path) codeWorkspacePath = opened.path;
     }

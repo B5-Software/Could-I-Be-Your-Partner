@@ -5,12 +5,12 @@
     updateResourceModelCard(id);
     try {
       const r = await window.api.voiceModelsDownload(id);
-      if (r?.ok) window.showToast('模型下载完成', 'success', 2500);
+      if (r?.ok) window.showToast(t('js.05resourcedownloads.fd82a99b'), 'success', 2500);
       else if (r?.error && r.error !== '已取消' && !/取消/.test(r.error)) {
-        window.showToast('下载失败: ' + r.error, 'error', 5000);
+        window.showToast(t('js.05resourcedownloads.9767bac2') + r.error, 'error', 5000);
       }
     } catch (e) {
-      window.showToast('下载失败: ' + e.message, 'error', 5000);
+      window.showToast(t('js.05resourcedownloads.9767bac2') + e.message, 'error', 5000);
     } finally {
       _resActive.delete(id);
       delete _resProgress[id];
@@ -24,17 +24,17 @@
     if (_resDownloadingAll) return;
     _resDownloadingAll = true;
     const btn = document.getElementById('btn-res-download-all');
-    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 下载中…'; }
+    if (btn) { btn.disabled = true; btn.innerHTML = t('js.05resourcedownloads.9e8d8ae8'); }
     try {
       const pending = _resModels.filter(m => m.required && !m.installed);
       for (const m of pending) {
         await startModelDownload(m.id);
         await refreshResourcePanel();
       }
-      if (pending.length === 0) window.showToast('必需模型均已下载', 'info', 2500);
+      if (pending.length === 0) window.showToast(t('js.05resourcedownloads.985322e2'), 'info', 2500);
     } finally {
       _resDownloadingAll = false;
-      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-download"></i> 下载全部必需模型'; }
+      if (btn) { btn.disabled = false; btn.innerHTML = t('js.05resourcedownloads.19f1bcf5'); }
       await refreshResourcePanel();
     }
   }
@@ -66,11 +66,11 @@
       else if (act === 'cancel') await window.api.voiceModelsCancel(id);
       else if (act === 'delete') {
         const confirmed = window.api.confirmSensitive
-          ? await window.api.confirmSensitive('确定删除该语音模型文件吗？')
-          : window.confirm('确定删除该语音模型文件吗？');
+          ? await window.api.confirmSensitive(t('js.05resourcedownloads.3c20f10b'))
+          : window.confirm(t('js.05resourcedownloads.3c20f10b'));
         if (!confirmed) return;
         const r = await window.api.voiceModelsDelete(id);
-        if (r && r.ok === false) window.showToast(r.error || '删除失败', 'error');
+        if (r && r.ok === false) window.showToast(r.error || t('v3.bridge.72250c59'), 'error');
         await refreshResourcePanel();
         await refreshVoiceGate();
       }
@@ -85,18 +85,18 @@
     const startComponentDownload = async (id) => {
       if (!window.api?.componentsDownload || _compActive.has(id)) return;
       _compActive.add(id);
-      _compProgress[id] = { percent: 0, detail: '准备下载…' };
+      _compProgress[id] = { percent: 0, detail: t('js.05resourcedownloads.87355246') };
       updateComponentCard(id);
       try {
         const r = await window.api.componentsDownload(id);
         if (r?.ok) {
-          window.showToast('组件安装完成', 'success', 2800);
+          window.showToast(t('js.05resourcedownloads.edf51355'), 'success', 2800);
           if (id === 'ui-fonts') await applyManagedUiFonts();
         } else if (r?.error && r.error !== '已取消' && !/取消/.test(r.error)) {
-          window.showToast('组件下载失败: ' + r.error, 'error', 5000);
+          window.showToast(t('js.05resourcedownloads.2b114ffa') + r.error, 'error', 5000);
         }
       } catch (e) {
-        window.showToast('组件下载失败: ' + e.message, 'error', 5000);
+        window.showToast(t('js.05resourcedownloads.2b114ffa') + e.message, 'error', 5000);
       } finally {
         _compActive.delete(id);
         delete _compProgress[id];
@@ -114,11 +114,11 @@
       else if (act === 'cancel') await window.api.componentsCancel(id);
       else if (act === 'delete') {
         const confirmed = window.api.confirmSensitive
-          ? await window.api.confirmSensitive('确定删除该可选组件吗？删除后可随时重新下载。')
-          : window.confirm('确定删除该可选组件吗？删除后可随时重新下载。');
+          ? await window.api.confirmSensitive(t('js.05resourcedownloads.94fad058'))
+          : window.confirm(t('js.05resourcedownloads.94fad058'));
         if (!confirmed) return;
         const r = await window.api.componentsDelete(id);
-        if (r && r.ok === false) window.showToast(r.error || '删除失败', 'error');
+        if (r && r.ok === false) window.showToast(r.error || t('v3.bridge.72250c59'), 'error');
         if (id === 'ui-fonts') await applyManagedUiFonts();
         await refreshComponentsPanel();
       }
@@ -157,10 +157,10 @@
       const statusEl = document.getElementById('lean4-action-status');
       try {
         await window.api.lean4Request('configure', patch);
-        if (statusEl) statusEl.textContent = 'Lean 4 参数已保存并应用';
+        if (statusEl) statusEl.textContent = t('js.05resourcedownloads.8a19523f');
         if (typeof refreshLean4Panel === 'function') await refreshLean4Panel();
       } catch (e) {
-        if (statusEl) statusEl.textContent = '保存失败: ' + (e?.message || e);
+        if (statusEl) statusEl.textContent = t('js.05resourcedownloads.7b1be8c4') + (e?.message || e);
       }
     };
     ['setting-lean4-sandbox', 'setting-lean4-keep-warm', 'setting-lean4-threads', 'setting-lean4-memory', 'setting-lean4-heartbeats', 'setting-lean4-bin'].forEach((id) => {
@@ -173,18 +173,18 @@
       const vmBtn = document.getElementById('btn-lean4-install-vm');
       if (hostBtn) hostBtn.disabled = true;
       if (vmBtn) vmBtn.disabled = true;
-      if (statusEl) statusEl.textContent = location === 'vm' ? '正在虚拟机中下载并安装 Lean 4…' : '正在本机下载并安装 Lean 4…';
+      if (statusEl) statusEl.textContent = location === 'vm' ? t('js.05resourcedownloads.bba12d90') : t('js.05resourcedownloads.0234c0a2');
       try {
         const res = await window.api.lean4Install({ location });
         if (res?.ok) {
-          if (statusEl) statusEl.textContent = `Lean 4 (${location === 'vm' ? '虚拟机' : '本机'}) 安装完成`;
-          window.showToast?.('Lean 4 工具链安装完成', 'success', 3000);
+          if (statusEl) statusEl.textContent = `Lean 4 (${location === 'vm' ? t('ui.frontend.vm') : t('ui.frontend.host')}${t('js.05resourcedownloads.d09a5cae')}`;
+          window.showToast?.(t('js.05resourcedownloads.a8993011'), 'success', 3000);
         } else {
-          if (statusEl) statusEl.textContent = '安装失败: ' + (res?.error || '未知错误');
-          window.showToast?.('Lean 4 安装失败: ' + (res?.error || '未知错误'), 'error', 5000);
+          if (statusEl) statusEl.textContent = t('js.05resourcedownloads.eee22b3a') + (res?.error || t('ui.tui.unknownError'));
+          window.showToast?.(t('js.05resourcedownloads.3c9a90c2') + (res?.error || t('ui.tui.unknownError')), 'error', 5000);
         }
       } catch (e) {
-        if (statusEl) statusEl.textContent = '安装异常: ' + (e?.message || e);
+        if (statusEl) statusEl.textContent = t('js.05resourcedownloads.a2c2a848') + (e?.message || e);
       } finally {
         if (typeof refreshLean4Panel === 'function') await refreshLean4Panel();
       }
@@ -195,19 +195,19 @@
       const statusEl = document.getElementById('lean4-action-status');
       try {
         await window.api.lean4Request('restart');
-        if (statusEl) statusEl.textContent = '已重启 Lean 4 常驻 Worker';
+        if (statusEl) statusEl.textContent = t('js.05resourcedownloads.d4d0db29');
         if (typeof refreshLean4Panel === 'function') await refreshLean4Panel();
       } catch (e) {
-        if (statusEl) statusEl.textContent = '重启失败: ' + (e?.message || e);
+        if (statusEl) statusEl.textContent = t('js.05resourcedownloads.80345d3e') + (e?.message || e);
       }
     });
     window.api.onLean4InstallProgress?.((p) => {
       const statusEl = document.getElementById('lean4-action-status');
       if (!statusEl || !p) return;
-      if (p.stage === 'downloading') statusEl.textContent = `正在下载 Lean 4 (${p.location || ''}) ${p.percent ?? 0}%…`;
-      else if (p.stage === 'extracting') statusEl.textContent = `正在解压并配置 Lean 4 (${p.location || ''})…`;
-      else if (p.stage === 'ready') statusEl.textContent = 'Lean 4 安装就绪';
-      else if (p.stage === 'error') statusEl.textContent = '安装失败: ' + (p.error || '');
+      if (p.stage === 'downloading') statusEl.textContent = t('js.05resourcedownloads.6e918cf6', { p0: p.location || '', p1: p.percent ?? 0 });
+      else if (p.stage === 'extracting') statusEl.textContent = t('js.05resourcedownloads.297f9b5d', { p0: p.location || '' });
+      else if (p.stage === 'ready') statusEl.textContent = t('js.05resourcedownloads.758a2c17');
+      else if (p.stage === 'error') statusEl.textContent = t('js.05resourcedownloads.eee22b3a') + (p.error || '');
     });
     // 语音设置页「前往资源下载」
     document.getElementById('btn-voice-goto-resources')?.addEventListener('click', () => {

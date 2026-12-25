@@ -26,7 +26,7 @@ function createRemoteBackend() {
       });
       try {
         await client.login(password, code);
-        const snapshot = await client.connect();
+        const snapshot = await client.connect({ metadataOnly: true });
         if (sender.isDestroyed()) {
           client.close();
           throw new Error('Window closed');
@@ -39,7 +39,7 @@ function createRemoteBackend() {
             if (!sender.isDestroyed()) sender.send(channel, payload);
           },
         );
-        clients.set(sender.id, { client, snapshot, picker });
+        clients.set(sender.id, { client, picker });
         client.onEvent((event) => {
           if (sender.isDestroyed()) {
             client.close();

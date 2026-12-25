@@ -4,7 +4,7 @@
     dsApprovalCurrent = req;
     const toolEl = document.getElementById('ds-approval-tool');
     const reasonEl = document.getElementById('ds-approval-reason');
-    if (toolEl) toolEl.textContent = `工具：${req.toolName || 'plugin'}`;
+    if (toolEl) toolEl.textContent = t('js.04dsapproval.b3a4dcb1', { p0: req.toolName || 'plugin' });
     if (reasonEl) reasonEl.textContent = req.reason || '';
     document.getElementById('ds-approval-modal')?.classList.remove('hidden');
   }

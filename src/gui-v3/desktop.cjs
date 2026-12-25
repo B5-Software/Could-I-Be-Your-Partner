@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
+const { t: __i18nT } = require('../shared/i18n.cjs');
 const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -219,7 +220,7 @@ async function createDesktop(native, send, options = {}) {
           return owner.desktop.request(channel, ...values);
         case 'window:avatarGenerate':
         case 'window:avatarPresets':
-          if (remote) throw Error('请在本地模式下管理头像预设');
+          if (remote) throw Error(__i18nT("v3.ui.dbacf6c4"));
           return owner.desktop.request(channel, ...values);
         case 'codeoss:open':
           return code.open(target, ...values);

@@ -10,7 +10,7 @@
       HistoryList.attach(listEl, {
         renderItem: renderCodeHistoryItem,
         onAction: handleCodeHistoryAction,
-        renderEmpty: () => '<div class="empty-state"><i class="fa-solid fa-clock-rotate-left"></i><p>暂无 Code 历史</p></div>',
+        renderEmpty: () => t('js.13codehistorypage.d8358537'),
         stride: 78,
         overscan: 8
       });
@@ -39,14 +39,14 @@
     return `
       <div class="history-item" data-id="${item.id}">
         <div class="history-info">
-          <div class="history-title">${escapeHtml(item.title || '未命名')} ${sessionStatusBadge(live ? live.status : item.status, live ? live.lastError : item.lastError, live ? live.attention : null)}</div>
-          <div class="history-time">${timeStr} · ${item.messageCount || 0} 条消息${item.workingMs > 0 ? ` · 用时 ${formatWorkDuration(item.workingMs)}` : ''}</div>
+          <div class="history-title">${escapeHtml(item.title || t('eda.untitled'))} ${sessionStatusBadge(live ? live.status : item.status, live ? live.lastError : item.lastError, live ? live.attention : null)}</div>
+          <div class="history-time">${timeStr} · ${item.messageCount || 0} ${t('js.13codehistorypage.3bee8e7c')}${item.workingMs > 0 ? t('js.14codehistoryvirtual.7dfa629f', { p0: formatWorkDuration(item.workingMs) }) : ''}</div>
         </div>
         <div class="history-actions">
-          <button class="btn-icon" data-action="continue" title="继续对话"><i class="fa-solid fa-play"></i></button>
-          <button class="btn-icon" data-action="export-json" title="导出为JSON"><i class="fa-solid fa-file-code"></i></button>
-          <button class="btn-icon" data-action="export-md" title="导出为Markdown"><i class="fa-solid fa-file-lines"></i></button>
-          <button class="btn-icon" data-action="delete" title="删除"><i class="fa-solid fa-trash-can"></i></button>
+          <button class="btn-icon" data-action="continue" title="${t('js.01historypage.88af8083')}"><i class="fa-solid fa-play"></i></button>
+          <button class="btn-icon" data-action="export-json" title="${t('js.01historypage.87f22f91')} JSON"><i class="fa-solid fa-file-code"></i></button>
+          <button class="btn-icon" data-action="export-md" title="${t('js.01historypage.87f22f91')} Markdown"><i class="fa-solid fa-file-lines"></i></button>
+          <button class="btn-icon" data-action="delete" title="${t('ui.mcp.remove')}"><i class="fa-solid fa-trash-can"></i></button>
         </div>
       </div>`;
   }
@@ -58,20 +58,20 @@
     const snippets = Array.isArray(item.snippets) ? item.snippets.slice(0, 10) : [];
     const snippetsHtml = snippets.map(s => `<div class="history-snippet">${(typeof buildSearchSnippetHtml === 'function') ? buildSearchSnippetHtml(s) : escapeHtml(s.hit || '')}</div>`).join('');
     const moreHtml = (item.snippetTotal && item.snippetTotal > 10)
-      ? `<div class="history-snippet-more">还有 ${item.snippetTotal - 10} 处命中</div>`
+      ? `<div class="history-snippet-more">${t('js.02historyvirtualscroll.1cb39e38')} ${item.snippetTotal - 10} ${t('js.02historyvirtualscroll.57ca481c')}</div>`
       : '';
     return `
       <div class="history-item history-item-content" data-id="${item.id}">
         <div class="history-info">
-          <div class="history-title">${escapeHtml(item.title || '未命名')} ${sessionStatusBadge(live ? live.status : item.status, live ? live.lastError : item.lastError, live ? live.attention : null)}</div>
-          <div class="history-time">${timeStr} · ${item.messageCount || 0} 条消息${item.workingMs > 0 ? ` · 用时 ${formatWorkDuration(item.workingMs)}` : ''}</div>
+          <div class="history-title">${escapeHtml(item.title || t('eda.untitled'))} ${sessionStatusBadge(live ? live.status : item.status, live ? live.lastError : item.lastError, live ? live.attention : null)}</div>
+          <div class="history-time">${timeStr} · ${item.messageCount || 0} ${t('js.13codehistorypage.3bee8e7c')}${item.workingMs > 0 ? t('js.14codehistoryvirtual.7dfa629f', { p0: formatWorkDuration(item.workingMs) }) : ''}</div>
           <div class="history-snippets">${snippetsHtml}${moreHtml}</div>
         </div>
         <div class="history-actions">
-          <button class="btn-icon" data-action="continue" title="继续对话"><i class="fa-solid fa-play"></i></button>
-          <button class="btn-icon" data-action="export-json" title="导出为JSON"><i class="fa-solid fa-file-code"></i></button>
-          <button class="btn-icon" data-action="export-md" title="导出为Markdown"><i class="fa-solid fa-file-lines"></i></button>
-          <button class="btn-icon" data-action="delete" title="删除"><i class="fa-solid fa-trash-can"></i></button>
+          <button class="btn-icon" data-action="continue" title="${t('js.01historypage.88af8083')}"><i class="fa-solid fa-play"></i></button>
+          <button class="btn-icon" data-action="export-json" title="${t('js.01historypage.87f22f91')} JSON"><i class="fa-solid fa-file-code"></i></button>
+          <button class="btn-icon" data-action="export-md" title="${t('js.01historypage.87f22f91')} Markdown"><i class="fa-solid fa-file-lines"></i></button>
+          <button class="btn-icon" data-action="delete" title="${t('ui.mcp.remove')}"><i class="fa-solid fa-trash-can"></i></button>
         </div>
       </div>`;
   }
@@ -105,13 +105,13 @@
     } else if (action === 'export-json' || action === 'export-md') {
       const loadRes = await window.api.codeLoadHistory(codeWorkspacePath, id);
       if (!loadRes.ok || !loadRes.data) {
-        if (typeof window.showMessageModal === 'function') window.showMessageModal('导出失败：记录不存在或读取失败', '导出失败', 'error');
+        if (typeof window.showMessageModal === 'function') window.showMessageModal(t('js.13codehistorypage.9b11b3d5'), t('js.01historypage.67533812'), 'error');
         return;
       }
       await exportConversationToFile(loadRes.data, action === 'export-json' ? 'json' : 'md');
     } else if (action === 'delete') {
-      const titleForConfirm = item.title || '此对话';
-      const confirmed = await window.confirmDialog(`确定删除"${String(titleForConfirm).slice(0, 40)}"吗？此操作不可恢复。`, '删除确认');
+      const titleForConfirm = item.title || t('js.01historypage.26a0f32c');
+      const confirmed = await window.confirmDialog(t('js.01historypage.73b6b4d4', { p0: String(titleForConfirm).slice(0, 40) }), t('js.01historypage.726b6ec5'));
       if (!confirmed) return;
       await (window.CibypBackendViews?.request('deleteHistory', 'code', id, codeWorkspacePath) || window.api.codeDeleteHistory(codeWorkspacePath, id));
       loadCodeHistoryPage();
@@ -122,7 +122,7 @@
     const listEl = document.getElementById('code-history-list');
     if (!listEl) return;
     ensureCodeHistoryListAttached();
-    HistoryList.showMessage(listEl, '<div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i><p>加载中...</p></div>');
+    HistoryList.showMessage(listEl, t('js.13codehistorypage.98e11916'));
     try {
       const result = await window.api.codeListHistory(codeWorkspacePath);
       if (result.ok && Array.isArray(result.history)) {
@@ -138,18 +138,19 @@
   }
 
   // Code mode event handlers
-  document.getElementById('btn-code-open-workspace')?.addEventListener('click', async () => {
+  async function selectCodeWorkspace() {
     const result = await window.api.codeOpenWorkspace();
     if (result.ok && result.path) {
       const opened = await loadCodeFileTree(result.path);
       if (!opened?.ok) return;
       await adoptCodeOSSWorkspace(opened);
     }
-  });
+  }
+  document.getElementById('btn-code-open-workspace')?.addEventListener('click', selectCodeWorkspace);
 
   document.getElementById('btn-code-new-chat')?.addEventListener('click', () => {
     stopVoicePlayback(); // 清空语音播放队列
-    createCodeSession().catch(err => console.error('[code] 新建会话失败:', err));
+    createCodeSession().catch(err => console.error(t('js.14codehistoryvirtual.6a0bf611'), err));
   });
 
   // 在系统文件管理器中打开当前工作区（Windows 资源管理器 / macOS Finder）
@@ -158,12 +159,12 @@
     const btn = document.getElementById('btn-code-open-in-explorer');
     if (btn) {
       const fmName = _fileManagerName();
-      btn.title = `在${fmName}中打开工作区`;
+      btn.title = t('js.14codehistoryvirtual.fba86c3c', { p0: fmName });
     }
   })();
   document.getElementById('btn-code-open-in-explorer')?.addEventListener('click', () => {
     if (!codeWorkspacePath) {
-      window.showMessageModal('请先打开工作区', '提示', 'warning');
+      window.showMessageModal(t('js.14codehistoryvirtual.3608eebd'), t('ui.language.notice'), 'warning');
       return;
     }
     window.api.workspaceOpenInExplorer?.(codeWorkspacePath);

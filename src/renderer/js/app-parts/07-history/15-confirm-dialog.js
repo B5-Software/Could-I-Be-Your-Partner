@@ -2,14 +2,14 @@
   let confirmResolve = null;
   let confirmReject = null;
 
-  window.confirmDialog = function(message, title = '确认操作') {
+  window.confirmDialog = function(message, title = t('ui.modal.confirmAction')) {
     return new Promise((resolve, reject) => {
       const modal = document.getElementById('confirm-modal');
       const modalBody = document.querySelector('.confirm-modal-body');
       const modalHeader = modal?.querySelector('.modal-header h3');
 
       if (!modal || !modalBody) {
-        reject(new Error('确认对话框未找到'));
+        reject(new Error(t('js.15confirmdialog.856c3c69')));
         return;
       }
 

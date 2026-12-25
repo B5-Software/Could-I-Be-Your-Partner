@@ -8,7 +8,7 @@
     const allDefs = getAllToolDefinitions(mode);
     const tools = (typeof filterToolDefsByConfig === 'function'
       ? filterToolDefsByConfig(allDefs, agent.settings)
-      : allDefs).filter(t => (t.category || '其他') === category);
+      : allDefs).filter(tool => (tool.category || t('v3.ui.1a26edf9')) === category);
     const meta = typeof getCategoryMeta === 'function' ? getCategoryMeta(category) : { icon: 'fa-layer-group', desc: '' };
     const isMcp = String(category || '').startsWith('MCP:');
     const titleText = isMcp
@@ -23,7 +23,7 @@
     const body = document.getElementById('tools-modal-body');
     if (!body) return;
     if (tools.length === 0) {
-      body.innerHTML = '<div class="empty-state"><i class="fa-solid fa-inbox"></i><p>该组在当前模式下无可用工具</p></div>';
+      body.innerHTML = t('js.02toolgroupmodal.d4767b12');
       return;
     }
     const hasOptimized = (typeof agent.hasUsableOptimizedSelection === 'function')
@@ -41,10 +41,10 @@
       const dsBadge = tool.pluginId
         ? `<span class="ds-compat-badge ${tool.compatTier || 'native'}">${tool.compatTier || 'native'}</span>`
         : '';
-      const autoBadge = gated ? '<span class="ds-compat-badge native">配置后自动启用</span>' : '';
+      const autoBadge = gated ? t('js.02toolgroupmodal.5071f140') : '';
       const isActive = activeSet ? activeSet.has(tool.name) : null;
       const optClass = isActive === true ? 'optimized-active' : (isActive === false && enabled ? 'optimized-muted' : '');
-      const optBadge = isActive === true ? '<span class="ds-compat-badge optimized" data-i18n="当前优化"><i class="fa-solid fa-wand-magic-sparkles"></i> 当前优化</span>' : '';
+      const optBadge = isActive === true ? t('js.02toolgroupmodal.dd22e7e5') : '';
       return `
         <div class="tools-modal-row ${enabled ? '' : 'disabled'} ${optClass}" data-tool="${escapeHtml(tool.name)}"${isActive === true ? ' data-optimized="1"' : ''}>
           <div class="tmr-main">
@@ -173,7 +173,7 @@
 
     const categoryMap = new Map();
     for (const tool of allDefs) {
-      const cat = tool.category || '其他';
+      const cat = tool.category || t('v3.ui.1a26edf9');
       if (!categoryMap.has(cat)) categoryMap.set(cat, []);
       categoryMap.get(cat).push(tool);
     }
@@ -197,12 +197,12 @@
       const dsBadge = isDsCategory(category)
         ? `<span class="ds-compat-badge ${tools[0]?.compatTier || 'native'}">${tools[0]?.compatTier || 'native'}</span>`
         : '';
-      const stateLabel = allOn ? '开' : (noneOn ? '关' : '半开');
+      const stateLabel = allOn ? t('v3.ui.b4217093') : (noneOn ? t('v3.ui.a3332f1c') : t('js.02toolgroupmodal.2299c6fc'));
       const indeterminate = (!allOn && !noneOn) ? ' data-indeterminate="1"' : '';
       const optimizedCount = hasOptimized ? tools.filter(t => activeToolSet.has(t.name)).length : 0;
       const optClass = hasOptimized ? (optimizedCount > 0 ? 'optimized-active' : 'optimized-muted') : '';
       const optBadge = hasOptimized && optimizedCount > 0
-        ? `<span class="tgr-optimized-badge" title="当前优化已选 ${optimizedCount} / ${tools.length}"><i class="fa-solid fa-wand-magic-sparkles"></i> ${optimizedCount}</span>`
+        ? `<span class="tgr-optimized-badge" title="${t('js.02toolgroupmodal.b98adb38')} ${optimizedCount} / ${tools.length}"><i class="fa-solid fa-wand-magic-sparkles"></i> ${optimizedCount}</span>`
         : '';
       return `
         <div class="tool-group-row ${isDsCategory(category) ? 'ds-plugin-row' : ''} ${optClass}" data-tool-category="${escapeHtml(category)}"${hasOptimized ? ` data-optimized-count="${optimizedCount}"` : ''} role="button" tabindex="0">
@@ -226,7 +226,7 @@
     if (dsEntries.length > 0) {
       sections.push(`
         <div class="tools-group-section ds-section">
-          <div class="ds-section-header"><i class="fa-solid fa-puzzle-piece"></i> DeepSeek 插件工具</div>
+          <div class="ds-section-header"><i class="fa-solid fa-puzzle-piece"></i> DeepSeek ${t('js.02toolgroupmodal.da76c7cc')}</div>
           ${dsEntries.map(renderRow).join('')}
         </div>`);
     }
@@ -276,15 +276,15 @@
     try {
       const state = await window.api.computerPermissions();
       if (revision !== computerPermissionRevision) return;
-      const labels = { granted: '已开启', denied: '未开启', 'not-determined': '未请求', restricted: '受限', unknown: '未知', 'not-required': '无需授权' };
-      card.innerHTML = `<h3><i class="fa-solid fa-desktop"></i> 电脑控制 · ${state.location === 'vm' ? '虚拟机' : state.platform === 'darwin' ? 'macOS' : '本机'}</h3>
-        <p role="status">辅助功能：${escapeHtml(labels[state.accessibility] || state.accessibility || '未知')} · 屏幕录制：${escapeHtml(labels[state.screen] || state.screen || '未知')}${state.platform === 'darwin' && state.location !== 'vm' ? ` · 输入控制：${state.postEvents ? '已开启' : '未开启'}` : ''} · ${state.ready ? '已就绪' : '需要设置'}</p>
+      const labels = { granted: t('js.02toolgroupmodal.d78cde07'), denied: t('js.02toolgroupmodal.b9004e6f'), 'not-determined': t('js.02toolgroupmodal.17a5e86b'), restricted: t('js.02toolgroupmodal.93633305'), unknown: t('v3.perms.unknown'), 'not-required': t('js.02toolgroupmodal.129fe69d') };
+      card.innerHTML = `<h3><i class="fa-solid fa-desktop"></i> ${t('js.02toolgroupmodal.ab5b856a')} ${state.location === 'vm' ? t('ui.frontend.vm') : state.platform === 'darwin' ? 'macOS' : t('ui.frontend.host')}</h3>
+        <p role="status">${t('js.02toolgroupmodal.457c6b29')}${escapeHtml(labels[state.accessibility] || state.accessibility || t('v3.perms.unknown'))} ${t('js.02toolgroupmodal.0d6ee160')}${escapeHtml(labels[state.screen] || state.screen || t('v3.perms.unknown'))}${state.platform === 'darwin' && state.location !== 'vm' ? `${t('js.02toolgroupmodal.856ad065')}${state.postEvents ? t('js.02toolgroupmodal.d78cde07') : t('js.02toolgroupmodal.b9004e6f')}` : ''} · ${state.ready ? t('v3.perms.ready') : t('js.02toolgroupmodal.2fdddf4c')}</p>
         ${state.guidance ? `<p>${escapeHtml(state.guidance)}</p>` : ''}
         ${state.backendError ? `<p>${escapeHtml(state.backendError)}</p>` : ''}
-        ${state.executable ? `<p>当前应用：<code>${escapeHtml(state.executable)}</code></p>` : ''}
+        ${state.executable ? `<p>${t('js.02toolgroupmodal.1627494c')}<code>${escapeHtml(state.executable)}</code></p>` : ''}
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          ${state.location !== 'vm' && state.platform === 'darwin' ? ['accessibility','screen'].map(permission => `<button class="btn-secondary" data-computer-request="${permission}">开启${permission === 'screen' ? '屏幕录制' : '辅助功能'}</button><button class="btn-secondary" data-computer-settings="${permission}">${permission === 'screen' ? '屏幕录制' : '辅助功能'}设置</button>`).join('') : ''}
-          <button class="btn-secondary" data-computer-recheck>重新检测</button>
+          ${state.location !== 'vm' && state.platform === 'darwin' ? ['accessibility','screen'].map(permission => `<button class="btn-secondary" data-computer-request="${permission}">${t('ui.tui.configOn')}${permission === 'screen' ? t('js.02toolgroupmodal.3135674d') : t('js.02toolgroupmodal.6d38f61b')}</button><button class="btn-secondary" data-computer-settings="${permission}">${permission === 'screen' ? t('js.02toolgroupmodal.3135674d') : t('js.02toolgroupmodal.6d38f61b')}${t('ui.settings.tabs.settings')}</button>`).join('') : ''}
+          <button class="btn-secondary" data-computer-recheck>${t('v3.ui.7bdecac3')}</button>
         </div>`;
       card.querySelector('[data-computer-recheck]').onclick = renderComputerPermissions;
       card.querySelectorAll('[data-computer-request]').forEach(button => {
@@ -300,7 +300,7 @@
         button.onclick = () => window.api.computerOpenPermissionSettings(button.dataset.computerSettings);
       });
       WebUIMirror.pushDomEvent({ type: 'dom_replace', container: '#computer-permissions-card', html: card.innerHTML });
-    } catch (error) { if (revision === computerPermissionRevision) card.textContent = '权限检测失败：' + error.message; }
+    } catch (error) { if (revision === computerPermissionRevision) card.textContent = t('js.02toolgroupmodal.8c7ca2c9') + error.message; }
   }
 
   async function renderToolAuthList() {
@@ -314,22 +314,22 @@
       {
         category: 'playwright',
         icon: 'fa-globe',
-        name: '内置浏览器（Playwright）',
+        name: t('js.02toolgroupmodal.db846c55'),
         granted: !!granted.playwright
       },
       {
         category: 'computerUse',
         icon: 'fa-desktop',
-        name: '电脑控制（Computer Use）',
+        name: t('js.02toolgroupmodal.60b0a94f'),
         granted: !!granted.computerUse
       }
     ];
     listEl.innerHTML = items.map(it => `
       <div class="tool-auth-item" data-category="${it.category}">
         <div class="ta-name"><i class="fa-solid ${it.icon}"></i> ${escapeHtml(it.name)}</div>
-        <div class="ta-status ${it.granted ? 'granted' : 'pending'}">${it.granted ? '已授权' : '待授权'}</div>
+        <div class="ta-status ${it.granted ? 'granted' : 'pending'}">${it.granted ? t('v3.ui.284cc0ba') : t('js.02toolgroupmodal.b24b7019')}</div>
         <button class="ta-revoke" ${it.granted ? '' : 'disabled'} data-cat="${it.category}">
-          <i class="fa-solid fa-rotate-left"></i> 撤销
+          <i class="fa-solid fa-rotate-left"></i> ${t('panel.quantNativePaper.npCancel')}
         </button>
       </div>
     `).join('');
@@ -339,8 +339,8 @@
         const cat = btn.dataset.cat;
         if (!cat) return;
         const ok = await window.confirmDialog(
-          `撤销"${cat === 'playwright' ? '内置浏览器' : '电脑控制'}"的授权？\n\n下次 AI 调用该工具时将再次弹出授权询问。`,
-          '撤销工具授权'
+          `${t('js.02toolgroupmodal.d795e83b')}${cat === 'playwright' ? t('js.02toolgroupmodal.2e345cfe') : t('v3.cat.computerUse')}${t('js.02toolgroupmodal.177040fa')}`,
+          t('js.02toolgroupmodal.f389daba')
         );
         if (!ok) return;
         try {
@@ -360,7 +360,7 @@
     if (!agent.settings.tools || typeof agent.settings.tools !== 'object') {
       agent.settings.tools = {};
     }
-    const allCategoryTools = getAllToolDefinitions(codeEditorModeFilter || 'chat').filter(t => (t.category || '其他') === category);
+    const allCategoryTools = getAllToolDefinitions(codeEditorModeFilter || 'chat').filter(tool => (tool.category || t('v3.ui.1a26edf9')) === category);
     const toolsInCategory = typeof filterToolDefsByConfig === 'function'
       ? filterToolDefsByConfig(allCategoryTools, agent.settings)
       : allCategoryTools;

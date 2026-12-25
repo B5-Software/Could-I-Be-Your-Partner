@@ -342,7 +342,8 @@
   const USERDB_DECAY_LAMBDA = 0.0025; // RIME tick 衰减常数
 
   class RimeUserDb {
-    constructor() {
+    constructor(storage) {
+      this._storage = storage || null;
       this.tick = 1;
       this.entries = Object.create(null); // code -> { word: { c: commits, t: tick } }
       this.bigrams = Object.create(null); // "prev|next" -> { c: count, t: tick }
@@ -350,12 +351,17 @@
       this._saveTimer = null;
     }
 
+    _getStorage() {
+      return this._storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+    }
+
     load() {
       if (this._loaded) return;
       this._loaded = true;
       try {
-        if (typeof localStorage === 'undefined') return;
-        const raw = localStorage.getItem(USERDB_STORAGE_KEY);
+        const store = this._getStorage();
+        if (!store) return;
+        const raw = store.getItem(USERDB_STORAGE_KEY);
         if (!raw) return;
         const data = JSON.parse(raw);
         if (data && typeof data === 'object') {
@@ -373,23 +379,32 @@
     }
 
     _scheduleSave() {
-      if (typeof localStorage === 'undefined') return;
+      if (!this._getStorage()) return;
       if (this._saveTimer) return;
-      const doSave = () => {
-        this._saveTimer = null;
-        try {
-          localStorage.setItem(
-            USERDB_STORAGE_KEY,
-            JSON.stringify({ tick: this.tick, entries: this.entries, bigrams: this.bigrams }),
-          );
-        } catch (_) {
-          /* 存储满时忽略 */
-        }
-      };
       if (typeof setTimeout === 'function') {
-        this._saveTimer = setTimeout(doSave, 120);
+        this._saveTimer = setTimeout(() => this.flush(), 120);
       } else {
-        doSave();
+        this._save();
+      }
+    }
+
+    flush() {
+      if (!this._saveTimer) return;
+      clearTimeout(this._saveTimer);
+      this._saveTimer = null;
+      this._save();
+    }
+
+    _save() {
+      try {
+        const store = this._getStorage();
+        if (!store) return;
+        store.setItem(
+          USERDB_STORAGE_KEY,
+          JSON.stringify({ tick: this.tick, entries: this.entries, bigrams: this.bigrams }),
+        );
+      } catch (_) {
+        /* 存储满时忽略 */
       }
     }
 
@@ -465,12 +480,15 @@
     }
 
     clear() {
+      if (this._saveTimer) clearTimeout(this._saveTimer);
+      this._saveTimer = null;
       this.tick = 1;
       this.entries = Object.create(null);
       this.bigrams = Object.create(null);
       this._loaded = true;
       try {
-        if (typeof localStorage !== 'undefined') localStorage.removeItem(USERDB_STORAGE_KEY);
+        const store = this._getStorage();
+        if (store) store.removeItem(USERDB_STORAGE_KEY);
       } catch (_) {}
     }
 
@@ -530,7 +548,7 @@
   /* =========================================================================
    * 5. ImeEngine 核心类（RIME Speller + SyllableGraph + WASM Viterbi/A* + UserDB）
    * ========================================================================= */
-  function ImeEngine() {
+  function ImeEngine(opts) {
     this.zh = null;
     this.syllSet = null;
     this.syllList = [];
@@ -551,7 +569,7 @@
       autoCorrect: true,   // 常见拼写纠错
     };
 
-    this.userDb = new RimeUserDb();
+    this.userDb = new RimeUserDb(opts && opts.storage);
     this.wasm = createWasmViterbiKernel();
     this._lastCommittedWord = '';
   }
@@ -577,8 +595,23 @@
     });
   };
 
+  ImeEngine.prototype.releaseDictionaries = function () {
+    this.userDb.flush();
+    this.zh?.close?.();
+    this.zh = this.en = this.de = this._enLower = this._deLower = null;
+    this.syllList = [];
+    this.syllSet = null;
+    this.syllByInitial = Object.create(null);
+    this.syllByPrefix = Object.create(null);
+    this.charToSylls = Object.create(null);
+    this.fuzzyMap = Object.create(null);
+    this.wasm = null;
+    this._lastCommittedWord = '';
+  };
+
   ImeEngine.prototype.initZh = function (dict) {
     if (!dict) return false;
+    this.wasm ||= createWasmViterbiKernel();
     this.zh = dict;
     this.syllList = Array.isArray(dict.syll) ? dict.syll : [];
     this.syllSet = new Set(this.syllList);
@@ -1401,8 +1434,8 @@
     // 3. 当无法整句覆盖到 N（例如末尾正在打一个不完整词前缀），做词库前缀补全
     if (results.length < limit && this.config.schema === 'quanpin' && !graph.barriers.size) {
       const q = graph.chars;
-      const codes = this.zh.codes || [];
-      let idx = lowerBound(codes, q);
+      const codes = this.zh.prefixCodes ? this.zh.prefixCodes(q, 40) : this.zh.codes || [];
+      let idx = this.zh.prefixCodes ? 0 : lowerBound(codes, q);
       const prefHits = [];
       let scanned = 0;
       while (idx < codes.length && codes[idx].startsWith(q) && scanned < 40) {

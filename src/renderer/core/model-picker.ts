@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+import { t } from './i18n';
 export type ModelChoice = {
   id: string;
   label: string;
@@ -30,22 +31,22 @@ export function openModelPicker(anchor: HTMLButtonElement, actions: Actions): vo
   panel.className = 'model-picker';
   panel.setAttribute('role', 'dialog');
   const text = (key: string, fallback: string) => actions.text('ui.models.' + key, fallback);
-  panel.setAttribute('aria-label', text('title', '选择会话模型'));
+  panel.setAttribute('aria-label', text('title', t('v3.ui.f33d45f7')));
   const input = document.createElement('input');
   input.type = 'search';
-  input.placeholder = text('search', '搜索模型或提供方…');
+  input.placeholder = text('search', t('v3.ui.ad6c1510'));
   input.setAttribute('aria-label', input.placeholder);
   const list = document.createElement('div');
   list.className = 'model-picker-list';
   list.setAttribute('role', 'listbox');
-  list.setAttribute('aria-label', text('title', '选择会话模型'));
+  list.setAttribute('aria-label', text('title', t('v3.ui.f33d45f7')));
   const status = document.createElement('p');
   status.className = 'model-picker-status';
   status.setAttribute('role', 'status');
   const manage = document.createElement('button');
   manage.type = 'button';
   manage.className = 'model-picker-manage';
-  manage.textContent = text('manage', '管理模型池');
+  manage.textContent = text('manage', t('v3.ui.4041d18d'));
   panel.append(input, list, status, manage);
   let data: ModelChoices | undefined,
     choosing = false;
@@ -125,14 +126,14 @@ export function openModelPicker(anchor: HTMLButtonElement, actions: Actions): vo
       row.title = entry.model;
       copy.append(title, detail);
       badge.className = 'model-picker-badge';
-      badge.textContent = selected ? '✓' : entry.default ? text('default', '默认') : '';
+      badge.textContent = selected ? '✓' : entry.default ? text('default', t('ui.models.default')) : '';
       row.append(copy, badge);
       row.onclick = async () => {
         if (choosing) return;
         choosing = true;
         delete status.dataset.error;
         render();
-        status.textContent = text('switching', '正在切换…');
+        status.textContent = text('switching', t('core.modelpicker.e8b51035'));
         try {
           await actions.select(entry.id);
           close();
@@ -151,12 +152,12 @@ export function openModelPicker(anchor: HTMLButtonElement, actions: Actions): vo
     }
     if (!choosing && !status.dataset.error)
       status.textContent = data.busy
-        ? text('busy', '任务进行中，结束后可切换模型。')
+        ? text('busy', t('v3.ui.9ea0035f'))
         : !data.entries.length
-          ? text('empty', '模型池为空，请先添加模型。')
+          ? text('empty', t('v3.ui.97c5dc84'))
           : !list.children.length
-            ? text('noMatches', '没有匹配的模型')
-            : text('sessionOnly', '仅切换当前会话；全局默认模型保持不变。');
+            ? text('noMatches', t('v3.ui.6a7d5cd9'))
+            : text('sessionOnly', t('v3.ui.558255de'));
   }
   input.oninput = () => {
     delete status.dataset.error;
@@ -172,7 +173,7 @@ export function openModelPicker(anchor: HTMLButtonElement, actions: Actions): vo
   active = close;
   position();
   input.focus();
-  status.textContent = text('loading', '正在加载模型池…');
+  status.textContent = text('loading', t('core.modelpicker.eb5ea516'));
   document.addEventListener('pointerdown', outside, true);
   document.addEventListener('keydown', keyboard, true);
   window.addEventListener('resize', position);

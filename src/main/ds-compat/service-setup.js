@@ -9,19 +9,6 @@ const {
   renderPrompt,
   joinContextSections,
 } = require('@deepseek-ai/dsh-system-prompt');
-const { SkillRegistry } = require('@deepseek-ai/dsh-skill');
-const { Storage } = require('@deepseek-ai/dsh-storage');
-const json = require('@deepseek-ai/dsh-storage-json');
-const domain = require('@deepseek-ai/dsh-storage-domain');
-const { LocalJobRegistry } = require('@deepseek-ai/dsh-jobs-local');
-const { WebRuntime } = require('@deepseek-ai/dsh-web');
-const { CommandRuntime } = require('@deepseek-ai/dsh-commands');
-const { UserQuestionService } = require('@deepseek-ai/dsh-user-questions');
-const { TerminalSessionService } = require('@deepseek-ai/dsh-terminal');
-const { CibypFileSystem } = require('./filesystem');
-const { CibypSubprocess, CibypShell } = require('./process');
-const { CibypLlmService } = require('./llm');
-const { CibypSettings } = require('./settings');
 const { CibypAgentsService, CibypSessionsService } = require('./agents');
 const { CibypSandboxPolicyService, CibypApprovalService } = require('./services');
 const sandbox = require('../sandbox-runner');
@@ -34,13 +21,44 @@ function mount(ctx, Implementation, options) {
   }
   return ctx.plugin(Bridge);
 }
-async function setupServices(host, ToolsService) {
+// Agent journals, prompt composition and approval rules are live even on a
+// profile with no extensions. Keep these services across later plugin enables.
+async function setupSessions(host, ToolsService) {
   const ctx = host.ctx;
   const temporary =
     !host.options.dataDir && fs.mkdtempSync(path.join(os.tmpdir(), 'cibyp-plugin-host-'));
   const options = { ...host.options, dataDir: host.options.dataDir || temporary };
   if (temporary)
     ctx.effect(() => () => fs.promises.rm(temporary, { recursive: true, force: true }));
+  await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false });
+  await ctx.plugin(ToolsService);
+  host.toolsService = ctx.tools;
+  await mount(ctx, CibypAgentsService, options);
+  host.agentsService = ctx.agents;
+  await mount(ctx, require('./persistence').CibypPersistence, options);
+  await mount(ctx, CibypSessionsService, { ...options, agents: host.agentsService });
+  await mount(ctx, CibypSandboxPolicyService, options);
+  await ctx.sandboxPolicy.refresh();
+  await mount(ctx, CibypApprovalService, options);
+  host.sessionOptions = options;
+}
+
+async function setupServices(host) {
+  const ctx = host.ctx;
+  const options = host.sessionOptions;
+  const { SkillRegistry } = require('@deepseek-ai/dsh-skill');
+  const { Storage } = require('@deepseek-ai/dsh-storage');
+  const json = require('@deepseek-ai/dsh-storage-json');
+  const domain = require('@deepseek-ai/dsh-storage-domain');
+  const { LocalJobRegistry } = require('@deepseek-ai/dsh-jobs-local');
+  const { WebRuntime } = require('@deepseek-ai/dsh-web');
+  const { CommandRuntime } = require('@deepseek-ai/dsh-commands');
+  const { UserQuestionService } = require('@deepseek-ai/dsh-user-questions');
+  const { TerminalSessionService } = require('@deepseek-ai/dsh-terminal');
+  const { CibypFileSystem } = require('./filesystem');
+  const { CibypSubprocess, CibypShell } = require('./process');
+  const { CibypLlmService } = require('./llm');
+  const { CibypSettings } = require('./settings');
   await mount(ctx, CibypFileSystem, options);
   await mount(ctx, CibypSubprocess, options);
   await mount(ctx, CibypShell, options);
@@ -48,9 +66,6 @@ async function setupServices(host, ToolsService) {
     dshHome: path.join(options.dataDir, 'plugin-home'),
   });
   await mount(ctx, CibypSettings, options);
-  await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false });
-  await ctx.plugin(ToolsService);
-  host.toolsService = ctx.tools;
   await ctx.plugin(SkillRegistry, {});
   if (options.skills)
     ctx.skills.registerProvider(() => ({
@@ -73,12 +88,8 @@ async function setupServices(host, ToolsService) {
           : undefined;
       },
     }));
-  await mount(ctx, CibypAgentsService, options);
-  host.agentsService = ctx.agents;
-  await mount(ctx, require('./persistence').CibypPersistence, options);
-  await mount(ctx, CibypSessionsService, { ...options, agents: host.agentsService });
   await ctx.plugin(require('@deepseek-ai/dsh-session-projection').SessionProjectionRegistry);
-  require('./projections').setupProjections(ctx);
+  await require('./projections').setupProjections(ctx);
   await ctx.plugin(require('./session-query').CibypSessionQuery);
   await mount(ctx, CibypLlmService, options);
   await ctx.llm.refreshRoutes();
@@ -87,9 +98,6 @@ async function setupServices(host, ToolsService) {
     dshHome: path.join(options.dataDir, 'plugin-home'),
   });
   await mount(ctx, require('./language').CibypLanguage, options);
-  await mount(ctx, CibypSandboxPolicyService, options);
-  await ctx.sandboxPolicy.refresh();
-  await mount(ctx, CibypApprovalService, options);
   await ctx.plugin(Storage);
   await ctx.plugin(json, { root: path.join(options.dataDir, 'plugin-storage') });
   await ctx.plugin(domain, { backend: 'json', routes: {} });
@@ -198,8 +206,56 @@ async function setupServices(host, ToolsService) {
     },
   });
 }
-async function augmentRequest(host, messages, options = {}) {
-  if (!host.initialized || options.cibypPluginPromptApplied) return { messages, options };
+// Request-only plugin state follows the same append-only contract as chat
+// context. Keep just the notes and their IDs, never copies of tool outputs.
+// A checkpoint, explicit history deletion or session teardown releases them.
+const runtimeSnapshots = new WeakMap();
+function addRuntimeSnapshot(out, agent, text, working) {
+  const saved = working ? working.pluginRuntime : agent && runtimeSnapshots.get(agent);
+  if (!text && !saved) return;
+  const notes = [];
+  const anchors = new Map();
+  let epoch = 0;
+  let at = -1;
+  for (let i = 0; i < out.length; i++) {
+    const m = out[i];
+    if (m.metadata?.kind === 'compaction-checkpoint') epoch = m.metadata.at;
+    if (m.role !== 'user' && m.role !== 'tool') continue;
+    const id = m.metadata?.messageId;
+    if (id) anchors.set(id, i);
+    at = i;
+  }
+  if (saved?.epoch === epoch) {
+    for (const note of saved.notes) if (anchors.has(note.id)) notes.push(note);
+  }
+  const id = out[at]?.metadata?.messageId;
+  const last = notes.at(-1);
+  if (text !== (last?.snapshot || '')) {
+    const content = text || 'The previous plugin runtime snapshot is no longer active. Disregard it.';
+    // A retry can revisit the same result. Never rewrite its earlier bytes.
+    const separate = at < 0 || (id && id === saved?.tail);
+    notes.push({ id, content, snapshot: text, separate });
+  }
+  const state = { epoch, tail: id, notes: notes.filter(n => n.id) };
+  if (working) working.pluginRuntime = state;
+  else if (agent) runtimeSnapshots.set(agent, state);
+  // Apply from the end so a retry-only insertion cannot move an earlier anchor.
+  for (let i = notes.length - 1; i >= 0; i--) {
+    const note = notes[i];
+    const index = anchors.get(note.id) ?? at;
+    const target = out[index];
+    if (note.separate || !target) {
+      out.splice(index < 0 ? out.length : index + 1, 0, { role: 'user', content: note.content });
+    } else {
+      target.content = Array.isArray(target.content)
+        ? [...target.content, { type: 'text', text: note.content }]
+        : (target.content || '') + '\n\n' + note.content;
+    }
+  }
+}
+
+async function augmentRequest(host, messages, options = {}, working) {
+  if (!host.sessionOptions || options.cibypPluginPromptApplied) return { messages, options };
   const agent = host.agentsService.get(options.sessionKey);
   // Titles, tool selection and other auxiliary model calls must not open an
   // Agent turn or consume its plugin inbox. Only the real loop marks steps.
@@ -214,20 +270,11 @@ async function augmentRequest(host, messages, options = {}) {
     options.signal,
     'Plugin prompt assembly',
   );
-  const prompt = renderPrompt(assembly),
-    context = joinContextSections(assembly.contexts);
+  let prompt = renderPrompt(assembly);
+  const context = joinContextSections(assembly.contexts);
   const out = messages.map((m) => ({ ...m }));
-  if (prompt) {
-    const leading = out.find((m) => m.role === 'system');
-    if (leading)
-      leading.content =
-        typeof leading.content === 'string'
-          ? leading.content + '\n\n' + prompt
-          : [...leading.content, { type: 'text', text: prompt }];
-    else out.unshift({ role: 'system', content: prompt });
-  }
   // Dynamic contributions are request-only; they never replace chat history.
-  if (context) out.push({ role: 'user', content: context });
+  addRuntimeSnapshot(out, agent, context, working);
   const allowed = new Set((options.tools || []).map((tool) => tool.function?.name));
   const allowedPlugins = new Set(
     [...host.ctx.tools.registrations]
@@ -256,13 +303,19 @@ async function augmentRequest(host, messages, options = {}) {
         })),
       ]
     : options.tools;
-  if (aliases.length && Array.isArray(options.tools))
-    out.push({
-      role: 'system',
-      content:
-        'Plugin tool names in instructions map to these callable names:\n' +
-        aliases.map(([original, wire]) => `${original} → ${wire}`).join('\n'),
-    });
+  if (aliases.length && Array.isArray(options.tools)) {
+    const mapping = aliases.map(([original, wire]) => original + ' → ' + wire).join('\n');
+    prompt += (prompt ? '\n\n' : '') + 'Plugin tool names in instructions map to these callable names:\n' + mapping;
+  }
+  if (prompt) {
+    const leading = out.find((m) => m.role === 'system');
+    if (leading)
+      leading.content =
+        typeof leading.content === 'string'
+          ? leading.content + '\n\n' + prompt
+          : [...leading.content, { type: 'text', text: prompt }];
+    else out.unshift({ role: 'system', content: prompt });
+  }
   return { messages: out, options: { ...options, tools, cibypPluginPromptApplied: true } };
 }
-module.exports = { setupServices, augmentRequest };
+module.exports = { setupSessions, setupServices, augmentRequest };

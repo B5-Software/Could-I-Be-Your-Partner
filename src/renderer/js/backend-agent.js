@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 // Display adapter shared by GUI and WebUI. Never loaded by the Node Agent core.
+const _backendAgentT = (k, p) => (typeof window !== "undefined" && typeof window.t === "function" ? window.t(k, p) : typeof globalThis !== "undefined" && typeof globalThis.t === "function" ? globalThis.t(k, p) : typeof require === "function" ? require("../../shared/i18n.cjs").t(k, p) : k);
 (() => {
   if (!window.api?.backendRequest) return;
   const views = new Set();
   const desktopReady = window.desktopToolHost?.listen(async ({key, group, method, args}) => {
     const owner = [...views].find(a => a.backendKey === key && !a._backendClosed);
-    if (!owner) return {ok:false, error:'会话已关闭'};
+    if (!owner) return {ok:false, error:_backendAgentT('js.backendagent.095a6526')};
     const gui = owner.host.gui;
     if (group === 'game') return gui.showGameInvitation(...args, owner);
     if (group === 'appearance') {
@@ -49,20 +50,29 @@
     a._activeStream = view.activeStream || null;
     a._unadmittedInput = view.unadmittedInput || null;
     a._pendingHotMessages = Array.isArray(view.pendingHotMessages) ? view.pendingHotMessages : [];
-    a._runStartedAt = view.startedAt || null;
+    a._runStartedAt = view.stats?.runStartedAt || view.startedAt || null;
+    a.workingMs = Number(view.stats?.workingMs || 0);
+    a.lastRunMs = Number(view.stats?.lastRunMs || 0);
+    a._workStartAt = view.stats?.workStartAt || null;
     a._pendingInteraction = view.pendingInteraction || null;
-    a.contextManager.loadFromHistory(view.messages || []);
-    if (view.workingEntries) {
-      const history = a.contextManager.historyMessages;
-      a.contextManager.messages = view.workingEntries.map(entry => typeof entry === 'number' ? history[entry] : entry);
-    } else if (view.workingMessages) a.contextManager.messages = view.workingMessages;
-    if (view.systemPrompt) a.contextManager.setSystemPrompt(view.systemPrompt);
+    const history = view.messages || [];
+    // The renderer only mirrors the backend. In particular [] is an explicit clear.
+    const working = view.workingEntries || view.workingMessages;
+    const systemPrompt = typeof view.systemPrompt === 'string'
+      ? { role: 'system', content: view.systemPrompt } : view.systemPrompt;
+    a.contextManager.loadFromHistory(history, working ? {
+      version: 2,
+      entries: working.map(entry => ({ message: typeof entry === 'number' ? history[entry] : entry })),
+      systemPrompt,
+      ...view.workingStats,
+    } : undefined);
     for (const property of ['tarotCard', 'sessionUsage', 'sessionUsageByModel', 'skills', 'skillsCatalog', 'optimizedToolNames', 'optimizedToolReason', 'subAgents', 'cachedWorkspaceTree']) if (view[property] !== undefined) a[property] = view[property];
     a._backendToolSchemas = view.runtimeToolSchemas;
     if ((view.modelRevision || 0) >= (a._backendModelRevision || 0)) {
       a.llmOverride = view.llmOverride || a.llmOverride;
       a._backendModelRevision = view.modelRevision || 0;
     }
+    a.approvalOverride = view.approvalOverride ?? null;
     a._backendStats = view.stats;
     a.babeRelationship = view.stats?.relationship || null;
     a._compactionState = view.stats?.compaction || null;
@@ -92,7 +102,7 @@
         // Never allow a stale backend to turn a private draft into a persistent session.
         views.delete(this);
         await request('close', options.key).catch(console.error);
-        throw new Error('后端未确认临时会话，已取消创建。请完全退出应用并重启后再试。');
+        throw new Error(_backendAgentT('js.backendagent.72792687'));
       }
       this.settings = settings; this.syncTokenLimits(); hydrate(this, view);
       if (desktopReady) {
@@ -140,11 +150,15 @@
     return true;
   }
   proto.sendMessage = async function (text, attachments = [], { quote, excludedTopics } = {}) {
+    const generation = this._stopGeneration;
     await this._ensureBackend();
+    if (generation !== this._stopGeneration) return { ok: true, stopped: true };
     const mentionsCtx = typeof this._pendingExplicitMentionsContext === 'string' ? this._pendingExplicitMentionsContext : '';
     this._pendingExplicitMentionsContext = '';
-    const values = { llmOverride: this.llmOverride, modelRevision: this._backendModelRevision || 0, workspacePath: this.codeWorkspacePath, editorContext: this.contextManager._contextSources?.get('当前编辑器') || '', explicitMentionsContext: mentionsCtx };
-    hydrate(this, await request('configureSession', this.backendKey, values));
+    const values = { llmOverride: this.llmOverride, modelRevision: this._backendModelRevision || 0, workspacePath: this.codeWorkspacePath, editorContext: this.contextManager._contextSources?.get(_backendAgentT('js.11codesend.da166942')) || '', explicitMentionsContext: mentionsCtx };
+    const configured = await request('configureSession', this.backendKey, values);
+    if (generation !== this._stopGeneration) return { ok: true, stopped: true };
+    hydrate(this, configured);
     this.running = true; this.stopped = false; this._preparingMessage = false;
     const echo = pushLocalUserEcho(this, text);
     let emitted = false;
@@ -158,7 +172,7 @@
     let injected = false;
     try {
       const result = await request('inject', this.backendKey, text, sanitizeAttachments(attachments), { quote, excludedTopics });
-      if (result && result.ok === false) throw new Error(result.error || '消息发送失败');
+      if (result && result.ok === false) throw new Error(result.error || _backendAgentT('ui.chat.sendFailed'));
       emitted = true;
       injected = result?.injected === true;
       return result;
@@ -167,7 +181,15 @@
       if (!injected && !this._backendClosed) hydrate(this, await readView(this.backendKey));
     }
   };
-  proto.stop = function () { this.stopped = true; if (this._backendClosed) return Promise.resolve({ ok: true }); return this._ensureBackend().then(() => this._backendClosed ? { ok: true } : request('stop', this.backendKey)); };
+  proto.stop = function () {
+    this._stopGeneration = (this._stopGeneration || 0) + 1;
+    this.stopped = true;
+    this.running = false;
+    this._preparingMessage = false;
+    this._activeStreamRequestId = null;
+    if (this._backendClosed) return Promise.resolve({ ok: true });
+    return this._ensureBackend().then(() => this._backendClosed ? { ok: true } : request('stop', this.backendKey));
+  };
   proto.resolveApproval = function (response) { return request('respond', this.backendKey, response); };
   proto.resolveToolAuth = function (response) { return request('respond', this.backendKey, response); };
   proto.setMinimalMode = async function (enabled) { await this._ensureBackend(); const result = await request('setMinimalMode', this.backendKey, enabled); hydrate(this, await readView(this.backendKey)); return result; };
@@ -183,7 +205,7 @@
     }
     if (!result?.ok) return result;
     hydrate(this, await readView(this.backendKey));
-    return this.ephemeral === enabled ? result : { ok: false, error: '后端未确认会话模式，请重新打开会话。' };
+    return this.ephemeral === enabled ? result : { ok: false, error: _backendAgentT('js.backendagent.1c2f68d9') };
   };
   for (const method of ['saveToHistory', 'loadFromHistory', 'optimizeToolsForConversation', 'resetOptimizedTools', 'refreshSkillsCatalog', 'proactiveSend', 'executeTool', 'compactNow', 'clearContextOnly']) {
     proto[method] = async function (...args) {
@@ -213,14 +235,14 @@
   // read a fresh snapshot immediately. A change during a read gets one trailing read.
   const pendingRefresh = new WeakMap();
   let leavingPage = false;
-  window.addEventListener('pagehide', () => {
+  window.addEventListener?.('pagehide', () => {
     leavingPage = true;
     for (const view of views) {
       clearTimeout(pendingRefresh.get(view)?.timer);
       pendingRefresh.delete(view);
     }
   });
-  window.addEventListener('pageshow', () => { leavingPage = false; });
+  window.addEventListener?.('pageshow', () => { leavingPage = false; });
   function scheduleRefresh(a, replaced = false) {
     if (leavingPage || a._backendClosed) return;
     const pending = pendingRefresh.get(a);
@@ -283,7 +305,12 @@
       }
     } else if (event.type === 'title') { a.conversationTitle = event.title; a.onTitleChange?.(event.title); }
     else if (event.type === 'temporary') { a.ephemeral = event.temporary === true; a.temporaryMode = event.temporary === true; window.CibypTempChat?.sync?.(); }
-    else if (event.type === 'status') { a.running = event.status === 'running'; if (a.running) a._preparingMessage = false; a.onStatusChange?.(a.running ? 'working' : event.status); }
+    else if (event.type === 'status') {
+      a.running = event.status === 'running';
+      if (a.running) { a._preparingMessage = false; a._runStartedAt ||= Date.now(); }
+      else a._runStartedAt = null;
+      a.onStatusChange?.(a.running ? 'working' : event.status);
+    }
     else if (event.type === 'notification' && event.notificationType === 'toast') window.showToast?.(event.payload?.message, event.payload?.type, event.payload?.duration);
     if (!opts.fromReplay && ['status', 'usage', 'view-changed', 'context-compaction', 'messages-deleted'].includes(event.type)) {
       scheduleRefresh(a, event.type === 'messages-deleted');

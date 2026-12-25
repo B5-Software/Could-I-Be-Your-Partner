@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-import labels from '../../src/shared/wallet-browser-labels.json';
+/* global CIBYP_WALLET_BROWSER_LABELS */
+const labels = CIBYP_WALLET_BROWSER_LABELS;
 const api = globalThis.browser || chrome,
   language = navigator.language;
 const t = labels[language.startsWith('zh') ? 'zh-CN' : language.startsWith('de') ? 'de' : 'en'];

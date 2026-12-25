@@ -2,238 +2,33 @@
 'use strict';
 const { chainLabel } = require('../shared/wallet-chain');
 const { LineEditor } = require('./editor');
-const networkLabels = require('../shared/wallet-network-labels.json');
-const appLabels = require('../shared/wallet-app-labels.json');
-const browserLabels = require('../shared/wallet-browser-labels.json');
-const messageLabels = require('../shared/wallet-message-labels.json');
 const { TuiWalletMessages } = require('./wallet-messages');
 const { TuiWalletApps } = require('./wallet-apps');
 const { TuiWalletBrowser } = require('./wallet-browser');
 const { TuiWalletNetworks } = require('./wallet-networks');
-const { getLanguage } = require('./text');
-const statuses = require('../shared/wallet-status.json');
-const emergencyLabels = require('../shared/wallet-emergency-labels.json');
-const exchangeLabels = require('../shared/quant-exchange-labels.json');
-const securityLabels = require('../shared/wallet-security-labels.json');
-const allowanceLabels = require('../shared/wallet-allowance-labels.json');
-const assetLabels = require('../shared/wallet-assets-labels.json');
-const policyLabels = require('../shared/wallet-policy-labels.json');
+const { t } = require('./text');
 const policyFields = require('../shared/wallet-policy-fields.json');
-const tokenLabels = require('../shared/wallet-token-labels.json');
 const tokenFields = require('../shared/wallet-token-fields.json');
 const tokenPresets = require('../shared/wallet-token-presets.json');
 const { walletBudget } = require('../shared/wallet-budget');
-const portfolioLabels = require('../shared/wallet-portfolio-labels.json');
 const { TuiWalletPortfolios } = require('./wallet-portfolios');
-const periodLabels = require('../shared/wallet-period-labels.json');
 const { TuiWalletPeriods } = require('./wallet-periods');
-const agentScopeLabels = require('../shared/wallet-agent-scope-labels.json');
 const { TuiWalletAgentScopes } = require('./wallet-agent-scopes');
-const labels = {
-  zh: {
-    ...networkLabels['zh-CN'],
-    ...appLabels['zh-CN'],
-    ...browserLabels['zh-CN'],
-    ...messageLabels['zh-CN'],
-    ...securityLabels['zh-CN'],
-    ...allowanceLabels['zh-CN'],
-    ...assetLabels['zh-CN'],
-    ...policyLabels['zh-CN'],
-    ...tokenLabels['zh-CN'],
-    ...portfolioLabels['zh-CN'],
-    ...periodLabels['zh-CN'],
-    ...agentScopeLabels['zh-CN'],
-    ...emergencyLabels.zh,
-    title: '钱包',
-    accounts: '选择钱包',
-    pending: '等待实盘授权',
-    history: '实盘历史',
-    create: '创建钱包',
-    import: '导入钱包',
-    back: '返回',
-    close: '关闭',
-    cancel: '取消',
-    name: '钱包名称',
-    password: '本地钱包密码（至少 12 个字符）',
-    unlock: '解锁钱包',
-    lock: '锁定钱包',
-    balance: '余额',
-    automatic: '全自动实盘权限',
-    revoke: '撤销自动实盘权限',
-    empty: '暂无记录',
-    locked: '已锁定',
-    unlocked: '已解锁',
-    network: '选择网络',
-    mainnet: 'Base 主网',
-    testnet: 'Base Sepolia',
-    both: '两个网络',
-    duration: '有效期',
-    minutes: '15 分钟',
-    hour: '1 小时',
-    day: '24 小时',
-    session: '直到关闭后台',
-    forever: '直到手动撤销',
-    fee: '每笔估算费用上限（原生币，0 表示不限）',
-    warning:
-      '允许 Agent 在所选钱包和网络连续转账、兑换和调用合约，无需逐笔确认。可能损失全部资产，链上操作通常无法撤回。撤销本应用权限不会撤回已广播交易或链上代币授权。L1 费用只是估算。此权限不会自动解锁钱包。',
-    read: '已阅读，继续',
-    ack: '输入 ALLOW LIVE 完成二次确认',
-    approved: '确认授权并签名',
-    deny: '拒绝交易',
-    details: '交易详情',
-    reconcile: '核实签名及链上结果',
-    data: '查看完整调用数据',
-    next: '下一页',
-    previous: '上一页',
-    backup: '离线保存助记词，只显示一次。不要发送到聊天。关闭后清除此页面。',
-    key: '私钥',
-    phrase: '助记词',
-    keystore: '加密 Keystore JSON',
-    sourcePassword: '原 Keystore 密码',
-    secret: '输入钱包密钥材料（已遮挡）',
-    ready: '钱包操作已完成',
-    waiting: '钱包有待授权操作，使用 /wallet 查看',
-    error: '钱包操作失败',
-    input: '输入内容 · Enter 确认 · Esc 取消',
-    choose: '↑↓ 选择 · Enter 打开 · Esc 返回',
-  },
-  en: {
-    ...networkLabels.en,
-    ...appLabels.en,
-    ...browserLabels.en,
-    ...messageLabels.en,
-    ...allowanceLabels.en,
-    ...assetLabels.en,
-    ...securityLabels.en,
-    ...policyLabels.en,
-    ...tokenLabels.en,
-    ...portfolioLabels.en,
-    ...periodLabels.en,
-    ...agentScopeLabels.en,
-    ...emergencyLabels.en,
-    title: 'Wallet',
-    accounts: 'Choose a wallet',
-    pending: 'Pending live approvals',
-    history: 'Live history',
-    create: 'Create wallet',
-    import: 'Import wallet',
-    back: 'Back',
-    close: 'Close',
-    cancel: 'Cancel',
-    name: 'Wallet name',
-    password: 'Local wallet password (at least 12 characters)',
-    unlock: 'Unlock wallet',
-    lock: 'Lock wallet',
-    balance: 'Balance',
-    automatic: 'Autonomous live permission',
-    revoke: 'Revoke autonomous permission',
-    empty: 'No records',
-    locked: 'Locked',
-    unlocked: 'Unlocked',
-    network: 'Choose network',
-    mainnet: 'Base mainnet',
-    testnet: 'Base Sepolia',
-    both: 'Both networks',
-    duration: 'Duration',
-    minutes: '15 minutes',
-    hour: '1 hour',
-    day: '24 hours',
-    session: 'Until the backend closes',
-    forever: 'Until manually revoked',
-    fee: 'Estimated fee cap per transaction (native coin; 0 is unlimited)',
-    warning:
-      'Allows continuous transfers, swaps and contract calls from the selected wallet/network without individual approval. All assets may be lost; onchain actions are usually irreversible. Revoking app permission cannot undo broadcasts or onchain token allowances. L1 fees are estimates. This permission does not unlock the wallet.',
-    read: 'I have read this; continue',
-    ack: 'Type ALLOW LIVE to confirm again',
-    approved: 'Authorize and sign',
-    deny: 'Deny transaction',
-    details: 'Transaction details',
-    reconcile: 'Reconcile signature and chain outcome',
-    data: 'Read full calldata',
-    next: 'Next page',
-    previous: 'Previous page',
-    backup:
-      'Save the recovery phrase offline. It is shown once, never sent to chat, and cleared when this page closes.',
-    key: 'Private key',
-    phrase: 'Recovery phrase',
-    keystore: 'Encrypted Keystore JSON',
-    sourcePassword: 'Original Keystore password',
-    secret: 'Enter wallet key material (masked)',
-    ready: 'Wallet action completed',
-    waiting: 'A wallet operation needs approval; use /wallet',
-    error: 'Wallet action failed',
-    input: 'Enter to confirm · Esc to cancel',
-    choose: '↑↓ select · Enter open · Esc back',
-  },
-  de: {
-    ...networkLabels.de,
-    ...appLabels.de,
-    ...browserLabels.de,
-    ...messageLabels.de,
-    ...allowanceLabels.de,
-    ...assetLabels.de,
-    ...securityLabels.de,
-    ...policyLabels.de,
-    ...tokenLabels.de,
-    ...portfolioLabels.de,
-    ...periodLabels.de,
-    ...agentScopeLabels.de,
-    ...emergencyLabels.de,
-    title: 'Wallet',
-    accounts: 'Wallet auswählen',
-    pending: 'Ausstehende Live-Freigaben',
-    history: 'Live-Verlauf',
-    create: 'Wallet erstellen',
-    import: 'Wallet importieren',
-    back: 'Zurück',
-    close: 'Schließen',
-    cancel: 'Abbrechen',
-    name: 'Wallet-Name',
-    password: 'Lokales Wallet-Passwort (mindestens 12 Zeichen)',
-    unlock: 'Wallet entsperren',
-    lock: 'Wallet sperren',
-    balance: 'Guthaben',
-    automatic: 'Autonome Live-Berechtigung',
-    revoke: 'Autonome Berechtigung widerrufen',
-    empty: 'Keine Einträge',
-    locked: 'Gesperrt',
-    unlocked: 'Entsperrt',
-    network: 'Netzwerk auswählen',
-    mainnet: 'Base Mainnet',
-    testnet: 'Base Sepolia',
-    both: 'Beide Netzwerke',
-    duration: 'Gültigkeit',
-    minutes: '15 Minuten',
-    hour: '1 Stunde',
-    day: '24 Stunden',
-    session: 'Bis das Backend geschlossen wird',
-    forever: 'Bis zum manuellen Widerruf',
-    fee: 'Geschätztes Gebührenlimit je Transaktion (native coin; 0 unbegrenzt)',
-    warning:
-      'Erlaubt fortlaufende Transfers, Swaps und Vertragsaufrufe im gewählten Wallet/Netzwerk ohne Einzelbestätigung. Alle Vermögenswerte können verloren gehen; Onchain-Aktionen sind meist unumkehrbar. Ein Widerruf macht Übertragungen und Token-Freigaben nicht rückgängig. L1-Gebühren sind Schätzwerte. Das Wallet wird dadurch nicht entsperrt.',
-    read: 'Gelesen; weiter',
-    ack: 'Zur zweiten Bestätigung ALLOW LIVE eingeben',
-    approved: 'Freigeben und signieren',
-    deny: 'Transaktion ablehnen',
-    details: 'Transaktionsdetails',
-    reconcile: 'Signatur und Kettenergebnis abgleichen',
-    data: 'Vollständige Aufrufdaten lesen',
-    next: 'Nächste Seite',
-    previous: 'Vorherige Seite',
-    backup:
-      'Wiederherstellungsphrase offline sichern. Sie erscheint einmal, niemals im Chat, und wird beim Schließen entfernt.',
-    key: 'Privater Schlüssel',
-    phrase: 'Wiederherstellungsphrase',
-    keystore: 'Verschlüsseltes Keystore-JSON',
-    sourcePassword: 'Ursprüngliches Keystore-Passwort',
-    secret: 'Wallet-Schlüsseldaten eingeben (verdeckt)',
-    ready: 'Wallet-Aktion abgeschlossen',
-    waiting: 'Wallet-Freigabe erforderlich; /wallet öffnen',
-    error: 'Wallet-Aktion fehlgeschlagen',
-    input: 'Enter bestätigen · Esc abbrechen',
-    choose: '↑↓ auswählen · Enter öffnen · Esc zurück',
-  },
-};
+const WALLET_PANEL_DOMAINS = [
+  'walletNetwork',
+  'walletApp',
+  'walletBrowser',
+  'walletMessage',
+  'walletAllowance',
+  'walletAssets',
+  'walletSecurity',
+  'walletPolicy',
+  'walletToken',
+  'walletPortfolio',
+  'walletPeriod',
+  'walletAgentScope',
+  'walletEmergency',
+];
 class WalletBrowser {
   constructor(app) {
     this.app = app;
@@ -241,15 +36,23 @@ class WalletBrowser {
     this.generation = 0;
   }
   text(key) {
-    return (labels[getLanguage()] || labels.zh)[key] || labels.en[key] || key;
+    const localKey = 'tui.wallet.' + key;
+    const localVal = t(localKey);
+    if (localVal !== localKey) return localVal;
+    for (let i = WALLET_PANEL_DOMAINS.length - 1; i >= 0; i--) {
+      const fullKey = 'panel.' + WALLET_PANEL_DOMAINS[i] + '.' + key;
+      const val = t(fullKey);
+      if (val !== fullKey) return val;
+    }
+    return key;
   }
   status(value) {
-    const language = getLanguage();
-    return (
-      (statuses[language] || statuses['zh-CN'])[value] ||
-      (exchangeLabels[language] || exchangeLabels.zh)[value] ||
-      value
-    );
+    const statusKey = 'panel.walletStatus.' + value;
+    const statusVal = t(statusKey);
+    if (statusVal !== statusKey) return statusVal;
+    const exKey = 'panel.quantExchange.' + value;
+    const exVal = t(exKey);
+    return exVal !== exKey ? exVal : value;
   }
   call(action, input = {}) {
     return this.app.runtime.api.backendRequest('wallet:request', action, input).catch((error) => {
@@ -1580,4 +1383,4 @@ class WalletBrowser {
     );
   }
 }
-module.exports = { WalletBrowser, labels };
+module.exports = { WalletBrowser };

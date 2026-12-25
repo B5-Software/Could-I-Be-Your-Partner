@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 
 module.exports = function registerDownloadsIpc({
   ipcMain,
@@ -119,7 +120,7 @@ module.exports = function registerDownloadsIpc({
   ipcMain.handle('file:download', async (_, url, filename, workspacePath) => {
     try {
       if (!workspacePath) {
-        return { ok: false, error: '未设置工作区路径' };
+        return { ok: false, error: _t('main.ipc.downloads.noWorkspace') };
       }
       const { URL } = require('url');
       const parsedUrl = new URL(url);
@@ -152,12 +153,12 @@ module.exports = function registerDownloadsIpc({
         if (st.status === 'error' || st.status === 'removed') {
           return {
             ok: false,
-            error: st.errorMessage || `下载${st.status}`,
+            error: st.errorMessage || _t('main.ipc.downloads.statusPrefix', { status: st.status }),
             gid,
           };
         }
       }
-      return { ok: false, error: '下载超时（10 分钟）', gid };
+      return { ok: false, error: _t('main.ipc.downloads.timeout'), gid };
     } catch (e) {
       return { ok: false, error: e.message };
     }

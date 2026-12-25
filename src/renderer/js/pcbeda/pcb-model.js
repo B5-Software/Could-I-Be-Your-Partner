@@ -4,6 +4,7 @@
 (function (global) {
   'use strict';
 
+const _pcbModelT = (k, p) => (typeof window !== "undefined" && typeof window.t === "function" ? window.t(k, p) : typeof globalThis !== "undefined" && typeof globalThis.t === "function" ? globalThis.t(k, p) : typeof require === "function" ? require("../../../shared/i18n.cjs").t(k, p) : k);
   const Geo = (typeof PCBGeo !== 'undefined') ? PCBGeo : require('./pcb-geometry.js');
 
   let _idCounter = 1;
@@ -157,7 +158,7 @@
     },
 
     loadJSON(data) {
-      if (!data) return { ok: false, error: '空数据' };
+      if (!data) return { ok: false, error: _pcbModelT('js.pcbmodel.c8a27373') };
       if (data.kind === 'cibyp-pcb-project') {
         this.project = this._normalizeProject(data);
       } else if (data.kind === 'cibyp-pcb-board' && data.board) {
@@ -167,7 +168,7 @@
         this.project = newProject('Imported');
         this.project.schematics = [this._normalizeSheet(data.sheet)];
       } else {
-        return { ok: false, error: '无法识别的工程格式: ' + (data.kind || 'unknown') };
+        return { ok: false, error: _pcbModelT('js.pcbmodel.057a4ab3') + (data.kind || 'unknown') };
       }
       this.modified = false; this._undo = []; this._redo = [];
       this._emit();
@@ -175,12 +176,12 @@
     },
 
     loadMultiFiles(manifest, fileContents) {
-      if (!manifest || manifest.kind !== 'cibyp-pcb-manifest') return { ok: false, error: '不是有效的工程清单' };
+      if (!manifest || manifest.kind !== 'cibyp-pcb-manifest') return { ok: false, error: _pcbModelT('js.pcbmodel.cf3d0ef0') };
       const p = newProject(manifest.name || 'Project');
       p.schematics = []; p.boards = [];
       for (const ent of (manifest.files || [])) {
         const c = fileContents[ent.file];
-        if (!c) return { ok: false, error: '缺少工程文件: ' + ent.file };
+        if (!c) return { ok: false, error: _pcbModelT('js.pcbmodel.5dbe73c2') + ent.file };
         if (ent.type === 'schematic' && c.sheet) p.schematics.push(this._normalizeSheet(c.sheet));
         if (ent.type === 'board' && c.board) p.boards.push(this._normalizeBoard(c.board));
       }

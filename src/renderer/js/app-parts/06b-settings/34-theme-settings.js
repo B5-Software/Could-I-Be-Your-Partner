@@ -30,13 +30,13 @@
       rustWindowButton.disabled = true;
       rustWindowButton.setAttribute('aria-busy', 'true');
       if (iconEl) iconEl.className = 'fa-solid fa-spinner fa-spin';
-      if (labelEl) labelEl.textContent = closeElectron ? '正在切换到 V3 并关闭 Electron…' : '正在打开 V3 窗口…';
-      else rustWindowButton.textContent = closeElectron ? '正在切换到 V3 并关闭 Electron…' : '正在打开 V3 窗口…';
+      if (labelEl) labelEl.textContent = closeElectron ? t('js.34themesettings.c03cdf82') : t('js.34themesettings.42c32bed');
+      else rustWindowButton.textContent = closeElectron ? t('js.34themesettings.c03cdf82') : t('js.34themesettings.42c32bed');
       try {
         await appearanceQueue.catch(() => {});
         const session = sessionManager.getActive(currentMode);
         await window.openRustDesktop(session?.agent?.backendKey || session?.key, { closeElectron });
-        showToast(closeElectron ? '正在启动 V3 并关闭 Electron…' : '已打开 V3 独立窗口', 'success');
+        showToast(closeElectron ? t('js.34themesettings.8756ce60') : t('js.34themesettings.2c7e3fa3'), 'success');
       } catch (error) {
         showToast(error.message, 'error');
       } finally {
@@ -57,27 +57,28 @@
   frontendSelect.addEventListener('change', async (e) => {
     const chosen = e.target.value;
     ThemeManager.initialFrontend = null;
+    ThemeManager.frontendOverride = null;
     if (chosen === 'v3') {
       if (typeof window.openRustDesktop !== 'function') {
-        showToast('V3 原生窗口仅支持 Windows 桌面端', 'error');
+        showToast(t('js.34themesettings.4124f151'), 'error');
         e.target.value = 'v2';
         return;
       }
       try {
         await updateAppearance({ frontend: 'v3' });
-        showToast('正在启动 V3 原生窗口并关闭 Electron…', 'success');
+        showToast(t('js.34themesettings.ff470ebd'), 'success');
         const session = sessionManager.getActive(currentMode);
         await window.openRustDesktop(session?.agent?.backendKey || session?.key, { closeElectron: true });
       } catch (error) {
         console.error('Switch to V3:', error);
-        showToast(error.message || '切换到 V3 失败', 'error');
+        showToast(error.message || t('js.34themesettings.b32eca31'), 'error');
         await updateAppearance({ frontend: 'v2' }).catch(() => {});
         e.target.value = 'v2';
       }
       return;
     }
     updateAppearance({ frontend: ThemeManager.resolveFrontend(chosen) })
-      .catch(error => { console.error('Appearance:', error); showToast('保存失败', 'error'); });
+      .catch(error => { console.error('Appearance:', error); showToast(t('ui.mcp.saveFailed'), 'error'); });
   });
   document.getElementById('setting-content-width').addEventListener('input', e => {
     const contentWidth = Math.max(720, Math.min(1920, Number(e.target.value) || 1280));
@@ -290,7 +291,7 @@
     const applyCustomCss = async (autoEnable = false) => {
       const raw = getEditorValue();
       if (raw.length > MAX_CUSTOM_CSS_BYTES) {
-        const msg = t('ui.customCss.tooLarge', '自定义 CSS 超过 200 KB 上限');
+        const msg = t('ui.customCss.tooLarge');
         setStatus(msg);
         showToast?.(msg, 'error');
         return;
@@ -300,8 +301,8 @@
       await updateAppearance({ customCss: raw, customCssEnabled: enabled });
       if (typeof pushThemeToWebControl === 'function') pushThemeToWebControl();
       const msg = enabled
-        ? t('ui.customCss.applied', '已应用并保存自定义全局 CSS')
-        : t('ui.customCss.savedDisabled', '已保存（当前未启用）');
+        ? t('ui.customCss.applied')
+        : t('ui.customCss.savedDisabled');
       setStatus(msg);
       showToast?.(msg, 'success');
     };
@@ -312,7 +313,7 @@
         customCssEnabled: toggleEl.checked,
       }).then(() => {
         if (typeof pushThemeToWebControl === 'function') pushThemeToWebControl();
-        setStatus(toggleEl.checked ? t('ui.customCss.enabledStatus', '已启用自定义全局 CSS') : t('ui.customCss.disabledStatus', '已停用自定义全局 CSS'));
+        setStatus(toggleEl.checked ? t('ui.customCss.enabledStatus') : t('ui.customCss.disabledStatus'));
       }).catch((err) => showToast?.(err.message, 'error'));
     });
 
@@ -335,13 +336,13 @@
       try {
         const text = await file.text();
         if (text.length > MAX_CUSTOM_CSS_BYTES) {
-          showToast?.(t('ui.customCss.tooLarge', '自定义 CSS 超过 200 KB 上限'), 'error');
+          showToast?.(t('ui.customCss.tooLarge'), 'error');
           return;
         }
         setEditorValue(text);
         await applyCustomCss(true);
       } catch (err) {
-        showToast?.(err?.message || '导入失败', 'error');
+        showToast?.(err?.message || t('v3.bridge.a01a8d53'), 'error');
       }
     });
 
@@ -355,7 +356,7 @@
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setStatus(t('ui.customCss.exported', '已导出 cibyp-custom.css'));
+      setStatus(t('ui.customCss.exported'));
     });
 
     resetBtn?.addEventListener('click', async () => {
@@ -367,11 +368,11 @@
         toggleEl.checked = false;
         await updateAppearance({ customCss: '', customCssEnabled: false });
         if (typeof pushThemeToWebControl === 'function') pushThemeToWebControl();
-        const msg = t('ui.customCss.resetDone', '已恢复默认 CSS');
+        const msg = t('ui.customCss.resetDone');
         setStatus(msg);
         showToast?.(msg, 'success');
       } catch (err) {
-        showToast?.(err?.message || '恢复失败', 'error');
+        showToast?.(err?.message || t('js.34themesettings.76842a03'), 'error');
       }
     });
 

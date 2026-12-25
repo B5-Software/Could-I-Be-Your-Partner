@@ -156,6 +156,7 @@
   "code:runShell",
   "code:saveHistory",
   "code:setLastWorkspace",
+  "code:workingTree",
   "codeoss:agent-response",
   "codeoss:changes",
   "codeoss:command",

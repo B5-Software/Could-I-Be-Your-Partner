@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 
+import { t } from './i18n';
 type DirEntry = { name: string; isDirectory: boolean; isFile: boolean };
 
 export type LiteEditorState = {
@@ -209,7 +210,7 @@ function ensureMonacoLoaded(): Promise<any> {
     const setupRequire = () => {
       const amdRequire = win.require;
       if (typeof amdRequire !== 'function' || typeof amdRequire.config !== 'function') {
-        reject(new Error('Monaco AMD loader 不可用'));
+        reject(new Error(t('core.liteeditor.442fc82f')));
         return;
       }
       const vsBase = new URL('../../../node_modules/monaco-editor/min/vs', location.href).href;
@@ -249,7 +250,7 @@ function ensureMonacoLoaded(): Promise<any> {
     script.onload = () => setupRequire();
     script.onerror = () => {
       monacoLoadPromise = null;
-      reject(new Error('加载 Monaco 编辑器失败'));
+      reject(new Error(t('core.liteeditor.0cc26641')));
     };
     document.head.appendChild(script);
   });
@@ -413,7 +414,7 @@ export class LiteCodeEditor {
     this.root.className = 'lite-editor hidden';
     this.root.id = 'lite-code-editor';
     this.root.setAttribute('role', 'region');
-    this.root.setAttribute('aria-label', 'CIBYP 轻量代码编辑器');
+    this.root.setAttribute('aria-label', t('core.liteeditor.0717cde6'));
 
     try {
       const savedW = Number(localStorage.getItem('cibyp.lite.sidebar.width'));
@@ -456,55 +457,55 @@ export class LiteCodeEditor {
     this.mounted = true;
     this.root.innerHTML = `
       <div class="lite-editor-body">
-        <nav class="lite-rail" aria-label="编辑器视图">
-          <button class="lite-rail-btn active" data-lite-view="explorer" title="文件资源管理器 (Ctrl+Shift+E)" aria-label="文件资源管理器"><i class="fa-solid fa-folder-tree"></i></button>
-          <button class="lite-rail-btn" data-lite-view="search" title="工作区搜索 (Ctrl+Shift+F)" aria-label="工作区搜索"><i class="fa-solid fa-magnifying-glass"></i></button>
-          <button class="lite-rail-btn" data-lite-act="quickopen" title="快速打开文件 (Ctrl+P)" aria-label="快速打开文件"><i class="fa-solid fa-bolt"></i></button>
+        <nav class="lite-rail" aria-label="${t('core.liteeditor.85cf17f2')}">
+          <button class="lite-rail-btn active" data-lite-view="explorer" title="${t('core.liteeditor.9796bfb6')} (Ctrl+Shift+E)" aria-label="${t('core.liteeditor.9796bfb6')}"><i class="fa-solid fa-folder-tree"></i></button>
+          <button class="lite-rail-btn" data-lite-view="search" title="${t('core.liteeditor.c3bc3dc5')} (Ctrl+Shift+F)" aria-label="${t('core.liteeditor.c3bc3dc5')}"><i class="fa-solid fa-magnifying-glass"></i></button>
+          <button class="lite-rail-btn" data-lite-act="quickopen" title="${t('core.liteeditor.90f0373d')} (Ctrl+P)" aria-label="${t('core.liteeditor.90f0373d')}"><i class="fa-solid fa-bolt"></i></button>
           <span class="lite-rail-spacer"></span>
-          <button class="lite-rail-btn" data-lite-act="toggle-sidebar" title="收起/展开侧栏 (Ctrl+B)" aria-label="收起或展开侧栏"><i class="fa-solid fa-table-columns"></i></button>
+          <button class="lite-rail-btn" data-lite-act="toggle-sidebar" title="${t('core.liteeditor.5cee2f00')} (Ctrl+B)" aria-label="${t('core.liteeditor.0a44824c')}"><i class="fa-solid fa-table-columns"></i></button>
         </nav>
 
         <aside class="lite-sidebar" style="--lite-sidebar-width:${this.sidebarWidth}px">
           <div class="lite-explorer-pane" data-pane="explorer">
             <div class="lite-sidebar-header">
-              <span class="lite-sidebar-title" data-role="ws-title">工作区</span>
+              <span class="lite-sidebar-title" data-role="ws-title">${t('ui.code.workspace')}</span>
               <div class="lite-sidebar-actions">
-                <button class="lite-icon-btn" data-lite-act="new-file" title="新建文件" aria-label="新建文件"><i class="fa-solid fa-file-circle-plus"></i></button>
-                <button class="lite-icon-btn" data-lite-act="new-folder" title="新建文件夹" aria-label="新建文件夹"><i class="fa-solid fa-folder-plus"></i></button>
-                <button class="lite-icon-btn" data-lite-act="collapse-all" title="折叠全部" aria-label="折叠全部"><i class="fa-solid fa-angles-up"></i></button>
-                <button class="lite-icon-btn" data-lite-act="refresh-tree" title="刷新目录" aria-label="刷新目录"><i class="fa-solid fa-rotate"></i></button>
+                <button class="lite-icon-btn" data-lite-act="new-file" title="${t('v3.bridge.d4526eb9')}" aria-label="${t('v3.bridge.d4526eb9')}"><i class="fa-solid fa-file-circle-plus"></i></button>
+                <button class="lite-icon-btn" data-lite-act="new-folder" title="${t('ui.vmFiles.newFolder')}" aria-label="${t('ui.vmFiles.newFolder')}"><i class="fa-solid fa-folder-plus"></i></button>
+                <button class="lite-icon-btn" data-lite-act="collapse-all" title="${t('core.liteeditor.734d3c4d')}" aria-label="${t('core.liteeditor.734d3c4d')}"><i class="fa-solid fa-angles-up"></i></button>
+                <button class="lite-icon-btn" data-lite-act="refresh-tree" title="${t('core.liteeditor.5ce653f3')}" aria-label="${t('core.liteeditor.5ce653f3')}"><i class="fa-solid fa-rotate"></i></button>
               </div>
             </div>
             <div class="lite-inline-prompt hidden" data-role="inline-prompt">
               <span class="lite-inline-prompt-label" data-role="prompt-label"></span>
               <div class="lite-inline-prompt-row">
-                <input class="lite-input" type="text" data-role="prompt-input" autocomplete="off" spellcheck="false" aria-label="文件或目录名称" />
-                <button class="lite-icon-btn" data-role="prompt-ok" title="确认"><i class="fa-solid fa-check"></i></button>
-                <button class="lite-icon-btn" data-role="prompt-cancel" title="取消"><i class="fa-solid fa-xmark"></i></button>
+                <input class="lite-input" type="text" data-role="prompt-input" autocomplete="off" spellcheck="false" aria-label="${t('core.liteeditor.2640d30c')}" />
+                <button class="lite-icon-btn" data-role="prompt-ok" title="${t('ui.common.confirm')}"><i class="fa-solid fa-check"></i></button>
+                <button class="lite-icon-btn" data-role="prompt-cancel" title="${t('ui.camera.cancel')}"><i class="fa-solid fa-xmark"></i></button>
               </div>
             </div>
             <div class="lite-sidebar-filter">
-              <input class="lite-input" type="text" data-role="tree-filter" placeholder="筛选文件…" autocomplete="off" spellcheck="false" aria-label="筛选文件" />
+              <input class="lite-input" type="text" data-role="tree-filter" placeholder="${t('core.liteeditor.d404269d')}" autocomplete="off" spellcheck="false" aria-label="${t('core.liteeditor.bd7d6707')}" />
             </div>
             <div class="lite-tree" data-role="tree"></div>
           </div>
 
           <div class="lite-search-pane hidden" data-pane="search">
             <div class="lite-sidebar-header">
-              <span class="lite-sidebar-title">工作区搜索</span>
+              <span class="lite-sidebar-title">${t('core.liteeditor.c3bc3dc5')}</span>
               <div class="lite-sidebar-actions">
-                <button class="lite-icon-btn" data-lite-act="clear-search" title="清空结果" aria-label="清空结果"><i class="fa-solid fa-eraser"></i></button>
+                <button class="lite-icon-btn" data-lite-act="clear-search" title="${t('core.liteeditor.0fe9f67f')}" aria-label="${t('core.liteeditor.0fe9f67f')}"><i class="fa-solid fa-eraser"></i></button>
               </div>
             </div>
             <div class="lite-search-controls">
               <div class="lite-search-input-row">
-                <input class="lite-input" type="text" data-role="search-input" placeholder="输入关键词后按 Enter 搜索…" autocomplete="off" spellcheck="false" aria-label="搜索文件内容" />
-                <button class="lite-icon-btn" data-lite-act="run-search" title="开始搜索" aria-label="开始搜索"><i class="fa-solid fa-magnifying-glass"></i></button>
+                <input class="lite-input" type="text" data-role="search-input" placeholder="${t('core.liteeditor.f7ab173c')} Enter ${t('core.liteeditor.c85d9132')}" autocomplete="off" spellcheck="false" aria-label="${t('core.liteeditor.3debd68d')}" />
+                <button class="lite-icon-btn" data-lite-act="run-search" title="${t('core.liteeditor.8fdc065e')}" aria-label="${t('core.liteeditor.8fdc065e')}"><i class="fa-solid fa-magnifying-glass"></i></button>
               </div>
               <div class="lite-search-summary" data-role="search-summary"></div>
             </div>
             <div class="lite-search-results" data-role="search-results">
-              <div class="lite-tree-empty">在工作区文件中搜索文本，结果将按文件分组显示。</div>
+              <div class="lite-tree-empty">${t('core.liteeditor.091498fc')}</div>
             </div>
           </div>
           <div class="lite-sidebar-resizer" data-role="sidebar-resizer"></div>
@@ -514,11 +515,11 @@ export class LiteCodeEditor {
           <div class="lite-tabbar">
             <div class="lite-tabs-scroll" data-role="tabs" role="tablist"></div>
             <div class="lite-tabbar-actions">
-              <button class="lite-icon-btn" data-lite-act="save" title="保存当前文件 (Ctrl+S)" aria-label="保存当前文件"><i class="fa-solid fa-floppy-disk"></i></button>
-              <button class="lite-icon-btn" data-lite-act="find" title="查找与替换 (Ctrl+F)" aria-label="查找与替换"><i class="fa-solid fa-magnifying-glass"></i></button>
-              <button class="lite-icon-btn ${this.wordWrap ? 'active' : ''}" data-lite-act="wrap" title="自动换行 (Alt+Z)" aria-label="自动换行"><i class="fa-solid fa-bars-staggered"></i></button>
-              <button class="lite-icon-btn ${this.minimap ? 'active' : ''}" data-lite-act="minimap" title="代码缩略图" aria-label="代码缩略图"><i class="fa-solid fa-map"></i></button>
-              <button class="lite-icon-btn" data-lite-act="reload-file" title="从磁盘重新加载" aria-label="从磁盘重新加载"><i class="fa-solid fa-arrows-rotate"></i></button>
+              <button class="lite-icon-btn" data-lite-act="save" title="${t('core.liteeditor.94a9601f')} (Ctrl+S)" aria-label="${t('core.liteeditor.94a9601f')}"><i class="fa-solid fa-floppy-disk"></i></button>
+              <button class="lite-icon-btn" data-lite-act="find" title="${t('core.liteeditor.cc489dea')} (Ctrl+F)" aria-label="${t('core.liteeditor.cc489dea')}"><i class="fa-solid fa-magnifying-glass"></i></button>
+              <button class="lite-icon-btn ${this.wordWrap ? 'active' : ''}" data-lite-act="wrap" title="${t('core.liteeditor.8ad6b817')} (Alt+Z)" aria-label="${t('core.liteeditor.8ad6b817')}"><i class="fa-solid fa-bars-staggered"></i></button>
+              <button class="lite-icon-btn ${this.minimap ? 'active' : ''}" data-lite-act="minimap" title="${t('core.liteeditor.86c5b62a')}" aria-label="${t('core.liteeditor.86c5b62a')}"><i class="fa-solid fa-map"></i></button>
+              <button class="lite-icon-btn" data-lite-act="reload-file" title="${t('core.liteeditor.395a933e')}" aria-label="${t('core.liteeditor.395a933e')}"><i class="fa-solid fa-arrows-rotate"></i></button>
             </div>
           </div>
 
@@ -532,34 +533,34 @@ export class LiteCodeEditor {
                 <div class="lite-welcome-hero">
                   <div class="lite-welcome-logo"><i class="fa-solid fa-code"></i></div>
                   <div>
-                    <h2 class="lite-welcome-title">CIBYP Lite 编辑器</h2>
-                    <p class="lite-welcome-sub" data-role="welcome-ws">选择一个左侧文件开始编辑，或使用快捷键快速导航</p>
+                    <h2 class="lite-welcome-title">CIBYP Lite ${t('core.liteeditor.86362a82')}</h2>
+                    <p class="lite-welcome-sub" data-role="welcome-ws">${t('core.liteeditor.0e813bcf')}</p>
                   </div>
                 </div>
                 <div class="lite-welcome-actions">
                   <button class="lite-welcome-action" data-lite-act="quickopen">
                     <i class="fa-solid fa-bolt"></i>
-                    <strong>快速打开文件</strong>
+                    <strong>${t('core.liteeditor.90f0373d')}</strong>
                     <kbd>Ctrl+P</kbd>
                   </button>
                   <button class="lite-welcome-action" data-lite-act="open-search">
                     <i class="fa-solid fa-magnifying-glass"></i>
-                    <strong>工作区全文搜索</strong>
+                    <strong>${t('core.liteeditor.6039e8f1')}</strong>
                     <kbd>Ctrl+Shift+F</kbd>
                   </button>
                   <button class="lite-welcome-action" data-lite-act="new-file">
                     <i class="fa-solid fa-file-circle-plus"></i>
-                    <strong>新建源码文件</strong>
-                    <kbd>工作区根目录</kbd>
+                    <strong>${t('core.liteeditor.178cc75c')}</strong>
+                    <kbd>${t('core.liteeditor.074b8e63')}</kbd>
                   </button>
                 </div>
                 <div class="lite-upgrade-card">
                   <div class="lite-upgrade-info">
-                    <strong><i class="fa-solid fa-cubes"></i> 需要完整桌面 IDE？</strong>
-                    <span data-role="welcome-upgrade-desc">内置轻量编辑器已支持语法高亮、多标签、搜索与 AI 编程上下文。如需扩展市场、内置 Git 差异视图或调试器，可通过中国高速镜像一键下载 Code-OSS。</span>
+                    <strong><i class="fa-solid fa-cubes"></i> ${t('core.liteeditor.96b1b891')} IDE？</strong>
+                    <span data-role="welcome-upgrade-desc">${t('core.liteeditor.bc4a482b')} AI ${t('core.liteeditor.e20c044e')} Git ${t('core.liteeditor.7bdc8aa3')} Code-OSS。</span>
                   </div>
                   <button class="btn-primary btn-sm lite-upgrade-btn" data-lite-act="download-codeoss" data-role="welcome-upgrade-btn">
-                    <i class="fa-solid fa-download"></i> 高速下载 Code-OSS
+                    <i class="fa-solid fa-download"></i> ${t('core.liteeditor.9f1696b2')} Code-OSS
                   </button>
                 </div>
               </div>
@@ -568,10 +569,10 @@ export class LiteCodeEditor {
             <div class="lite-binary-preview hidden" data-role="binary-preview"></div>
             <div class="lite-monaco-host hidden" data-role="monaco-host"></div>
 
-            <div class="lite-quickopen hidden" data-role="quickopen" role="dialog" aria-label="快速打开文件">
+            <div class="lite-quickopen hidden" data-role="quickopen" role="dialog" aria-label="${t('core.liteeditor.90f0373d')}">
               <div class="lite-quickopen-input-wrap">
                 <i class="fa-solid fa-magnifying-glass"></i>
-                <input class="lite-quickopen-input" type="text" data-role="quickopen-input" placeholder="输入文件名快速跳转… (Esc 关闭)" autocomplete="off" spellcheck="false" aria-label="快速打开文件搜索框" />
+                <input class="lite-quickopen-input" type="text" data-role="quickopen-input" placeholder="${t('core.liteeditor.0d2a41fc')} (Esc ${t('ui.common.close')})" autocomplete="off" spellcheck="false" aria-label="${t('core.liteeditor.118fcc9b')}" />
               </div>
               <div class="lite-quickopen-list" data-role="quickopen-list"></div>
             </div>
@@ -582,7 +583,7 @@ export class LiteCodeEditor {
       <footer class="lite-statusbar">
         <div class="lite-status-left">
           <span class="lite-status-pill"><i class="fa-solid fa-feather-pointed"></i> CIBYP Lite</span>
-          <span data-role="status-location">本机</span>
+          <span data-role="status-location">${t('ui.frontend.host')}</span>
           <span data-role="status-msg"></span>
         </div>
         <div class="lite-status-right">
@@ -594,8 +595,8 @@ export class LiteCodeEditor {
             <span class="lite-status-progress-track"><i class="lite-status-progress-fill" data-role="status-progress-fill"></i></span>
             <span data-role="status-progress-text">0%</span>
           </span>
-          <button class="lite-status-btn" data-lite-act="download-codeoss" data-role="status-upgrade-btn" title="通过中国高速镜像下载完整 Code-OSS 桌面 IDE">
-            <i class="fa-solid fa-download"></i> 升级 Code-OSS
+          <button class="lite-status-btn" data-lite-act="download-codeoss" data-role="status-upgrade-btn" title="${t('core.liteeditor.382de58d')} Code-OSS ${t('core.liteeditor.65fdeb92')} IDE">
+            <i class="fa-solid fa-download"></i> ${t('core.liteeditor.2e8e7095')} Code-OSS
           </button>
         </div>
       </footer>
@@ -658,7 +659,7 @@ export class LiteCodeEditor {
           const res = this.q('[data-role="search-results"]');
           if (res)
             res.innerHTML =
-              '<div class="lite-tree-empty">在工作区文件中搜索文本，结果将按文件分组显示。</div>';
+              t('core.liteeditor.5a65fc62');
         } else if (act === 'download-codeoss') {
           void this.handleUpgradeClick();
         }
@@ -796,9 +797,9 @@ export class LiteCodeEditor {
         this.codeossDownloading = false;
         this.codeossInstalled = true;
         this.codeossPercent = 100;
-        this.codeossDetail = 'Code-OSS 已就绪';
+        this.codeossDetail = t('v3.ui.4abdd57c');
         this.renderUpgradeState();
-        this.notify('Code-OSS 完整桌面 IDE 安装完成，点击底栏按钮可立即切换', 'success');
+        this.notify(t('core.liteeditor.fc5ba599'), 'success');
       } else if (p.phase === 'error') {
         this.codeossDownloading = false;
         this.codeossDetail = '';
@@ -806,7 +807,7 @@ export class LiteCodeEditor {
       } else {
         this.codeossDownloading = true;
         this.codeossPercent = Math.max(0, Math.min(99, p.percent || 0));
-        this.codeossDetail = p.detail || '下载中';
+        this.codeossDetail = p.detail || t('v3.ui.327d59b5');
         this.renderUpgradeState();
       }
     });
@@ -855,15 +856,15 @@ export class LiteCodeEditor {
     this.location = location || 'host';
 
     const locEl = this.q('[data-role="status-location"]');
-    if (locEl) locEl.textContent = this.location === 'vm' ? '虚拟机 VM' : '本机';
+    if (locEl) locEl.textContent = this.location === 'vm' ? t('core.liteeditor.758d932b') : t('ui.frontend.host');
     const wsTitle = this.q('[data-role="ws-title"]');
     if (wsTitle)
-      wsTitle.textContent = this.workspacePath ? splitName(this.workspacePath) : '未选择工作区';
+      wsTitle.textContent = this.workspacePath ? splitName(this.workspacePath) : t('ui.code.noWorkspaceSelected');
     const welcomeWs = this.q('[data-role="welcome-ws"]');
     if (welcomeWs) {
       welcomeWs.textContent = this.workspacePath
-        ? `当前工作区：${this.workspacePath}`
-        : '点击上方「工作区」选择一个项目文件夹，立即开始编辑';
+        ? t('core.liteeditor.435be5ec', { p0: String(this.workspacePath) })
+        : t('core.liteeditor.7c208ef0');
     }
 
     if (changed) {
@@ -937,12 +938,12 @@ export class LiteCodeEditor {
     const host = this.q('[data-role="tree"]');
     if (!host) return;
     if (!this.workspacePath) {
-      host.innerHTML = '<div class="lite-tree-empty">请先点击左上角「工作区」打开文件夹</div>';
+      host.innerHTML = t('core.liteeditor.47513266');
       return;
     }
     const rootEntries = this.dirCache.get(this.workspacePath) || [];
     if (!rootEntries.length) {
-      host.innerHTML = '<div class="lite-tree-empty">当前目录为空，可点击上方图标新建文件</div>';
+      host.innerHTML = t('core.liteeditor.563092db');
       return;
     }
     const frag = document.createDocumentFragment();
@@ -968,9 +969,9 @@ export class LiteCodeEditor {
             <span class="lite-tree-icon lite-ic-dir"><i class="fa-solid ${expanded ? 'fa-folder-open' : 'fa-folder'}"></i></span>
             <span class="lite-tree-name">${escapeHtml(entry.name)}</span>
             <span class="lite-tree-row-actions">
-              <button class="lite-icon-btn" data-row-act="new-file" title="在此新建文件"><i class="fa-solid fa-plus"></i></button>
-              <button class="lite-icon-btn" data-row-act="rename" title="重命名"><i class="fa-solid fa-pen"></i></button>
-              <button class="lite-icon-btn" data-row-act="delete" title="删除目录"><i class="fa-solid fa-trash"></i></button>
+              <button class="lite-icon-btn" data-row-act="new-file" title="${t('core.liteeditor.3f327814')}"><i class="fa-solid fa-plus"></i></button>
+              <button class="lite-icon-btn" data-row-act="rename" title="${t('core.liteeditor.1cd80fd7')}"><i class="fa-solid fa-pen"></i></button>
+              <button class="lite-icon-btn" data-row-act="delete" title="${t('core.liteeditor.82d483ec')}"><i class="fa-solid fa-trash"></i></button>
             </span>
           `;
         } else {
@@ -980,8 +981,8 @@ export class LiteCodeEditor {
             <span class="lite-tree-icon ${ic.cls}"><i class="${ic.icon}"></i></span>
             <span class="lite-tree-name">${escapeHtml(entry.name)}</span>
             <span class="lite-tree-row-actions">
-              <button class="lite-icon-btn" data-row-act="rename" title="重命名"><i class="fa-solid fa-pen"></i></button>
-              <button class="lite-icon-btn" data-row-act="delete" title="删除文件"><i class="fa-solid fa-trash"></i></button>
+              <button class="lite-icon-btn" data-row-act="rename" title="${t('core.liteeditor.1cd80fd7')}"><i class="fa-solid fa-pen"></i></button>
+              <button class="lite-icon-btn" data-row-act="delete" title="${t('core.liteeditor.935cd54e')}"><i class="fa-solid fa-trash"></i></button>
             </span>
           `;
         }
@@ -1048,12 +1049,12 @@ export class LiteCodeEditor {
   private promptCreate(kind: 'file' | 'dir', baseDir: string): void {
     const dir = baseDir || this.workspacePath;
     if (!dir) {
-      this.notify('请先打开工作区文件夹', 'info');
+      this.notify(t('ui.status.openWorkspaceFirst'), 'info');
       return;
     }
     const rel = relativeToWorkspace(dir, this.workspacePath) || '.';
     this.showInlinePrompt(
-      kind === 'file' ? `新建文件（位于 ${rel}）` : `新建文件夹（位于 ${rel}）`,
+      kind === 'file' ? t('core.liteeditor.ecb0822e', { p0: String(rel) }) : t('core.liteeditor.890aa92a', { p0: String(rel) }),
       '',
       async (name) => {
         const target = joinPath(dir, name, this.location);
@@ -1062,7 +1063,7 @@ export class LiteCodeEditor {
             ? await this.api.createFile(target, '')
             : await this.api.makeDirectory(target);
         if (!res?.ok) {
-          this.notify(res?.error || '创建失败', 'error');
+          this.notify(res?.error || t('core.liteeditor.deb39901'), 'error');
           return;
         }
         this.expandedDirs.add(dir);
@@ -1073,12 +1074,12 @@ export class LiteCodeEditor {
   }
 
   private promptRename(oldPath: string, oldName: string): void {
-    this.showInlinePrompt(`重命名 ${oldName}`, oldName, async (newName) => {
+    this.showInlinePrompt(t('core.liteeditor.62a8838e', { p0: String(oldName) }), oldName, async (newName) => {
       if (newName === oldName) return;
       const dest = joinPath(parentPath(oldPath), newName, this.location);
       const res = await this.api.moveFile(oldPath, dest);
       if (!res?.ok) {
-        this.notify(res?.error || '重命名失败', 'error');
+        this.notify(res?.error || t('core.liteeditor.1664ff60'), 'error');
         return;
       }
       const tab = this.tabs.find((t) => t.path === oldPath);
@@ -1099,7 +1100,10 @@ export class LiteCodeEditor {
   }
 
   private async confirmDelete(targetPath: string, isDir: boolean): Promise<void> {
-    const label = `确定删除${isDir ? '目录' : '文件'}「${splitName(targetPath)}」吗？`;
+    const label = t('core.liteeditor.bf51d9be', {
+      p0: t(isDir ? 'core.liteeditor.kindDir' : 'core.liteeditor.kindFile'),
+      p1: String(splitName(targetPath)),
+    });
     const ok = (window as any).api?.confirmSensitive
       ? await (window as any).api.confirmSensitive(label)
       : window.confirm(label);
@@ -1108,7 +1112,7 @@ export class LiteCodeEditor {
       ? await this.api.deleteDirectory(targetPath)
       : await this.api.deleteFile(targetPath);
     if (!res?.ok) {
-      this.notify(res?.error || '删除失败', 'error');
+      this.notify(res?.error || t('v3.bridge.72250c59'), 'error');
       return;
     }
     this.closeTab(targetPath, true);
@@ -1270,7 +1274,7 @@ export class LiteCodeEditor {
 
     const res = await this.api.readFile(filePath);
     if (!res?.ok) {
-      this.notify(`无法打开文件：${res?.error || name}`, 'error');
+      this.notify(t('core.liteeditor.97102a1a', { p0: String(res?.error || name) }), 'error');
       return;
     }
 
@@ -1346,7 +1350,7 @@ export class LiteCodeEditor {
       box.innerHTML = `
         <i class="fa-solid fa-file-shield" style="font-size:32px;color:var(--accent)"></i>
         <div><strong>${escapeHtml(tab.name)}</strong></div>
-        <div style="font-size:12px">该文件为二进制格式，为防止损坏未在文本编辑器中展开。</div>
+        <div style="font-size:12px">${t('core.liteeditor.9b51c4c7')}</div>
       `;
     }
   }
@@ -1356,7 +1360,7 @@ export class LiteCodeEditor {
     if (idx < 0) return;
     const tab = this.tabs[idx];
     if (!tab) return;
-    if (tab.dirty && !force && !window.confirm(`「${tab.name}」有未保存修改，确定关闭吗？`)) {
+    if (tab.dirty && !force && !window.confirm(t('core.liteeditor.ced1491b', { p0: String(tab.name) }))) {
       return;
     }
     try {
@@ -1406,8 +1410,8 @@ export class LiteCodeEditor {
       el.innerHTML = `
         <i class="${ic.icon} ${ic.cls}" style="font-size:11.5px;flex-shrink:0"></i>
         <span class="lite-tab-name">${escapeHtml(tab.name)}</span>
-        ${tab.dirty ? '<span class="lite-tab-dirty" title="未保存修改"></span>' : ''}
-        <button class="lite-tab-close" title="关闭标签" aria-label="关闭 ${escapeHtml(tab.name)}"><i class="fa-solid fa-xmark"></i></button>
+        ${tab.dirty ? t('core.liteeditor.e5bca930') : ''}
+        <button class="lite-tab-close" title="${t('core.liteeditor.118f00fb')}" aria-label="${t('ui.common.close')} ${escapeHtml(tab.name)}"><i class="fa-solid fa-xmark"></i></button>
       `;
       el.addEventListener('click', (e) => {
         if ((e.target as HTMLElement).closest('.lite-tab-close')) {
@@ -1469,13 +1473,13 @@ export class LiteCodeEditor {
       eol: tab.eol.toLowerCase(),
     });
     if (!res?.ok) {
-      this.notify(`保存失败：${res?.error || tab.name}`, 'error');
+      this.notify(t('core.liteeditor.1a1cb2ff', { p0: String(res?.error || tab.name) }), 'error');
       return false;
     }
     tab.savedContent = content;
     tab.dirty = false;
     this.renderTabs();
-    this.setStatusMessage(`已保存 ${tab.name}`);
+    this.setStatusMessage(t('core.liteeditor.b92f90b2', { p0: String(tab.name) }));
     this.emitEditorState();
     return true;
   }
@@ -1485,13 +1489,13 @@ export class LiteCodeEditor {
     if (!tab || tab.binary || !tab.model) return;
     if (
       tab.dirty &&
-      !window.confirm(`「${tab.name}」有未保存修改，确定放弃修改并从磁盘重新加载吗？`)
+      !window.confirm(t('core.liteeditor.5695a41b', { p0: String(tab.name) }))
     ) {
       return;
     }
     const res = await this.api.readFile(tab.path);
     if (!res?.ok) {
-      this.notify(`重新加载失败：${res?.error || tab.name}`, 'error');
+      this.notify(t('core.liteeditor.c0e1ddfe', { p0: String(res?.error || tab.name) }), 'error');
       return;
     }
     const content = String(res.content ?? '');
@@ -1499,7 +1503,7 @@ export class LiteCodeEditor {
     tab.dirty = false;
     tab.model.setValue(content);
     this.renderTabs();
-    this.setStatusMessage('已同步磁盘最新内容');
+    this.setStatusMessage(t('core.liteeditor.7d741869'));
     this.emitEditorState();
   }
 
@@ -1550,7 +1554,7 @@ export class LiteCodeEditor {
 
   private async openQuickOpen(): Promise<void> {
     if (!this.workspacePath) {
-      this.notify('请先打开工作区文件夹', 'info');
+      this.notify(t('ui.status.openWorkspaceFirst'), 'info');
       return;
     }
     const box = this.q('[data-role="quickopen"]');
@@ -1564,7 +1568,7 @@ export class LiteCodeEditor {
 
     if (!this.quickOpenFiles.length) {
       const list = this.q('[data-role="quickopen-list"]');
-      if (list) list.innerHTML = '<div class="lite-tree-empty">正在索引工作区文件…</div>';
+      if (list) list.innerHTML = t('core.liteeditor.0e76633e');
       const res = await this.api.localSearch(this.workspacePath, '*', {
         fileOnly: true,
         maxResults: 400,
@@ -1594,7 +1598,7 @@ export class LiteCodeEditor {
       .slice(0, 40);
 
     if (!matches.length) {
-      list.innerHTML = '<div class="lite-tree-empty">未找到匹配文件</div>';
+      list.innerHTML = t('core.liteeditor.6440bdd3');
       return;
     }
     if (this.quickOpenSelectedIdx >= matches.length) this.quickOpenSelectedIdx = 0;
@@ -1627,7 +1631,7 @@ export class LiteCodeEditor {
     if (!inp || !summary || !host) return;
     const query = inp.value.trim();
     if (!query || !this.workspacePath) return;
-    summary.textContent = '搜索中…';
+    summary.textContent = t('core.liteeditor.8a88cdc4');
     host.innerHTML = '';
 
     const res = await this.api.searchInFiles([this.workspacePath], query, {
@@ -1635,13 +1639,13 @@ export class LiteCodeEditor {
       maxResults: 120,
     });
     if (!res?.ok) {
-      summary.textContent = res?.error || '搜索失败';
+      summary.textContent = res?.error || t('core.liteeditor.b9786d51');
       return;
     }
     const groups = res.matches || [];
-    summary.textContent = res.message || `找到 ${res.totalMatches || 0} 处匹配`;
+    summary.textContent = res.message || t('core.liteeditor.bf4ef4ea', { p0: String(res.totalMatches || 0) });
     if (!groups.length) {
-      host.innerHTML = '<div class="lite-tree-empty">未找到匹配内容</div>';
+      host.innerHTML = t('core.liteeditor.eabfc099');
       return;
     }
     const frag = document.createDocumentFragment();
@@ -1693,7 +1697,11 @@ export class LiteCodeEditor {
         const sel = this.editor.getSelection();
         const selChars = sel && !sel.isEmpty() ? tab.model?.getValueInRange(sel)?.length || 0 : 0;
         cursorEl.textContent = pos
-          ? `行 ${pos.lineNumber}, 列 ${pos.column}${selChars ? `（已选 ${selChars} 字）` : ''}`
+          ? t('core.liteeditor.a3222de0', {
+              p0: String(pos.lineNumber),
+              p1: String(pos.column),
+              p2: selChars ? t('core.liteeditor.selectedChars', { count: selChars }) : '',
+            })
           : '';
       } else {
         cursorEl.textContent = '';
@@ -1715,10 +1723,10 @@ export class LiteCodeEditor {
       if (progText) progText.textContent = `${this.codeossPercent}%`;
       if (statusBtn) {
         statusBtn.classList.remove('ready');
-        statusBtn.innerHTML = '<i class="fa-solid fa-xmark"></i> 取消下载';
+        statusBtn.innerHTML = t('core.liteeditor.c9a7385e');
       }
       if (welcomeBtn) {
-        welcomeBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> ${escapeHtml(this.codeossDetail || '下载中')} ${this.codeossPercent}%`;
+        welcomeBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> ${escapeHtml(this.codeossDetail || t('v3.ui.327d59b5'))} ${this.codeossPercent}%`;
       }
       return;
     }
@@ -1727,22 +1735,22 @@ export class LiteCodeEditor {
     if (this.codeossInstalled) {
       if (statusBtn) {
         statusBtn.classList.add('ready');
-        statusBtn.innerHTML = '<i class="fa-solid fa-rocket"></i> 切换到 Code-OSS';
+        statusBtn.innerHTML = t('core.liteeditor.19c7be88');
       }
       if (welcomeBtn) {
-        welcomeBtn.innerHTML = '<i class="fa-solid fa-rocket"></i> 立即切换到 Code-OSS';
+        welcomeBtn.innerHTML = t('core.liteeditor.c943e957');
       }
       if (welcomeDesc) {
         welcomeDesc.textContent =
-          'Code-OSS 完整桌面 IDE 已准备就绪，随时可一键切换，无需重启应用。';
+          t('core.liteeditor.4200edd0');
       }
     } else {
       if (statusBtn) {
         statusBtn.classList.remove('ready');
-        statusBtn.innerHTML = '<i class="fa-solid fa-download"></i> 升级 Code-OSS';
+        statusBtn.innerHTML = t('core.liteeditor.91fd1c31');
       }
       if (welcomeBtn) {
-        welcomeBtn.innerHTML = '<i class="fa-solid fa-download"></i> 高速下载 Code-OSS';
+        welcomeBtn.innerHTML = t('core.liteeditor.c77fdaa9');
       }
     }
   }
@@ -1759,18 +1767,18 @@ export class LiteCodeEditor {
       return;
     }
     if (!this.api.componentsDownload) {
-      this.notify('请前往「设置 → 资源下载」安装 Code-OSS', 'info');
+      this.notify(t('core.liteeditor.3f9eba3d'), 'info');
       return;
     }
     this.codeossDownloading = true;
     this.codeossPercent = 1;
-    this.codeossDetail = '连接中国高速镜像…';
+    this.codeossDetail = t('core.liteeditor.434cd372');
     this.renderUpgradeState();
     const res = await this.api.componentsDownload('codeoss');
-    if (!res?.ok && res?.error && res.error !== '已取消') {
+    if (!res?.ok && res?.error && res.error !== t('panel.quantEvent.qeCancelled')) {
       this.codeossDownloading = false;
       this.renderUpgradeState();
-      this.notify(`Code-OSS 下载失败：${res.error}`, 'error');
+      this.notify(t('core.liteeditor.b2ad8e6d', { p0: String(res.error) }), 'error');
     }
   }
 

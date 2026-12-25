@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
+const { t: __i18nT } = require('../shared/i18n.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 const wire = require('../shared/wire-values');
 
@@ -33,7 +34,7 @@ function sharedDesktop(client, publish) {
       peer.on('error', reject);
       peer.on('close', () => {
         if (socket !== peer) return;
-        const error = Error('桌面连接已中断');
+        const error = Error(__i18nT("v3.bridge.ab81935e"));
         reject(error);
         for (const item of pending.values()) item.reject(error);
         pending.clear();
@@ -159,6 +160,7 @@ function bindHost(shim, native) {
 }
 
 async function bootInProcessOwner(publish, native) {
+  process.env.CIBYP_DISABLE_NATIVE_TRAY = '1';
   const { installElectronShim } = require('../tui/electron-shim');
   const shim = installElectronShim();
   bindHost(shim, native);
@@ -167,7 +169,7 @@ async function bootInProcessOwner(publish, native) {
   const runtime = await waitForRuntime(main);
   const deadline = Date.now() + 60000;
   while (!main.getBackend()) {
-    if (Date.now() > deadline) throw Error('本地后台启动超时');
+    if (Date.now() > deadline) throw Error(__i18nT("v3.bridge.d3f9d3f5"));
     await delay(40);
   }
   const backend = main.getBackend();
@@ -175,24 +177,37 @@ async function bootInProcessOwner(publish, native) {
     if (!channel.startsWith('llm:')) publish(channel, payload);
   });
   const desktop = backend.desktop.connect(publish);
+  let closing = false;
   return {
     pid: process.pid,
     backend,
     desktop,
     call: (method, ...args) => backend.dispatch({ method, args }),
-    close() {
+    close(opts = {}) {
+      if (closing) return;
+      closing = true;
       unsubscribe();
       desktop.close();
+      const finish = () => {
+        const fallback = setTimeout(() => process.exit(0), 3000);
+        fallback.unref?.();
+        shim.app.quit = () => {
+          clearTimeout(fallback);
+          shim.app.emit('will-quit');
+          process.exit(0);
+        };
+        shim.app.emit('before-quit', { preventDefault() {} });
+      };
+      if (opts.force) {
+        finish();
+        return;
+      }
       // Completing a window close must not interrupt another client's work.
       const quitWhenIdle = () => {
         if (runtime.listSessions().some((s) => s.busy) || backend.clients.size > 0) {
           return setTimeout(quitWhenIdle, 2000);
         }
-        shim.app.quit = () => {
-          shim.app.emit('will-quit');
-          process.exit(0);
-        };
-        shim.app.emit('before-quit', { preventDefault() {} });
+        finish();
       };
       quitWhenIdle();
     },
@@ -220,7 +235,7 @@ async function localOwner(publish, native, deps = {}) {
   let recovering = false;
   let recoverTimer = null;
   let active = {
-    pid: (await existing.connect()).pid,
+    pid: (await existing.connect({ metadataOnly: true })).pid,
     client: existing,
     desktop: sharedDesktop(existing, publish),
     backend: null,
@@ -282,7 +297,7 @@ async function localOwner(publish, native, deps = {}) {
           await active.desktop.reconnect().catch(() => {});
           return;
         }
-        const { pid } = await nextClient.connect();
+        const { pid } = await nextClient.connect({ metadataOnly: true });
         nextClient.snapshot = null;
         const nextDesktop = sharedDesktop(nextClient, publish);
         const old = active;
@@ -361,11 +376,11 @@ async function localOwner(publish, native, deps = {}) {
       active.promoted
         ? active.promoted.call(method, ...args)
         : active.client.request(method, ...args),
-    close() {
+    close(opts = {}) {
       closed = true;
       clearTimeout(recoverTimer);
       recoverTimer = null;
-      if (active.promoted) active.promoted.close();
+      if (active.promoted) active.promoted.close(opts);
       else {
         active.desktop.close();
         active.client.close();
@@ -399,7 +414,7 @@ async function remoteClient({ url, password, code }, publish) {
   });
   try {
     await client.login(password, code);
-    const { pid } = await client.connect();
+    const { pid } = await client.connect({ metadataOnly: true });
     client.snapshot = null;
     client.onEvent((event) => {
       forwardEvent(event, publish);

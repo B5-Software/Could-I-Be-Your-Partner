@@ -14,12 +14,12 @@
     if (!btn) return;
     try {
       const status = await window.api.webControlGetStatus();
-      btn.innerHTML = status.running ? '<i class="fa-solid fa-stop"></i> ' + t('ui.webui.stop', '停止 WebUI') : '<i class="fa-solid fa-play"></i> ' + t('ui.webui.start', '启动 WebUI');
+      btn.innerHTML = status.running ? '<i class="fa-solid fa-stop"></i> ' + t('ui.webui.stop') : '<i class="fa-solid fa-play"></i> ' + t('ui.webui.start');
       btn.classList.toggle('btn-danger', status.running);
       btn.classList.toggle('btn-primary', !status.running);
-      wcMessage(status.running ? t('ui.webui.running', '运行中：{url}', { url: (status.addresses || [status.url]).join(' · ') }) : t('ui.webui.stopped', 'WebUI 未启动；后台会话仍可继续运行'));
+      wcMessage(status.running ? t('ui.webui.running', { url: (status.addresses || [status.url]).join(' · ') }) : t('ui.webui.stopped'));
       const detail = document.getElementById('wc-backend-status');
-      if (detail) detail.textContent = t('ui.webui.backendStatus', '后台 PID {pid} · {clients} 个浏览器 / Remote 连接', { pid: status.backendPid, clients: status.clients || 0 });
+      if (detail) detail.textContent = t('ui.webui.backendStatus', { pid: status.backendPid, clients: status.clients || 0 });
     } catch (error) { wcMessage(error.message, true); }
   }
   async function saveWebControlSettings() {
@@ -28,13 +28,13 @@
     let passwordHash = s.webControl?.passwordHash || '';
     if (passwordInput?.value) {
       const result = await window.api.webControlHashPassword(passwordInput.value);
-      if (!result.ok) throw new Error(result.error || t('ui.webui.passwordFailed', '密码保存失败'));
+      if (!result.ok) throw new Error(result.error || t('ui.webui.passwordFailed'));
       passwordHash = result.hash;
     }
     const port = Number(document.getElementById('setting-wc-port')?.value);
-    if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error(t('ui.webui.invalidPort', '端口必须为 1024–65535 的整数'));
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error(t('ui.webui.invalidPort'));
     const enable2FA = !!document.getElementById('setting-wc-enable-2fa')?.checked;
-    if (enable2FA && !s.webControl?.totpSecret) throw new Error(t('ui.webui.needTotp', '请先生成并验证 TOTP 密钥'));
+    if (enable2FA && !s.webControl?.totpSecret) throw new Error(t('ui.webui.needTotp'));
     s.webControl = { ...s.webControl,
       enabled: !!document.getElementById('setting-wc-enabled')?.checked,
       autoStartOnOpen: !!document.getElementById('setting-wc-autostart')?.checked,
@@ -75,13 +75,13 @@
         document.getElementById('setting-tor-bridges-enabled').checked = true;
         document.getElementById('setting-tor-bridges').value = TorBridges.DEFAULT_MEEK;
         renderTorStatus(await window.api.remoteTorStop());
-        wcMessage(t('ui.tor.meekSelected', '已应用 meek 网桥，点击“连接 Tor”启动'));
+        wcMessage(t('ui.tor.meekSelected'));
       } catch (error) { wcMessage(error.message, true); }
       finally { button.disabled = false; }
     });
     const run = async (button, action) => {
       button.disabled = true; button.setAttribute('aria-busy', 'true');
-      wcMessage(t('ui.webui.applying', '正在应用…'));
+      wcMessage(t('ui.webui.applying'));
       try { await action(); await updateWcToggleButton(); }
       catch (error) { wcMessage(error.message, true); }
       finally { button.disabled = false; button.removeAttribute('aria-busy'); }
@@ -100,7 +100,7 @@
     }));
     document.getElementById('btn-wc-verify-totp')?.addEventListener('click', e => run(e.currentTarget, async () => {
       const result = await window.api.webControlVerifyTOTP(document.getElementById('wc-totp-verify-code').value.trim());
-      document.getElementById('wc-totp-verify-result').textContent = result.valid ? t('ui.webui.verified', '验证通过') : t('ui.webui.invalidCode', '验证码不正确');
+      document.getElementById('wc-totp-verify-result').textContent = result.valid ? t('ui.webui.verified') : t('ui.webui.invalidCode');
     }));
     document.getElementById('btn-wc-save')?.addEventListener('click', e => run(e.currentTarget, saveWebControlSettings));
     document.getElementById('btn-wc-refresh')?.addEventListener('click', () => updateWcToggleButton());
@@ -114,7 +114,7 @@
 
   // ── Playwright Settings ──
   function renderTorStatus(state) {
-    const labels = { stopped: t('ui.tor.stopped','Tor 未连接'), preparing: t('ui.tor.preparing','正在准备 Tor'), connecting: t('ui.tor.connecting','正在连接 Tor'), ready: t('ui.tor.ready','Tor 已连接'), error: t('ui.tor.error','Tor 连接失败') };
+    const labels = { stopped: t('ui.tor.stopped'), preparing: t('ui.tor.preparing'), connecting: t('ui.tor.connecting'), ready: t('ui.tor.ready'), error: t('ui.tor.error') };
     const status = document.getElementById('tor-status'); if (status) status.textContent = (labels[state.phase] || state.phase) + (state.error ? ': ' + state.error : state.phase === 'connecting' ? ` ${state.progress}%` : '');
     const progress = document.getElementById('tor-progress'); if (progress) progress.value = state.progress || 0;
     const address = document.getElementById('tor-onion-address'); if (address) address.value = state.onion || '';

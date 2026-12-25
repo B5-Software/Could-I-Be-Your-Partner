@@ -1,10 +1,10 @@
   // ---- Game Invitation Card ----
   const GAME_META = {
-    flyingFlower: { name: '飞花令', icon: 'fa-feather', desc: '经典诗词接龙游戏，各方轮流说出含有指定字的诗句', defaultAgents: 2 },
-    sanguosha: { name: '三国杀', icon: 'fa-khanda', desc: '经典卡牌对战游戏，选择武将、出牌博弈', defaultAgents: 3 },
-    undercover: { name: '谁是卧底', icon: 'fa-user-secret', desc: '经典社交推理游戏，通过描述找出卧底', defaultAgents: 4 },
-    idiom: { name: '成语接龙', icon: 'fa-link', desc: '四字成语首尾相接，LLM 生成 + LLM 裁判验证', defaultAgents: 3 },
-    guessCharacter: { name: '是否猜人物', icon: 'fa-magnifying-glass', desc: '通过提问只能用是/否回答，猜出 AI 心中的人物', defaultAgents: 1 },
+    flyingFlower: { name: t('game.flyingflower.title'), icon: 'fa-feather', desc: t('js.14gameinvitecard.3326e717'), defaultAgents: 2 },
+    sanguosha: { name: t('game.sanguosha.title'), icon: 'fa-khanda', desc: t('js.14gameinvitecard.516cd3fa'), defaultAgents: 3 },
+    undercover: { name: t('game.undercover.title'), icon: 'fa-user-secret', desc: t('js.14gameinvitecard.8636fc01'), defaultAgents: 4 },
+    idiom: { name: t('game.idiom.title'), icon: 'fa-link', desc: t('js.14gameinvitecard.4d4e7652'), defaultAgents: 3 },
+    guessCharacter: { name: t('game.guesschar.title'), icon: 'fa-magnifying-glass', desc: t('js.14gameinvitecard.f6b9a5d8'), defaultAgents: 1 },
   };
 
   window.showGameInvitation = function(game, message, suggestedAgents, callingAgent) {
@@ -17,7 +17,7 @@
       const ownerAgent = callingAgent || agent;
       const ownerSession = window.__sessionManager?.getByAgent(ownerAgent);
       if (window.__sessionManager && ownerSession) {
-        window.__sessionManager.setAttention(ownerSession, { kind: 'game', label: '等待游戏回应' });
+        window.__sessionManager.setAttention(ownerSession, { kind: 'game', label: t('js.14gameinvitecard.bdfbb0c0') });
       }
 
       // Wrap inside AI message bubble (like askQuestions)
@@ -41,12 +41,12 @@
         </div>
         ${message ? `<div class="game-invite-msg">${escapeHtml(message)}</div>` : ''}
         ${game === 'guessCharacter' ? '' : `<div class="game-invite-agents">
-          <label>参与 Agent 数量：</label>
+          <label>${t('js.14gameinvitecard.d9702f04')} Agent ${t('js.14gameinvitecard.a54cc093')}</label>
           <input type="number" min="1" max="8" value="${numAgents}" class="agent-count-input" />
         </div>`}
         <div class="game-invite-actions">
-          <button class="btn-game-ignore">忽略</button>
-          <button class="btn-game-accept"><i class="fa-solid fa-play"></i> 开始游戏</button>
+          <button class="btn-game-ignore">${t('eda.restore.ignore')}</button>
+          <button class="btn-game-accept"><i class="fa-solid fa-play"></i> ${t('js.14gameinvitecard.2857a370')}</button>
         </div>`;
 
       const timeEl = document.createElement('div');
@@ -67,7 +67,7 @@
         if (window.__sessionManager && ownerSession) window.__sessionManager.setAttention(ownerSession, null);
         const count = agentInput ? (parseInt(agentInput.value) || numAgents) : numAgents;
         card.classList.add('accepted');
-        btnAccept.textContent = '已接受';
+        btnAccept.textContent = t('js.14gameinvitecard.ca47a2dc');
         btnAccept.disabled = true;
         btnIgnore.disabled = true;
         if (agentInput) agentInput.disabled = true;
@@ -100,7 +100,7 @@
   };
 
   function addThinkingIndicator() {
-    addThinkingIndicatorWithText('AI 正在思考...');
+    addThinkingIndicatorWithText(t('ui.status.aiThinking'));
   }
 
   function addThinkingIndicatorWithText(text) {
@@ -108,7 +108,7 @@
     const el = document.createElement('div');
     el.className = 'thinking';
     el.id = 'thinking-indicator';
-    el.innerHTML = `<div class="thinking-dots"><span></span><span></span><span></span></div><span>${escapeHtml(text || 'AI 正在思考...')}</span>`;
+    el.innerHTML = `<div class="thinking-dots"><span></span><span></span><span></span></div><span>${escapeHtml(text || t('ui.status.aiThinking'))}</span>`;
     chatMessages.appendChild(el);
     scrollChatToBottom();
     // 增量推送：思考指示器追加到 chat 容器

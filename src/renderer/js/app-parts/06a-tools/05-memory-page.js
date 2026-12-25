@@ -3,7 +3,7 @@
     const list = document.getElementById('memory-list');
     const items = await window.api.memorySearch(query);
     if (items.length === 0) {
-      list.innerHTML = '<div class="empty-state"><i class="fa-solid fa-brain"></i><p>暂无长期记忆</p></div>';
+      list.innerHTML = t('js.05memorypage.0b2e4227');
       return;
     }
     list.innerHTML = items.map(m => `
@@ -13,8 +13,8 @@
           <span>${new Date(m.createdAt).toLocaleDateString('zh-CN')}</span>
           <div class="item-tags">${(m.tags || []).map(t => `<span class="item-tag">${escapeHtml(t)}</span>`).join('')}</div>
           <div class="item-actions">
-            <button class="btn-icon memory-edit" data-id="${m.id}" title="编辑"><i class="fa-solid fa-pen"></i></button>
-            <button class="btn-icon memory-delete" data-id="${m.id}" title="删除"><i class="fa-solid fa-trash-can"></i></button>
+            <button class="btn-icon memory-edit" data-id="${m.id}" title="${t('v3.bridge.a7f814c0')}"><i class="fa-solid fa-pen"></i></button>
+            <button class="btn-icon memory-delete" data-id="${m.id}" title="${t('ui.mcp.remove')}"><i class="fa-solid fa-trash-can"></i></button>
           </div>
         </div>
       </div>`).join('');
@@ -22,7 +22,7 @@
     list.querySelectorAll('.memory-delete').forEach(btn => {
       btn.addEventListener('click', async (e) => {
         e.stopPropagation();
-        const confirmed = await window.api.confirmSensitive('确定要删除这条记忆吗？');
+        const confirmed = await window.api.confirmSensitive(t('js.05memorypage.f8d23fb2'));
         if (!confirmed) return;
         await window.api.memoryDelete(btn.dataset.id);
         loadMemoryPage(query);

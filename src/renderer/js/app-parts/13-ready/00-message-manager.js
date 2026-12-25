@@ -23,7 +23,7 @@
       },
       stop: async () => {
         await request('stop'); const deadline = Date.now() + 15000;
-        while ((await request('getView')).session.busy) { if (Date.now() > deadline) throw new Error(t('ui.messageEdit.stopTimeout', '任务还未停止，请稍后重试。')); await new Promise(resolve => setTimeout(resolve, 80)); }
+        while ((await request('getView')).session.busy) { if (Date.now() > deadline) throw new Error(t('ui.messageEdit.stopTimeout')); await new Promise(resolve => setTimeout(resolve, 80)); }
       },
     };
   }
@@ -36,9 +36,9 @@
       messageBindings.set(element, { ...prior, ...info, content: String(info.content || '').trimEnd() });
       if (!prior) element.addEventListener('contextmenu', event => { event.preventDefault(); showMessageContextMenu(event, element, info.role); });
       if (element.querySelector('.message-edit-actions')) return;
-      const controls = document.createElement('div'); controls.className = 'message-edit-actions'; controls.setAttribute('role', 'group'); controls.setAttribute('aria-label', t('ui.messageEdit.title', '管理消息'));
+      const controls = document.createElement('div'); controls.className = 'message-edit-actions'; controls.setAttribute('role', 'group'); controls.setAttribute('aria-label', t('ui.messageEdit.title'));
       const button = document.createElement('button'); button.type = 'button'; button.className = 'btn-icon message-delete-action';
-      button.title = t(info.role === 'user' ? 'ui.messageEdit.deleteTurn' : 'ui.messageEdit.deleteMessage', info.role === 'user' ? '删除本轮对话' : '删除消息'); button.setAttribute('aria-label', button.title);
+      button.title = t(info.role === 'user' ? 'ui.messageEdit.deleteTurn' : 'ui.messageEdit.deleteMessage', info.role === 'user' ? t('js.08messagecontextmenu.d0454008') : t('core.messagemanager.c5dc622a')); button.setAttribute('aria-label', button.title);
       button.setAttribute('data-i18n-title', info.role === 'user' ? 'ui.messageEdit.deleteTurn' : 'ui.messageEdit.deleteMessage'); button.setAttribute('data-i18n-aria-label', button.getAttribute('data-i18n-title'));
       button.innerHTML = '<i class="fa-solid fa-trash-can v2-original-icon" aria-hidden="true"></i>' + tablerIcon('trash', true);
       button.disabled = !element.dataset.messageId;
@@ -63,7 +63,7 @@
   for (const [selector, mode] of [['.chat-actions','chat'], ['.babe-actions','babe'], ['.code-agent-header','code']]) {
     const toolbar = document.querySelector(selector); if (!toolbar) continue;
     const button = document.createElement('button'); button.type = 'button'; button.className = 'btn-icon message-manager-trigger'; button.dataset.messageManager = mode;
-    button.title = t('ui.messageEdit.title', '管理消息'); button.setAttribute('aria-label', button.title);
+    button.title = t('ui.messageEdit.title'); button.setAttribute('aria-label', button.title);
     button.setAttribute('data-i18n-title', 'ui.messageEdit.title'); button.setAttribute('data-i18n-aria-label', 'ui.messageEdit.title');
     button.innerHTML = '<i class="fa-solid fa-comment-dots v2-original-icon" aria-hidden="true"></i>' + tablerIcon('messages', true);
     button.onclick = () => window.CibypMessages.open({mode}).catch(error => showToast(error.message,'error')); toolbar.append(button);

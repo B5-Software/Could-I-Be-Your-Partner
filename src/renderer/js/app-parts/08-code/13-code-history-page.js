@@ -3,16 +3,16 @@
     const descEl = document.getElementById('code-history-desc');
     if (!listEl) return;
     if (!codeWorkspacePath) {
-      listEl.innerHTML = '<div class="empty-state"><i class="fa-solid fa-clock-rotate-left"></i><p>暂无 Code 历史（需先打开工作区）</p></div>';
-      if (descEl) descEl.textContent = '按工作区隔离的编程对话历史';
+      listEl.innerHTML = t('js.13codehistorypage.26a4a78b');
+      if (descEl) descEl.textContent = t('html.index.753701d9');
       return;
     }
-    if (descEl) descEl.textContent = `工作区: ${codeWorkspacePath}`;
+    if (descEl) descEl.textContent = t('js.13codehistorypage.933589dc', { p0: codeWorkspacePath });
     if (typeof HistoryList !== 'undefined') {
       await loadCodeHistoryPageVirtual();
       return;
     }
-    listEl.innerHTML = '<div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i><p>加载中...</p></div>';
+    listEl.innerHTML = t('js.13codehistorypage.98e11916');
     try {
       const result = await window.api.codeListHistory(codeWorkspacePath);
       if (result.ok && result.history && result.history.length > 0) {
@@ -24,14 +24,14 @@
           return `
           <div class="history-item" data-id="${item.id}">
             <div class="history-info">
-              <div class="history-title">${escapeHtml(item.title || '未命名')} ${sessionStatusBadge(live ? live.status : item.status, live ? live.lastError : item.lastError, live ? live.attention : null)}</div>
-              <div class="history-time">${timeStr} · ${item.messageCount || 0} 条消息${item.workingMs > 0 ? ` · 用时 ${formatWorkDuration(item.workingMs)}` : ''}</div>
+              <div class="history-title">${escapeHtml(item.title || t('eda.untitled'))} ${sessionStatusBadge(live ? live.status : item.status, live ? live.lastError : item.lastError, live ? live.attention : null)}</div>
+              <div class="history-time">${timeStr} · ${item.messageCount || 0} ${t('js.13codehistorypage.3bee8e7c')}${item.workingMs > 0 ? t('js.13codehistorypage.7dfa629f', { p0: formatWorkDuration(item.workingMs) }) : ''}</div>
             </div>
             <div class="history-actions">
-              <button class="btn-icon history-continue" data-id="${item.id}" title="继续对话"><i class="fa-solid fa-play"></i></button>
-              <button class="btn-icon history-export-json" data-id="${item.id}" title="导出为JSON"><i class="fa-solid fa-file-code"></i></button>
-              <button class="btn-icon history-export-md" data-id="${item.id}" title="导出为Markdown"><i class="fa-solid fa-file-lines"></i></button>
-              <button class="btn-icon history-delete" data-id="${item.id}" title="删除"><i class="fa-solid fa-trash-can"></i></button>
+              <button class="btn-icon history-continue" data-id="${item.id}" title="${t('js.01historypage.88af8083')}"><i class="fa-solid fa-play"></i></button>
+              <button class="btn-icon history-export-json" data-id="${item.id}" title="${t('js.01historypage.87f22f91')}JSON"><i class="fa-solid fa-file-code"></i></button>
+              <button class="btn-icon history-export-md" data-id="${item.id}" title="${t('js.01historypage.87f22f91')}Markdown"><i class="fa-solid fa-file-lines"></i></button>
+              <button class="btn-icon history-delete" data-id="${item.id}" title="${t('ui.mcp.remove')}"><i class="fa-solid fa-trash-can"></i></button>
             </div>
           </div>`;
         }).join('');
@@ -65,8 +65,8 @@
         listEl.querySelectorAll('.history-delete').forEach(btn => {
           btn.addEventListener('click', async () => {
             // 对齐 Babe 模式：删除 Code 历史记录前二次确认，防止误删
-            const titleForConfirm = btn.closest('.history-item')?.querySelector('.history-title')?.textContent?.trim() || '此对话';
-            const confirmed = await window.confirmDialog(`确定删除"${String(titleForConfirm).slice(0, 40)}"吗？此操作不可恢复。`, '删除确认');
+            const titleForConfirm = btn.closest('.history-item')?.querySelector('.history-title')?.textContent?.trim() || t('js.01historypage.26a0f32c');
+            const confirmed = await window.confirmDialog(t('js.01historypage.73b6b4d4', { p0: String(titleForConfirm).slice(0, 40) }), t('js.01historypage.726b6ec5'));
             if (!confirmed) return;
             await (window.CibypBackendViews?.request('deleteHistory', 'code', btn.dataset.id, codeWorkspacePath) || window.api.codeDeleteHistory(codeWorkspacePath, btn.dataset.id));
             loadCodeHistoryPage();
@@ -76,7 +76,7 @@
           btn.addEventListener('click', async () => {
             const loadRes = await window.api.codeLoadHistory(codeWorkspacePath, btn.dataset.id);
             if (!loadRes.ok || !loadRes.data) {
-              if (typeof window.showMessageModal === 'function') window.showMessageModal('导出失败：记录不存在或读取失败', '导出失败', 'error');
+              if (typeof window.showMessageModal === 'function') window.showMessageModal(t('js.13codehistorypage.9b11b3d5'), t('js.01historypage.67533812'), 'error');
               return;
             }
             await exportConversationToFile(loadRes.data, isJson ? 'json' : 'md');
@@ -85,7 +85,7 @@
         listEl.querySelectorAll('.history-export-json').forEach(btn => bindCodeExport(btn, true));
         listEl.querySelectorAll('.history-export-md').forEach(btn => bindCodeExport(btn, false));
       } else {
-        listEl.innerHTML = '<div class="empty-state"><i class="fa-solid fa-clock-rotate-left"></i><p>暂无 Code 历史</p></div>';
+        listEl.innerHTML = t('js.13codehistorypage.d8358537');
       }
       // 推送历史列表到 WebUI/Remote
       WebUIMirror.pushDomEvent({ type: 'dom_replace', container: '#page-code-history', html: document.getElementById('page-code-history').innerHTML });

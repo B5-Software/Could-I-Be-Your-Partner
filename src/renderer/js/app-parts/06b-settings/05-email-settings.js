@@ -20,7 +20,7 @@
     if (arr.length === 0) {
       const empty = document.createElement('div');
       empty.style.cssText = 'font-size:12px;color:var(--text-tertiary);padding:6px 0';
-      empty.textContent = '白名单为空。将只接受"用户邮箱地址"的指令。';
+      empty.textContent = t('js.05emailsettings.87af7998');
       listEl.appendChild(empty);
       return;
     }
@@ -35,7 +35,7 @@
       text.textContent = addr;
       const delBtn = document.createElement('button');
       delBtn.className = 'btn-icon btn-sm';
-      delBtn.title = '删除';
+      delBtn.title = t('ui.mcp.remove');
       delBtn.innerHTML = '<i class="fa-solid fa-xmark"></i>';
       delBtn.style.cssText = 'color:var(--danger);padding:2px 6px';
       delBtn.addEventListener('click', async () => {
@@ -67,13 +67,13 @@
       if (!val) return;
       // 简单邮箱格式校验
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) {
-        alert('请输入有效的邮箱地址');
+        alert(t('js.05emailsettings.25d22e53'));
         return;
       }
       const s = await readSettings();
       const cur = Array.isArray(s.email?.allowedSenders) ? s.email.allowedSenders.map(x => String(x).toLowerCase()) : [];
       if (cur.includes(val)) {
-        alert('该邮箱已在白名单中');
+        alert(t('js.05emailsettings.c0f3a76a'));
         return;
       }
       cur.push(val);
@@ -114,12 +114,12 @@
         const secretInput = document.getElementById('setting-email-totp-secret');
         if (qrArea) qrArea.style.display = '';
         if (qrImg) qrImg.src = result.qrDataUrl;
-        if (secretText) secretText.textContent = `密钥: ${result.secret}`;
+        if (secretText) secretText.textContent = t('js.05emailsettings.a5007032', { p0: result.secret });
         if (secretInput) secretInput.value = result.secret;
         // Save secret immediately
         await window.api.emailSaveTOTPSecret(result.secret);
       } else {
-        alert('TOTP 生成失败: ' + (result.error || '未知错误'));
+        alert(t('js.05emailsettings.12b4de08') + (result.error || t('ui.tui.unknownError')));
       }
     });
 
@@ -130,23 +130,23 @@
       const result = await window.api.emailVerifyTOTP(code);
       const span = document.getElementById('email-totp-verify-result');
       if (result.ok && result.valid) {
-        if (span) { span.textContent = '✅ 验证通过'; span.style.color = 'var(--success-color, #4caf50)'; }
+        if (span) { span.textContent = t('js.05emailsettings.60692261'); span.style.color = 'var(--success-color, #4caf50)'; }
       } else {
-        if (span) { span.textContent = '❌ 验证失败'; span.style.color = 'var(--error-color, #f44336)'; }
+        if (span) { span.textContent = t('js.05emailsettings.958a1b08'); span.style.color = 'var(--error-color, #f44336)'; }
       }
     });
 
     // Test connection
     document.getElementById('btn-email-test')?.addEventListener('click', async () => {
       const resultEl = document.getElementById('email-test-result');
-      if (resultEl) { resultEl.textContent = '正在测试连接...'; resultEl.style.color = 'var(--text-secondary)'; }
+      if (resultEl) { resultEl.textContent = t('js.05emailsettings.ba531311'); resultEl.style.color = 'var(--text-secondary)'; }
       // Save first
       await saveEmailSettings();
       const result = await window.api.emailConnect();
       if (result.ok) {
-        if (resultEl) { resultEl.textContent = `✅ 连接成功。SMTP: ${result.smtp || 'OK'}, IMAP: ${result.imap || 'OK'}`; resultEl.style.color = 'var(--success-color, #4caf50)'; }
+        if (resultEl) { resultEl.textContent = t('js.05emailsettings.b49cc568', { p0: result.smtp || 'OK', p1: result.imap || 'OK' }); resultEl.style.color = 'var(--success-color, #4caf50)'; }
       } else {
-        if (resultEl) { resultEl.textContent = `❌ 连接失败: ${result.error}`; resultEl.style.color = 'var(--error-color, #f44336)'; }
+        if (resultEl) { resultEl.textContent = t('js.05emailsettings.c99672e8', { p0: result.error }); resultEl.style.color = 'var(--error-color, #f44336)'; }
       }
     });
 
@@ -154,12 +154,12 @@
     document.getElementById('btn-email-save')?.addEventListener('click', async () => {
       await saveEmailSettings();
       const resultEl = document.getElementById('email-test-result');
-      if (resultEl) { resultEl.textContent = '✅ 设置已保存'; resultEl.style.color = 'var(--success-color, #4caf50)'; }
+      if (resultEl) { resultEl.textContent = t('js.05emailsettings.0c792e66'); resultEl.style.color = 'var(--success-color, #4caf50)'; }
       // If enabled, start polling
       const enabled = document.getElementById('setting-email-enabled')?.checked;
       if (enabled) {
         const r = await window.api.emailStartPolling();
-        if (r.ok && resultEl) resultEl.textContent += '，邮件轮询已启动';
+        if (r.ok && resultEl) resultEl.textContent += t('js.05emailsettings.dca623e8');
       } else {
         await window.api.emailStopPolling();
       }

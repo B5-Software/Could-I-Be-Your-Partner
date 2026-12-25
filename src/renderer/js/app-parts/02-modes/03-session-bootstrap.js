@@ -17,6 +17,6 @@
   });
   window.__sessionManager = sessionManager;
   const primaryChatSession = sessionManager.registerAgent('chat', agent, {
-    title: agent.conversationTitle || '未命名对话'
+    title: agent.conversationTitle || t('ui.archive.unknown')
   });
   sessionManager.activate('chat', primaryChatSession.key);

@@ -8,6 +8,7 @@
 (function () {
   'use strict';
 
+const _sessionManagerT = (k, p) => (typeof window !== "undefined" && typeof window.t === "function" ? window.t(k, p) : typeof globalThis !== "undefined" && typeof globalThis.t === "function" ? globalThis.t(k, p) : typeof require === "function" ? require("../../shared/i18n.cjs").t(k, p) : k);
   class AppEventBus extends EventTarget {
     on(type, handler) {
       this.addEventListener(type, handler);
@@ -58,7 +59,7 @@
         mode,
         id,
         agent,
-        title: meta.title || agent.conversationTitle || '未命名对话',
+        title: meta.title || agent.conversationTitle || _sessionManagerT('ui.archive.unknown'),
         status: SessionStatus.IDLE,
         previousStatus: null,
         createdAt: meta.createdAt || Date.now(),
@@ -189,7 +190,7 @@
 
     updateTitle(session, title) {
       if (!session) return;
-      session.title = title || session.title || '未命名对话';
+      session.title = title || session.title || _sessionManagerT('ui.archive.unknown');
       session.updatedAt = Date.now();
       this.bus.emit('session-title', { session });
     }
@@ -395,13 +396,13 @@
 
       agent.onMessage = (type, data) => {
         if (type === 'error') {
-          this.setStatus(session, SessionStatus.ERROR, { error: typeof data === 'string' ? data : data?.error || data?.message || '未知错误' });
+          this.setStatus(session, SessionStatus.ERROR, { error: typeof data === 'string' ? data : data?.error || data?.message || _sessionManagerT('ui.tui.unknownError') });
         } else if (type === 'approval') {
           this.setStatus(session, SessionStatus.WAITING_APPROVAL, { approval: data });
-          this.setAttention(session, { kind: 'approval', label: '等待审批' });
+          this.setAttention(session, { kind: 'approval', label: _sessionManagerT('v3.bridge.db942675') });
         } else if (type === 'tool-auth-required') {
           this.setStatus(session, SessionStatus.WAITING_TOOL_AUTH, { toolAuth: data });
-          this.setAttention(session, { kind: 'tool-auth', label: '等待授权' });
+          this.setAttention(session, { kind: 'tool-auth', label: _sessionManagerT('panel.walletStatus.approval-required') });
         }
         if (typeof originalMessage === 'function') originalMessage(type, data);
       };

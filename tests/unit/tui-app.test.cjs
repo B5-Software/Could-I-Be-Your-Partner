@@ -172,9 +172,12 @@ test('/update downloads in the background and installation requires an explicit 
     app.state.modal.options.findIndex((option) => option.value === true),
   );
   assert.equal(installs, 1);
-  const lang = require('../../src/tui/text').getLanguage().split('-')[0];
-  const labels = require('../../src/shared/update-restart-labels.json');
-  assert.equal(app.state.toast.text, (labels[lang] || labels.zh).UPDATE_TRADING_WALLET_PENDING);
+  const { translate } = require('../../src/shared/i18n.cjs');
+  const lang = require('../../src/tui/text').getLanguage();
+  assert.equal(
+    app.state.toast.text,
+    translate(lang, 'panel.updateRestart.UPDATE_TRADING_WALLET_PENDING'),
+  );
 });
 
 function makeFakeRuntime() {

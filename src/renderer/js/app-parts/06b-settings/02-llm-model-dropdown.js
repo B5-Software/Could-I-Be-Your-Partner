@@ -9,7 +9,7 @@
     if (!models.length) {
       const empty = document.createElement('div');
       empty.className = 'llm-model-options-empty';
-      empty.textContent = llmFetchedModels.length ? '无匹配模型' : '暂无模型，点击右侧刷新按钮获取';
+      empty.textContent = llmFetchedModels.length ? t('js.02llmmodeldropdown.962c5b78') : t('js.02llmmodeldropdown.20be697c');
       box.appendChild(empty);
       return;
     }
@@ -47,17 +47,17 @@
     const apiUrl = document.getElementById('setting-llm-url')?.value || '';
     const apiKey = document.getElementById('setting-llm-key')?.value || '';
     const hint = document.getElementById('llm-model-hint');
-    if (hint) hint.textContent = '正在获取模型列表...';
+    if (hint) hint.textContent = t('js.01llmprovider.9b0cd0bc');
     try {
       const res = await window.api.llmFetchModels(provider, apiUrl, apiKey);
       if (!res || !res.ok || !Array.isArray(res.models)) {
-        if (hint) hint.textContent = res?.error || '获取失败，请检查 API URL/Key 或网络';
+        if (hint) hint.textContent = res?.error || t('js.02llmmodeldropdown.9e1f0667');
         return;
       }
       llmFetchedModels = Array.isArray(res.models) ? res.models.slice() : [];
       showLlmModelDropdown(true);
-      if (hint) hint.textContent = `共 ${res.models.length} 个可用模型`;
+      if (hint) hint.textContent = t('js.02llmmodeldropdown.afd1ac46', { p0: res.models.length });
     } catch (e) {
-      if (hint) hint.textContent = '错误: ' + (e?.message || e);
+      if (hint) hint.textContent = t('js.02llmmodeldropdown.3aa87255') + (e?.message || e);
     }
   }

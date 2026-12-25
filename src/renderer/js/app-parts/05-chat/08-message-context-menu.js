@@ -21,22 +21,22 @@
     const menuItems = [
       {
         icon: 'fa-magnifying-glass-plus',
-        label: t('ui.image.preview', '图片预览'),
+        label: t('ui.image.preview'),
         action: () => openImageModal(imageUrl, { path: localPath })
       },
       {
         icon: 'fa-copy',
-        label: t('ui.image.copy', '复制图片'),
+        label: t('ui.image.copy'),
         action: () => copyChatImage(imageUrl)
       },
       {
         icon: 'fa-floppy-disk',
-        label: t('ui.image.saveTitle', '保存图片'),
+        label: t('ui.image.saveTitle'),
         action: () => saveChatImage(imageUrl, localPath)
       },
       {
         icon: 'fa-folder-open',
-        label: t('ui.image.openFolder', '打开所在文件夹'),
+        label: t('ui.image.openFolder'),
         action: () => openImageInFolder(localPath || imageUrl)
       }
     ];
@@ -141,7 +141,7 @@
     `;
 
     // 朗读：清空当前朗读队列并朗读本条消息
-    const speakItem = makeMenuEntry('fa-volume-high', '朗读');
+    const speakItem = makeMenuEntry('fa-volume-high', t('js.08messagecontextmenu.8f84b8a0'));
     speakItem.addEventListener('click', async () => {
       menu.remove();
       const text = getMessagePlainText(messageElement);
@@ -149,7 +149,7 @@
       if (typeof window.VoiceUI !== 'object' || typeof window.VoiceUI.speakText !== 'function') return;
       const s = await window.api.getSettings();
       if (!s || (s.voice && s.voice.ttsEnabled === false)) {
-        if (typeof window.showToast === 'function') window.showToast('TTS 未开启，请到语音设置开启后再朗读', 'error', 4000);
+        if (typeof window.showToast === 'function') window.showToast(t('js.08messagecontextmenu.7f2bdcfb'), 'error', 4000);
         return;
       }
       window.VoiceUI.speakText(text);
@@ -157,13 +157,13 @@
 
     const mode = messageElement.closest('#page-babe') ? 'babe' : messageElement.closest('#page-code') ? 'code' : 'chat';
     const ids = messageElement.dataset.messageId ? [messageElement.dataset.messageId] : [];
-    const deleteItem = makeMenuEntry('fa-trash-can', t(role === 'user' ? 'ui.messageEdit.deleteTurn' : 'ui.messageEdit.deleteMessage', role === 'user' ? '删除本轮对话' : '删除消息'), 'var(--danger)');
+    const deleteItem = makeMenuEntry('fa-trash-can', t(role === 'user' ? 'ui.messageEdit.deleteTurn' : 'ui.messageEdit.deleteMessage', role === 'user' ? t('js.08messagecontextmenu.d0454008') : t('core.messagemanager.c5dc622a')), 'var(--danger)');
     deleteItem.dataset.messageAction = 'delete'; deleteItem.disabled = !ids.length;
     deleteItem.onclick = () => { closeMenu(); window.CibypMessages.remove({mode, ids}).catch(error => showToast(error.message,'error')); };
-    const deleteAfter = makeMenuEntry('fa-clock-rotate-left', t('ui.messageEdit.deleteFromHere', '删除此处及之后的消息'));
+    const deleteAfter = makeMenuEntry('fa-clock-rotate-left', t('ui.messageEdit.deleteFromHere'));
     deleteAfter.dataset.messageAction = 'delete-after'; deleteAfter.disabled = !ids.length;
     deleteAfter.onclick = () => { closeMenu(); window.CibypMessages.remove({mode, ids, fromHere:true}).catch(error => showToast(error.message,'error')); };
-    const menuItem = makeMenuEntry('fa-comments', t('ui.messageEdit.title', '管理消息'));
+    const menuItem = makeMenuEntry('fa-comments', t('ui.messageEdit.title'));
     menuItem.dataset.messageAction = 'manage';
     menuItem.addEventListener('click', () => {
       closeMenu();

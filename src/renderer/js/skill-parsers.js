@@ -7,6 +7,7 @@
 
 'use strict';
 
+const _skillParsersT = (k, p) => (typeof window !== "undefined" && typeof window.t === "function" ? window.t(k, p) : typeof globalThis !== "undefined" && typeof globalThis.t === "function" ? globalThis.t(k, p) : typeof require === "function" ? require("../../shared/i18n.cjs").t(k, p) : k);
 function parseFrontmatter(text) {
   const data = {};
   if (!text || !text.startsWith('---\n')) return { data, body: text || '' };
@@ -89,21 +90,21 @@ function buildStandardSkillFromMarkdown(skillMdPath, markdownContent, scripts = 
   const name = String(meta.name || meta.title || titleFromHeading || fallbackName).trim();
   const description = String(
     meta.description
-    || pickSection(sections, ['description', '简介', '概述'])
+    || pickSection(sections, ['description', _skillParsersT('js.skillparsers.5ea2e0cd'), _skillParsersT('js.skillparsers.153042ed')])
     || sections.__intro
-    || '标准 Skill 导入'
+    || _skillParsersT('js.skillparsers.af02aeb6')
   ).trim();
-  const whenToUse = pickSection(sections, ['when to use', 'when-to-use', '使用场景']);
-  const instructions = pickSection(sections, ['instructions', '步骤', 'usage', '使用方法']);
-  const guidelines = pickSection(sections, ['guidelines', '规则', '注意事项']);
+  const whenToUse = pickSection(sections, ['when to use', 'when-to-use', _skillParsersT('js.skillparsers.bbffb786')]);
+  const instructions = pickSection(sections, ['instructions', _skillParsersT('js.skillparsers.d13bfa13'), 'usage', _skillParsersT('js.skillparsers.233b24f2')]);
+  const guidelines = pickSection(sections, ['guidelines', _skillParsersT('js.skillparsers.ed904c68'), _skillParsersT('js.skillparsers.26b238cb')]);
   // 除 frontmatter 元数据外，整段正文（含所有 ## 章节、### 子标题、intro）全部进 prompt。
   // 不能按已知章节名过滤：Context/Examples/Output Format/自定义章节等会被静默截断。
   // 仅在正文为空时回退到已知章节拼接。
   const fullBodyPrompt = String(body || '').trim();
   const prompt = fullBodyPrompt || [
-    whenToUse ? `【适用场景】\n${whenToUse}` : '',
-    instructions ? `【执行说明】\n${instructions}` : '',
-    guidelines ? `【约束】\n${guidelines}` : ''
+    whenToUse ? _skillParsersT('js.skillparsers.174e1698', { p0: whenToUse }) : '',
+    instructions ? _skillParsersT('js.skillparsers.59b6e6f2', { p0: instructions }) : '',
+    guidelines ? _skillParsersT('js.skillparsers.ce9f7bf3', { p0: guidelines }) : ''
   ].filter(Boolean).join('\n\n').trim() || description;
 
   return {
@@ -149,8 +150,8 @@ async function collectSkillScripts(skillRootDir) {
 function getSkillSummaryMeta(skill) {
   const scriptCount = Array.isArray(skill?.scripts) ? skill.scripts.filter(s => /\.(js|mjs|cjs|py|sh|bash|zsh|ps1|bat|cmd)$/i.test(String(s?.name || s || ''))).length : 0;
   let typeLabel;
-  if (skill?.bundled) typeLabel = '内置技能';
-  else if (skill?.type === 'standard') typeLabel = '标准 Skill';
-  else typeLabel = '自定义';
-  return `${typeLabel}${scriptCount > 0 ? ` · 脚本 ${scriptCount}` : ''}`;
+  if (skill?.bundled) typeLabel = _skillParsersT('v3.ui.1ceedfb9');
+  else if (skill?.type === 'standard') typeLabel = _skillParsersT('v3.ui.0394ee12');
+  else typeLabel = _skillParsersT('ui.tui.customTag');
+  return `${typeLabel}${scriptCount > 0 ? _skillParsersT('js.skillparsers.1716ae1f', { p0: scriptCount }) : ''}`;
 }

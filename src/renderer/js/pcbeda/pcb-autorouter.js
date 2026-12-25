@@ -1,3 +1,4 @@
+const _pcbAutorouterT = (k, p) => (typeof window !== 'undefined' && typeof window.t === 'function' ? window.t(k, p) : typeof globalThis !== 'undefined' && typeof globalThis.t === 'function' ? globalThis.t(k, p) : typeof require === 'function' ? require('../../../shared/i18n.cjs').t(k, p) : k);
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 B5-Software
 // CIBYP-PCB-EDA - grid-based A* autorouter (multi-net, rip-up & reroute, 45° post-process)
@@ -54,7 +55,7 @@
     const gs = opts.gridSize || Math.max(0.2, (opts.traceWidth + opts.clearance) / 2);
     const W = Math.ceil((bb.maxX - bb.minX + 2 * margin) / gs) + 1;
     const H = Math.ceil((bb.maxY - bb.minY + 2 * margin) / gs) + 1;
-    if (W * H > 4e6) return { ok: false, error: t('eda.autorouter.err.tooLarge', '板子太大/网格太细，无法自动布线 ({w}x{h})', { w: W, h: H }) };
+    if (W * H > 4e6) return { ok: false, error: _pcbAutorouterT('eda.autorouter.err.tooLarge', { w: W, h: H }) };
 
     const inflate = (opts.traceWidth / 2 + opts.clearance);
     const gIdx = (x, y) => y * W + x;

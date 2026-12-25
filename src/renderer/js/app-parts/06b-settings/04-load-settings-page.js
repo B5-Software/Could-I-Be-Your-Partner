@@ -32,10 +32,10 @@
     const llmLimit = s.budget?.dailyTokenLimit || 0;
     const llmUsageEl = document.getElementById('setting-llm-usage');
     llmUsageEl.classList.remove('warning');
-    llmUsageEl.textContent = `今日已用: ${llmUsage}`;
+    llmUsageEl.textContent = t('js.04loadsettingspage.10d2adae', { p0: llmUsage });
     if (llmLimit > 0 && llmUsage >= llmLimit * 0.8) {
       llmUsageEl.classList.add('warning');
-      llmUsageEl.textContent = `今日已用: ${llmUsage} (接近限制 ${llmLimit})`;
+      llmUsageEl.textContent = t('js.04loadsettingspage.ac7aa7a1', { p0: llmUsage, p1: llmLimit });
     }
 
     // Provider / Zen / Reasoning
@@ -77,10 +77,10 @@
     const imgLimit = s.imageGen.dailyMaxImages || 0;
     const imgUsageEl = document.getElementById('setting-img-usage');
     imgUsageEl.classList.remove('warning');
-    imgUsageEl.textContent = `今日已用: ${imgUsage}`;
+    imgUsageEl.textContent = t('js.04loadsettingspage.10d2adae', { p0: imgUsage });
     if (imgLimit > 0 && imgUsage >= imgLimit * 0.8) {
       imgUsageEl.classList.add('warning');
-      imgUsageEl.textContent = `今日已用: ${imgUsage} (接近限制 ${imgLimit})`;
+      imgUsageEl.textContent = t('js.04loadsettingspage.ac7aa7a1', { p0: imgUsage, p1: imgLimit });
     }
     // 生图多厂商预设 / 高级参数回填（异步，不阻塞设置页渲染）
     refreshImageGenUI(s.imageGen).catch(() => {});
@@ -102,7 +102,7 @@
     const customCssInput = document.getElementById('setting-custom-css');
     if (customCssInput) customCssInput.value = typeof s.theme?.customCss === 'string' ? s.theme.customCss : '';
     document.getElementById('setting-ui-modal-animations').checked = s.modalAnimations !== false;
-    document.getElementById('setting-auto-approve').checked = s.autoApproveSensitive;
+    loadApprovalSettings(s);
 
     // 隐私信息保护
     const priv = s.privacyProtection || {};

@@ -1,11 +1,16 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
+import { t } from './i18n';
 import { tablerIcon } from './interface-icon';
 import { type ModelChoices } from './model-picker';
 import { openReasoningPicker, effortLabel } from './reasoning-picker';
 
 type Mode = 'chat' | 'code' | 'babe';
 type Recent = { id: string; title?: string; timestamp?: string | number; ts?: number };
+type Policy = 'ask' | 'assist' | 'full';
 type Context = {
+  approvalPolicy?: Policy;
+  approvalOverride?: Policy | null;
+  defaultPolicy?: Policy;
   sessionKey?: string;
   workspace?: string;
   workspaceName?: string;
@@ -25,9 +30,12 @@ type ShellActions = {
   settings: () => unknown;
   openWorkspace: () => Promise<unknown>;
   chooseChatWorkspace: () => Promise<unknown>;
+  switchWorkspace: () => Promise<unknown>;
   scrollChatToPosition: (container: HTMLElement, top: number) => void;
   models: () => Promise<ModelChoices>;
   selectModel: (id: string) => Promise<unknown>;
+  approvalSettings: () => void;
+  setApproval: (policy: Policy | null) => Promise<unknown>;
   setEffort: (value: string | null) => Promise<unknown>;
   reportError: (error: unknown) => void;
 };
@@ -42,44 +50,47 @@ type CommandEntry = {
 };
 
 const labels = {
-  toggle: '切换侧栏',
-  close: '收起侧栏',
-  new: '新对话',
-  search: '搜索会话',
-  open: '活跃会话',
-  recent: '更早的对话',
-  all: '全部历史',
-  empty: '还没有历史对话',
-  noMatches: '没有匹配的会话',
-  loading: '正在加载…',
-  failed: '无法加载历史，点击重试',
-  untitled: '未命名对话',
-  workspace: '工作目录',
-  chooseWorkspace: '打开工作区',
-  model: '选择会话模型',
-  resize: '调整侧栏宽度',
-  inputHint: 'Enter 发送 · Shift+Enter 换行 · Ctrl+K 命令',
-  commands: '快捷命令',
-  commandPlaceholder: '跳转页面、切换会话或执行操作…',
-  commandEmpty: '没有匹配的命令',
-  workspaceNav: '工作台',
-  moreTools: '工具与能力',
-  inspector: '上下文检查器',
-  inspectorOverview: '概览',
-  inspectorActivity: '轨迹',
-  inspectorActions: '面板',
-  inspectorEmpty: '当前会话尚无思考或工具调用轨迹。',
-  openTerminal: '终端',
-  openTodo: '待办事项',
-  openDownloads: '下载管理',
-  searchChat: '搜索消息',
-  manageMessages: '消息管理',
-  contextLabel: '上下文窗口',
-  messagesCount: '消息数',
-  stepsCount: '工具步数',
-  modeSwitch: '模式',
-  pageNav: '导航',
-  sessionNav: '会话',
+  toggle: t('ui.frontend.toggle'),
+  close: t('ui.frontend.close'),
+  new: t('ui.chat.newChat'),
+  search: t('ui.frontend.search'),
+  open: t('ui.frontend.open'),
+  recent: t('ui.frontend.recent'),
+  all: t('ui.frontend.all'),
+  empty: t('core.frontendshell.54c62c0a'),
+  noMatches: t('ui.frontend.noMatches'),
+  loading: t('v3.ui.1d08846f'),
+  failed: t('core.frontendshell.9f53cf5d'),
+  untitled: t('ui.archive.unknown'),
+  workspace: t('ui.frontend.workspace'),
+  chooseWorkspace: t('ui.frontend.chooseWorkspace'),
+  openWorkspace: t('ui.frontend.openWorkspace'),
+  switchWorkspace: t('ui.frontend.switchWorkspace'),
+  switchShort: t('ui.frontend.switchShort'),
+  model: t('v3.ui.f33d45f7'),
+  resize: t('ui.frontend.resize'),
+  inputHint: t('ui.frontend.inputHint'),
+  commands: t('ui.frontend.commands'),
+  commandPlaceholder: t('ui.frontend.commandPlaceholder'),
+  commandEmpty: t('ui.frontend.commandEmpty'),
+  workspaceNav: t('core.frontendshell.8483cd2b'),
+  moreTools: t('ui.frontend.moreTools'),
+  inspector: t('ui.frontend.inspector'),
+  inspectorOverview: t('v3.ui.5060421d'),
+  inspectorActivity: t('ui.frontend.inspectorActivity'),
+  inspectorActions: t('ui.frontend.inspectorActions'),
+  inspectorEmpty: t('ui.frontend.inspectorEmpty'),
+  openTerminal: t('ui.frontend.openTerminal'),
+  openTodo: t('ui.chat.todoList'),
+  openDownloads: t('v3.ui.18df1a67'),
+  searchChat: t('ui.frontend.searchChat'),
+  manageMessages: t('core.frontendshell.cb234697'),
+  contextLabel: t('ui.frontend.contextLabel'),
+  messagesCount: t('ui.frontend.messagesCount'),
+  stepsCount: t('ui.frontend.stepsCount'),
+  modeSwitch: t('core.frontendshell.ed0eea8f'),
+  pageNav: t('ui.frontend.pageNav'),
+  sessionNav: t('ui.frontend.sessionNav'),
 } as const;
 type Label = keyof typeof labels;
 
@@ -151,7 +162,10 @@ export class FrontendShell {
         <div class="v2-sidebar-actions"></div>
         <label class="v2-session-search">${icon('search')}<input type="search" id="v2-session-search"><button type="button" class="v2-kbd-chip" id="v2-cmd-trigger" tabindex="-1">Ctrl K</button></label>
         <div class="v2-mode-slot"></div>
-        <button class="v2-workspace" type="button">${icon('folder')}<span class="v2-workspace-name"></span><em class="v2-workspace-env"></em>${icon('external')}</button>
+        <div class="v2-workspace-actions">
+          <button class="v2-workspace" type="button">${icon('folder')}<span class="v2-workspace-name"></span><em class="v2-workspace-env"></em>${icon('external')}</button>
+          <button class="v2-workspace-switch" type="button" aria-haspopup="dialog">${icon('workspaceSwitch')}<span data-v2-text="switchShort"></span></button>
+        </div>
       </div>
       <div class="v2-sidebar-scroll">
         <section class="v2-nav-section">
@@ -225,6 +239,10 @@ export class FrontendShell {
 
     this.body.querySelector('.v2-workspace')!.addEventListener('click', () => {
       void this.actions.openWorkspace().catch(this.actions.reportError);
+    });
+
+    this.body.querySelector('.v2-workspace-switch')!.addEventListener('click', () => {
+      void this.actions.switchWorkspace().catch(this.actions.reportError);
     });
 
     // Right-hand Inspector Drawer (Chat page)
@@ -402,11 +420,22 @@ export class FrontendShell {
     workspaceName.textContent =
       context.workspaceName || this.basename(context.workspace) || this.text('chooseWorkspace');
     workspaceEnv.textContent = context.runtime || '';
-    workspaceName.parentElement!.title = context.workspace || this.text('chooseWorkspace');
+    const open = workspaceName.parentElement!;
+    open.title = [this.text('openWorkspace'), context.workspace].filter(Boolean).join(' · ');
+    open.setAttribute('aria-label', open.title);
+    const switcher = this.body.querySelector<HTMLButtonElement>('.v2-workspace-switch')!;
+    switcher.title = this.text('switchWorkspace');
+    switcher.setAttribute('aria-label', switcher.title);
 
     for (const metadata of this.metadata) {
       metadata.querySelector<HTMLElement>('.v2-composer-runtime')!.textContent =
         context.runtime || '';
+      const approval = metadata.querySelector<HTMLButtonElement>('.v2-composer-approval')!;
+      const policy = context.approvalPolicy || 'ask';
+      approval.dataset.policy = policy;
+      approval.textContent = t('ui.approval.' + (policy === 'full' ? 'fullShort' : policy));
+      approval.title = t('ui.approval.session') + ' · ' + t('ui.approval.' + policy + 'Help');
+      approval.setAttribute('aria-label', t('ui.approval.session') + ' · ' + approval.textContent);
       const model = metadata.querySelector<HTMLButtonElement>('.v2-composer-model')!;
       model.querySelector('span')!.textContent =
         context.modelLabel || context.model || this.text('model');
@@ -420,7 +449,7 @@ export class FrontendShell {
       workspaceButton.querySelector('span')!.textContent =
         context.workspaceName || this.basename(context.workspace) || this.text('workspace');
       if (workspaceButton.hasAttribute('data-choose-chat-workspace')) {
-        const label = this.actions.translate('ui.workspace.chooseChat', '选择 Chat 工作目录');
+        const label = this.actions.translate('ui.workspace.chooseChat', t('ui.workspace.chooseChat'));
         workspaceButton.title = context.workspace ? label + ' · ' + context.workspace : label;
         workspaceButton.setAttribute('aria-label', workspaceButton.title);
       } else workspaceButton.title = context.workspace || this.text('chooseWorkspace');
@@ -773,7 +802,7 @@ export class FrontendShell {
         {
           id: 'action:temp-chat',
           group: this.text('commands'),
-          label: '临时对话模式（不保存历史与记忆）',
+          label: t('v3.ui.3080ac23'),
           hint: '/temp',
           icon: 'chat',
           run: async () => {
@@ -787,9 +816,16 @@ export class FrontendShell {
         {
           id: 'action:workspace',
           group: this.text('commands'),
-          label: this.text('chooseWorkspace'),
+          label: this.text('openWorkspace'),
           icon: 'folder',
           run: () => this.actions.openWorkspace(),
+        },
+        {
+          id: 'action:switch-workspace',
+          group: this.text('commands'),
+          label: this.text('switchWorkspace'),
+          icon: 'workspaceSwitch',
+          run: () => this.actions.switchWorkspace(),
         },
         {
           id: 'action:sidebar',
@@ -917,6 +953,105 @@ export class FrontendShell {
     input.focus();
   }
 
+  private closeApproval?: () => void;
+
+  private openApproval(anchor: HTMLButtonElement): void {
+    const wasOpen = anchor.getAttribute('aria-expanded') === 'true';
+    this.closeApproval?.();
+    if (wasOpen) return;
+    const context = this.actions.context();
+    const selected = context.approvalPolicy || 'ask';
+    const panel = document.createElement('div');
+    panel.className = 'v2-approval-menu';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', t('ui.approval.title'));
+    const header = document.createElement('div');
+    header.className = 'approval-menu-header';
+    header.textContent = t('ui.approval.title');
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.textContent = t('ui.approval.more');
+    header.append(more);
+    const list = document.createElement('div');
+    list.setAttribute('role', 'radiogroup');
+    list.setAttribute('aria-label', t('ui.approval.session'));
+    panel.append(header, list);
+    const listeners = new AbortController();
+    const close = () => {
+      listeners.abort();
+      panel.remove();
+      anchor.setAttribute('aria-expanded', 'false');
+      this.closeApproval = undefined;
+    };
+    this.closeApproval = close;
+    const choose = (value: Policy | null) => {
+      close();
+      if (this.actions.context().sessionKey !== context.sessionKey) return;
+      void this.actions.setApproval(value).then(() => this.refresh()).catch(this.actions.reportError);
+    };
+    more.addEventListener('click', () => {
+      close();
+      this.actions.approvalSettings();
+    });
+    const rows = (['ask', 'assist', 'full'] as const).map(policy => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'approval-choice';
+      row.dataset.policy = policy;
+      row.setAttribute('role', 'radio');
+      row.setAttribute('aria-checked', String(policy === selected));
+      row.tabIndex = policy === selected ? 0 : -1;
+      const label = document.createElement('span');
+      const help = document.createElement('small');
+      label.textContent = t('ui.approval.' + policy);
+      help.textContent = t('ui.approval.' + policy + 'Help');
+      row.append(label, help);
+      row.addEventListener('click', () => choose(policy === context.defaultPolicy ? null : policy));
+      list.append(row);
+      return row;
+    });
+    if (context.approvalOverride) {
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'approval-menu-reset';
+      reset.textContent = t('ui.approval.reset') + ' · ' + t('ui.approval.' + (context.defaultPolicy || 'ask'));
+      reset.addEventListener('click', () => choose(null));
+      panel.append(reset);
+    }
+    panel.addEventListener('keydown', event => {
+      const index = rows.indexOf(document.activeElement as HTMLButtonElement);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+        anchor.focus();
+      } else if (index >= 0 && ['ArrowDown','ArrowUp','Home','End'].includes(event.key)) {
+        event.preventDefault();
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? 2 :
+          (index + (event.key === 'ArrowDown' ? 1 : 2)) % 3;
+        rows[next]?.focus();
+      }
+    });
+    document.body.append(panel);
+    anchor.setAttribute('aria-expanded', 'true');
+    const rect = anchor.getBoundingClientRect();
+    const bounds = panel.getBoundingClientRect();
+    const top = rect.top - bounds.height - 6;
+    panel.style.left = Math.max(8, Math.min(rect.left, innerWidth - bounds.width - 8)) + 'px';
+    panel.style.top = Math.max(8, top >= 8 ? top : Math.min(rect.bottom + 6, innerHeight - bounds.height - 8)) + 'px';
+    const outside = (event: Event) => {
+      const node = event.target as Node;
+      if (!panel.contains(node) && !anchor.contains(node)) close();
+    };
+    const { signal } = listeners;
+    document.addEventListener('pointerdown', outside, {capture: true, signal});
+    document.addEventListener('focusin', outside, {signal});
+    window.addEventListener('resize', close, {signal});
+    window.addEventListener('cibyp:page-changed', close, {signal});
+    window.addEventListener('languagechange', close, {signal});
+    rows.find(row => row.tabIndex === 0)?.focus({preventScroll: true});
+  }
+
   private installComposerMetadata(): void {
     for (const selector of ['.chat-input-area', '.babe-chat-input', '.code-agent-composer']) {
       const composer = document.querySelector<HTMLElement>(selector);
@@ -926,6 +1061,13 @@ export class FrontendShell {
       metadata.innerHTML = `<button type="button" class="v2-composer-model" aria-haspopup="dialog"><span></span><small></small>${icon('chevron')}</button><span class="v2-composer-runtime"></span>`;
       const modelButton = metadata.querySelector('button')!;
       modelButton.addEventListener('click', () => this.openModels(modelButton));
+      const approval = document.createElement('button');
+      approval.type = 'button';
+      approval.className = 'v2-composer-approval';
+      approval.setAttribute('aria-haspopup', 'dialog');
+      approval.setAttribute('aria-expanded', 'false');
+      approval.addEventListener('click', () => this.openApproval(approval));
+      metadata.prepend(approval);
       if (selector === '.chat-input-area')
         composer.querySelector('.input-actions')!.prepend(metadata);
       else if (selector === '.code-agent-composer')
@@ -960,7 +1102,7 @@ export class FrontendShell {
     const guard = () => {
       if (session !== this.actions.context().sessionKey)
         throw new Error(
-          this.actions.translate('ui.models.sessionChanged', '会话已切换，请重新打开模型选择器。'),
+          this.actions.translate('ui.models.sessionChanged', t('ui.models.sessionChanged')),
         );
     };
     openReasoningPicker(button, {
@@ -1009,7 +1151,8 @@ export class FrontendShell {
       button.insertAdjacentHTML('afterbegin', icon(name));
     });
     const buttons: Record<string, string> = {
-      'btn-attach-file': 'attach',
+      'btn-attach-file': 'plus',
+      'btn-code-attach-file': 'plus',
       'btn-camera': 'camera',
       'btn-todo-toggle': 'todo',
       'btn-send': 'send',
@@ -1020,7 +1163,7 @@ export class FrontendShell {
       'btn-choose-chat-workspace': 'workspaceSwitch',
       'btn-new-chat': 'plus',
       'btn-clear-chat': 'trash',
-      'btn-babe-attach-file': 'attach',
+      'btn-babe-attach-file': 'plus',
       'btn-babe-camera': 'camera',
       'btn-babe-send': 'send',
     };

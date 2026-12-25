@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 
 module.exports = function registerEmailIpc({
   ipcMain,
@@ -41,8 +42,8 @@ module.exports = function registerEmailIpc({
     try {
       emailService.configure(getSettings().email);
       const mode = getSettings().email.mode || 'send-receive';
-      let smtpMsg = '跳过',
-        imapMsg = '跳过';
+      let smtpMsg = _t('main.ipc.email.skipped'),
+        imapMsg = _t('main.ipc.email.skipped');
       if (mode === 'send-only' || mode === 'send-receive') {
         const smtp = await emailService.initSMTP();
         smtpMsg = smtp.message;
@@ -103,7 +104,7 @@ module.exports = function registerEmailIpc({
         emailService.enabled = true;
       }
       if (mode === 'send-only') {
-        return { ok: true, message: '只发模式，无需轮询' };
+        return { ok: true, message: _t('main.ipc.email.sendOnlyNoPoll') };
       }
       emailService.onEmailReceived = (email) => {
         console.log('[Email] Received email from:', email.from, 'subject:', email.subject);
@@ -112,7 +113,7 @@ module.exports = function registerEmailIpc({
         }
       };
       emailService.startPolling();
-      return { ok: true, message: '邮件轮询已启动' };
+      return { ok: true, message: _t('main.ipc.email.pollStarted') };
     } catch (e) {
       console.error('[Email] Start polling error:', e);
       return { ok: false, error: e.message };
@@ -136,7 +137,7 @@ module.exports = function registerEmailIpc({
         return {
           ok: false,
           approved: false,
-          reason: '邮件模式为只收，无法发送审批请求，已拒绝',
+          reason: _t('main.ipc.email.recvOnlyApproval'),
         };
       }
       if (!emailService.enabled) {
@@ -151,7 +152,7 @@ module.exports = function registerEmailIpc({
         return {
           ok: false,
           approved: false,
-          reason: '邮件模式为只发，无法接收审批回复，已拒绝',
+          reason: _t('main.ipc.email.sendOnlyApproval'),
         };
       }
       return await emailService.requestApprovalViaEmail(toolName, args, chatMarkdown);
@@ -166,7 +167,7 @@ module.exports = function registerEmailIpc({
       const mode = getSettings().email.mode || 'send-receive';
       if (mode === 'receive-only') {
         console.log('[Email] Cannot send conversation in receive-only mode');
-        return { ok: false, error: '邮件模式为只收，无法发送对话摘要' };
+        return { ok: false, error: _t('main.ipc.email.recvOnlySummary') };
       }
       if (!emailService.enabled) {
         emailService.configure(getSettings().email);

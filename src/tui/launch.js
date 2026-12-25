@@ -251,8 +251,8 @@ function startTui(options) {
   const looksLikeTerminal = Boolean(stdin.isTTY) || Boolean(stdout.isTTY);
   if (!interactive && looksLikeTerminal) {
     // 提示要在安装日志隔离之前输出（隔离后 stderr 也进文件）
-    console.error('[cibyp] 当前进程无法接收键盘输入（stdin 不是终端 / setRawMode 不可用）。');
-    console.error('[cibyp] 交互界面请运行: node bin/cibyp-tui.js   （已渲染一帧预览）');
+    console.error(require('./text.js').t('ui.tui.cli.nonInteractive'));
+    console.error(require('./text.js').t('ui.tui.cli.runNodeEntry'));
   }
 
   // 日志隔离：界面期间任何日志都改道文件（含网络/LLM/VM 日志）
@@ -396,7 +396,10 @@ function startTui(options) {
     }
     if (bootState && bootState.failed) {
       try {
-        console.error('[tui] VM 启动失败:', bootState.detail || bootState.reason || '');
+        console.error(
+          require('./text.js').t('ui.tui.cli.vmBootFailed'),
+          bootState.detail || bootState.reason || '',
+        );
       } catch {
         /* ignore */
       }

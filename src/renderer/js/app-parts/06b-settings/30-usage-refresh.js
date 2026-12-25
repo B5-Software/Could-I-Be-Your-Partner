@@ -11,5 +11,5 @@
   if (usageRefreshBtn) usageRefreshBtn.addEventListener('click', async () => {
     const activePeriod = document.querySelector('.usage-period-btn.active');
     await loadUsageStats(activePeriod ? activePeriod.dataset.period : 'daily');
-    window.showToast('用量统计已刷新', 'success');
+    window.showToast(t('js.30usagerefresh.43465e32'), 'success');
   });

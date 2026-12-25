@@ -131,7 +131,7 @@
     const lines = resp.split('\n').map(l => l.trim()).filter(Boolean);
     if (lines.length === 0) return null;
     const name = lines[0];
-    const intro = lines.slice(1).join(' / ') || t('game.guesschar.noIntro', '（无简介）');
+    const intro = lines.slice(1).join(' / ') || t('game.guesschar.noIntro');
     return { name, intro };
   }
 
@@ -213,7 +213,7 @@
     entry.innerHTML = `
       <div class="gc-entry-avatar">${makeFramedAvatarHTML(_userAvatar, false)}</div>
       <div class="gc-entry-body">
-        <div class="gc-entry-role">${escapeHtml(t('game.guesschar.playerQuestion', '玩家提问'))}</div>
+        <div class="gc-entry-role">${escapeHtml(t('game.guesschar.playerQuestion'))}</div>
         <div class="gc-entry-text">${escapeHtml(question)}</div>
       </div>`;
     list.appendChild(entry);
@@ -224,7 +224,7 @@
     ansEntry.innerHTML = `
       <div class="gc-entry-avatar">${makeFramedAvatarHTML(_aiAvatar, true)}</div>
       <div class="gc-entry-body">
-        <div class="gc-entry-role">${escapeHtml(t('game.guesschar.aiAnswer', 'AI 回答'))}</div>
+        <div class="gc-entry-role">${escapeHtml(t('game.guesschar.aiAnswer'))}</div>
         <div class="gc-entry-text"><span class="gc-entry-answer ${ansClass}">${escapeHtml(answer)}</span></div>
       </div>`;
     list.appendChild(ansEntry);
@@ -238,8 +238,8 @@
     entry.innerHTML = `
       <div class="gc-entry-avatar">${makeFramedAvatarHTML(_userAvatar, false)}</div>
       <div class="gc-entry-body">
-        <div class="gc-entry-role">${escapeHtml(t('game.guesschar.playerGuess', '玩家猜测'))}</div>
-        <div class="gc-entry-text">${escapeHtml(guess)} <span class="gc-entry-answer ${correct ? 'yes' : 'no'}">${escapeHtml(correct ? t('game.guesschar.correct', '正确！') : t('game.guesschar.wrong', '错误'))}</span></div>
+        <div class="gc-entry-role">${escapeHtml(t('game.guesschar.playerGuess'))}</div>
+        <div class="gc-entry-text">${escapeHtml(guess)} <span class="gc-entry-answer ${correct ? 'yes' : 'no'}">${escapeHtml(correct ? t('game.guesschar.correct') : t('game.guesschar.wrong'))}</span></div>
       </div>`;
     list.appendChild(entry);
     list.scrollTop = list.scrollHeight;
@@ -252,7 +252,7 @@
     el = document.createElement('div');
     el.className = 'gc-thinking';
     el.id = 'thinking-indicator';
-    el.innerHTML = `<div class="gc-thinking-dots"><span></span><span></span><span></span></div> ${escapeHtml(t('game.common.thinking', '{name} 正在思考...', { name: label }))}`;
+    el.innerHTML = `<div class="gc-thinking-dots"><span></span><span></span><span></span></div> ${escapeHtml(t('game.common.thinking', { name: label }))}`;
     list.appendChild(el);
     list.scrollTop = list.scrollHeight;
   }
@@ -291,19 +291,19 @@
     gameOver = true;
     setInputEnabled(false);
     if (window.gameAPI?.reportResult) {
-      window.gameAPI.reportResult(t('game.guesschar.reportResult', '是否猜人物结束：{message}（共提问 {count} 次）', { message, count: questionCount }));
+      window.gameAPI.reportResult(t('game.guesschar.reportResult', { message, count: questionCount }));
     }
     const overlay = $('status-overlay');
     overlay.classList.remove('hidden');
     $('status-content').innerHTML = `
-      <h2 class="${win ? 'win' : 'lose'}">${escapeHtml(win ? t('game.guesschar.guessedRight', '猜对了！') : t('game.guesschar.gameOver', '游戏结束'))}</h2>
+      <h2 class="${win ? 'win' : 'lose'}">${escapeHtml(win ? t('game.guesschar.guessedRight') : t('game.guesschar.gameOver'))}</h2>
       <p>${escapeHtml(message)}</p>
-      <div class="gc-answer-reveal"><i class="fa-solid fa-star"></i> ${escapeHtml(t('game.guesschar.correctAnswer', '正确答案：'))}${escapeHtml(character)}</div>
+      <div class="gc-answer-reveal"><i class="fa-solid fa-star"></i> ${escapeHtml(t('game.guesschar.correctAnswer'))}${escapeHtml(character)}</div>
       ${characterHint ? `<p style="margin-top:8px;font-size:13px;color:var(--gc-text-dim)">${escapeHtml(characterHint)}</p>` : ''}
-      <p style="margin-top:8px;font-size:13px;color:var(--gc-text-dim)">${escapeHtml(t('game.guesschar.summary', '共提问 {asked} 次，剩余猜测 {remaining} 次', { asked: questionCount, remaining: guessRemaining }))}</p>
+      <p style="margin-top:8px;font-size:13px;color:var(--gc-text-dim)">${escapeHtml(t('game.guesschar.summary', { asked: questionCount, remaining: guessRemaining }))}</p>
       <div>
-        <button type="button" onclick="location.reload()">${escapeHtml(t('game.common.playAgain', '再来一局'))}</button>
-        <button type="button" onclick="window.close()">${escapeHtml(t('game.common.close', '关闭'))}</button>
+        <button type="button" onclick="location.reload()">${escapeHtml(t('game.common.playAgain'))}</button>
+        <button type="button" onclick="window.close()">${escapeHtml(t('game.common.close'))}</button>
       </div>`;
   }
 
@@ -321,18 +321,18 @@
       if (gameOver) break;
 
       if (action.type === 'pass') {
-        showGameOver(false, t('game.guesschar.youGaveUp', '你选择了认输'));
+        showGameOver(false, t('game.guesschar.youGaveUp'));
         break;
       }
 
       if (action.type === 'question') {
         if (questionCount >= MAX_QUESTIONS) {
-          showGameOver(false, t('game.guesschar.maxQuestionsReached', '已达到最大提问次数（{max} 次）', { max: MAX_QUESTIONS }));
+          showGameOver(false, t('game.guesschar.maxQuestionsReached', { max: MAX_QUESTIONS }));
           break;
         }
         questionCount++;
         $('question-count').textContent = questionCount;
-        showThinking(t('game.guesschar.ai', 'AI'));
+        showThinking(t('game.guesschar.ai'));
         const answer = await aiAnswerQuestion(action.text);
         removeThinking();
         history.push({ role: 'q', text: action.text });
@@ -342,7 +342,7 @@
       }
 
       if (action.type === 'guess') {
-        showThinking(t('game.guesschar.judge', '裁判'));
+        showThinking(t('game.guesschar.judge'));
         const correct = await aiJudgeGuess(action.text);
         removeThinking();
         history.push({ role: 'guess', text: action.text, answer: correct ? '正确' : '错误' });
@@ -351,14 +351,14 @@
         $('guess-remaining').textContent = guessRemaining;
 
         if (correct) {
-          showGameOver(true, t('game.guesschar.congrats', '恭喜你猜对了！用了 {count} 次提问', { count: questionCount }));
+          showGameOver(true, t('game.guesschar.congrats', { count: questionCount }));
           break;
         } else {
           if (guessRemaining <= 0) {
-            showGameOver(false, t('game.guesschar.noGuessesLeft', '猜测次数已用完（共 {max} 次）', { max: MAX_GUESSES }));
+            showGameOver(false, t('game.guesschar.noGuessesLeft', { max: MAX_GUESSES }));
             break;
           }
-          $('hint-text').textContent = t('game.guesschar.guessWrongHint', '猜测错误，还剩 {remaining} 次猜测机会，请继续提问缩小范围', { remaining: guessRemaining });
+          $('hint-text').textContent = t('game.guesschar.guessWrongHint', { remaining: guessRemaining });
         }
       }
     }
@@ -417,20 +417,20 @@
     setInputEnabled(false);
 
     // AI 选定人物
-    $('hint-text').textContent = t('game.guesschar.aiPicking', 'AI 正在选定人物...');
-    showThinking(t('game.guesschar.ai', 'AI'));
+    $('hint-text').textContent = t('game.guesschar.aiPicking');
+    showThinking(t('game.guesschar.ai'));
     const picked = await aiPickCharacter();
     removeThinking();
 
     if (!picked || !picked.name) {
-      $('hint-text').textContent = t('game.guesschar.aiPickFailed', 'AI 无法选定人物，请稍后重试');
-      showGameOver(false, t('game.guesschar.aiPickFailedTerminate', 'AI 无法选定人物，游戏终止'));
+      $('hint-text').textContent = t('game.guesschar.aiPickFailed');
+      showGameOver(false, t('game.guesschar.aiPickFailedTerminate'));
       return;
     }
 
     character = picked.name;
     characterHint = picked.intro;
-    $('hint-text').textContent = t('game.guesschar.aiReady', 'AI 已想好一位「{category}」类别的人物，请开始提问', { category: categoryName });
+    $('hint-text').textContent = t('game.guesschar.aiReady', { category: categoryName });
     console.log('[Game] AI picked character:', character); // for debug only
 
     // Bind input events

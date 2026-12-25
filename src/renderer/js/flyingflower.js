@@ -110,7 +110,7 @@
   function renderPlayers() {
     const bar = $('players-bar');
     bar.innerHTML = '';
-    const youLabel = t('game.common.you', '你');
+    const youLabel = t('game.common.you');
     const aliveCount = players.filter(p => p.alive).length;
     players.forEach((p, i) => {
       const tag = document.createElement('div');
@@ -119,21 +119,21 @@
       tag.innerHTML = `<div class="ff-player-icon">${escapeHtml(initial)}</div><span>${escapeHtml(p.isUser ? youLabel : p.name)}</span>`;
       bar.appendChild(tag);
     });
-    $('round-info').textContent = t('game.flyingflower.roundInfo', '第 {round} 轮 · {alive} 人在场', { round, alive: aliveCount });
+    $('round-info').textContent = t('game.flyingflower.roundInfo', { round, alive: aliveCount });
   }
 
   function addHistoryEntry(name, text, success, isUser) {
     const list = $('history-list');
     const entry = document.createElement('div');
     entry.className = `ff-history-entry ${success ? 'success' : 'fail'}`;
-    const youLabel = t('game.common.you', '你');
+    const youLabel = t('game.common.you');
     const initial = isUser ? youLabel : name[0];
     entry.innerHTML = `
       <div class="ff-entry-avatar">${escapeHtml(initial)}</div>
       <div class="ff-entry-body">
         <div class="ff-entry-name">${escapeHtml(isUser ? youLabel : name)}</div>
         <div class="ff-entry-text">${escapeHtml(text)}</div>
-        <div class="ff-entry-round">${escapeHtml(t('game.common.roundN', '第 {round} 轮', { round }))}</div>
+        <div class="ff-entry-round">${escapeHtml(t('game.common.roundN', { round }))}</div>
       </div>
       <div class="ff-entry-status">${success ? '<i class="fa-solid fa-check" style="color:var(--ff-success)"></i>' : '<i class="fa-solid fa-xmark" style="color:var(--ff-danger)"></i>'}</div>`;
     list.appendChild(entry);
@@ -145,7 +145,7 @@
     const el = document.createElement('div');
     el.className = 'ff-thinking';
     el.id = 'thinking-indicator';
-    el.innerHTML = `<div class="ff-thinking-dots"><span></span><span></span><span></span></div> ${escapeHtml(t('game.common.thinking', '{name} 正在思考...', { name }))}`;
+    el.innerHTML = `<div class="ff-thinking-dots"><span></span><span></span><span></span></div> ${escapeHtml(t('game.common.thinking', { name }))}`;
     list.appendChild(el);
     el.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }
@@ -160,10 +160,10 @@
     $('btn-submit').disabled = !enabled;
     $('btn-pass').disabled = !enabled;
     if (enabled) {
-      $('input-hint').textContent = t('game.flyingflower.inputHintKeyword', '轮到你了，请输入含有「{keyword}」的诗句', { keyword });
+      $('input-hint').textContent = t('game.flyingflower.inputHintKeyword', { keyword });
       $('poetry-input').focus();
     } else {
-      $('input-hint').textContent = t('game.common.waitingOthers', '等待其他玩家...');
+      $('input-hint').textContent = t('game.common.waitingOthers');
     }
   }
 
@@ -171,17 +171,17 @@
     gameOver = true;
     setInputEnabled(false);
     if (window.gameAPI?.reportResult) {
-      window.gameAPI.reportResult(t('game.flyingflower.gameOverReport', '飞花令结束：{message}（共 {round} 轮，收录 {count} 句诗）', { message, round, count: usedLines.size }));
+      window.gameAPI.reportResult(t('game.flyingflower.gameOverReport', { message, round, count: usedLines.size }));
     }
     const overlay = $('status-overlay');
     overlay.classList.remove('hidden');
     $('status-content').innerHTML = `
-      <h2>${escapeHtml(t('game.flyingflower.gameOver', '飞花令结束'))}</h2>
+      <h2>${escapeHtml(t('game.flyingflower.gameOver'))}</h2>
       <p>${escapeHtml(message)}</p>
-      <p>${escapeHtml(t('game.flyingflower.summary', '共进行了 {round} 轮，收录 {count} 句诗', { round, count: usedLines.size }))}</p>
+      <p>${escapeHtml(t('game.flyingflower.summary', { round, count: usedLines.size }))}</p>
       <div>
-        <button onclick="location.reload()">${escapeHtml(t('game.common.playAgain', '再来一局'))}</button>
-        <button onclick="window.close()">${escapeHtml(t('game.common.close', '关闭'))}</button>
+        <button onclick="location.reload()">${escapeHtml(t('game.common.playAgain'))}</button>
+        <button onclick="window.close()">${escapeHtml(t('game.common.close'))}</button>
       </div>`;
   }
 
@@ -202,7 +202,7 @@
   // ---- Game Loop ----
   async function gameLoop() {
     const maxRounds = 20;
-    const youLabel = t('game.common.you', '你');
+    const youLabel = t('game.common.you');
 
     while (!gameOver && round < maxRounds) {
       round++;
@@ -211,7 +211,7 @@
       const alivePlayers = players.filter(p => p.alive);
       if (alivePlayers.length <= 1) {
         const surv = alivePlayers[0];
-        showGameOver(surv ? t('game.flyingflower.winnerIs', '最后的赢家是「{name}」！', { name: surv.isUser ? youLabel : surv.name }) : t('game.flyingflower.allEliminated', '所有玩家都被淘汰了！'), alivePlayers);
+        showGameOver(surv ? t('game.flyingflower.winnerIs', { name: surv.isUser ? youLabel : surv.name }) : t('game.flyingflower.allEliminated'), alivePlayers);
         break;
       }
 
@@ -231,30 +231,30 @@
           line = await waitForUserInput();
           if (line === '__PASS__') {
             p.alive = false;
-            addHistoryEntry(youLabel, t('game.common.giveUp', '认输'), false, true);
+            addHistoryEntry(youLabel, t('game.common.giveUp'), false, true);
             renderPlayers();
             continue;
           }
           // Validate
           if (!line.includes(keyword)) {
             p.alive = false;
-            addHistoryEntry(youLabel, t('game.flyingflower.noKeyword', '{text} (不含关键字)', { text: line }), false, true);
+            addHistoryEntry(youLabel, t('game.flyingflower.noKeyword', { text: line }), false, true);
             renderPlayers();
             continue;
           }
           if (usedLines.has(line.trim())) {
             p.alive = false;
-            addHistoryEntry(youLabel, t('game.flyingflower.duplicate', '{text} (重复)', { text: line }), false, true);
+            addHistoryEntry(youLabel, t('game.flyingflower.duplicate', { text: line }), false, true);
             renderPlayers();
             continue;
           }
           // LLM validation: check if this is a real ancient Chinese poetry line
-          showThinking(t('game.flyingflower.judge', '裁判'));
+          showThinking(t('game.flyingflower.judge'));
           const isReal = await validatePoetryLine(line.trim(), keyword);
           removeThinking();
           if (!isReal) {
             p.alive = false;
-            addHistoryEntry(youLabel, t('game.flyingflower.notRealPoetry', '{text} (非真实诗句)', { text: line }), false, true);
+            addHistoryEntry(youLabel, t('game.flyingflower.notRealPoetry', { text: line }), false, true);
             renderPlayers();
             continue;
           }
@@ -269,7 +269,7 @@
 
           if (!line || line.includes('认输') || !line.includes(keyword)) {
             p.alive = false;
-            addHistoryEntry(p.name, line || t('game.common.noAnswer', '(无法作答)'), false, false);
+            addHistoryEntry(p.name, line || t('game.common.noAnswer'), false, false);
             renderPlayers();
             continue;
           }
@@ -279,7 +279,7 @@
 
           if (usedLines.has(chosen)) {
             p.alive = false;
-            addHistoryEntry(p.name, t('game.flyingflower.duplicate', '{text} (重复)', { text: chosen }), false, false);
+            addHistoryEntry(p.name, t('game.flyingflower.duplicate', { text: chosen }), false, false);
             renderPlayers();
             continue;
           }
@@ -295,8 +295,8 @@
         if (players.filter(pp => pp.alive).length <= 1) {
           const surv = players.filter(pp => pp.alive);
           const msg = surv.length === 1
-            ? t('game.flyingflower.winnerIs', '最后的赢家是「{name}」！', { name: surv[0].isUser ? youLabel : surv[0].name })
-            : t('game.flyingflower.allEliminated', '所有玩家都被淘汰了！');
+            ? t('game.flyingflower.winnerIs', { name: surv[0].isUser ? youLabel : surv[0].name })
+            : t('game.flyingflower.allEliminated');
           showGameOver(msg, surv);
           break;
         }
@@ -305,7 +305,7 @@
 
     if (!gameOver) {
       const surv = players.filter(p => p.alive);
-      showGameOver(t('game.flyingflower.maxRoundsSurvivors', '已达到最大回合数，幸存者：{names}', { names: surv.map(p => p.isUser ? youLabel : p.name).join('、') }), surv);
+      showGameOver(t('game.flyingflower.maxRoundsSurvivors', { names: surv.map(p => p.isUser ? youLabel : p.name).join('、') }), surv);
     }
   }
 
@@ -342,7 +342,7 @@
     $('keyword-display').textContent = keyword;
 
     // Build players: user first, then AIs
-    const youLabel = t('game.common.you', '你');
+    const youLabel = t('game.common.you');
     players = [{ name: youLabel, isUser: true, alive: true }];
     for (let i = 0; i < aiCount; i++) {
       players.push({ name: AI_NAMES[i % AI_NAMES.length], isUser: false, alive: true });

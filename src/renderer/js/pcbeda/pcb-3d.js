@@ -1,3 +1,4 @@
+const _pcb3dT = (k, p) => (typeof window !== 'undefined' && typeof window.t === 'function' ? window.t(k, p) : typeof globalThis !== 'undefined' && typeof globalThis.t === 'function' ? globalThis.t(k, p) : typeof require === 'function' ? require('../../../shared/i18n.cjs').t(k, p) : k);
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 B5-Software
 // CIBYP-PCB-EDA - 3D preview (Three.js / WebGL) + OBJ/MTL export
@@ -186,7 +187,7 @@
       if (!this._hasThree) {
         // Three.js 未加载（fetch-assets 未执行），降级到 Canvas 2D 占位提示
         console.warn('[PCB3D] Three.js not loaded — fallback to placeholder. Run scripts/fetch-assets.ps1');
-        this._drawPlaceholder(canvas, t('eda.3d.placeholder.threeMissing', 'Three.js 未加载\n请运行 scripts/fetch-assets.ps1 下载资源'));
+        this._drawPlaceholder(canvas, _pcb3dT('eda.3d.placeholder.threeMissing'));
         return;
       }
 
@@ -200,7 +201,7 @@
       } catch (e) {
         console.error('[PCB3D] WebGL init failed:', e);
         this._hasThree = false;
-        this._drawPlaceholder(canvas, t('eda.3d.placeholder.webglFailed', 'WebGL 初始化失败\n{msg}', { msg: (e.message || '') }));
+        this._drawPlaceholder(canvas, _pcb3dT('eda.3d.placeholder.webglFailed', { msg: (e.message || '') }));
         return;
       }
 

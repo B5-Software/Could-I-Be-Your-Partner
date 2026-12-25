@@ -29,18 +29,18 @@
     const activeTokens = Math.ceil(JSON.stringify(activeSchemas).length / 4);
     const savedTokens = Math.max(0, estTokens - activeTokens);
     const mcpCount = MCP_DYNAMIC_TOOLS.length;
-    const mcpBadge = mcpCount > 0 ? `<span class="tools-stat-sep">·</span><span class="tools-stat"><i class="fa-solid fa-plug-circle-bolt"></i> MCP动态 <strong>${mcpCount}</strong></span>` : '';
+    const mcpBadge = mcpCount > 0 ? `<span class="tools-stat-sep">·</span><span class="tools-stat"><i class="fa-solid fa-plug-circle-bolt"></i> MCP${t('js.01toolspage.753ccc8e')} <strong>${mcpCount}</strong></span>` : '';
     const optimizedInfo = adaptive
-      ? `<span class="tools-stat-sep">·</span><span class="tools-stat">本轮已加载 <strong>${runtimeAgent.toolExposure?.lastStats?.loaded ?? activeSchemas.length}</strong>，实际工具上下文 <strong>~${activeTokens.toLocaleString()}</strong> tokens，预算 ${Number(runtimeAgent.toolExposure?.budget || runtimeAgent.settings?.toolContextBudget || 4000).toLocaleString()}（节省 ~${Math.max(0, estTokens - activeTokens).toLocaleString()}；本地检索不调用选择模型）</span>`
+      ? `<span class="tools-stat-sep">·</span><span class="tools-stat">${t('js.01toolspage.5086744b')} <strong>${runtimeAgent.toolExposure?.lastStats?.loaded ?? activeSchemas.length}</strong>${t('js.01toolspage.1bdc1b41')} <strong>~${activeTokens.toLocaleString()}</strong> tokens${t('js.01toolspage.730a5e70')} ${Number(runtimeAgent.toolExposure?.budget || runtimeAgent.settings?.toolContextBudget || 4000).toLocaleString()}${t('js.01toolspage.1ff56d05')} ~${Math.max(0, estTokens - activeTokens).toLocaleString()}${t('js.01toolspage.62305040')}</span>`
       : agent.settings.autoOptimizeToolSelection
       ? (hasOptimized
-        ? `<span class="tools-stat-sep">·</span><span class="tools-stat"><i class="fa-solid fa-wand-magic-sparkles"></i> 当前优化: <strong>${activeTools.length}</strong> / ${enabledCount}</span><span class="tools-stat"><i class="fa-solid fa-compress"></i> 优化后 <strong>~${activeTokens.toLocaleString()}</strong> tokens（节省 ~${savedTokens.toLocaleString()}）</span><span class="tools-stat" title="${escapeHtml(agent.optimizedToolReason || '')}"><i class="fa-solid fa-circle-info"></i> ${escapeHtml(agent.optimizedToolReason || '已优化')}</span>`
-        : `<span class="tools-stat-sep">·</span><span class="tools-stat"><i class="fa-solid fa-wand-magic-sparkles"></i> 当前优化: <strong>未执行</strong></span>`)
+        ? `<span class="tools-stat-sep">·</span><span class="tools-stat"><i class="fa-solid fa-wand-magic-sparkles"></i> ${t('js.01toolspage.85d2db7d')}: <strong>${activeTools.length}</strong> / ${enabledCount}</span><span class="tools-stat"><i class="fa-solid fa-compress"></i> ${t('js.01toolspage.8d788c32')} <strong>~${activeTokens.toLocaleString()}</strong> tokens${t('js.01toolspage.1ff56d05')} ~${savedTokens.toLocaleString()}）</span><span class="tools-stat" title="${escapeHtml(agent.optimizedToolReason || '')}"><i class="fa-solid fa-circle-info"></i> ${escapeHtml(agent.optimizedToolReason || t('v3.ui.c7cecf06'))}</span>`
+        : `<span class="tools-stat-sep">·</span><span class="tools-stat"><i class="fa-solid fa-wand-magic-sparkles"></i> ${t('js.01toolspage.85d2db7d')}: <strong>${t('js.01toolspage.373c54c1')}</strong></span>`)
       : '';
     const selectionInfo = adaptive && runtimeAgent.settings.autoOptimizeToolSelection
-      ? `<span class="tools-stat-sep">·</span><span class="tools-stat">自动选择：${escapeHtml(runtimeAgent.optimizedToolReason || '待首次任务执行（System One 优先）')}</span>` : '';
+      ? `<span class="tools-stat-sep">·</span><span class="tools-stat">${t('js.01toolspage.cb755d87')}${escapeHtml(runtimeAgent.optimizedToolReason || t('js.01toolspage.485162e0'))}</span>` : '';
     const statsEl = document.getElementById('tools-stats');
     if (statsEl) {
-      statsEl.innerHTML = `<span class="tools-stat"><i class="fa-solid fa-toggle-on"></i> 已启用 <strong>${enabledCount}</strong> / ${total} 个工具</span><span class="tools-stat-sep">·</span><span class="tools-stat"><i class="fa-solid fa-layer-group"></i> 全部定义 <strong>~${estTokens.toLocaleString()}</strong> tokens</span>${mcpBadge}${optimizedInfo}${selectionInfo}`;
+      statsEl.innerHTML = `<span class="tools-stat"><i class="fa-solid fa-toggle-on"></i> ${t('v3.bridge.25d28431')} <strong>${enabledCount}</strong> / ${total} ${t('js.01toolspage.2a84b2cc')}</span><span class="tools-stat-sep">·</span><span class="tools-stat"><i class="fa-solid fa-layer-group"></i> ${t('js.01toolspage.7b0cec5b')} <strong>~${estTokens.toLocaleString()}</strong> tokens</span>${mcpBadge}${optimizedInfo}${selectionInfo}`;
     }
   }

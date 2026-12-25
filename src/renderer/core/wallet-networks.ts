@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-import labels from '../../shared/wallet-network-labels.json';
+import { panelText, t } from './i18n';
 import { walletStatus } from './wallet-panel';
 import { renderStepperHtml, updateStepper, wizardLocale } from './wizard-dialog';
 export type WalletNetwork = {
@@ -30,11 +30,8 @@ const esc = (value: unknown) =>
   );
 export class WalletNetworkPanel {
   constructor(private options: Options) {}
-  private t(key: keyof typeof labels.en): string {
-    const language = this.options.language();
-    return labels[language.startsWith('en') ? 'en' : language.startsWith('de') ? 'de' : 'zh-CN'][
-      key
-    ];
+  private t(key: string): string {
+    return panelText('walletNetwork', key, this.options.language());
   }
   private call<T>(action: string, input: Record<string, unknown> = {}): Promise<T> {
     return this.options.request(action, input) as Promise<T>;
@@ -77,7 +74,7 @@ export class WalletNetworkPanel {
         ? ['Network parameters', 'Onchain probe & confirm']
         : loc === 'de'
           ? ['Netzwerkparameter', 'Onchain-Prüfung & Bestätigen']
-          : ['网络参数', '链上探测与确认保存'];
+          : [t('core.walletnetworks.2df890a1'), t('core.walletnetworks.6b53d0b5')];
     const d = this.options.dialog(
       this.t('networkEdit'),
       `<form class="wallet-network-form qw-form">${renderStepperHtml(steps, 0)}<div class="qw-section-card" data-fields><label>${esc(this.t('networkName'))}<input name="name" required maxlength="80" value="${esc(p?.name)}" ${p?.builtin ? 'readonly' : ''}></label><label>${esc(this.t('networkChainId'))}<input name="id" required inputmode="numeric" pattern="[0-9]+" maxlength="16" value="${p?.id ?? ''}" ${p ? 'readonly' : ''}></label><label>${esc(this.t('networkRpc'))}<input name="rpc" type="url" required maxlength="2048" spellcheck="false" autocomplete="off" value="${esc(p?.rpc)}"></label><label>${esc(this.t('networkSymbol'))}<input name="symbol" required pattern="[A-Za-z][A-Za-z0-9]{0,11}" maxlength="12" value="${esc(p?.nativeSymbol ?? 'ETH')}" ${p?.builtin ? 'readonly' : ''}></label><label ${p?.builtin ? 'hidden' : ''}>${esc(this.t('networkFeeBuffer'))}<input name="fee" required inputmode="decimal" value="${esc(p?.additionalFeeNative ?? '0')}"></label><small>${esc(this.t('networkFeeHint'))}</small></div><div data-review hidden></div><p role="alert" hidden></p><footer><button type="button" data-edit-fields hidden>${esc(this.t('networkBack'))}</button><button type="submit" class="quant-primary">${esc(this.t('networkReview'))}</button></footer></form>`,

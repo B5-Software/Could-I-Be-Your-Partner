@@ -128,6 +128,8 @@ function finish(error) {
   hold = false;
   release?.();
   if (error) console.error('[frontend-shell] FAIL', error);
+  else if (process.argv.includes('--v3-reference'))
+    console.log('[frontend-shell] PASS: captured V2 reference windows and measurements');
   else
     console.log(
       '[frontend-shell] PASS: shared components, active task, drafts, settings, modes, keyboard, responsive layout and screenshots',
@@ -195,6 +197,36 @@ ipcMain.once('app:renderer-ready', (event) =>
       await contents.executeJavaScript(
         `(async()=>{${checkHelpers} await until(()=>!window.__sharedAgent.running && document.getElementById('chat-messages').textContent.includes('The same task continued'));})()`,
       );
+      const verifyRequestRail = () => contents.executeJavaScript(`(async () => { ${checkHelpers}
+        const list = document.getElementById('chat-messages');
+        const rail = list.previousElementSibling;
+        const stops = rail.querySelector('.request-jump-stops');
+        const top = list.scrollTop;
+        const fixtures = Array.from({ length: 140 }, (_, i) => {
+          const item = document.createElement('div');
+          item.className = 'message user';
+          item.innerHTML = '<div class="message-content">Request ' + i + '</div>';
+          return item;
+        });
+        list.append(...fixtures);
+        await until(() => rail.classList.contains('is-overflowing'), 'Long request index did not overflow');
+        await paint();
+        check(stops.scrollHeight > stops.clientHeight && stops.firstElementChild.offsetHeight >= 13, 'Request markers shrank to fit');
+        stops.scrollTop = 0;
+        await until(() => !rail.querySelector('.later').hidden, 'No later request indicator');
+        const before = list.scrollTop;
+        stops.dispatchEvent(new WheelEvent('wheel', {deltaY:90,bubbles:true,cancelable:true}));
+        await paint();
+        check(stops.scrollTop > 0 && before === list.scrollTop, 'Request wheel moved the conversation');
+        await until(() => !rail.querySelector('.earlier').hidden, 'No earlier request indicator');
+        stops.scrollTop = stops.scrollHeight;
+        await until(() => rail.querySelector('.later').hidden, 'Later request indicator stayed at the end');
+        fixtures.forEach(item => item.remove());
+        await until(() => !rail.classList.contains('is-overflowing'), 'Long index state survived cleanup');
+        list.scrollTop = top;
+        await paint();
+      })()`);
+      await verifyRequestRail();
       hold = true;
       await contents.executeJavaScript(`(async()=>{${checkHelpers}
       document.getElementById('chat-input').value='Continue working while the interface switches.';
@@ -232,7 +264,170 @@ ipcMain.once('app:renderer-ready', (event) =>
       await contents.executeJavaScript(
         `(async()=>{${checkHelpers} await until(()=>!window.__sharedAgent.running); const av=document.querySelector('#chat-messages .message-avatar'); check(av && getComputedStyle(av).display==='none','Chat avatar should be hidden in V2'); await paint();})()`,
       );
+      await verifyRequestRail();
       await screenshot('v2-chat-light');
+      await contents.executeJavaScript(`(async()=>{${checkHelpers}
+        const button=document.querySelector('.chat-input-area .v2-composer-approval');
+        check(button && button.dataset.policy==='ask', 'Missing approval policy pill');
+        check(document.getElementById('btn-attach-file').getBoundingClientRect().right <= button.getBoundingClientRect().left, 'Attachment overlaps policy');
+        button.click();
+        const rows=document.querySelectorAll('.v2-approval-menu [role=radio]');
+        check(rows.length===3 && rows[0].getAttribute('aria-checked')==='true','Approval choices unavailable');
+        await paint();
+      })()`);
+      await screenshot('v2-approval');
+      await contents.executeJavaScript(`(async()=>{${checkHelpers}
+        const button=document.querySelector('.chat-input-area .v2-composer-approval');
+        document.querySelector('.v2-approval-menu [data-policy=assist]').click();
+        await until(()=>button.dataset.policy==='assist','Switch current conversation to assisted review');
+        check((await window.api.getSettings()).approval.defaultPolicy==='ask','Session change modified global policy');
+        button.click();
+        document.querySelector('.approval-menu-reset').click();
+        await until(()=>button.dataset.policy==='ask','Reset conversation policy');
+        button.click();
+        document.querySelector('.approval-menu-header button').click();
+        await until(()=>document.querySelector('.settings-panel[data-tab=security].active .approval-choices:not([hidden])'),'Security settings link');
+        const reviewer=document.getElementById('setting-approval-reviewer');
+        reviewer.value='system-one'; reviewer.dispatchEvent(new Event('change',{bubbles:true}));
+        await until(async()=>(await window.api.getSettings()).approval.reviewer==='system-one','Independent reviewer');
+        reviewer.value='llm'; reviewer.dispatchEvent(new Event('change',{bubbles:true}));
+        await until(async()=>(await window.api.getSettings()).approval.reviewer==='llm','Restore LLM reviewer');
+        document.querySelector('.approval-choices [data-policy=assist]').click();
+        await until(async()=>(await window.api.getSettings()).approval.defaultPolicy==='assist','Change policy default');
+        await until(()=>button.dataset.policy==='assist','Inherited policy did not update');
+        document.querySelector('.approval-choices [data-policy=ask]').click();
+        await until(async()=>(await window.api.getSettings()).approval.defaultPolicy==='ask','Restore policy');
+        window.activateSettingsTab('context');
+        const strategy=document.getElementById('setting-context-prune');
+        check(!strategy.checked && document.getElementById('setting-context-semantic').checked,'Default compaction strategies');
+        strategy.click();
+        await until(async()=>(await window.api.getSettings()).contextCompaction.pruneToolResults===true,'Opt in to tool result shortening');
+        strategy.click();
+        await until(async()=>(await window.api.getSettings()).contextCompaction.pruneToolResults===false,'Opt out of shortening');
+        window.navigatePage('chat'); await paint();
+      })()`);
+      if (process.argv.includes('--v3-reference')) {
+        const geometry = {};
+        const comprehensive = process.argv.includes('--all-settings');
+        async function captureLayout(name, selectors) {
+          geometry[name] = await contents.executeJavaScript(`(() => {
+            const result = { width: innerWidth, height: innerHeight, dpr: devicePixelRatio };
+            for (const selector of ${JSON.stringify(selectors)}) {
+              const element = document.querySelector(selector);
+              if (!element) continue;
+              const { x, y, width, height } = element.getBoundingClientRect();
+              const { fontSize, fontWeight, lineHeight, backgroundColor, color } = getComputedStyle(element);
+              result[selector] = [x, y, width, height, fontSize, fontWeight, lineHeight, backgroundColor, color];
+            }
+            return result;
+          })()`);
+          await screenshot('v2-' + name);
+        }
+        const chatSelectors = [
+          '#chat-messages', '#chat-messages .message.user', '#chat-messages .user .message-content',
+          '#chat-messages .user .message-time', '#chat-messages .message.assistant',
+          '#chat-messages .assistant .message-content', '#chat-messages .assistant p',
+          '#chat-messages .assistant .message-time', '#chat-messages table', '#chat-messages th', '#chat-messages td',
+          '#page-chat .input-wrapper', '#chat-input', '#page-chat .input-actions', '#page-chat .v2-composer-model',
+          '#page-chat .v2-composer-location', '#btn-send', '#page-chat .request-jump', '#page-chat .request-jump-stop',
+        ];
+        await captureLayout('chat-compact', chatSelectors);
+        if (comprehensive) {
+          await contents.executeJavaScript(`(async()=>{${checkHelpers}
+            document.getElementById('osk-toggle-btn').click();
+            await until(() => document.querySelector('#oskey:not(.hidden) .oskey-key'));
+            await paint();
+          })()`);
+          await captureLayout('keyboard', ['#oskey', '.oskey-titlebar', '#oskey-candidates', '.oskey-key', '.oskey-nav-row', '#oskey-space']);
+          await contents.executeJavaScript("document.getElementById('osk-toggle-btn').click()");
+        }
+        for (const density of ['comfortable', 'spacious', 'compact']) {
+          await contents.executeJavaScript(`(async()=>{${checkHelpers}
+            document.documentElement.dataset.density='${density}';
+            await paint();
+          })()`);
+          if (density !== 'compact') await captureLayout('chat-' + density, chatSelectors);
+        }
+        for (const [name, selector, details] of [
+          ['jump', '#page-chat .request-jump-stop', ['#page-chat .request-jump-preview', '#page-chat .request-jump-preview strong', '#page-chat .request-jump-preview p', '#page-chat .request-jump-meta']],
+          ['context', '#chat-context-indicator', ['.context-tooltip', '.context-tooltip-title', '.context-tooltip-mini-ring', '.context-tooltip-row']],
+          ['session', '#chat-session-tabs .session-tab', ['#session-tab-popover', '.stp-title', '.stp-label', '.stp-value', '.stp-right-title', '.stp-ctx-row', '.stp-ctx-bar', '.stp-ctx-total']],
+        ]) {
+          const point = await contents.executeJavaScript(`(() => {
+            const b=document.querySelector('${selector}').getBoundingClientRect();
+            return {x:Math.round(b.x + b.width/2), y:Math.round(b.y+b.height/2)};
+          })()`);
+          contents.sendInputEvent({ type: 'mouseMove', ...point });
+          await new Promise(resolve => setTimeout(resolve, 700));
+          await captureLayout(name, [selector, ...details]);
+          if (!geometry[name][details[0]]?.[2]) throw Error('Missing V2 hover reference: ' + name);
+        }
+        contents.sendInputEvent({ type: 'mouseMove', x: 20, y: 15 });
+        await contents.executeJavaScript(`(async()=>{${checkHelpers}
+          window.navigatePage('settings'); window.activateSettingsTab('overview'); await paint();
+        })()`);
+        let previous;
+        const tabs = comprehensive
+          ? await contents.executeJavaScript("[...document.querySelectorAll('.settings-tab[data-tab]')].map(el=>el.dataset.tab).filter(id=>id!=='debug').concat('debug')")
+          : ['overview', 'fonts', 'language', 'context', 'security', 'network', 'budget', 'voice', 'theme', 'debug'];
+        for (const tab of tabs) {
+          assert.match(tab, /^[a-z0-9-]+$/);
+          await contents.executeJavaScript(`(async()=>{${checkHelpers}
+            window.activateSettingsTab('${tab}');
+            await until(() => document.querySelector('.settings-panel.active')?.dataset.tab === '${tab}');
+            await paint();
+          })()`);
+          // capturePage can still return the previous compositor frame on Windows.
+          await new Promise(resolve => setTimeout(resolve, 120));
+          await until(async () => {
+            const pixels = (await win.capturePage()).toBitmap();
+            if (previous?.equals(pixels)) return false;
+            previous = pixels;
+            return true;
+          }, 'Stale V2 settings surface: ' + tab, 5000);
+          await captureLayout('settings-' + tab, ['.settings-panel.active', '.settings-panel.active .settings-group', '.settings-panel.active h3', '.settings-panel.active label', '.settings-panel.active select', '.settings-panel.active .setting-hint']);
+          if (comprehensive && tab === 'ai') {
+            await contents.executeJavaScript(`(async()=>{${checkHelpers}
+              await until(() => document.querySelector('#setting-ai-avatar-frame-grid .avatar-studio-open'));
+              document.querySelector('#setting-ai-avatar-frame-grid .avatar-studio-open').click();
+              await until(() => document.querySelector('.avatar-studio[open] .studio-curated img')?.complete);
+              await paint();
+            })()`);
+            await captureLayout('avatar-studio', ['.avatar-studio', '.studio-compose', '.studio-curated', '.studio-library']);
+            await contents.executeJavaScript("document.querySelector('.avatar-studio [data-close]').click()");
+          }
+          if (comprehensive) geometry['settings-' + tab].controls = await contents.executeJavaScript(`(() => {
+            const root = document.querySelector('.settings-panel.active');
+            return [...root.querySelectorAll('h3, h4, input, select, textarea, button, label, .setting-hint')].flatMap(el => {
+              const {x, y, width, height} = el.getBoundingClientRect();
+              if (width < 1 || height < 1) return [];
+              const {fontSize, fontWeight, lineHeight} = getComputedStyle(el);
+              const label = el.matches('input, select, textarea') ? '' : el.textContent.trim().replace(/\\s+/g,' ').slice(0,72);
+              return [[el.localName, el.id, label, ...[x, y, width, height].map(Math.round), fontSize, fontWeight, lineHeight]];
+            });
+          })()`);
+        }
+        await contents.executeJavaScript(`(async()=>{${checkHelpers}
+          document.getElementById('debug-processes').click();
+          await until(()=>document.querySelector('#debug-task-manager[open] tbody tr'));
+          await paint();
+        })()`);
+        await captureLayout('task-manager', ['#debug-task-manager', '#debug-task-manager header', '#debug-task-manager tbody tr', '#debug-task-manager footer']);
+        if (comprehensive) {
+          await contents.executeJavaScript("document.getElementById('debug-task-manager').close()");
+          for (const page of ['tools', 'skills', 'knowledge', 'memory', 'automation', 'history', 'superagent', 'quant', 'about', 'babe', 'code']) {
+            await contents.executeJavaScript(`(async()=>{${checkHelpers}
+              window.navigatePage('${page}');
+              await until(()=>document.getElementById('page-${page}')?.classList.contains('active'));
+              await paint();
+            })()`);
+            await new Promise(resolve => setTimeout(resolve, 320));
+            await captureLayout(page, ['#page-' + page, '#page-' + page + ' h2', '#page-' + page + ' .page-header']);
+          }
+        }
+        fs.writeFileSync(path.resolve(__dirname, '../../.cache/screenshots/v2-measurements.json'), JSON.stringify(geometry, null, 2));
+        return finish();
+      }
       await contents.executeJavaScript(`(async()=>{${checkHelpers}
         const icons=[...document.querySelectorAll('.fa-solid,.fa-regular,.fa-brands,.fas,.far,.fab,.fa')];
         const missing=icons.filter(el=>!getComputedStyle(el).getPropertyValue('--tabler-icon')).map(el=>el.className);

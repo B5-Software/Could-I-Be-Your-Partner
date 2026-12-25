@@ -2,11 +2,11 @@
     const localPath = localPathFromUrl(imageUrl);
     if (localPath) {
       const result = await window.api.readFileBase64(localPath);
-      if (!result?.ok || !result.data) throw new Error(result?.error || t('ui.image.unavailable', '无法读取图片'));
+      if (!result?.ok || !result.data) throw new Error(result?.error || t('ui.image.unavailable'));
       imageUrl = result.data;
     }
     const response = await fetch(imageUrl);
-    if (!response.ok) throw new Error(t('ui.image.unavailable', '无法读取图片'));
+    if (!response.ok) throw new Error(t('ui.image.unavailable'));
     return response.blob();
   }
 
@@ -16,21 +16,21 @@
       const png = blob.type === 'image/png' ? blob : await (async () => {
         const bitmap = await createImageBitmap(blob);
         try {
-          if (bitmap.width * bitmap.height > 24000000) throw new Error(t('ui.image.tooLarge', '图片尺寸过大'));
+          if (bitmap.width * bitmap.height > 24000000) throw new Error(t('ui.image.tooLarge'));
           const canvas = document.createElement('canvas');
           canvas.width = bitmap.width;
           canvas.height = bitmap.height;
           canvas.getContext('2d').drawImage(bitmap, 0, 0);
           return new Promise((resolve, reject) => canvas.toBlob(result =>
-            result ? resolve(result) : reject(new Error(t('ui.image.unavailable', '无法读取图片'))), 'image/png'));
+            result ? resolve(result) : reject(new Error(t('ui.image.unavailable'))), 'image/png'));
         } finally {
           bitmap.close();
         }
       })();
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
-      showToast(t('ui.image.copied', '图片已复制到剪贴板'), 'success');
+      showToast(t('ui.image.copied'), 'success');
     } catch (err) {
-      showToast(t('ui.image.copyFailed', '复制图片失败 · {error}', { error: err.message }), 'error');
+      showToast(t('ui.image.copyFailed', { error: err.message }), 'error');
     }
   }
 
@@ -41,9 +41,9 @@
       const extension = { 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'image/bmp': 'bmp', 'image/avif': 'avif' }[blob?.type] || 'png';
       const fileName = sourcePath ? sourcePath.split(/[\\/]/).pop() : 'image.' + extension;
       const result = await window.api.saveFileDialog({
-        title: t('ui.image.saveTitle', '保存图片'),
+        title: t('ui.image.saveTitle'),
         defaultPath: fileName,
-        filters: [{ name: t('ui.image.filter', '图片'), extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif', 'svg'] }]
+        filters: [{ name: t('ui.image.filter'), extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif', 'svg'] }]
       });
       if (!result?.ok || !result.path) {
         if (result?.error) throw new Error(result.error);
@@ -51,17 +51,17 @@
       }
       const saved = sourcePath ? await window.api.copyFile(sourcePath, result.path)
         : await window.api.filePickerWrite(result.path, await blob.arrayBuffer());
-      if (!saved?.ok) throw new Error(saved?.error || t('ui.image.unavailable', '无法读取图片'));
-      showToast(t('ui.image.saved', '图片已保存到 {path}', { path: result.path }), 'success');
+      if (!saved?.ok) throw new Error(saved?.error || t('ui.image.unavailable'));
+      showToast(t('ui.image.saved', { path: result.path }), 'success');
     } catch (err) {
-      showToast(t('ui.image.saveFailed', '保存图片失败 · {error}', { error: err.message }), 'error');
+      showToast(t('ui.image.saveFailed', { error: err.message }), 'error');
     }
   }
 
   async function openImageInFolder(pathOrUrl) {
     const p = localPathFromUrl(pathOrUrl);
     try {
-      if (!p) throw new Error(t('ui.image.noPath', '这张图片没有本地路径'));
+      if (!p) throw new Error(t('ui.image.noPath'));
       const result = await window.api.openFileExplorer(p);
       if (result?.ok === false) throw new Error(result.error);
     } catch (error) {
@@ -100,15 +100,15 @@
         <div class="message-body">
           <div class="message-content chat-image-bubble">
             <div class="chat-image-wrap">
-              <img id="${imgId}" class="chat-image" src="${escapeHtml(String(imageUrl))}" data-previewable="1" data-local-path="${escapeHtml(String(localPath))}" alt="${escapeHtml(t('ui.image.generated', 'AI 生成图片'))}" loading="lazy">
+              <img id="${imgId}" class="chat-image" src="${escapeHtml(String(imageUrl))}" data-previewable="1" data-local-path="${escapeHtml(String(localPath))}" alt="${escapeHtml(t('ui.image.generated'))}" loading="lazy">
               <div class="chat-image-toolbar">
-                <button class="chat-image-btn" data-act="preview" title="${escapeHtml(t('ui.image.preview', '图片预览'))}"><i class="fa-solid fa-magnifying-glass-plus"></i></button>
-                <button class="chat-image-btn" data-act="download" title="${escapeHtml(t('ui.image.saveTitle', '保存图片'))}"><i class="fa-solid fa-download"></i></button>
-                <button class="chat-image-btn" data-act="copy" title="${escapeHtml(t('ui.image.copy', '复制图片'))}"><i class="fa-regular fa-copy"></i></button>
-                <button class="chat-image-btn" data-act="folder" title="${escapeHtml(t('ui.image.openFolder', '打开所在文件夹'))}"><i class="fa-solid fa-folder-open"></i></button>
+                <button class="chat-image-btn" data-act="preview" title="${escapeHtml(t('ui.image.preview'))}"><i class="fa-solid fa-magnifying-glass-plus"></i></button>
+                <button class="chat-image-btn" data-act="download" title="${escapeHtml(t('ui.image.saveTitle'))}"><i class="fa-solid fa-download"></i></button>
+                <button class="chat-image-btn" data-act="copy" title="${escapeHtml(t('ui.image.copy'))}"><i class="fa-regular fa-copy"></i></button>
+                <button class="chat-image-btn" data-act="folder" title="${escapeHtml(t('ui.image.openFolder'))}"><i class="fa-solid fa-folder-open"></i></button>
               </div>
             </div>
-            <div class="chat-image-caption"><i class="fa-solid fa-wand-magic-sparkles"></i> ${escapeHtml(t('ui.image.generated', 'AI 生成图片'))}</div>
+            <div class="chat-image-caption"><i class="fa-solid fa-wand-magic-sparkles"></i> ${escapeHtml(t('ui.image.generated'))}</div>
           </div>
           <div class="message-time">${time}</div>
         </div>`;
@@ -157,7 +157,7 @@
       const _lang2 = (typeof i18nGetLanguage === 'function' ? i18nGetLanguage() : 'zh-CN');
       const _isZh2 = (_lang2 === 'zh-CN');
       const _cardName2 = _isZh2 ? c.name : (c.nameEn || c.name);
-      const _orientation2 = c.isReversed ? (_isZh2 ? '逆位' : 'Reversed') : (_isZh2 ? '正位' : 'Upright');
+      const _orientation2 = c.isReversed ? (_isZh2 ? t('panel.entropyObservatory.tarotReversed') : 'Reversed') : (_isZh2 ? t('panel.entropyObservatory.tarotUpright') : 'Upright');
       const cardId=Number(c.id??c.cardIndex);
       const picture=Number.isInteger(cardId)&&cardId>=0&&cardId<78
         ? '<div class="card-artwork"><img src="../assets/tarot/'+String(cardId).padStart(2,'0')+'.webp" alt="'+escapeHtml(_cardName2)+'" width="512" height="768" loading="lazy" decoding="async"></div>' : '';

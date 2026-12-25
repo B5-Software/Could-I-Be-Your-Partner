@@ -8,11 +8,11 @@
       if (opts && opts.temporary === true) {
         ag.ephemeral = true;
         ag.temporaryMode = true;
-        ag.conversationTitle = '临时对话';
+        ag.conversationTitle = t('js.06sessiontabs.37c08f73');
       }
       await ag.init();
       wireChatAgent(ag);
-      const defaultTitle = ag.ephemeral ? '临时对话' : '未命名会话';
+      const defaultTitle = ag.ephemeral ? t('js.06sessiontabs.37c08f73') : t('v3.ui.16abc199');
       const session = sessionManager.registerAgent('chat', ag, { title: ag.conversationTitle || defaultTitle });
       await activateSession('chat', session.key, { force: true });
       return session;

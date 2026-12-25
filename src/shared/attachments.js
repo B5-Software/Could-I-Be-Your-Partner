@@ -28,7 +28,8 @@
         content: String(metadata.displayContent),
         attachments: normalize(metadata.attachments),
       };
-    const content = text(message?.content);
+    const raw = text(message?.content);
+    const content = message?.role === 'user' ? raw.replace(/^【用户追加消息】/, '') : raw;
     if (message?.role !== 'user') return { content, attachments: normalize(message?.attachments) };
     // Recognize only the exact generated legacy suffix, never arbitrary user paths.
     const marker = content.search(

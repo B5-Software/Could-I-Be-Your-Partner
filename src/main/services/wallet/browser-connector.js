@@ -4,7 +4,6 @@ const fs = require('node:fs'),
   path = require('node:path'),
   http = require('node:http'),
   crypto = require('node:crypto');
-const { WebSocketServer, WebSocket } = require('ws');
 const { AccountVault } = require('../account-vault');
 const fail = (code) => {
   throw Error(code);
@@ -214,7 +213,7 @@ class WalletBrowserConnector {
         },
       );
       server.maxConnections = 80;
-      const ws = new WebSocketServer({
+      const ws = new (require('ws').WebSocketServer)({
         noServer: true,
         maxPayload: 262144,
         perMessageDeflate: false,
@@ -326,7 +325,7 @@ class WalletBrowserConnector {
     });
   }
   send(s, value) {
-    if (s.closed || s.socket.readyState !== WebSocket.OPEN) return;
+    if (s.closed || s.socket.readyState !== require('ws').WebSocket.OPEN) return;
     const payload = JSON.stringify(value);
     if (Buffer.byteLength(payload) > 2099200) {
       s.drop();

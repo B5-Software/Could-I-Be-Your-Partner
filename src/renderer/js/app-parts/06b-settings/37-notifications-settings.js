@@ -22,14 +22,14 @@
     btnNotifyTest.addEventListener('click', async () => {
       try {
         const r = await window.api.sendNotification({
-          title: 'CIBYP 测试通知',
-          body: '如果您看到这条通知，说明系统通知工作正常。'
+          title: t('v3.ui.86dfb7d8'),
+          body: t('v3.ui.0e49f687')
         });
         if (!r?.ok) {
-          alert('通知发送失败：' + (r?.error || '未知原因'));
+          alert(t('js.37notificationssettings.f2ee4f39') + (r?.error || t('js.37notificationssettings.b98c9d9d')));
         }
       } catch (e) {
-        alert('通知发送异常：' + e.message);
+        alert(t('js.37notificationssettings.1d077a56') + e.message);
       }
     });
   }

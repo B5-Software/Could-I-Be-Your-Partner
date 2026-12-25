@@ -16,6 +16,7 @@ const fs = require('fs');
 const os = require('os');
 const { TOTP, Secret } = require('otpauth');
 const QRCode = require('qrcode');
+const _i18n = require('../shared/i18n.cjs');
 
 class WebControlService {
   constructor() {
@@ -36,6 +37,7 @@ class WebControlService {
     this.onApprovalResponse = null;   // (approved) => void
     this.onGetStatus = null;      // () => {status, running, ...}
     this.onGetSettings = null;    // () => settings
+    this._t = (key, params) => _i18n.translate(this.onGetSettings?.()?.language || _i18n.getLanguage(), 'main.webui.' + key, params);
     this.onStopAgent = null;      // () => void
     this.onLoadConversation = null; // (id) => void  — triggers host to load this conversation
     // DOM Mirror callbacks
@@ -111,9 +113,9 @@ class WebControlService {
   }
 
   async start() {
-    if (this.running) return { ok: true, message: '已在运行' };
+    if (this.running) return { ok: true, message: this._t('alreadyRunning') };
     if (!this.config?.passwordHash && !this.config?.password) {
-      throw new Error('必须设置访问密码');
+      throw new Error(this._t('passwordRequired'));
     }
 
     // Hash password if only plain is provided
@@ -170,7 +172,7 @@ class WebControlService {
           req.path.startsWith('/ws') ||
           req.path.startsWith('/static') || req.path.startsWith('/css') ||
           req.path.startsWith('/assets') || req.path.startsWith('/node_modules/katex/dist')) return next();
-      res.status(401).json({ ok: false, error: '未登录' });
+      res.status(401).json({ ok: false, error: this._t('notLoggedIn') });
     };
 
     app.use(requireAuth);
@@ -178,14 +180,14 @@ class WebControlService {
     // ---- Auth Routes ----
     app.post('/api/login', async (req, res) => {
       const { password, totpCode } = req.body;
-      if (!password) return res.json({ ok: false, error: '请输入密码' });
+      if (!password) return res.json({ ok: false, error: this._t('enterPassword') });
 
       const valid = await bcrypt.compare(password, this.config.passwordHash);
-      if (!valid) return res.json({ ok: false, error: '密码错误' });
+      if (!valid) return res.json({ ok: false, error: this._t('wrongPassword') });
 
       if (this.config.enable2FA) {
-        if (!totpCode) return res.json({ ok: false, error: '请输入2FA验证码', need2FA: true });
-        if (!this.verifyTOTP(totpCode)) return res.json({ ok: false, error: '2FA验证码错误', need2FA: true });
+        if (!totpCode) return res.json({ ok: false, error: this._t('enterTotp'), need2FA: true });
+        if (!this.verifyTOTP(totpCode)) return res.json({ ok: false, error: this._t('wrongTotp'), need2FA: true });
       }
 
       req.session.authenticated = true;
@@ -219,15 +221,15 @@ class WebControlService {
     app.get('/api/local-image', (req, res) => {
       try {
         if (typeof this.resolveLocalImage !== 'function') {
-          return res.status(403).json({ ok: false, error: '本地图片代理未启用' });
+          return res.status(403).json({ ok: false, error: this._t('imageProxyDisabled') });
         }
         const requested = String(req.query.path || '');
-        if (!requested) return res.status(400).json({ ok: false, error: '缺少 path 参数' });
+        if (!requested) return res.status(400).json({ ok: false, error: this._t('missingPath') });
         const resolved = this.resolveLocalImage(requested);
-        if (!resolved) return res.status(403).json({ ok: false, error: '路径不在允许范围' });
+        if (!resolved) return res.status(403).json({ ok: false, error: this._t('pathForbidden') });
         const stat = fs.statSync(resolved);
         if (!stat.isFile() || stat.size > 64 * 1024 * 1024) {
-          return res.status(400).json({ ok: false, error: '无效图片文件' });
+          return res.status(400).json({ ok: false, error: this._t('invalidImage') });
         }
         const mime = WebControlService.MIME_BY_EXT[path.extname(resolved).toLowerCase()] || 'application/octet-stream';
         res.setHeader('Content-Type', mime);
@@ -294,7 +296,7 @@ class WebControlService {
     app.post('/api/chat/send', async (req, res) => {
       try {
         const { message } = req.body;
-        if (!message) return res.json({ ok: false, error: '消息不能为空' });
+        if (!message) return res.json({ ok: false, error: this._t('emptyMessage') });
         if (this.onSendMessage) await this.onSendMessage(message);
         res.json({ ok: true });
       } catch (e) {
@@ -376,7 +378,7 @@ class WebControlService {
       } else {
         // 未认证：等待 auth 消息，10 秒超时自动关闭
         ws._authTimer = setTimeout(() => {
-          if (!ws._authenticated) { try { ws.close(4001, '认证超时'); } catch {} }
+          if (!ws._authenticated) { try { ws.close(4001, this._t('authTimeout')); } catch {} }
         }, 10000);
       }
 
@@ -409,7 +411,7 @@ class WebControlService {
           this.port = this.config.port;
           this.app = app;
           console.log(`[WebControl] Server started on port ${this.config.port} (0.0.0.0)`);
-          resolve({ ok: true, port: this.config.port, message: `Web控制已启动: http://0.0.0.0:${this.config.port}` });
+          resolve({ ok: true, port: this.config.port, message: this._t('started', { port: this.config.port }) });
         });
         // 跟踪所有底层 socket，stop() 时强制销毁，避免 keep-alive 连接导致 server.close() 回调永不触发
         this.server.on('connection', (socket) => {
@@ -619,7 +621,7 @@ class WebControlService {
 
   // 保存上传文件到工作目录（HTTP 与 WS 上传共用）
   async _saveUpload(name, type, data) {
-    if (!name || !data) return { ok: false, error: '缺少文件信息' };
+    if (!name || !data) return { ok: false, error: this._t('missingFileInfo') };
     const base64Data = data.replace(/^data:[^;]+;base64,/, '');
     const buf = Buffer.from(base64Data, 'base64');
     if (typeof this.vmUploader === 'function') {
@@ -627,8 +629,8 @@ class WebControlService {
         const up = await this.vmUploader(buf, name);
         if (up) return up.ok
           ? { ok: true, path: up.vmPath, name, type, location: 'vm' }
-          : { ok: false, error: up.error || '虚拟机上传失败' };
-      } catch (error) { return { ok: false, error: '虚拟机上传失败: ' + error.message }; }
+          : { ok: false, error: up.error || this._t('vmUploadFailed') };
+      } catch (error) { return { ok: false, error: this._t('vmUploadError', { error: error.message }) }; }
     }
     const safeName = name.replace(/[^a-zA-Z0-9._\-]/g, '_').substring(0, 100);
     const saveDir = this.workDir || os.tmpdir();
@@ -652,18 +654,18 @@ class WebControlService {
         const { password, totpCode } = msg;
         // 认证失败：先发 auth_fail 让客户端清旧凭据/显示错误，再关闭连接
         const fail = (err) => { try { ws.send(JSON.stringify({ type: 'auth_fail', error: err })); } catch {} try { ws.close(4003, err); } catch {} };
-        if (!password) { fail('缺少密码'); return; }
+        if (!password) { fail(this._t('missingPassword')); return; }
         bcrypt.compare(password, this.config.passwordHash).then((ok) => {
-          if (!ok) { fail('密码错误'); return; }
+          if (!ok) { fail(this._t('wrongPassword')); return; }
           if (this.config.enable2FA) {
             if (!totpCode || !this.verifyTOTP(totpCode)) {
-              fail('2FA验证码错误'); return;
+              fail(this._t('wrongTotp')); return;
             }
           }
           ws._authenticated = true;
           if (ws._authTimer) { clearTimeout(ws._authTimer); ws._authTimer = null; }
           this._attachWsClient(ws);
-        }).catch(() => { fail('认证失败'); });
+        }).catch(() => { fail(this._t('authFailed')); });
         return;
       }
       case 'sendMessage':
@@ -824,8 +826,11 @@ class WebControlService {
   // 最小化壳页面：CSS/HTML 由渲染器通过 mirror_head / mirror_body 消息推送
   // 事件委托捕获 click/input/change/submit，生成 CSS path 转发到渲染器执行
   _getHtml() {
+    const lang = _i18n.normalizeLanguage(this.onGetSettings?.()?.language || _i18n.getLanguage());
+    const slice = _i18n.getPrefixSlice('main.webui')[lang];
+    const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     return `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="${lang}">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -848,8 +853,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
 #login-box button{width:100%;padding:10px;border:none;border-radius:6px;background:var(--accent,#4f8cff);color:#fff;font-size:14px;cursor:pointer}
 #login-box button:hover{opacity:.9}
 #login-box .err{color:#e74c3c;font-size:12px;margin-bottom:8px;display:none}
-/* WebUI 下隐藏 Local/Remote 切换器和窗口控制按钮（本地渲染器才有此控件）；
-   保留屏幕软键盘按钮 #osk-toggle-btn */
 #connection-switcher{display:none!important}
 #btn-minimize,#btn-maximize,#btn-close{display:none!important}
 .titlebar-drag{-webkit-app-region:none!important}
@@ -857,12 +860,13 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
 </style>
 </head>
 <body>
-<div id="mirror-loading"><div class="spinner"></div><div>正在同步界面...</div></div>
-<div id="login-overlay"><div id="login-box"><h2>WebUI 登录</h2><div class="err" id="login-err"></div><input type="password" id="login-pw" placeholder="访问密码"><input type="text" id="login-totp" placeholder="2FA 验证码（可选）"><button id="login-btn">登录</button></div></div>
+<div id="mirror-loading"><div class="spinner"></div><div>${esc(slice.syncing)}</div></div>
+<div id="login-overlay"><div id="login-box"><h2>${esc(slice.loginTitle)}</h2><div class="err" id="login-err"></div><input type="password" id="login-pw" placeholder="${esc(slice.passwordPlaceholder)}"><input type="text" id="login-totp" placeholder="${esc(slice.totpPlaceholder)}"><button id="login-btn">${esc(slice.loginBtn)}</button></div></div>
 <div id="titlebar"></div>
 <div id="app"></div>
 <script>
 (function(){
+  var TR=${JSON.stringify(slice).replace(/</g, '\\u003c')};
   var ws=null,authenticated=false,applyingRemote=false,reconnectTimer=null;
   var voiceMessageHandler=null,voiceConnectionHandler=null;
   var loginOverlay=document.getElementById('login-overlay');
@@ -893,10 +897,9 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
       if(voiceMessageHandler)voiceMessageHandler(msg);
     };
     sock.onclose=function(){
-      if(ws!==sock)return; // 旧连接关闭，不覆盖新连接
+      if(ws!==sock)return;
       ws=null;
       if(!authenticated){
-        // 清除旧凭据，防止 onopen 用错误凭据自动重连形成死循环
         sessionStorage.removeItem('cibyp_creds');
         showLogin();
       }
@@ -915,9 +918,8 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
   document.getElementById('login-btn').onclick=function(){
     var pw=document.getElementById('login-pw').value;
     var totp=document.getElementById('login-totp').value;
-    if(!pw){loginErr.textContent='请输入密码';loginErr.style.display='block';return;}
+    if(!pw){loginErr.textContent=TR.enterPassword;loginErr.style.display='block';return;}
     loginErr.style.display='none';
-    // 清除旧凭据，防止 onopen 用错误凭据自动重连与手动登录竞态
     sessionStorage.removeItem('cibyp_creds');
     if(!ws||ws.readyState!==1)connect();
     function tryAuth(){
@@ -931,7 +933,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
   document.getElementById('login-pw').addEventListener('keydown',function(e){if(e.key==='Enter')document.getElementById('login-btn').click();});
   document.getElementById('login-totp').addEventListener('keydown',function(e){if(e.key==='Enter')document.getElementById('login-btn').click();});
 
-  // 分块传输累积缓冲区
   var _bodyChunks=null;
   function handle(msg){
     switch(msg.type){
@@ -951,18 +952,15 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
         loadingEl.classList.add('hidden');
         break;
       case 'mirror_body_start':
-        // 开始分块传输：初始化累积缓冲区
         _bodyChunks={transferId:msg.transferId,chunks:new Array(msg.totalChunks),totalChunks:msg.totalChunks,received:0};
         break;
       case 'mirror_body_chunk':
-        // 累积分块
         if(_bodyChunks&&_bodyChunks.transferId===msg.transferId){
           _bodyChunks.chunks[msg.index]=msg.chunk;
           _bodyChunks.received++;
         }
         break;
       case 'mirror_body_end':
-        // 分块传输结束：合并并应用
         if(_bodyChunks&&_bodyChunks.transferId===msg.transferId){
           try{
             var fullJson=_bodyChunks.chunks.join('');
@@ -976,7 +974,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
       case 'theme':
         applyThemeVars(msg.theme);
         break;
-      // ---- 增量 DOM 事件 ----
       case 'dom_append':
         applyDomAppend(msg);
         break;
@@ -999,7 +996,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
         applyDomValue(msg);
         break;
       case 'file_download':
-        // 从渲染器回传的文件数据，在 WebUI 端触发 blob 下载
         if(msg.data){
           var binary=atob(msg.data);
           var bytes=new Uint8Array(binary.length);
@@ -1033,7 +1029,7 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
         break;
       case 'auth_fail':
         authenticated=false;
-        loginErr.textContent=msg.error||'认证失败';
+        loginErr.textContent=msg.error||TR.authFailed;
         loginErr.style.display='block';
         loginOverlay.classList.add('show');
         loadingEl.classList.add('hidden');
@@ -1042,10 +1038,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
     }
   }
 
-  // ---- 增量 DOM 应用函数 ----
-  // 所有增量操作都设置 applyingRemote=true，防止事件委托回传形成死循环。
-  // 输入框（#msg-input / textarea / input[type=text]）的 value 不受这些操作影响，
-  // 因为增量更新只动 #chat-messages / #history-list 等容器。
 
   function applyDomAppend(msg){
     applyingRemote=true;
@@ -1062,7 +1054,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
       }else{
         container.insertAdjacentHTML('beforeend',msg.html);
       }
-      // 滚动到底部
       container.scrollTop=container.scrollHeight;
     }catch(e){console.error('[WebUI] dom_append error:',e);}
     finally{setTimeout(function(){applyingRemote=false;},20);}
@@ -1100,7 +1091,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
     try{
       var el=document.querySelector(msg.selector);
       if(!el)return;
-      // 判断元素是否在聊天消息容器内（用于决定是否自动滚屏）
       var inChat=false;
       var chatContainers=['#chat-messages','#code-chat-messages','#babe-chat-messages'];
       for(var i=0;i<chatContainers.length;i++){
@@ -1108,16 +1098,13 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
         if(c&&c.contains(el)){inChat=true;break;}
       }
       if(msg.attr!==undefined){
-        // 更新属性
         el.setAttribute(msg.attr,msg.value!=null?msg.value:'');
         if(msg.attr==='aria-hidden')el.inert=msg.value==='true';
       }else{
-        // 替换整个元素的 outerHTML
         if(msg.html!==undefined&&el.outerHTML){
           el.outerHTML=msg.html;
         }
       }
-      // 流式更新后自动滚屏到底部（与渲染端 scrollChatToBottom 对齐）
       if(inChat){
         for(var j=0;j<chatContainers.length;j++){
           var cc=document.querySelector(chatContainers[j]);
@@ -1137,14 +1124,12 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
     finally{setTimeout(function(){applyingRemote=false;},20);}
   }
 
-  // 设置表单元素的 value 属性（用于清除输入框等）
   function applyDomValue(msg){
     applyingRemote=true;
     try{
       var el=document.querySelector(msg.selector);
       if(el&&'value'in el){
         el.value=msg.value!=null?msg.value:'';
-        // 同步触发 input 事件以联动自动调整高度等逻辑
         el.dispatchEvent(new Event('input',{bubbles:true}));
       }
     }catch(e){console.error('[WebUI] dom_value error:',e);}
@@ -1154,11 +1139,9 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
   function applyModeSwitch(mode){
     applyingRemote=true;
     try{
-      // 切换模式按钮 active 状态
       document.querySelectorAll('.mode-btn').forEach(function(b){
         b.classList.toggle('active',b.dataset.mode===mode);
       });
-      // 切换页面 active 状态
       document.querySelectorAll('.page').forEach(function(p){p.classList.remove('active');});
       var pageMap={chat:'page-chat',code:'page-code',babe:'page-babe'};
       var pageId=pageMap[mode];
@@ -1166,7 +1149,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
         var pg=document.getElementById(pageId);
         if(pg)pg.classList.add('active');
       }
-      // 增量同步：切换 nav-item 显隐（与渲染器端模式切换逻辑对齐）
       var chatModeNavs=['chat','history'];
       var codeModeNavs=['code','code-history'];
       var babeModeNavs=['babe','babe-history'];
@@ -1184,7 +1166,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
           if(el)el.classList.add('hidden');
         });
       }
-      // 多会话：同步三个模式的标签栏显隐（宿主里 showSessionTabsForMode 只改本地 inline display）
       var bars={chat:'chat-session-tabs',code:'code-session-tabs',babe:'babe-session-tabs'};
       Object.keys(bars).forEach(function(m){
         var bar=document.getElementById(bars[m]);
@@ -1194,7 +1175,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
     finally{setTimeout(function(){applyingRemote=false;},20);}
   }
 
-  // 更新屏幕软键盘状态按钮
   function applyOskState(state){
     applyingRemote=true;
     try{
@@ -1207,13 +1187,12 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
           btn.classList.remove('active');
           btn.setAttribute('data-active','0');
         }
-        if(state&&state.mode)btn.setAttribute('title','屏幕软键盘 ('+state.mode+')');
+        if(state&&state.mode)btn.setAttribute('title',TR.oskTitle.replace('{mode}',state.mode));
       }
     }catch(e){console.error('[WebUI] oskState error:',e);}
     finally{setTimeout(function(){applyingRemote=false;},20);}
   }
 
-  // 更新上下文窗口进度环（根据 mode 选择对应元素）
   function applyContextProgress(d){
     if(!d)return;
     var mode=d.mode||'chat';
@@ -1230,7 +1209,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
     if(fill)fill.setAttribute('stroke-dasharray',pct+' '+(100-pct));
     if(text){
       var fmt=function(n){return n>=1000?(n/1000).toFixed(1)+'K':''+n;};
-      // exact=false 表示当前为估算值（无 API 实测基线），用 ~ 前缀提示
       text.textContent=(d.exact===false?'~':'')+fmt(used)+'/'+fmt(max);
     }
     if(ind){
@@ -1275,26 +1253,19 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
 
   function applyHead(msg){
     var html=msg.html||'';
-    // 去除 <script> 标签
     html=html.replace(/<script[\\s\\S]*?<\\/script>/gi,'');
-    // 同步 data-theme
     if(msg.theme_mode)document.documentElement.setAttribute('data-theme',msg.theme_mode);
     var head=document.head;
-    // 移除已有的渲染器 CSS（保留 FA 链接和壳样式）
     var toRemove=head.querySelectorAll('link:not([href*="fontawesome"]),style:not([data-shell])');
     for(var i=0;i<toRemove.length;i++)toRemove[i].remove();
-    // 插入渲染器 head 内容
-    // 使用 DOMParser 解析（比 innerHTML 在 div 中解析更可靠，兼容 iPad Safari）
     var parser=new DOMParser();
     var doc=parser.parseFromString('<html><head>'+html+'</head><body></body></html>','text/html');
     var nodes=doc.querySelectorAll('link,style');
     for(var j=0;j<nodes.length;j++){
       var node=nodes[j].cloneNode(true);
-      // 重写 CSS link 的 href 为绝对路径，避免 iPad Safari 相对路径解析问题
       if(node.tagName==='LINK'&&node.rel==='stylesheet'){
         var href=node.getAttribute('href');
         if(href&&!href.startsWith('http')&&!href.startsWith('//')&&!href.startsWith('/')){
-          // 相对路径：基于 WebUI 基址解析
           // ../css/theme.css -> /css/theme.css
           // ../../../node_modules/katex/dist/katex.min.css -> /node_modules/katex/dist/katex.min.css
           // ../../../assets/fonts/fontawesome.min.css -> /assets/fonts/fontawesome.min.css
@@ -1310,7 +1281,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
 
   function applyBody(msg){
     applyingRemote=true;
-    // 保护用户正在输入的文本框：保存焦点元素的 value 和选区
     var focusInfo=null;
     var activeEl=document.activeElement;
     if(activeEl&&(activeEl.tagName==='INPUT'||activeEl.tagName==='TEXTAREA')&&activeEl.id){
@@ -1321,11 +1291,9 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
         selectionEnd:activeEl.selectionEnd
       };
     }
-    // 更新标题栏（如果有）
     if(msg.titlebar){
       var tb=document.getElementById('titlebar');
       if(tb)tb.outerHTML=msg.titlebar;
-      // 隐藏窗口控制按钮和 Local/Remote 切换器（WebUI 不需要这些）但不隐藏屏幕软键盘按钮
       var newTb=document.getElementById('titlebar');
       if(newTb){
         ['btn-minimize','btn-maximize','btn-close'].forEach(function(btnId){
@@ -1334,12 +1302,10 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
         });
         var cs=newTb.querySelector('#connection-switcher');
         if(cs)cs.style.display='none';
-        // 移除拖拽区域属性（WebUI 不是 Electron 窗口）
         newTb.querySelectorAll('.titlebar-drag').forEach(function(el){el.style.webkitAppRegion='none';});
       }
     }
     var app=document.getElementById('app');
-    // 捕获滚动位置
     var scrolls=[];
     if(app){
       var all=app.querySelectorAll('*');
@@ -1353,19 +1319,14 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
     }
     app.innerHTML=msg.html||'';
     Object.values(subscriptionUsageStates).forEach(applySubscriptionUsage);
-    // 恢复滚动位置
     for(var k=0;k<scrolls.length;k++){
       var s=scrolls[k];
       var el=document.querySelector(s.path);
       if(el){el.scrollTop=s.top;el.scrollLeft=s.left;}
     }
-    // 恢复用户输入框的 value 和焦点（防止输入被打断）
     if(focusInfo){
       var restored=document.getElementById(focusInfo.id);
       if(restored&&(restored.tagName==='INPUT'||restored.tagName==='TEXTAREA')){
-        // 仅当新元素的 value 与用户输入不一致时才恢复（避免覆盖渲染器端的最新状态）
-        // 注意：如果渲染器已经更新了输入框 value（如清空），这里会恢复用户输入
-        // 这是期望行为——用户正在输入的内容优先于渲染器端的程序化更新
         try{
           restored.value=focusInfo.value;
           restored.focus();
@@ -1375,18 +1336,15 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
         }catch(e){}
       }
     }
-    // canvas 替换为占位符
     var canvases=app.querySelectorAll('canvas');
     for(var c=0;c<canvases.length;c++){
       var cv=canvases[c];
       var div=document.createElement('div');
       div.style.cssText='width:'+(cv.style.width||'100%')+';height:'+(cv.style.height||'200px')+';min-height:100px;display:flex;align-items:center;justify-content:center;background:var(--bg-secondary,#ebebeb);color:var(--text-tertiary,#999);font-size:12px;border-radius:4px;';
-      div.textContent='[Canvas 内容不可镜像]';
+      div.textContent=TR.canvasNotMirrorable;
       if(cv.parentNode)cv.parentNode.replaceChild(div,cv);
     }
-    // 同步 #app 外的模态框（onboarding/confirm/message 等）
     if(msg.modals){
-      // 移除旧的模态框容器（#webui-modals），重新注入
       var oldModals=document.getElementById('webui-modals');
       if(oldModals)oldModals.remove();
       var modalsContainer=document.createElement('div');
@@ -1397,7 +1355,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
     setTimeout(function(){applyingRemote=false;},20);
   }
 
-  // CSS path 生成
   function cssPath(el){
     if(!el||el.nodeType!==1)return'';
     if(el.id)return'#'+el.id;
@@ -1430,7 +1387,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
     return parts.join(' > ');
   }
 
-  // 事件委托：捕获 click/input/change/submit
   function sendEvent(evtType,target,extra){
     if(applyingRemote||!ws||ws.readyState!==1)return;
     if(target.closest('#mirror-loading')||target.closest('#login-overlay'))return;
@@ -1441,7 +1397,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
     ws.send(JSON.stringify(data));
   }
 
-  // WebUI 本地处理：附件上传和拍照按钮（不转发到渲染器，使用 WebUI 端资源）
   function handleLocalFileUpload(){
     var input=document.createElement('input');
     input.type='file';
@@ -1456,14 +1411,11 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
           reader.onload=function(){
             var dataUrl=reader.result;
             var base64=dataUrl.split(',')[1];
-            // 通过 WS 上传到主进程保存到工作目录
             if(ws&&ws.readyState===1){
               ws.send(JSON.stringify({type:'uploadAttachment',name:file.name,mimeType:file.type,data:dataUrl}));
             }
             pending--;
             if(pending===0){
-              // 文件已通过 uploadAttachment 上传到主进程，onFileUploaded 回调会通知渲染器刷新附件列表
-              // 不再 sendEvent click：那会触发渲染器端再次打开 filepicker
             }
           };
           reader.readAsDataURL(file);
@@ -1474,7 +1426,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
   }
 
   function handleLocalCamera(){
-    // 创建摄像头模态框（WebUI 本地）
     var modal=document.createElement('div');
     modal.className='modal-overlay';
     modal.style.cssText='position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.7);z-index:99999;display:flex;align-items:center;justify-content:center;';
@@ -1486,14 +1437,14 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
     var btnRow=document.createElement('div');
     btnRow.style.cssText='display:flex;gap:8px;justify-content:center;';
     var btnCancel=document.createElement('button');
-    btnCancel.textContent='取消';btnCancel.style.cssText='padding:8px 16px;border-radius:6px;border:1px solid #ccc;cursor:pointer;background:#f5f5f5;';
+    btnCancel.textContent=TR.cancel;btnCancel.style.cssText='padding:8px 16px;border-radius:6px;border:1px solid #ccc;cursor:pointer;background:#f5f5f5;';
     var btnCapture=document.createElement('button');
-    btnCapture.textContent='拍照';btnCapture.style.cssText='padding:8px 16px;border-radius:6px;border:none;cursor:pointer;background:#007bff;color:#fff;';
+    btnCapture.textContent=TR.capture;btnCapture.style.cssText='padding:8px 16px;border-radius:6px;border:none;cursor:pointer;background:#007bff;color:#fff;';
     btnRow.appendChild(btnCancel);btnRow.appendChild(btnCapture);
     box.appendChild(video);box.appendChild(btnRow);
     modal.appendChild(box);document.body.appendChild(modal);
     var stream=null;
-    navigator.mediaDevices.getUserMedia({video:true}).then(function(s){stream=s;video.srcObject=s;}).catch(function(err){alert('无法访问摄像头: '+err.message);modal.remove();});
+    navigator.mediaDevices.getUserMedia({video:true}).then(function(s){stream=s;video.srcObject=s;}).catch(function(err){alert(TR.cameraError.replace('{error}',err.message));modal.remove();});
     function close(){if(stream){stream.getTracks().forEach(function(t){t.stop();});}modal.remove();}
     btnCancel.onclick=close;
     btnCapture.onclick=function(){
@@ -1505,7 +1456,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
       if(ws&&ws.readyState===1){
         ws.send(JSON.stringify({type:'uploadAttachment',name:name,mimeType:'image/png',data:dataUrl}));
       }
-      // 拍照已通过 uploadAttachment 上传到主进程，onFileUploaded 回调会通知渲染器刷新附件列表
       close();
     };
   }
@@ -1513,7 +1463,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
   document.addEventListener('click',function(e){
     if(applyingRemote)return;
     var target=e.target;
-    // 拦截附件上传和拍照按钮：使用 WebUI 本地资源
     var btnAttach=target.closest('#btn-attach-file');
     var btnCodeAttach=target.closest('#btn-code-attach-file');
     var btnCamera=target.closest('#btn-camera');
@@ -1527,7 +1476,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
       handleLocalCamera();
       return;
     }
-    // 拦截 Markdown 链接：http/https 链接在 WebUI 侧新标签页打开，不转发到主机
     var link=target.closest('a');
     if(link){
       var href=link.getAttribute('href');
@@ -1558,14 +1506,10 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
   },true);
 
   connect();
-// ===== WebUI 语音（STT/TTS） =====
-// 使用 Web Worker 内联 Worklet 采集麦克风，经 WS 发送到主机计算，接收 TTS 流播放。
 (function(){
   if(!('AudioContext' in window || 'webkitAudioContext' in window)) return;
   if(!ws){ console.warn('[Voice] WS not connected'); return; }
 
-  // 安全上下文检查：麦克风仅在 https 或 loopback（localhost / 127.0.0.1 / ::1）可用。
-  // 局域网 http 访问（如 http://192.168.x.x:3030）会被浏览器拦截 getUserMedia。
   var loc=window.location;
   var isSecure=loc.protocol==='https:'||loc.hostname==='localhost'||loc.hostname==='127.0.0.1'||loc.hostname==='::1'||loc.hostname==='[::1]';
   if(!isSecure){
@@ -1576,7 +1520,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
   var mic=null,player=null,sttSession=null,listening=false,voiceReady=true;
   var ttsCtx=null,ttsGain=null,ttsVol=1,activeTts={}; // reqId->{nextTime,sources:Set,done}
 
-  // ---- 麦克风采集（AudioWorklet 内联） ----
   var WORKLET_BLOB=URL.createObjectURL(new Blob(['class PcmEncoder extends AudioWorkletProcessor{constructor(o){super();this.ratio=sampleRate/'+(16000)+';this.buf=new Float32Array(0);this.pos=0;this.chunkSize='+(1600)+';}process(inputs){var ch=inputs[0]&&inputs[0][0];if(!ch||!ch.length)return true;var m=new Float32Array(this.buf.length+ch.length);m.set(this.buf,0);m.set(ch,this.buf.length);this.buf=m;while((this.buf.length-1-this.pos)/this.ratio>=this.chunkSize){var out=new Int16Array(this.chunkSize);for(var i=0;i<this.chunkSize;i++){var p=this.pos+i*this.ratio,idx=Math.floor(p),f=p-idx,a=this.buf[idx]||0,b=this.buf[idx+1]||0,s=a+(b-a)*f;s=Math.max(-1,Math.min(1,s));out[i]=s<0?s*32768:s*32767;}this.port.postMessage(out.buffer,[out.buffer]);this.pos+=this.chunkSize*this.ratio;}var c=Math.floor(this.pos);if(c>1){this.buf=this.buf.slice(c-1);this.pos-=c-1;}return true}}registerProcessor("pcm-enc",PcmEncoder);'],{type:"application/javascript"}));
 
   async function startMic(onChunk){
@@ -1595,21 +1538,20 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
     if(mic){ try{mic.node.disconnect();}catch(_){} try{mic.stream.getTracks().forEach(function(t){t.stop();});}catch(_){} try{mic.ctx.close();}catch(_){} mic=null; }
   }
 
-  // ---- Base64 编解码 ----
   function arrayBufferToBase64(buf){ var s="",b=new Uint8Array(buf);for(var i=0;i<b.length;i++)s+=String.fromCharCode(b[i]);return btoa(s); }
   function base64ToArrayBuffer(b64){ var s=atob(b64),len=s.length,b=new Uint8Array(len);for(var i=0;i<len;i++)b[i]=s.charCodeAt(i);return b.buffer; }
 
   // ---- STT ----
   async function startStt(){
     if(listening) return;
-    if(!isSecure){ updateSttText('麦克风需 https 或 localhost 访问（当前为 '+(loc.hostname||'非安全上下文')+'）'); setTimeout(updateSttText,3500,''); return; }
+    if(!isSecure){ updateSttText(TR.micInsecure.replace('{host}',loc.hostname||TR.insecureContext)); setTimeout(updateSttText,3500,''); return; }
     sttSession='web-'+Date.now();
     ws.send(JSON.stringify({type:'voiceSttControl',action:'start',sessionId:sttSession}));
     try{
       await startMic(function(b){ ws.send(JSON.stringify({type:'voiceAudio',sessionId:sttSession,samples:arrayBufferToBase64(b)})); });
     }catch(err){
       ws.send(JSON.stringify({type:'voiceSttControl',action:'cancel',sessionId:sttSession}));
-      updateSttText('麦克风访问失败: '+(err&&err.message?err.message:err));
+      updateSttText(TR.micFailed.replace('{error}',err&&err.message?err.message:err));
       setTimeout(updateSttText,3500,'');
       return;
     }
@@ -1622,7 +1564,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
     ws.send(JSON.stringify({type:'voiceSttControl',action:cancel?'cancel':'stop',sessionId:sttSession}));
   }
 
-  // ---- TTS 播放 ----
   function ttsSetup(){
     if(!ttsCtx){ ttsCtx=new (AudioContext||webkitAudioContext)(); ttsGain=ttsCtx.createGain();ttsGain.gain.value=ttsVol;ttsGain.connect(ttsCtx.destination); }
     if(ttsCtx.state==='suspended') ttsCtx.resume().catch(function(){});
@@ -1646,7 +1587,6 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
   function ttsDone(reqId){var st=activeTts[reqId];if(st){st.done=true;if(st.sources.size===0)delete activeTts[reqId];}}
   function ttsStopAll(){ for(var id in activeTts){var s=activeTts[id];s.sources.forEach(function(x){try{x.stop();}catch(_){}});} activeTts={}; }
 
-  // ---- WS 语音事件接收 ----
   // Share the current connection with the shell, including reconnects.
   voiceMessageHandler=function(m){
     try{
@@ -1659,8 +1599,8 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
         case'voiceStatus':
           if(m.capabilities){
             voiceReady=(m.capabilities.ready!==false)&&!!m.capabilities.workerRunning;
-            if(!voiceReady){ if(micBtn){micBtn.disabled=true;micBtn.style.opacity=.35;micBtn.title='语音引擎未就绪';} }
-            else if(micBtn){ micBtn.disabled=false;micBtn.style.opacity=1;micBtn.title='语音输入'; }
+            if(!voiceReady){ if(micBtn){micBtn.disabled=true;micBtn.style.opacity=.35;micBtn.title=TR.voiceNotReady;} }
+            else if(micBtn){ micBtn.disabled=false;micBtn.style.opacity=1;micBtn.title=TR.voiceInput; }
           }
           break;
         case'wakeHit':if(!listening) startStt(); break;
@@ -1669,9 +1609,8 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
     }catch(_){}
   };
 
-  // ---- UI：浮动麦克风按钮 ----
   var micBtn=document.createElement('button');
-  micBtn.id='btn-webui-mic';micBtn.title='语音输入';
+  micBtn.id='btn-webui-mic';micBtn.title=TR.voiceInput;
   micBtn.style.cssText='position:fixed;bottom:20px;right:20px;z-index:99999;width:48px;height:48px;border-radius:50%;border:none;background:var(--accent,#4f8cff);color:#fff;font-size:20px;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.3);transition:transform .15s';
   micBtn.innerHTML='<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>';
   micBtn.onclick=function(){ if(listening) stopStt(false); else startStt(); };
@@ -1685,13 +1624,10 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
   function updateMicBtn(){ micBtn.style.background=listening?'#e74c3c':'var(--accent,#4f8cff)'; }
   function updateSttText(text){ sttDisplay.textContent=text||'';sttDisplay.style.display=text?'block':'none'; }
 
-  // 请求语音引擎能力状态（模型就绪、worker 运行等），用于启用/禁用麦克风按钮
   function requestVoiceCaps(){ try{ ws.send(JSON.stringify({type:'voiceGetStatus'})); }catch(_){} }
   voiceConnectionHandler=requestVoiceCaps;
-  // 轮询兜底：若引擎仍在加载，等 worker 就绪后能力自动广播（setVoiceCapabilities）
   setTimeout(requestVoiceCaps,3000);
 
-  // ---- 图片灯箱（WebUI 本地实现：缩放 / 拖拽 / 下载 / Esc）----
   (function(){
     var ov=null,imgEl=null,label=null,scale=1,fitScale=1,tx=0,ty=0,fit=true,drag=null;
     function ensure(){
@@ -1702,8 +1638,8 @@ html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFo
         +'<button data-z="out" style="width:36px;height:36px;border-radius:9px;border:none;background:rgba(255,255,255,.16);color:#fff;font-size:16px;cursor:pointer">−</button>'
         +'<span data-z="label" style="color:#fff;font-size:12px;min-width:46px;text-align:center;font-variant-numeric:tabular-nums">100%</span>'
         +'<button data-z="in" style="width:36px;height:36px;border-radius:9px;border:none;background:rgba(255,255,255,.16);color:#fff;font-size:16px;cursor:pointer">+</button>'
-        +'<button data-z="fit" style="height:36px;padding:0 12px;border-radius:9px;border:none;background:rgba(255,255,255,.16);color:#fff;font-size:12px;cursor:pointer">适应窗口</button>'
-        +'<a data-z="dl" download style="height:36px;display:inline-flex;align-items:center;padding:0 12px;border-radius:9px;background:rgba(255,255,255,.16);color:#fff;font-size:12px;text-decoration:none;cursor:pointer">下载</a>'
+        +'<button data-z="fit" style="height:36px;padding:0 12px;border-radius:9px;border:none;background:rgba(255,255,255,.16);color:#fff;font-size:12px;cursor:pointer">'+TR.fitWindow+'</button>'
+        +'<a data-z="dl" download style="height:36px;display:inline-flex;align-items:center;padding:0 12px;border-radius:9px;background:rgba(255,255,255,.16);color:#fff;font-size:12px;text-decoration:none;cursor:pointer">'+TR.download+'</a>'
         +'<button data-z="close" style="width:36px;height:36px;border-radius:9px;border:none;background:rgba(255,255,255,.16);color:#fff;font-size:16px;cursor:pointer">×</button>'
         +'</div>'
         +'<img data-z="img" style="max-width:92vw;max-height:88vh;transform-origin:center center;cursor:grab;user-select:none;-webkit-user-drag:none" draggable="false">';

@@ -47,10 +47,36 @@ class SuperAgentService {
       this.store.close();
       throw error;
     }
+    this.autoStart = autoStart;
+    this.timer = null;
     if (autoStart) {
-      this.timer = setInterval(() => void this.tick().catch((e) => this.fail(e)), 1000);
-      this.timer.unref();
+      this.ensureTimer();
       void this.tick().catch((e) => this.fail(e));
+    }
+  }
+  hasWork() {
+    if (this.active.size > 0 || this.routing || this.reviewing) return true;
+    const s = this.store.state;
+    if (s.events.some((e) => e.status === 'pending' || e.status === 'routing')) return true;
+    return s.tasks.some(
+      (t) =>
+        t.status === 'queued' ||
+        t.status === 'running' ||
+        (t.status === 'waiting' && Boolean(t.wakeAt)),
+    );
+  }
+  ensureTimer() {
+    if (!this.autoStart || this.closed || this.timer) return;
+    if (!this.hasWork()) return;
+    this.timer = setInterval(() => void this.tick().catch((e) => this.fail(e)), 1000);
+    this.timer.unref();
+  }
+  syncTimer() {
+    if (this.closed) return;
+    if (this.hasWork()) this.ensureTimer();
+    else if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
     }
   }
   fail(error) {
@@ -587,6 +613,7 @@ class SuperAgentService {
     this.changed();
   }
   kick() {
+    this.ensureTimer();
     queueMicrotask(() => void this.tick().catch((e) => this.fail(e)));
   }
   async tick() {
@@ -653,6 +680,7 @@ class SuperAgentService {
       }
     } finally {
       this.pumping = false;
+      this.syncTimer();
     }
   }
   async route(events) {

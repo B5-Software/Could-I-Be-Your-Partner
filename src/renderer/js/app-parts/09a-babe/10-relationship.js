@@ -2,9 +2,9 @@
   let babeRelationshipView = null;
   let babeRelationshipEditing = false;
   const babeRelationText = value => typeof chatGPTText === 'function' ? chatGPTText(value) : value;
-  const babeStages = { strangers: '初识', acquaintance: '渐渐熟悉', friends: '知心朋友', close: '心意渐近', dating: '约会中', partner: '彼此承诺' };
-  const babeMoods = { calm: '平静自在', bright: '有点开心', touched: '心里暖暖的', unsettled: '需要一点理解' };
-  const babeMemoryKinds = { moment: '共同经历', promise: '小小约定', preference: '彼此偏好', boundary: '相处边界' };
+  const babeStages = { strangers: t('ui.tui.relationshipStage.strangers'), acquaintance: t('ui.tui.relationshipStage.acquaintance'), friends: t('ui.tui.relationshipStage.friends'), close: t('ui.tui.relationshipStage.close'), dating: t('ui.tui.relationshipStage.dating'), partner: t('ui.tui.relationshipStage.partner') };
+  const babeMoods = { calm: t('v3.babe.defaultMood'), bright: t('v3.ui.7420513d'), touched: t('v3.ui.fde0b826'), unsettled: t('v3.ui.5276a1e2') };
+  const babeMemoryKinds = { moment: t('v3.ui.e23cdc36'), promise: t('v3.ui.b480148b'), preference: t('v3.ui.4c2f37b5'), boundary: t('v3.ui.8f822073') };
 
   function babeRelationElement(tag, className, text) {
     const el = document.createElement(tag); if (className) el.className = className;
@@ -14,24 +14,24 @@
     if (!state) return;
     babeRelationshipView = state;
     const badge = document.getElementById('babe-relationship-stage');
-    if (badge) badge.textContent = babeRelationText(state.ok ? babeStages[state.stage] : '关系暂不可用');
+    if (badge) badge.textContent = babeRelationText(state.ok ? babeStages[state.stage] : t('ui.tui.relationshipUnavailable'));
     const mood = document.getElementById('babe-relationship-mood');
-    if (mood) mood.textContent = state.enabled ? babeRelationText(babeMoods[state.mood] || babeMoods.calm) : babeRelationText('关系成长已暂停');
+    if (mood) mood.textContent = state.enabled ? babeRelationText(babeMoods[state.mood] || babeMoods.calm) : babeRelationText(t('v3.ui.ffb4d8c5'));
     if (state.metrics) updateBabeAffection(state.metrics.affection);
     if (babeRelationshipEditing) return;
     for (const id of ['babe-relationship-detail', 'setting-babe-relationship-detail']) {
       const root = document.getElementById(id); if (!root) continue;
       root.replaceChildren();
-      if (!state.ok) { root.append(babeRelationElement('p', 'setting-hint', '关系暂不可用')); continue; }
+      if (!state.ok) { root.append(babeRelationElement('p', 'setting-hint', t('ui.tui.relationshipUnavailable'))); continue; }
       const summary = babeRelationElement('div', 'babe-relationship-summary');
       const heading = babeRelationElement('div');
-      heading.append(babeRelationElement('span', 'babe-relationship-eyebrow', '你们的故事'), babeRelationElement('h3', '', babeStages[state.stage]));
+      heading.append(babeRelationElement('span', 'babe-relationship-eyebrow', t('ui.tui.relationshipTitle')), babeRelationElement('h3', '', babeStages[state.stage]));
       const subtitle = babeRelationElement('p', 'setting-hint');
-      subtitle.textContent = `${babeRelationText('相处天数')} ${state.daysTogether} · ${babeRelationText(babeMoods[state.mood] || babeMoods.calm)}`;
+      subtitle.textContent = `${babeRelationText(t('v3.ui.105b00a9'))} ${state.daysTogether} · ${babeRelationText(babeMoods[state.mood] || babeMoods.calm)}`;
       heading.append(subtitle); summary.append(heading);
       const icon = babeRelationElement('i', 'fa-solid fa-heart'); icon.setAttribute('aria-hidden', 'true'); summary.append(icon); root.append(summary);
       const metrics = babeRelationElement('div', 'babe-relationship-metrics');
-      for (const [key, label] of [['affection', '好感'], ['trust', '信任'], ['familiarity', '熟悉']]) {
+      for (const [key, label] of [['affection', t('v3.ui.5c8bf670')], ['trust', t('v3.ui.5d540fae')], ['familiarity', t('v3.ui.2dc2a01e')]]) {
         const card = babeRelationElement('div', 'babe-relationship-metric');
         const row = babeRelationElement('div'); row.append(babeRelationElement('span', '', label), babeRelationElement('strong', '', String(Math.round(state.metrics[key]))));
         const progress = document.createElement('progress'); progress.max = 100; progress.value = state.metrics[key]; progress.setAttribute('aria-label', babeRelationText(label));
@@ -40,8 +40,8 @@
       root.append(metrics);
       if (state.next?.stage) {
         const next = babeRelationElement('div', 'babe-relationship-next');
-        next.append(babeRelationElement('strong', '', state.next.eligible ? '可以聊聊彼此的心意了' : '慢慢了解，一起靠近'));
-        next.append(babeRelationElement('p', 'setting-hint', '亲近来自真诚交流、信任与共同经历；关系升级需要彼此明确确认。'));
+        next.append(babeRelationElement('strong', '', state.next.eligible ? t('v3.bridge.325e0459') : t('v3.bridge.5d428a46')));
+        next.append(babeRelationElement('p', 'setting-hint', t('v3.ui.c16728eb')));
         root.append(next);
       }
       const milestones = babeRelationElement('div', 'babe-relationship-milestones');
@@ -50,36 +50,36 @@
         chip.textContent = `${babeRelationText(babeStages[milestone.kind])} · ${new Date(milestone.at).toLocaleDateString(i18nGetLanguage())}`;
         milestones.append(chip);
       }
-      root.append(milestones, babeRelationElement('h4', '', '共同记住的事'));
-      if (!state.memories?.length) root.append(babeRelationElement('p', 'setting-hint', '从一段真诚的对话开始，值得珍惜的经历和约定会留在这里。'));
+      root.append(milestones, babeRelationElement('h4', '', t('v3.ui.2e9438c9')));
+      if (!state.memories?.length) root.append(babeRelationElement('p', 'setting-hint', t('v3.ui.1f8479b9')));
       for (const memory of [...state.memories || []].reverse()) {
         const item = babeRelationElement('article', 'babe-relationship-memory');
         const label = babeRelationElement('span', 'babe-relationship-eyebrow', babeMemoryKinds[memory.kind]);
         const content = babeRelationElement('p'); content.textContent = memory.content;
         const actions = babeRelationElement('div', 'babe-relationship-memory-actions');
-        const edit = babeRelationElement('button', 'btn-icon'); edit.type = 'button'; edit.title = babeRelationText('编辑'); edit.setAttribute('aria-label', edit.title); edit.innerHTML = '<i class="fa-solid fa-pen"></i>';
-        const remove = babeRelationElement('button', 'btn-icon'); remove.type = 'button'; remove.title = babeRelationText('删除'); remove.setAttribute('aria-label', remove.title); remove.innerHTML = '<i class="fa-solid fa-trash-can"></i>';
+        const edit = babeRelationElement('button', 'btn-icon'); edit.type = 'button'; edit.title = babeRelationText(t('v3.bridge.a7f814c0')); edit.setAttribute('aria-label', edit.title); edit.innerHTML = '<i class="fa-solid fa-pen"></i>';
+        const remove = babeRelationElement('button', 'btn-icon'); remove.type = 'button'; remove.title = babeRelationText(t('ui.mcp.remove')); remove.setAttribute('aria-label', remove.title); remove.innerHTML = '<i class="fa-solid fa-trash-can"></i>';
         edit.addEventListener('click', () => {
           if (babeRelationshipEditing) return; babeRelationshipEditing = true;
-          const input = document.createElement('textarea'); input.value = memory.content; input.rows = 3; input.maxLength = 240; input.setAttribute('aria-label', babeRelationText('编辑共同记忆'));
+          const input = document.createElement('textarea'); input.value = memory.content; input.rows = 3; input.maxLength = 240; input.setAttribute('aria-label', babeRelationText(t('js.10relationship.a8a3c1ac')));
           content.replaceWith(input); actions.replaceChildren();
-          const save = babeRelationElement('button', 'btn-primary', '保存'); const cancel = babeRelationElement('button', 'btn-secondary', '取消');
+          const save = babeRelationElement('button', 'btn-primary', t('ui.common.save')); const cancel = babeRelationElement('button', 'btn-secondary', t('ui.camera.cancel'));
           cancel.addEventListener('click', () => { babeRelationshipEditing = false; renderBabeRelationship(babeRelationshipView); });
           save.addEventListener('click', async () => {
             save.disabled = true;
             try {
               const result = await window.api.babeRelationshipEdit({ revision: state.revision, id: memory.id, content: input.value });
-              if (!result.ok) { window.showToast?.(babeRelationText(result.conflict ? '关系已在其他界面更新，请刷新后重试' : '无法保存这条共同记忆'), 'warn'); return; }
+              if (!result.ok) { window.showToast?.(babeRelationText(result.conflict ? t('js.10relationship.00094485') : t('js.10relationship.c2a58340')), 'warn'); return; }
               babeRelationshipEditing = false; renderBabeRelationship(result);
-            } catch { window.showToast?.(babeRelationText('无法保存这条共同记忆'), 'warn'); }
+            } catch { window.showToast?.(babeRelationText(t('js.10relationship.c2a58340')), 'warn'); }
             finally { save.disabled = false; }
           });
           actions.append(cancel, save); input.focus();
         });
         remove.addEventListener('click', async () => {
-          if (!await window.api.confirmSensitive(babeRelationText('删除这条共同记忆？聊天记录将保留。'))) return;
+          if (!await window.api.confirmSensitive(babeRelationText(t('js.10relationship.7568eeb1')))) return;
           const result = await window.api.babeRelationshipEdit({ revision: state.revision, id: memory.id, remove: true });
-          if (!result.ok) window.showToast?.(babeRelationText('关系已在其他界面更新，请刷新后重试'), 'warn');
+          if (!result.ok) window.showToast?.(babeRelationText(t('js.10relationship.00094485')), 'warn');
           await refreshBabeRelationshipPanel();
         });
         actions.append(edit, remove); item.append(label, content, actions); root.append(item);
@@ -108,9 +108,9 @@
     const button = document.getElementById('btn-babe-relationship'); button.setAttribute('aria-expanded', 'false'); button.focus();
   });
   document.getElementById('btn-babe-relationship-reset')?.addEventListener('click', async () => {
-    if (!await window.api.confirmSensitive(babeRelationText('重新开始这段关系？关系进度、里程碑和共同记忆将清空，聊天记录与自动记忆保留。'))) return;
+    if (!await window.api.confirmSensitive(babeRelationText(t('js.10relationship.8b58aaa0')))) return;
     const result = await window.api.babeRelationshipEdit({ revision: babeRelationshipView?.revision, reset: true });
-    if (!result.ok) window.showToast?.(babeRelationText('关系已在其他界面更新，请刷新后重试'), 'warn');
+    if (!result.ok) window.showToast?.(babeRelationText(t('js.10relationship.00094485')), 'warn');
     await refreshBabeRelationshipPanel();
   });
   document.querySelectorAll('[data-babe-relationship]').forEach(input => input.addEventListener('change', async () => {
@@ -119,7 +119,7 @@
   }));
   for (const key of ['interests', 'boundaries']) document.getElementById('setting-babe-' + key)?.addEventListener('change', async event => { await saveSettings({ babe: { [key]: event.target.value } }); });
   document.querySelectorAll('[data-babe-activity]').forEach(button => button.addEventListener('click', () => {
-    const prompts = { date: '我们一起构思一次虚拟约会吧，选一个你也喜欢的地点。', game: '一起玩一个你喜欢的文字小游戏吧，你先介绍规则。', goal: '我们来定一个这周可以一起坚持的小目标吧。' };
+    const prompts = { date: t('v3.ui.573599a0'), game: t('v3.ui.8a685225'), goal: t('v3.ui.22456ffd') };
     const input = document.getElementById('babe-chat-input'); input.value = babeRelationText(prompts[button.dataset.babeActivity]); input.dispatchEvent(new Event('input', { bubbles: true })); input.focus();
   }));
   window.api.onBabeRelationshipChanged?.(state => renderBabeRelationship(state));

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
+const _i18n = require('../../shared/i18n.cjs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
@@ -54,7 +55,7 @@ function registerFrontendFilePicker({ ipcMain, vmService, getSettings }) {
       hostDirectory,
       initial: directory.replace(/\\/g, '/'),
       filename: save ? target.path.basename(options.defaultPath || 'untitled') : '',
-      title: options.title || (save ? '保存文件' : '打开文件'),
+      title: options.title || _i18n.translate(getSettings?.()?.language || _i18n.getLanguage(), save ? 'ui.vmFileDialog.saveFile' : 'ui.vmFileDialog.openFile'),
       filters: options.filters || [],
       theme: getSettings().theme || {},
     };
@@ -112,13 +113,13 @@ function registerFrontendFilePicker({ ipcMain, vmService, getSettings }) {
         file = target.normalize(raw),
         stat = await target.fs.stat(file).catch(() => null);
       if (config.save) {
-        if (stat?.isDirectory) return { ok: false, error: '请选择文件名' };
+        if (stat?.isDirectory) return { ok: false, error: _i18n.translate(getSettings?.()?.language || _i18n.getLanguage(), 'ui.vmFileDialog.chooseFileName') };
         if (stat && !overwrite)
-          return { ok: false, overwrite: true, error: '文件已存在，是否覆盖？' };
+          return { ok: false, overwrite: true, error: _i18n.translate(getSettings?.()?.language || _i18n.getLanguage(), 'ui.vmFileDialog.overwriteConfirm') };
         if (!(await target.fs.stat(target.path.dirname(file)))?.isDirectory)
-          return { ok: false, error: '保存目录不存在' };
+          return { ok: false, error: _i18n.translate(getSettings?.()?.language || _i18n.getLanguage(), 'ui.vmFileDialog.saveDirNotFound') };
       } else if (!stat || !!stat.isDirectory !== !!config.directory)
-        return { ok: false, error: config.directory ? '请选择文件夹' : '请选择文件' };
+        return { ok: false, error: _i18n.translate(getSettings?.()?.language || _i18n.getLanguage(), config.directory ? 'ui.vmFileDialog.chooseFolder' : 'ui.vmFileDialog.chooseFile') };
       return { ok: true, path: file };
     } catch (error) {
       return { ok: false, error: error.message };

@@ -50,17 +50,17 @@
           const iconHtml = data.icon ? `<i class="fa-solid ${data.icon}"></i>` : '<i class="fa-solid fa-star"></i>';
           const _lang = (typeof i18nGetLanguage === 'function' ? i18nGetLanguage() : 'zh-CN');
           const _isZh = (_lang === 'zh-CN');
-          const position = data.isReversed ? (_isZh ? '逆位' : 'Reversed') : (_isZh ? '正位' : 'Upright');
+          const position = data.isReversed ? (_isZh ? t('panel.entropyObservatory.tarotReversed') : 'Reversed') : (_isZh ? t('panel.entropyObservatory.tarotUpright') : 'Upright');
           const _cardName = _isZh ? data.name : (data.nameEn || data.name);
           const meaning = data.isReversed ? data.meaningOfReversed : data.meaningOfUpright;
           const eSource = data.entropySource || 'CSPRNG';
           const isTRNG = eSource.startsWith('TRNG');
           const trngBadge = isTRNG ? '<span class="trng-badge" style="margin-left:6px;font-size:9px;padding:1px 6px"><i class="fa-solid fa-satellite-dish"></i> TRNG</span>' : '';
-          agentTarot.innerHTML = `${iconHtml}<span>${_isZh ? '命运之牌：' : 'Tarot: '}${_cardName}(${position})</span>${trngBadge}`;
+          agentTarot.innerHTML = `${iconHtml}<span>${_isZh ? t('js.02agentcallbacks.97901813') : 'Tarot: '}${_cardName}(${position})</span>${trngBadge}`;
           agentTarot.title = `${_cardName}(${position}) - ${meaning || ''} [${eSource}]`;
           agentTarot.classList.toggle('tarot3d-clickable', tarotDraw3D.isEnabled());
-          const entropyNote = isTRNG ? (_isZh ? ' [TRNG 硬件真随机]' : ' [TRNG Hardware Random]') : '';
-          addSystemMessage(`${_isZh ? '抽取了命运之牌：' : 'Drew Tarot: '}${_cardName}(${position})${_isZh ? '（' : ' ('}${data.nameEn}${_isZh ? '）' : ')'}${entropyNote}\n${meaning || ''}`, { persist: false });
+          const entropyNote = isTRNG ? (_isZh ? t('js.08sessioncards.2fae249b') : ' [TRNG Hardware Random]') : '';
+          addSystemMessage(`${_isZh ? t('js.02agentcallbacks.0f49a781') : 'Drew Tarot: '}${_cardName}(${position})${_isZh ? '（' : ' ('}${data.nameEn}${_isZh ? '）' : ')'}${entropyNote}\n${meaning || ''}`, { persist: false });
         }
       } catch { /* ignore */ }
     }
@@ -84,8 +84,8 @@
         if (agentStatus) {
           const preparing = !ag.running && ag._preparingMessage;
           const label = preparing
-            ? t('ui.chat.preparing', '准备附件中...')
-            : t('ui.chat.working', '工作中...');
+            ? t('ui.chat.preparing')
+            : t('ui.chat.working');
           agentStatus.innerHTML = `<i class="fa-solid fa-circle"></i> ${escapeHtml(label)} <span id="work-duration" style="margin-left:6px;font-variant-numeric:tabular-nums">00:00</span>`;
           agentStatus.className = 'agent-status working';
           window._workStartTime = ag._runStartedAt || session?.startedAt || Date.now();
@@ -108,14 +108,14 @@
         if (typeof setSendButtons === 'function') setSendButtons(false);
         if (typeof removeThinkingIndicator === 'function') removeThinkingIndicator();
         if (agentStatus) {
-          agentStatus.innerHTML = `<i class="fa-solid fa-circle"></i> ${escapeHtml(t('ui.chat.standby', '待命中'))}`;
+          agentStatus.innerHTML = `<i class="fa-solid fa-circle"></i> ${escapeHtml(t('ui.chat.standby'))}`;
           agentStatus.className = 'agent-status';
         }
       }
       const att = session?.attention;
       if (att && agentStatus) {
         clearChatWorkTimer();
-        agentStatus.innerHTML = `<i class="fa-solid fa-circle"></i> ${escapeHtml(att.label || '等待处理')}`;
+        agentStatus.innerHTML = `<i class="fa-solid fa-circle"></i> ${escapeHtml(att.label || t('js.08sessioncards.e6f4cc75'))}`;
         agentStatus.className = 'agent-status working';
       }
       // 多会话镜像：同步状态栏与发送/停止按钮到 WebUI
@@ -131,7 +131,7 @@
       // 热对话：运行期间保留发送按钮，允许在任务执行中追加指令
       document.getElementById('btn-code-send')?.classList.remove('hidden');
       const status = document.getElementById('code-agent-status');
-      if (status) status.textContent = session?.attention?.label || (ag?.running || ag?.codeTaskPending ? '处理中…' : '待命中');
+      if (status) status.textContent = session?.attention?.label || (ag?.running || ag?.codeTaskPending ? t('v3.ui.1cac8ac7') : t('ui.chat.standby'));
       if (typeof refreshCodeStopButton === 'function') refreshCodeStopButton();
     } else if (mode === 'babe') {
       if (typeof refreshBabeStopButton === 'function') refreshBabeStopButton();

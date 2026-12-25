@@ -1,7 +1,46 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
-const catalog = require('../../shared/generated/settings-catalog.json');
+const fs = require('node:fs');
+const path = require('node:path');
 const { FIELDS } = require('../services/settings-assistant');
+
+const CATALOG_FILE = path.resolve(__dirname, '../../shared/generated/settings-catalog.json');
+const CATALOG_TTL_MS = 15000;
+let cachedCatalog = null;
+let cachedByPath = null;
+let catalogExpiryTimer = null;
+
+function readSettingsCatalog() {
+  if (!cachedCatalog) {
+    if (fs.existsSync(CATALOG_FILE)) {
+      cachedCatalog = JSON.parse(fs.readFileSync(CATALOG_FILE, 'utf8'));
+    } else {
+      cachedCatalog = require('../../shared/generated/settings-catalog.json');
+    }
+    cachedByPath = null;
+  }
+  if (catalogExpiryTimer) clearTimeout(catalogExpiryTimer);
+  catalogExpiryTimer = setTimeout(() => {
+    cachedCatalog = null;
+    cachedByPath = null;
+    catalogExpiryTimer = null;
+  }, CATALOG_TTL_MS);
+  catalogExpiryTimer.unref?.();
+  return cachedCatalog;
+}
+
+function getFieldByPath(catalog) {
+  if (cachedByPath && cachedCatalog === catalog) return cachedByPath;
+  const map = new Map();
+  for (const row of catalog.fields || []) {
+    if (row?.path && !map.has(row.path)) map.set(row.path, row);
+  }
+  if (cachedCatalog === catalog) cachedByPath = map;
+  return map;
+}
+
+const safeByPath = new Map(FIELDS.map((row) => [row[0], row]));
+
 const rootCategories = {
   aiPersona: 'ai',
   automaticMemory: 'automatic-memory',
@@ -29,6 +68,7 @@ const rootCategories = {
   privacyProtection: 'privacy',
   sessions: 'sessions',
   sandbox: 'sandbox',
+  approval: 'security',
   entropy: 'entropy',
   babe: 'babe',
   ime: 'osk',
@@ -41,10 +81,13 @@ const title = (value) =>
     .replace(/_/g, ' ')
     .replace(/^./, (c) => c.toUpperCase());
 function settingsCatalog(settings) {
+  const catalog = readSettingsCatalog();
+  const controlsByPath = getFieldByPath(catalog);
   const fields = [];
   function walk(object, prefix = '') {
     for (const [name, value] of Object.entries(object || {})) {
       if (['__proto__', 'constructor', 'prototype'].includes(name)) continue;
+      if (!prefix && name === 'autoApproveSensitive') continue;
       const settingPath = prefix ? prefix + '.' + name : name;
       if (
         /usageHistory|dailyTokensUsed|dailyTokenDate|^toolAuthGranted|^codeMode|^onboarding|passwordHash|^webControl\.last/.test(
@@ -62,8 +105,8 @@ function settingsCatalog(settings) {
         )
       )
         continue;
-      const control = catalog.fields.find((row) => row.path === settingPath);
-      const safe = FIELDS.find((row) => row[0] === settingPath);
+      const control = controlsByPath.get(settingPath);
+      const safe = safeByPath.get(settingPath);
       const range = safe?.[4];
       fields.push({
         path: settingPath,
@@ -88,4 +131,4 @@ function settingsCatalog(settings) {
   walk(settings);
   return { categories: [...catalog.categories, { id: 'general', label: '其他设置' }], fields };
 }
-module.exports = { settingsCatalog };
+module.exports = { settingsCatalog, readSettingsCatalog };

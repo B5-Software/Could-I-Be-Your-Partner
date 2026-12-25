@@ -23,7 +23,7 @@
     $('ae-dirty')?.classList.toggle('hidden', !dirty);
     const title = $('ae-title');
     if (title) {
-      const name = ($('ae-name')?.value || '').trim() || '未命名任务';
+      const name = ($('ae-name')?.value || '').trim() || window.t('js.automationeditor.91234e26');
       title.textContent = `${name}${dirty ? ' •' : ''}`;
     }
   }
@@ -155,7 +155,7 @@
   function ensureMonaco() {
     if (monacoReady) return monacoReady;
     monacoReady = new Promise((resolve, reject) => {
-      if (typeof require === 'undefined' || !require.config) { reject(new Error('Monaco loader 不可用')); return; }
+      if (typeof require === 'undefined' || !require.config) { reject(new Error(window.t('js.automationeditor.9c4ed4f9'))); return; }
       require.config({ paths: { vs: '../../../node_modules/monaco-editor/min/vs' } });
       window.MonacoEnvironment = {
         getWorkerUrl: function () {
@@ -180,7 +180,7 @@
     if (!host) return null;
     defineMonacoTheme();
     monacoEditor = monaco.editor.create(host, {
-      value: currentTask?.dsl || 'return "你好，我是自动化任务。"',
+      value: currentTask?.dsl || window.t('js.automationeditor.1efd5da0'),
       language: 'javascript',
       theme: 'cipyp-dsl',
       automaticLayout: true,
@@ -215,39 +215,40 @@
     if (type === 'schedule') {
       host.innerHTML = `
         <label class="ae-field">
-          <span class="ae-label">cron（分 时 日 月 周）</span>
+          <span class="ae-label">cron${window.t('js.automationeditor.0bf4bc6f')}</span>
           <input type="text" id="ae-cron" placeholder="*/5 * * * *" value="${escapeAttr(cfg.cron || '*/5 * * * *')}">
         </label>
-        <p class="ae-hint">例：<code>*/5 * * * *</code> 每 5 分钟；<code>0 9 * * 1-5</code> 工作日 9 点。</p>`;
+        <p class="ae-hint">${window.t('js.automationeditor.fac76412')}<code>*/5 * * * *</code> ${window.t('js.11budgetpricing.7757f757')} 5 ${window.t('js.automationeditor.8c38ab73')}<code>0 9 * * 1-5</code> ${window.t('js.automationeditor.27b4a6ae')} 9 ${window.t('js.automationeditor.93f6e815')}</p>`;
     } else if (type === 'notification') {
       host.innerHTML = `
         <div class="ae-config-grid">
           <label class="ae-field full">
-            <span class="ae-label">通知类别</span>
+            <span class="ae-label">${window.t('js.automationeditor.b7b4290e')}</span>
             <select id="ae-notif-kind">
-              <option value="any" ${cfg.kind === 'any' ? 'selected' : ''}>任意</option>
-              <option value="sessionDone" ${cfg.kind === 'sessionDone' ? 'selected' : ''}>会话完成</option>
-              <option value="sessionError" ${cfg.kind === 'sessionError' ? 'selected' : ''}>会话失败</option>
-              <option value="approval" ${cfg.kind === 'approval' ? 'selected' : ''}>等待审批</option>
-              <option value="other" ${cfg.kind === 'other' ? 'selected' : ''}>其他</option>
+              <option value="any" ${cfg.kind === 'any' ? 'selected' : ''}>${window.t('js.automationeditor.623a8d38')}</option>
+              <option value="sessionDone" ${cfg.kind === 'sessionDone' ? 'selected' : ''}>${window.t('js.automationeditor.8af295d0')}</option>
+              <option value="sessionError" ${cfg.kind === 'sessionError' ? 'selected' : ''}>${window.t('js.automationeditor.15da88f2')}</option>
+              <option value="approval" ${cfg.kind === 'approval' ? 'selected' : ''}>${window.t('v3.bridge.db942675')}</option>
+              <option value="other" ${cfg.kind === 'other' ? 'selected' : ''}>${window.t('v3.ui.1a26edf9')}</option>
             </select>
           </label>
           <label class="ae-field">
-            <span class="ae-label">标题正则（可选）</span>
-            <input type="text" id="ae-notif-title" value="${escapeAttr(cfg.titleRegex || '')}" placeholder=".*完成.*">
+            <span class="ae-label">${window.t('js.automationeditor.453279e9')}</span>
+            <input type="text" id="ae-notif-title" value="${escapeAttr(cfg.titleRegex || '')}" placeholder=".*${window.t('ui.tools.completed')}.*">
           </label>
           <label class="ae-field">
-            <span class="ae-label">正文正则（可选）</span>
-            <input type="text" id="ae-notif-body" value="${escapeAttr(cfg.bodyRegex || '')}" placeholder=".*失败.*">
+            <span class="ae-label">${window.t('js.automationeditor.c5ea6edd')}</span>
+            <input type="text" id="ae-notif-body" value="${escapeAttr(cfg.bodyRegex || '')}" placeholder=".*${window.t('ui.tools.failed')}.*">
           </label>
         </div>`;
     } else {
       host.innerHTML = `
-        <p class="ae-hint">启用后自动启动信号服务器（默认 <code>127.0.0.1:8765</code>）。</p>
+        <p class="ae-hint">${window.t('js.automationeditor.1081dd29')} <code>127.0.0.1:8765</code>).</p>
         <pre style="font-size:11px;background:var(--ae-bg);padding:8px;border-radius:8px;overflow:auto">POST /trigger/{id}
 Authorization: Bearer &lt;token&gt;
 Content-Type: application/json
-{"任意":"JSON 参数 → DSL args"}</pre>`;
+
+{"${window.t('js.automationeditor.623a8d38')}":"JSON ${window.t('js.automationeditor.47718a75')} DSL args"}</pre>`;
     }
     host.querySelectorAll('input, select').forEach((el) => {
       el.addEventListener('input', () => setDirty(true));
@@ -272,7 +273,7 @@ Content-Type: application/json
     }
     return {
       id: currentTask?.id || undefined,
-      name: ($('ae-name')?.value || '').trim() || '未命名任务',
+      name: ($('ae-name')?.value || '').trim() || window.t('js.automationeditor.91234e26'),
       enabled: $('ae-enabled')?.checked !== false,
       trigger: { type, config },
       delivery: { mode: ['continue', 'superagent'].includes($('ae-delivery-mode')?.value) ? $('ae-delivery-mode').value : 'new' },
@@ -298,8 +299,8 @@ Content-Type: application/json
     el.classList.toggle('ae-valid', ok);
     el.classList.toggle('ae-invalid', !ok);
     el.innerHTML = ok
-      ? '<i class="fa-solid fa-circle-check"></i> 语法有效'
-      : `<i class="fa-solid fa-circle-xmark"></i> ${escapeAttr(message || '语法错误')}`;
+      ? window.t('js.automationeditor.9b036a88')
+      : `<i class="fa-solid fa-circle-xmark"></i> ${escapeAttr(message || window.t('js.automationeditor.83f5670f'))}`;
   }
 
   async function scheduleValidate() {
@@ -309,7 +310,7 @@ Content-Type: application/json
       if (r && r.ok) {
         setValid(true);
       } else {
-        setValid(false, (r && r.error) || '渲染失败');
+        setValid(false, (r && r.error) || window.t('js.automationeditor.b164ae2a'));
       }
     }, 500);
   }
@@ -317,25 +318,25 @@ Content-Type: application/json
   async function save() {
     const task = collectTask();
     if (task.trigger.type === 'schedule' && !/^\S+\s+\S+\s+\S+\s+\S+\s+\S+$/.test(task.trigger.config.cron)) {
-      showOutput('cron 需要 5 段（分 时 日 月 周）', 'error');
+      showOutput(window.t('js.automationeditor.fe1f8e42'), 'error');
       return;
     }
     const r = await api.saveTask(task);
-    if (!r.ok) { showOutput(r.error || '保存失败', 'error'); return; }
+    if (!r.ok) { showOutput(r.error || window.t('ui.mcp.saveFailed'), 'error'); return; }
     currentTask = r.task;
     refreshMeta();
     setDirty(false);
-    showOutput('已保存：' + (currentTask.name || '未命名任务'), 'ok');
+    showOutput(window.t('js.automationeditor.6f6311c2') + (currentTask.name || window.t('js.automationeditor.91234e26')), 'ok');
   }
 
   async function testRender() {
     const r = await api.testTask(collectTask(), {});
     if (r.ok) {
       setValid(true);
-      showOutput('—— 渲染结果 ——\n\n' + (r.result?.prompt || ''), 'ok');
+      showOutput(window.t('js.automationeditor.3a39ab40') + (r.result?.prompt || ''), 'ok');
     } else {
       setValid(false, r.error);
-      showOutput(r.error || '渲染失败', 'error');
+      showOutput(r.error || window.t('js.automationeditor.b164ae2a'), 'error');
     }
   }
 
@@ -344,8 +345,8 @@ Content-Type: application/json
     if (!currentTask?.id) return;
     const r = await api.runTask(currentTask.id, {});
     showOutput(r.ok
-      ? `已触发，正在新建 Chat 会话…（sessionKey: ${r.result?.sessionKey || '—'}）`
-      : (r.error || '执行失败'), r.ok ? 'ok' : 'error');
+      ? window.t('js.automationeditor.93f7e821', { p0: r.result?.sessionKey || '—' })
+      : (r.error || window.t('js.01automationpage.9746cfc7')), r.ok ? 'ok' : 'error');
   }
 
   function refreshMeta() {
@@ -372,7 +373,7 @@ Content-Type: application/json
         name: '', enabled: true,
         trigger: { type: 'schedule', config: { cron: '*/5 * * * *' } },
         delivery: { mode: 'new' },
-        dsl: 'return "你好，我是自动化任务。"'
+        dsl: window.t('js.automationeditor.1efd5da0')
       };
     }
     $('ae-name').value = currentTask.name || '';
@@ -398,12 +399,12 @@ Content-Type: application/json
     $('btn-run')?.addEventListener('click', runNow);
     $('btn-copy-task-id')?.addEventListener('click', async () => {
       const id = currentTask?.id;
-      if (!id) { showOutput('任务尚未保存，暂无 ID', 'error'); return; }
+      if (!id) { showOutput(window.t('js.automationeditor.f45be7c7'), 'error'); return; }
       try {
         await navigator.clipboard.writeText(String(id));
-        showOutput('已复制任务 ID：' + id, 'ok');
+        showOutput(window.t('js.automationeditor.e7c2a6f7') + id, 'ok');
       } catch {
-        showOutput('复制失败，请手动选中复制', 'error');
+        showOutput(window.t('js.automationeditor.f13ae111'), 'error');
       }
     });
     $('btn-close-output')?.addEventListener('click', () => $('ae-output')?.classList.add('hidden'));
@@ -414,17 +415,17 @@ Content-Type: application/json
       const titleEl = $('ae-doc-title');
       if (!overlay || !body) return;
       if (titleEl) titleEl.innerHTML = '<i class="fa-solid fa-book"></i> ' + title;
-      body.textContent = '加载中…';
+      body.textContent = window.t('js.automationeditor.300ee3de');
       overlay.classList.remove('hidden');
       try {
         const r = await api.getGuide(topic);
-        body.textContent = (r && r.ok) ? (r.guide || '（空）') : ((r && r.error) || '文档加载失败');
+        body.textContent = (r && r.ok) ? (r.guide || window.t('js.automationeditor.c6db2737')) : ((r && r.error) || window.t('js.automationeditor.f7ab13b9'));
       } catch (e) {
-        body.textContent = '文档加载失败: ' + e.message;
+        body.textContent = window.t('js.automationeditor.7d7864e5') + e.message;
       }
     };
-    $('ae-doc-link')?.addEventListener('click', (e) => { e.preventDefault(); openDoc('all', '自动化与 DSL 文档'); });
-    $('ae-doc-http')?.addEventListener('click', (e) => { e.preventDefault(); openDoc('http', 'HTTP 信号接口'); });
+    $('ae-doc-link')?.addEventListener('click', (e) => { e.preventDefault(); openDoc('all', window.t('html.automationeditor.b47adf1a')); });
+    $('ae-doc-http')?.addEventListener('click', (e) => { e.preventDefault(); openDoc('http', window.t('html.automationeditor.70f38757')); });
     $('btn-close-doc')?.addEventListener('click', () => $('ae-doc-overlay')?.classList.add('hidden'));
     (() => {
       const overlay = $('ae-doc-overlay');
@@ -439,7 +440,7 @@ Content-Type: application/json
       });
     })();
     $('btn-close')?.addEventListener('click', async () => {
-      if (dirty && !window.confirm('当前修改尚未保存，确定关闭吗？')) return;
+      if (dirty && !window.confirm(window.t('js.automationeditor.5289d811'))) return;
       api.closeWindow();
     });
     window.addEventListener('keydown', (e) => {
@@ -465,6 +466,6 @@ Content-Type: application/json
   }
 
   init().catch((e) => {
-    showOutput('初始化失败：' + (e && e.message ? e.message : String(e)), 'error');
+    showOutput(window.t('js.45vmsettings.a7173d6c') + (e && e.message ? e.message : String(e)), 'error');
   });
 })();

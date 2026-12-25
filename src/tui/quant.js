@@ -1,228 +1,25 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
-const { getLanguage } = require('./text');
+const { t, panel } = require('./text');
 const { stripAnsi } = require('./ansi');
 const {
   venues: nativeVenues,
   products: spotProducts,
 } = require('../shared/quant-native-venues.json');
 const { kraken: krakenIntervals } = require('../shared/quant-market-intervals.json');
-const sourceLabels = require('../shared/quant-source-labels.json');
-const nativePaperLabels = require('../shared/quant-native-paper-labels.json');
-const strategyLabels = require('../shared/quant-strategy-labels.json');
-const eventLabels = require('../shared/quant-event-labels.json');
-const executionLabels = require('../shared/quant-execution-labels.json');
-const baseHistoryLabels = require('../shared/quant-base-history-labels.json');
-const archiveLabels = require('../shared/quant-kraken-archive-labels.json');
-const validationLabels = require('../shared/quant-validation-labels.json');
-const riskLabels = require('../shared/quant-risk-labels.json');
-const exchangeLabels = require('../shared/quant-exchange-labels.json');
 const { signedAmount } = require('../shared/quant-execution-format');
 const fs = require('node:fs/promises'),
   path = require('node:path');
-const labels = {
-  zh: {
-    ...baseHistoryLabels.zh,
-    ...archiveLabels.zh,
-    ...validationLabels.zh,
-    ...strategyLabels.zh,
-    ...eventLabels.zh,
-    ...executionLabels.zh,
-    ...nativePaperLabels.zh,
-    ...sourceLabels.zh,
-    import: '导入本机 CSV / JSON',
-    parent: '上级目录',
-    title: '量化项目',
-    native: '原生执行进程 · 仿真基础服务',
-    nativeStart: '连接原生进程',
-    nativeStop: '停止原生进程',
-    nativeNote: sourceLabels.zh.nativeHint,
-    nativeReady: '已连接',
-    nativeStopped: '已停止',
-    nativeWorking: '正在连接或停止',
-    nativeFailed: '连接失败',
-    nativeRecovery: '执行账本已暂停，需要检查存储并恢复',
-    nativeUnavailable: '当前构建没有可用的原生进程',
-    close: '关闭',
-    back: '返回',
-    create: '新建项目',
-    name: '项目名称',
-    market: '选择市场',
-    chat: '进入研究对话',
-    goal: '设置持续目标',
-    wallet: '钱包与实盘授权',
-    refresh: '刷新行情',
-    paperStart: '开始仿真',
-    paperPause: '暂停新仿真订单',
-    orders: '仿真订单',
-    runs: '回测实验',
-    audit: '活动审计',
-    research: '研究证据',
-    researchHint: '保留实际读到的资料；来源说法仍需核实。',
-    source: '来源',
-    retrieved: '检索于',
-    published: '来源自报发布时间',
-    unknown: '未提供',
-    partial: '这是原文片段的归档，并非全文。',
-    run: '运行回测',
-    return: '收益',
-    drawdown: '最大回撤',
-    fills: '成交',
-    risk: '仿真风控',
-    cash: '初始模拟资金',
-    fast: '快均线周期',
-    slow: '慢均线周期',
-    feeBps: '费率（基点）',
-    slippageBps: '滑点（基点）',
-    maxOrder: '单笔名义额上限',
-    maxExposure: '总敞口上限',
-    maxPosition: '持仓数量上限',
-    dataset: '选择数据集',
-    current: '当前市场快照',
-    candleHistory: '已收盘 K 线',
-    candleInterval: 'K 线周期',
-    candleSave: '保存 K 线快照',
-    candleColumns: '开盘 / 最高 / 最低 / 收盘 / 成交量',
-    next: '下一页',
-    previous: '上一页',
-    saved: '已保存',
-    empty: '暂无记录',
-  },
-  en: {
-    ...baseHistoryLabels.en,
-    ...archiveLabels.en,
-    ...validationLabels.en,
-    ...strategyLabels.en,
-    ...eventLabels.en,
-    ...executionLabels.en,
-    ...nativePaperLabels.en,
-    ...sourceLabels.en,
-    import: 'Import local CSV / JSON',
-    parent: 'Parent folder',
-    title: 'Quant projects',
-    native: 'Native execution · paper foundation',
-    nativeStart: 'Connect native process',
-    nativeStop: 'Stop native process',
-    nativeNote: sourceLabels.en.nativeHint,
-    nativeReady: 'Connected',
-    nativeStopped: 'Stopped',
-    nativeWorking: 'Connecting or stopping',
-    nativeFailed: 'Connection failed',
-    nativeRecovery: 'Execution ledger paused; inspect storage and recover',
-    nativeUnavailable: 'No usable native process in this build',
-    close: 'Close',
-    back: 'Back',
-    create: 'New project',
-    name: 'Project name',
-    market: 'Choose market',
-    chat: 'Open research chat',
-    goal: 'Set a continuous goal',
-    wallet: 'Wallet and live approvals',
-    refresh: 'Refresh market',
-    paperStart: 'Start paper mode',
-    paperPause: 'Pause new paper orders',
-    orders: 'Paper orders',
-    runs: 'Experiments',
-    audit: 'Audit history',
-    research: 'Research evidence',
-    researchHint: 'Preserves what was actually read. Source claims still need verification.',
-    source: 'Source',
-    retrieved: 'Retrieved',
-    published: 'Source-reported publication',
-    unknown: 'Not provided',
-    partial: 'This archive is a slice, not the whole article.',
-    run: 'Run backtest',
-    return: 'Return',
-    drawdown: 'Maximum drawdown',
-    fills: 'Fills',
-    risk: 'Paper risk',
-    cash: 'Initial simulated cash',
-    fast: 'Fast moving-average period',
-    slow: 'Slow moving-average period',
-    feeBps: 'Fee (basis points)',
-    slippageBps: 'Slippage (basis points)',
-    maxOrder: 'Maximum order notional',
-    maxExposure: 'Maximum exposure',
-    maxPosition: 'Maximum position quantity',
-    dataset: 'Choose dataset',
-    current: 'Current market snapshot',
-    candleHistory: 'Closed candles',
-    candleInterval: 'Candle interval',
-    candleSave: 'Save candle snapshot',
-    candleColumns: 'Open / High / Low / Close / Volume',
-    next: 'Next page',
-    previous: 'Previous page',
-    saved: 'Saved',
-    empty: 'No records',
-  },
-  de: {
-    ...baseHistoryLabels.de,
-    ...archiveLabels.de,
-    ...validationLabels.de,
-    ...strategyLabels.de,
-    ...eventLabels.de,
-    ...executionLabels.de,
-    ...nativePaperLabels.de,
-    ...sourceLabels.de,
-    import: 'Lokale CSV / JSON importieren',
-    parent: 'Übergeordneter Ordner',
-    title: 'Quant-Projekte',
-    native: 'Native Ausführung · Simulationsbasis',
-    nativeStart: 'Nativen Prozess verbinden',
-    nativeStop: 'Nativen Prozess stoppen',
-    nativeNote: sourceLabels.de.nativeHint,
-    nativeReady: 'Verbunden',
-    nativeStopped: 'Gestoppt',
-    nativeWorking: 'Verbindung oder Stopp läuft',
-    nativeFailed: 'Verbindung fehlgeschlagen',
-    nativeRecovery: 'Ausführungsbuch pausiert; Speicher prüfen und wiederherstellen',
-    nativeUnavailable: 'Kein verwendbarer nativer Prozess in diesem Build',
-    close: 'Schließen',
-    back: 'Zurück',
-    create: 'Neues Projekt',
-    name: 'Projektname',
-    market: 'Markt auswählen',
-    chat: 'Forschungsdialog öffnen',
-    goal: 'Fortlaufendes Ziel festlegen',
-    wallet: 'Wallet und Live-Freigaben',
-    refresh: 'Marktdaten aktualisieren',
-    paperStart: 'Simulation starten',
-    paperPause: 'Neue Simulationsaufträge pausieren',
-    orders: 'Simulationsaufträge',
-    runs: 'Experimente',
-    audit: 'Prüfprotokoll',
-    research: 'Recherchebelege',
-    researchHint: 'Bewahrt tatsächlich gelesene Inhalte. Aussagen müssen weiterhin geprüft werden.',
-    source: 'Quelle',
-    retrieved: 'Abgerufen',
-    published: 'Veröffentlichung laut Quelle',
-    unknown: 'Nicht angegeben',
-    partial: 'Dieses Archiv ist ein Ausschnitt, nicht der vollständige Artikel.',
-    run: 'Backtest ausführen',
-    return: 'Rendite',
-    drawdown: 'Maximaler Drawdown',
-    fills: 'Ausführungen',
-    risk: 'Simulationsrisiko',
-    cash: 'Anfängliches Simulationskapital',
-    fast: 'Kurzer gleitender Durchschnitt',
-    slow: 'Langer gleitender Durchschnitt',
-    feeBps: 'Gebühr (Basispunkte)',
-    slippageBps: 'Slippage (Basispunkte)',
-    maxOrder: 'Maximaler Auftragswert',
-    maxExposure: 'Maximales Exposure',
-    maxPosition: 'Maximale Positionsmenge',
-    dataset: 'Datensatz auswählen',
-    current: 'Aktueller Marktschnappschuss',
-    candleHistory: 'Abgeschlossene Kerzen',
-    candleInterval: 'Kerzenintervall',
-    candleSave: 'Kerzen-Snapshot speichern',
-    candleColumns: 'Eröffnung / Hoch / Tief / Schluss / Volumen',
-    next: 'Nächste Seite',
-    previous: 'Vorherige Seite',
-    saved: 'Gespeichert',
-    empty: 'Keine Einträge',
-  },
-};
+const QUANT_PANEL_DOMAINS = [
+  'quantBaseHistory',
+  'quantKrakenArchive',
+  'quantValidation',
+  'quantStrategy',
+  'quantEvent',
+  'quantExecution',
+  'quantNativePaper',
+  'quantSource',
+];
 const period = (seconds) =>
   seconds % 86400 === 0
     ? seconds / 86400 + 'd'
@@ -236,7 +33,16 @@ class QuantBrowser {
     this.strategiesBrowser = new (require('./quant-strategies').NativeStrategyBrowser)(this);
   }
   text(key) {
-    return (labels[getLanguage()] || labels.zh)[key] || key;
+    if (key === 'nativeNote') return t('panel.quantSource.nativeHint');
+    const localKey = 'tui.quant.' + key;
+    const localVal = t(localKey);
+    if (localVal !== localKey) return localVal;
+    for (let i = QUANT_PANEL_DOMAINS.length - 1; i >= 0; i--) {
+      const fullKey = 'panel.' + QUANT_PANEL_DOMAINS[i] + '.' + key;
+      const val = t(fullKey);
+      if (val !== fullKey) return val;
+    }
+    return key;
   }
   call(action, input = {}) {
     return this.app.runtime.api.backendRequest('quant:request', action, input);
@@ -691,7 +497,7 @@ class QuantBrowser {
   }
   async open() {
     const projects = await this.call('workspace.list');
-    const risk = riskLabels[getLanguage().split('-')[0].toLowerCase()] || riskLabels.zh;
+    const risk = panel('quantRisk');
     this.menu(
       this.text('title'),
       [
@@ -868,11 +674,8 @@ class QuantBrowser {
   }
   riskStatus(value, venue) {
     const code = String(value).match(/\b(?:TRADING_RISK|EXCHANGE|WALLET)_[A-Z_]+\b/)?.[0] || value;
-    const lang = getLanguage().split('-')[0].toLowerCase();
-    return (
-      (venue === 'coinbase' && (exchangeLabels[lang] || exchangeLabels.zh)[code]) ||
-      this.ui.status(code)
-    );
+    const exchange = panel('quantExchange');
+    return (venue === 'coinbase' && exchange[code]) || this.ui.status(code);
   }
   tradingRiskOperation(risk, row, filters) {
     const back = (note) => this.tradingRiskOperations(risk, filters, note);
@@ -1765,4 +1568,4 @@ class QuantBrowser {
     );
   }
 }
-module.exports = { QuantBrowser, labels };
+module.exports = { QuantBrowser };

@@ -21,15 +21,16 @@ pub const EVENT: u32 = WM_APP + 1;
 
 pub struct Pipe {
     pub input: Receiver<Frame>,
-    output: SyncSender<Value>,
+    output: Option<SyncSender<Value>>,
+    writer_done: Receiver<()>,
     pub child: std::process::Child,
 }
 
 impl Pipe {
-    pub fn connect(window: HWND, session: &str, log_dir: Option<&Path>) -> std::io::Result<Self> {
+    pub fn connect(window: HWND, session: &str, index_only: bool, log_dir: Option<&Path>) -> std::io::Result<Self> {
         let destination = window as usize;
         let root = assets::root()?;
-        let node = assets::find_node();
+        let node = assets::find_node(&root);
         let stderr = match log_dir {
             Some(profile) => Stdio::from(
                 OpenOptions::new()
@@ -41,11 +42,15 @@ impl Pipe {
         };
         let mut cmd = Command::new(node);
         cmd.current_dir(&root)
+            .arg("--optimize-for-size")
+            .arg("--no-sparkplug")
             .arg("src/gui-v3/bridge.cjs")
-            .arg(if session.is_empty() {
+            .arg(if !session.is_empty() {
+                session
+            } else if index_only {
                 "--index"
             } else {
-                session
+                "--live"
             })
             .env_remove("ELECTRON_RUN_AS_NODE")
             .creation_flags(0x08000000)
@@ -64,6 +69,7 @@ impl Pipe {
         let mut child = cmd.spawn()?;
         let (output, rx) = sync_channel::<Value>(64);
         let (tx, input) = sync_channel(128);
+        let (done_tx, writer_done) = sync_channel::<()>(1);
         let out = child.stdout.take().unwrap();
         let mut writer = child.stdin.take().unwrap();
         thread::spawn(move || {
@@ -72,6 +78,8 @@ impl Pipe {
                     break;
                 }
             }
+            drop(writer);
+            let _ = done_tx.send(());
         });
         thread::spawn(move || {
             let post = |frame| {
@@ -93,12 +101,18 @@ impl Pipe {
         });
         Ok(Self {
             input,
-            output,
+            output: Some(output),
+            writer_done,
             child,
         })
     }
 
     pub fn send(&self, cmd: Value) -> bool {
-        self.output.try_send(cmd).is_ok()
+        self.output.as_ref().is_some_and(|tx| tx.try_send(cmd).is_ok())
+    }
+
+    pub fn flush_and_close(mut self) {
+        self.output.take();
+        let _ = self.writer_done.recv_timeout(std::time::Duration::from_millis(250));
     }
 }

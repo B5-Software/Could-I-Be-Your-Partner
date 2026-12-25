@@ -3,8 +3,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { CHAINS } = require('./market-data');
-const { captureWindow } = require('./base-history');
 
 const POLL_MS = 60000;
 const CATCH_UP_MS = 5000;
@@ -60,6 +58,9 @@ class BaseHistoryRecorder {
   start(input) {
     return this.service.mutate((state) => {
       const w = this.service.workspace(input.id, state);
+      // The startup probe only inspects saved recorder flags.
+      const { CHAINS } = require('./market-data');
+      const { captureWindow } = require('./base-history');
       if (!CHAINS[w.market.venue]) throw Error('BASE_HISTORY_VENUE');
       const window = captureWindow(w.market.interval);
       const previous = w.baseRecorder;

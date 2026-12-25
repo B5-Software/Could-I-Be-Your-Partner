@@ -21,6 +21,10 @@
     })();
   </script>
   <link rel="stylesheet" href="../css/controls.css">
+  <script src="../js/i18n.js"></script>
+  <script src="../js/i18n/zh-CN.js"></script>
+  <script src="../js/i18n/en.js"></script>
+  <script src="../js/i18n/de.js"></script>
   <script defer src="../js/controls.js"></script>
   <link rel="stylesheet" href="../css/motion.css">
   <link rel="stylesheet" href="../css/focus.css">
@@ -34,7 +38,7 @@
         <span class="pulse-dot"></span>
       </div>
       <div class="bar-body">
-        <div class="bar-state" id="bar-state">聆听中…</div>
+        <div class="bar-state" id="bar-state" data-i18n="html.voicebar.018cd821"></div>
         <div class="bar-text" id="bar-text"></div>
       </div>
       <div class="bar-meter" id="bar-meter">
@@ -42,13 +46,13 @@
       </div>
     </div>
     <div class="bar-actions">
-      <button class="bar-btn" id="btn-main" title="打开主窗口">
+      <button class="bar-btn" id="btn-main" title="" data-i18n-title="tray.openWindow">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 3l9 8h-3v9h-4v-6H10v6H6v-9H3z"/></svg>
       </button>
-      <button class="bar-btn" id="btn-restart" title="重新识别">
+      <button class="bar-btn" id="btn-restart" title="" data-i18n-title="html.voicebar.5020d33a">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M17.65 6.35A8 8 0 1 0 19.73 14h-2.08a6 6 0 1 1-1.41-6.24L13 11h7V4z"/></svg>
       </button>
-      <button class="bar-btn bar-btn-danger" id="btn-close" title="关闭">
+      <button class="bar-btn bar-btn-danger" id="btn-close" title="" data-i18n-title="ui.titlebar.close">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
       </button>
     </div>

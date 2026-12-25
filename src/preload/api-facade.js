@@ -56,6 +56,7 @@ function createApiFacade(ipcRenderer) {
     // Theme
     getTheme: () => ipcRenderer.invoke('theme:get'),
     onThemeChanged: (cb) => onChannel('theme:changed', cb),
+    onFrontendOverride: (cb) => onChannel('theme:frontend-override', cb),
     resetCustomCss: () => ipcRenderer.invoke('app:reset-custom-css'),
 
     // 构建标志：检测是否为 --no-tarot 打包版本
@@ -250,6 +251,7 @@ function createApiFacade(ipcRenderer) {
     codeSaveHistory: (ws, id, data, options) =>
       ipcRenderer.invoke('code:saveHistory', ws, id, data, options),
     codeDeleteHistory: (ws, id) => ipcRenderer.invoke('code:deleteHistory', ws, id),
+    codeWorkingTree: (dir, file) => ipcRenderer.invoke('code:workingTree', dir, file),
     codeGetFileTree: (dir) => ipcRenderer.invoke('code:getFileTree', dir),
 
     // ---- Playwright Browser ----
@@ -613,7 +615,7 @@ function createApiFacade(ipcRenderer) {
     openGuessCharacter: (aiCount, category) =>
       ipcRenderer.invoke('guesscharacter:open', aiCount, category),
 
-    // CIPYP-CAD - 2D drafting CAD sub-application
+    // CIBYP-CAD - 2D drafting CAD sub-application
     openCipypCad: () => ipcRenderer.invoke('cipypcad:open'),
     cadRunCommand: (cmd) => ipcRenderer.invoke('cipypcad:runCommand', cmd),
     cadRunCommands: (cmds) => ipcRenderer.invoke('cipypcad:runCommands', cmds),

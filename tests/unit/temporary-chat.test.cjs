@@ -39,9 +39,11 @@ test('older backends must confirm privacy before a temporary chat can be used', 
       );
     },
   };
+  const sharedT = require('../../src/shared/i18n.cjs').t;
   vm.runInNewContext(fs.readFileSync('src/renderer/js/backend-agent.js', 'utf8'), {
     Agent,
-    window: { api },
+    window: { api, t: sharedT },
+    t: sharedT,
     console,
   });
   const regular = Object.assign(new Agent(), { sessionKey: 'regular' });

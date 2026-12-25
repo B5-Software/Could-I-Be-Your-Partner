@@ -5,12 +5,15 @@
       const active = sessionManager?.getActive(currentMode)?.agent;
       return {
         sessionKey: sessionManager?.getActive(currentMode)?.key,
+        approvalPolicy: (active || agent).getApprovalPolicy(),
+        approvalOverride: (active || agent).approvalOverride,
+        defaultPolicy: ApprovalPolicy.effective((active || agent).settings),
         workspace: active?.codeWorkspacePath || active?.workspacePath || (currentMode === 'code' ? codeWorkspacePath : ''),
         model: active?.getActiveModelId() || agent.getActiveModelId() || '',
         modelLabel: active?.settings?.llm?.pool?.find(row => row.id === (active.llmOverride?.poolEntryId || active.settings?.llm?.activeEntryId) && row.model === active.getActiveModelId())?.label || active?.llmOverride?.label || '',
         effort: active?.getActiveReasoningEffort() || '',
         workspaceName: active?.workspaceName || '',
-        runtime: t(active?.settings?.runtime?.location === 'vm' ? 'ui.frontend.vm' : 'ui.frontend.host', active?.settings?.runtime?.location === 'vm' ? '虚拟机' : '本机'),
+        runtime: t(active?.settings?.runtime?.location === 'vm' ? 'ui.frontend.vm' : 'ui.frontend.host', active?.settings?.runtime?.location === 'vm' ? t('ui.frontend.vm') : t('ui.frontend.host')),
       };
     },
     translate: (key, fallback) => t(key, fallback),
@@ -55,7 +58,19 @@
       return result;
     },
     chooseChatWorkspace: selectChatWorkspace,
+    switchWorkspace: () => currentMode === 'code' ? selectCodeWorkspace() : selectChatWorkspace(currentMode),
     scrollChatToPosition,
+    approvalSettings: () => { navigatePage('settings'); window.activateSettingsTab('security'); },
+    setApproval: async policy => {
+      const active = sessionManager?.getActive(currentMode)?.agent || agent;
+      await active._ensureBackend();
+      const next = ApprovalPolicy.effective(active.settings, policy);
+      if (next === 'full' && active.getApprovalPolicy() !== next &&
+          !await window.api.confirmSensitive(t('ui.approval.confirmSession'))) return;
+      const result = await window.CibypBackendViews.request('setSessionApproval', active.backendKey, policy);
+      if (!result.ok) throw new Error(result.error);
+      window.CibypBackendViews.hydrate(active, result.view);
+    },
     setEffort: async value => {
       const active = sessionManager?.getActive(currentMode)?.agent || agent;
       await active._ensureBackend();
@@ -64,7 +79,7 @@
       window.CibypBackendViews.hydrate(active, result.view); frontendShell.refresh();
       return result;
     },
-    reportError: error => { console.error('[frontend]', error); showToast(error?.message || t('ui.frontend.actionFailed', '操作失败，请重试'), 'error'); },
+    reportError: error => { console.error('[frontend]', error); showToast(error?.message || t('ui.frontend.actionFailed'), 'error'); },
   });
   window.CibypFrontendShell = frontendShell;
   window.CibypWallet = new WalletPanel({

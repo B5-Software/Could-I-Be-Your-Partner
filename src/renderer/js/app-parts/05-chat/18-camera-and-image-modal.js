@@ -23,9 +23,9 @@
     const generation = ++cameraGeneration;
     stopCameraStream(); photoData = ''; cameraPhoto.removeAttribute('src'); cameraPreview(false);
     captureButton.disabled = true; cameraDevice.disabled = switchCameraButton.disabled = true;
-    cameraStatus.hidden = false; cameraStatus.textContent = t('ui.camera.starting', '正在连接摄像头…');
+    cameraStatus.hidden = false; cameraStatus.textContent = t('ui.camera.starting');
     try {
-      if (!navigator.mediaDevices?.getUserMedia) throw new Error(t('ui.camera.secure', '摄像头需要 HTTPS 或 localhost 访问，请先使用安全连接。'));
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error(t('ui.camera.secure'));
       const stream = await navigator.mediaDevices.getUserMedia({ audio:false, video: deviceId ? { deviceId: { exact: deviceId }, width:{ideal:1920},height:{ideal:1080} } : { facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080} } });
       if (generation !== cameraGeneration || cameraModal.classList.contains('hidden')) { stream.getTracks().forEach(track=>track.stop()); return; }
       cameraVideo.srcObject = stream; await cameraVideo.play();
@@ -34,7 +34,7 @@
       cameraVideo.style.transform = current.facingMode === 'user' ? 'scaleX(-1)' : '';
       const devices = (await navigator.mediaDevices.enumerateDevices()).filter(device=>device.kind==='videoinput');
       if (generation !== cameraGeneration) return;
-      cameraDevice.replaceChildren(...devices.map((device,index)=>{const option=document.createElement('option');option.value=device.deviceId;option.textContent=device.label||t('ui.camera.device','摄像头')+' '+(index+1);return option;}));
+      cameraDevice.replaceChildren(...devices.map((device,index)=>{const option=document.createElement('option');option.value=device.deviceId;option.textContent=device.label||t('ui.camera.device')+' '+(index+1);return option;}));
       cameraDevice.value = current.deviceId || deviceId || cameraDevice.options[0]?.value || '';
       document.getElementById('camera-resolution').textContent = cameraVideo.videoWidth + ' × ' + cameraVideo.videoHeight;
       cameraStatus.hidden = true; captureButton.disabled = !cameraVideo.videoWidth;
@@ -43,14 +43,14 @@
     } catch (error) {
       if (generation !== cameraGeneration) return;
       stopCameraStream(); cameraStatus.hidden = false;
-      cameraStatus.textContent = error.name === 'NotAllowedError' ? t('ui.camera.denied','未获得摄像头权限。请在浏览器或系统设置中允许访问后重试。') : error.name === 'NotFoundError' ? t('ui.camera.missing','没有找到可用的摄像头。') : error.message;
-      retakeButton.hidden = false; retakeButton.textContent = t('ui.camera.retry','重试');
+      cameraStatus.textContent = error.name === 'NotAllowedError' ? t('ui.camera.denied') : error.name === 'NotFoundError' ? t('ui.camera.missing') : error.message;
+      retakeButton.hidden = false; retakeButton.textContent = t('ui.camera.retry');
     }
   }
   for (const [id,mode] of [['btn-camera','chat'],['btn-code-camera','code'],['btn-babe-camera','babe']]) {
     document.getElementById(id)?.addEventListener('click',()=>{
       cameraMode=mode; cameraFocus=document.activeElement; cameraModal.classList.remove('hidden');
-      retakeButton.textContent=t('ui.camera.retake','重拍'); void startCamera();
+      retakeButton.textContent=t('ui.camera.retake'); void startCamera();
     });
   }
   cameraDevice.addEventListener('change',()=>void startCamera(cameraDevice.value));
@@ -58,7 +58,7 @@
     const options=[...cameraDevice.options], index=options.findIndex(option=>option.value===cameraDevice.value);
     if(options.length>1)void startCamera(options[(index+1)%options.length].value);
   });
-  retakeButton.addEventListener('click',()=>{retakeButton.textContent=t('ui.camera.retake','重拍');void startCamera(cameraDevice.value);});
+  retakeButton.addEventListener('click',()=>{retakeButton.textContent=t('ui.camera.retake');void startCamera(cameraDevice.value);});
   captureButton.addEventListener('click',()=>{
     if(!cameraVideo.videoWidth||!cameraVideo.srcObject)return;
     cameraCanvas.width=cameraVideo.videoWidth;cameraCanvas.height=cameraVideo.videoHeight;

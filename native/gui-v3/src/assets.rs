@@ -89,7 +89,7 @@ pub fn root() -> std::io::Result<PathBuf> {
     root.canonicalize()
 }
 
-pub fn find_node() -> std::ffi::OsString {
+pub fn find_node(root: &std::path::Path) -> std::ffi::OsString {
     if let Ok(exe) = std::env::current_exe()
         && let Some(exe_dir) = exe.parent()
     {
@@ -101,6 +101,12 @@ pub fn find_node() -> std::ffi::OsString {
         if parent.is_file() {
             return parent.into_os_string();
         }
+    }
+    // Development runs should exercise the same runtime as the installer.
+    let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+    let project = root.join(format!("assets/node/win-{arch}/node.exe"));
+    if project.is_file() {
+        return project.into_os_string();
     }
     std::env::var_os("npm_node_execpath").unwrap_or_else(|| "node.exe".into())
 }

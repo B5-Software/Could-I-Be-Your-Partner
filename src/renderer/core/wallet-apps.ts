@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-import labels from '../../shared/wallet-app-labels.json';
+import { panelText } from './i18n';
 import { walletStatus, walletText } from './wallet-panel';
 import type { WalletNetwork } from './wallet-networks';
 type Options = {
@@ -33,11 +33,8 @@ const esc = (value: unknown) =>
   );
 export class WalletAppsPanel {
   constructor(private options: Options) {}
-  private t(key: keyof typeof labels.en): string {
-    const language = this.options.language();
-    return labels[language.startsWith('en') ? 'en' : language.startsWith('de') ? 'de' : 'zh-CN'][
-      key
-    ];
+  private t(key: string): string {
+    return panelText('walletApp', key, this.options.language());
   }
   async open(): Promise<void> {
     const source = (v: { origin: string; clientName?: string }) =>

@@ -1,18 +1,19 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+import { t } from './i18n';
 import { tablerIcon } from './interface-icon';
 import { openModelPicker, type ModelChoices } from './model-picker';
 
 const effortLabels: Record<string, string> = {
-  off: '关闭',
-  none: '关闭',
-  auto: '自动',
-  minimal: '极低',
-  low: '低',
-  medium: '中',
-  high: '高',
-  xhigh: '极高',
-  max: '最高',
-  ultra: '超高',
+  off: t('ui.common.close'),
+  none: t('ui.common.close'),
+  auto: t('panel.superAgent.approach'),
+  minimal: t('v3.ui.db71a9ec'),
+  low: t('ui.models.effort.low'),
+  medium: t('ui.models.effort.medium'),
+  high: t('ui.models.effort.high'),
+  xhigh: t('v3.ui.c34687da'),
+  max: t('v3.effort.max'),
+  ultra: t('v3.ui.e9b58f9e'),
 };
 export function effortLabel(
   value: string,
@@ -38,7 +39,7 @@ export function openReasoningPicker(anchor: HTMLButtonElement, actions: Actions)
   const panel = document.createElement('div');
   panel.className = 'reasoning-picker';
   panel.setAttribute('role', 'dialog');
-  panel.setAttribute('aria-label', text('reasoning', '推理强度'));
+  panel.setAttribute('aria-label', text('reasoning', t('core.reasoningpicker.66778fde')));
   const header = document.createElement('div');
   header.className = 'reasoning-picker-header';
   const bolt = document.createElement('span');
@@ -52,7 +53,7 @@ export function openReasoningPicker(anchor: HTMLButtonElement, actions: Actions)
   model.type = reset.type = 'button';
   model.className = 'reasoning-picker-model';
   reset.className = 'reasoning-picker-reset';
-  reset.title = text('reset', '恢复默认强度');
+  reset.title = text('reset', t('core.reasoningpicker.0441f0a9'));
   reset.setAttribute('aria-label', reset.title);
   reset.innerHTML = tablerIcon('reset');
   copy.append(level, model);
@@ -67,7 +68,7 @@ export function openReasoningPicker(anchor: HTMLButtonElement, actions: Actions)
   range.min = '0';
   range.step = 'any';
   range.disabled = reset.disabled = true;
-  range.setAttribute('aria-label', text('reasoning', '推理强度'));
+  range.setAttribute('aria-label', text('reasoning', t('core.reasoningpicker.66778fde')));
   const fill = document.createElement('div');
   fill.className = 'reasoning-picker-fill';
   const fillRail = document.createElement('div');
@@ -83,7 +84,7 @@ export function openReasoningPicker(anchor: HTMLButtonElement, actions: Actions)
   const status = document.createElement('p');
   status.className = 'reasoning-picker-status';
   status.setAttribute('role', 'status');
-  status.textContent = text('loading', '正在加载模型池…');
+  status.textContent = text('loading', t('core.modelpicker.eb5ea516'));
   panel.append(header, track, status);
   document.body.append(panel);
   anchor.setAttribute('aria-expanded', 'true');
@@ -144,21 +145,21 @@ export function openReasoningPicker(anchor: HTMLButtonElement, actions: Actions)
     model.textContent =
       state.entries.find((row) => row.id === state!.selected)?.label || state.model;
     model.textContent += ' ›';
-    model.title = text('title', '选择会话模型');
+    model.title = text('title', t('v3.ui.f33d45f7'));
     updateLevel();
     if (!status.dataset.error)
       status.textContent = state.busy
-        ? text('busy', '任务进行中，结束后可切换模型。')
+        ? text('busy', t('v3.ui.9ea0035f'))
         : variants.length < 2
-          ? text('fixedReasoning', '该模型不提供可调节的推理强度。')
-          : text('sessionEffort', '仅用于当前会话');
+          ? text('fixedReasoning', t('v3.ui.b930f13e'))
+          : text('sessionEffort', t('v3.ui.a85d8596'));
     position();
   }
   function updateLevel() {
     const variant = state?.variants?.[Math.round(Number(range.value))];
     const label = variant
       ? effortLabel(variant.id, actions.text)
-      : text('modelDefault', '模型默认');
+      : text('modelDefault', t('core.reasoningpicker.1562044f'));
     level.textContent = label;
     range.setAttribute('aria-valuetext', label);
     track.style.setProperty(
@@ -174,7 +175,7 @@ export function openReasoningPicker(anchor: HTMLButtonElement, actions: Actions)
     delete status.dataset.error;
     render(false);
     panel.setAttribute('aria-busy', 'true');
-    status.textContent = text('savingEffort', '正在保存…');
+    status.textContent = text('savingEffort', t('ui.messageEdit.saving'));
     try {
       while (queued !== undefined && panel.isConnected) {
         const next = queued;

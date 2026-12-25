@@ -27,7 +27,7 @@
 
   // Every page and mode is initialized before settings notifications and UI work run.
   await normalizeToolSettings();
-  setTitlebarTitle(agent.conversationTitle || '未命名对话');
+  setTitlebarTitle(agent.conversationTitle || t('ui.archive.unknown'));
   updateReoptimizeButtonVisibility();
   updateContextProgress();
   renderAllSessionTabs();

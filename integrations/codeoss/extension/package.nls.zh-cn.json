@@ -1,0 +1,7 @@
+{
+  "ext.codeoss.pkg.explain": "CIBYP: 解释选中代码",
+  "ext.codeoss.pkg.focus": "CIBYP: 打开 Agent",
+  "ext.codeoss.pkg.refactor": "CIBYP: 重构选中代码",
+  "ext.codeoss.pkg.review": "CIBYP: 审查工作区变更",
+  "ext.codeoss.pkg.settings": "CIBYP: 模型与预算设置"
+}

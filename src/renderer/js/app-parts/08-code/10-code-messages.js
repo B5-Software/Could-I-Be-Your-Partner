@@ -24,7 +24,7 @@
       <div class="message-body">
         <div class="reasoning-section" style="display:none;">
           <div class="reasoning-header" onclick="this.parentElement.classList.toggle('collapsed')">
-            <i class="fa-solid fa-brain"></i><span>推理过程</span>
+            <i class="fa-solid fa-brain"></i><span>${t('ui.reasoning.text')}</span>
             <i class="fa-solid fa-chevron-down reasoning-toggle-icon"></i>
           </div>
           <div class="reasoning-content markdown-body"></div>
@@ -81,7 +81,7 @@
     msgsEl.appendChild(msg);
     if (markdown) window.VirtualScroller.observeBody(msg, content);
     renderMessageAttachments(msg.querySelector('.message-body'), attachments);
-    if (contextExcluded) { const badge = document.createElement('small'); badge.className = 'message-context-excluded'; badge.textContent = t('ui.messageEdit.excluded','已移出上下文'); msg.querySelector('.message-body').append(badge); }
+    if (contextExcluded) { const badge = document.createElement('small'); badge.className = 'message-context-excluded'; badge.textContent = t('ui.messageEdit.excluded'); msg.querySelector('.message-body').append(badge); }
     if (role === 'assistant') renderMessageReasoning(msg.querySelector('.message-body'), reasoningDisplay);
     window.CibypMessages?.bind(msg, {mode:'code', role, content});
     scrollChatToBottom(msgsEl);
@@ -100,9 +100,9 @@
     if (data.toolName || data.name) div.dataset.toolName = data.toolName || data.name;
     if (data.callId) div.dataset.callId = data.callId;
     const argsStr = data.args ? JSON.stringify(data.args, null, 2).slice(0, 500) : '';
-    div.innerHTML = `<div class="tool-call-header"><i class="fa-solid fa-wrench"></i> <span>${escapeHtml(i18nGetToolDesc(data.name, data.name || t('ui.tools.unknown', '工具')))}</span></div>` +
+    div.innerHTML = `<div class="tool-call-header"><i class="fa-solid fa-wrench"></i> <span>${escapeHtml(i18nGetToolDesc(data.name, data.name || t('ui.tools.unknown')))}</span></div>` +
       (argsStr ? `<pre class="tool-call-args">${escapeHtml(argsStr)}</pre>` : '') +
-      `<div class="tool-call-status"><i class="fa-solid fa-spinner fa-spin"></i> ${escapeHtml(t('ui.tools.running', '执行中…'))}</div>`;
+      `<div class="tool-call-status"><i class="fa-solid fa-spinner fa-spin"></i> ${escapeHtml(t('ui.tools.running'))}</div>`;
     wireToolDisclosure(div, data.toolName || data.name, data.args);
     rememberInteractiveData(div, data.name, data.args);
     msgsEl.appendChild(div);
@@ -138,7 +138,7 @@
     const ok = data.result?.ok !== false;
     markToolCard(targetCard, !ok);
     statusEl.innerHTML = (ok ? '<i class="fa-solid fa-check"></i> ' : '<i class="fa-solid fa-xmark"></i> ') +
-      escapeHtml(ok ? t('ui.tools.completed', '完成') : t('ui.tools.failed', '失败')) +
+      escapeHtml(ok ? t('ui.tools.completed') : t('ui.tools.failed')) +
       (resultStr ? `<pre class="tool-call-result">${escapeHtml(resultStr.slice(0, 800))}</pre>` : '');
     // 增量推送：更新工具调用卡片结果到 WebUI
     if (targetCard.id) {
@@ -163,11 +163,11 @@
     div.className = 'code-approval-panel';
     div.id = 'code-approval-' + Date.now();
     const argsStr = args ? JSON.stringify(args, null, 2) : '';
-    div.innerHTML = `<div class="approval-header"><i class="fa-solid fa-shield-halved"></i> 工具审批：${escapeHtml(toolName)}</div>` +
+    div.innerHTML = `<div class="approval-header"><i class="fa-solid fa-shield-halved"></i> ${t('js.10codemessages.105c8512')}${escapeHtml(toolName)}</div>` +
       (argsStr ? `<pre class="approval-args">${escapeHtml(argsStr)}</pre>` : '') +
       `<div class="approval-actions">
-        <button class="btn-danger btn-approval-deny"><i class="fa-solid fa-xmark"></i> 拒绝</button>
-        <button class="btn-primary btn-approval-approve"><i class="fa-solid fa-check"></i> 批准</button>
+        <button class="btn-danger btn-approval-deny"><i class="fa-solid fa-xmark"></i> ${t('ui.chat.deny')}</button>
+        <button class="btn-primary btn-approval-approve"><i class="fa-solid fa-check"></i> ${t('v3.bridge.62e26d21')}</button>
       </div>`;
     msgsEl.appendChild(div);
     // 增量推送：审批面板追加到 WebUI

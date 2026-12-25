@@ -9,7 +9,7 @@
     if (result.cells && result.cells.length > 0) {
       ssEngine.setCells(result.cells);
     }
-    return { ok: true, message: `已导入 ${result.cells?.length || 0} 个单元格`, sheetName: result.sheetName };
+    return { ok: true, message: t('js.12spreadsheetio.e54b2aca', { p0: result.cells?.length || 0 }), sheetName: result.sheetName };
   };
 
   window.spreadsheetExportFile = async function(filePath) {

@@ -267,6 +267,10 @@ class VmFs {
   /** fs:writeFile 语义 */
   async writeFile(filePath, content, options = {}) {
     try {
+      if (typeof options?.expectedContent === "string") {
+        const previous = await this.readFile(filePath);
+        if (!previous?.ok || previous.content !== options.expectedContent || !!previous.bom !== !!options.bom) return {ok:false,error:require("../../shared/i18n.cjs").t("v3.bridge.5356c4dc")};
+      }
       const { buf, encoding, eol } = await this._encodeForWrite(filePath, content, options);
       await this.writeBuffer(filePath, buf);
       return { ok: true, encoding, eol };
@@ -280,6 +284,11 @@ class VmFs {
     try {
       const vm = this.strictPath(filePath, {forWrite:true});
       await this.exec(`mkdir -p ${shellQuote(path.posix.dirname(vm))}`, 20000);
+      if (options?.exclusive) {
+        const {buf,encoding,eol}=await this._encodeForWrite(filePath,content||"",options);
+        await (await this.sftp()).writeFile(vm,buf,{flag:"wx"});
+        return {ok:true, encoding, eol};
+      }
       return await this.writeFile(filePath, content || '', options);
     } catch (e) {
       return { ok: false, error: '虚拟机文件创建失败: ' + e.message };
@@ -345,8 +354,9 @@ class VmFs {
     } catch (e) { return { ok: false, error: '虚拟机删除失败: ' + e.message }; }
   }
 
-  async moveFile(src, dest) {
+  async moveFile(src, dest, options = {}) {
     try {
+      if (options.exclusive && await this.exists(dest)) return {ok:false,error:require("../../shared/i18n.cjs").t("v3.code.exists")};
       const dst = this.resolveVmPath(dest, { forWrite: true });
       if (!dst.ok) throw new Error(dst.error);
       const srcVm = this.strictPath(src);

@@ -34,9 +34,9 @@
       if (!dataModeSelect) return;
       const v = dataModeSelect.value;
       const hints = {
-        isolated: '每次启动都是全新的浏览器，不保留 cookies/登录态。适合隐私优先或一次性任务。',
-        persistent: '登录一次长期保留：cookies/localStorage 存入 Agent 专用目录（与系统浏览器完全隔离），跨会话生效。',
-        'profile-copy': '首次使用时把系统浏览器的用户数据复制为独立副本，自带已有登录态。需先完全退出源浏览器；部分站点可能需要重新登录一次。'
+        isolated: t('js.09playwrightsettings.ac4bba91'),
+        persistent: t('js.09playwrightsettings.ffa65a18'),
+        'profile-copy': t('js.09playwrightsettings.e7d578cc')
       };
       if (dataModeHint) dataModeHint.textContent = hints[v] || '';
       if (sourceRow) sourceRow.style.display = v === 'profile-copy' ? '' : 'none';
@@ -54,19 +54,19 @@
       copyBtn.addEventListener('click', async () => {
         const sourceSel = document.getElementById('setting-pw-profile-source');
         const src = sourceSel ? sourceSel.value : 'chrome';
-        if (copyStatus) { copyStatus.textContent = '复制中…（可在弹窗查看进度）'; copyStatus.style.color = 'var(--text-secondary)'; }
+        if (copyStatus) { copyStatus.textContent = t('js.09playwrightsettings.b39d651a'); copyStatus.style.color = 'var(--text-secondary)'; }
         copyBtn.disabled = true;
         try {
           const r = await window.api.pwCopyProfile(src);
           if (r && r.ok) {
             if (copyStatus) {
-              copyStatus.textContent = `✅ 已复制 ${r.files} 个文件（${(r.bytes / 1048576).toFixed(1)} MB）到专用目录`;
+              copyStatus.textContent = t('js.09playwrightsettings.34613f98', { p0: r.files, p1: (r.bytes / 1048576).toFixed(1) });
               copyStatus.style.color = 'var(--success, #4caf50)';
             }
           } else if (r && r.canceled) {
-            if (copyStatus) copyStatus.textContent = '已取消';
+            if (copyStatus) copyStatus.textContent = t('panel.quantEvent.qeCancelled');
           } else {
-            if (copyStatus) { copyStatus.textContent = '❌ ' + ((r && r.error) || '复制失败'); copyStatus.style.color = 'var(--danger, #f44336)'; }
+            if (copyStatus) { copyStatus.textContent = '❌ ' + ((r && r.error) || t('ui.chat.copyFailed')); copyStatus.style.color = 'var(--danger, #f44336)'; }
           }
         } catch (e) {
           if (copyStatus) { copyStatus.textContent = '❌ ' + e.message; copyStatus.style.color = 'var(--danger, #f44336)'; }
@@ -104,7 +104,7 @@
     if (searchBtn) {
       searchBtn.addEventListener('click', async () => {
         if (detectedEl) {
-          detectedEl.innerHTML = '<span style="color:var(--text-tertiary)">搜索中...</span>';
+          detectedEl.innerHTML = t('js.09playwrightsettings.93f3d7b0');
         }
         const result = await window.api.pwSearchBrowsers();
         if (result.ok && result.browsers && result.browsers.length > 0) {
@@ -112,7 +112,7 @@
             `<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--border)"><span>${b.name}</span><code style="font-size:11px;color:var(--accent)">${b.path}</code></div>`
           ).join('');
         } else {
-          detectedEl.innerHTML = '<span style="color:var(--danger)">未检测到已安装的浏览器</span>';
+          detectedEl.innerHTML = t('js.09playwrightsettings.587c095c');
         }
       });
     }
@@ -121,7 +121,7 @@
     if (testBtn) {
       testBtn.addEventListener('click', async () => {
         if (testResultEl) {
-          testResultEl.textContent = '测试中...';
+          testResultEl.textContent = t('js.09playwrightsettings.f43705cb');
           testResultEl.style.color = 'var(--text-secondary)';
         }
         const testSettings = {
@@ -145,10 +145,10 @@
         const result = await window.api.pwTestLaunch(testSettings);
         if (testResultEl) {
           if (result.ok) {
-            testResultEl.textContent = '✅ ' + (result.message || '测试成功');
+            testResultEl.textContent = '✅ ' + (result.message || t('v3.bridge.94b6e63d'));
             testResultEl.style.color = 'var(--success, #4caf50)';
           } else {
-            testResultEl.textContent = '❌ ' + (result.error || '测试失败');
+            testResultEl.textContent = '❌ ' + (result.error || t('js.09playwrightsettings.4184cd88'));
             testResultEl.style.color = 'var(--danger, #f44336)';
           }
         }
@@ -172,7 +172,7 @@
         // Close existing browser so next launch uses new settings
         await window.api.pwCloseBrowser();
         if (testResultEl) {
-          testResultEl.textContent = '✅ ' + (typeof i18nGetLanguage === 'function' && i18nGetLanguage() !== 'zh-CN' ? 'Settings saved' : '设置已保存');
+          testResultEl.textContent = '✅ ' + (typeof i18nGetLanguage === 'function' && i18nGetLanguage() !== 'zh-CN' ? 'Settings saved' : t('v3.bridge.cb84a961'));
           testResultEl.style.color = 'var(--success, #4caf50)';
         }
       });

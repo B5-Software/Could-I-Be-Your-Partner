@@ -15,12 +15,12 @@
     row.style.cssText = 'display:grid;grid-template-columns:1.6fr 0.9fr 0.9fr 0.9fr 0.9fr 0.7fr auto;gap:6px;align-items:center';
     row.innerHTML = `
       <input type="text" class="budget-model-id" value="${esc(modelId)}" placeholder="model-id">
-      <input type="number" class="budget-input-perm" value="${inputPerM ?? ''}" placeholder="0.00" step="0.0001" min="0" title="每 1M token 输入价格 (USD)">
-      <input type="number" class="budget-cacheread-perm" value="${cacheReadPerM ?? ''}" placeholder="0.00" step="0.0001" min="0" title="每 1M token 缓存读取价格 (USD)">
-      <input type="number" class="budget-output-perm" value="${outputPerM ?? ''}" placeholder="0.00" step="0.0001" min="0" title="每 1M token 输出价格 (USD)">
-      <input type="number" class="budget-cachewrite-perm" value="${cacheWritePerM ?? ''}" placeholder="0.00" step="0.0001" min="0" title="每 1M token 缓存写入价格 (USD)">
-      <input type="checkbox" class="budget-has-cache-write" ${hasCacheWrite ? 'checked' : ''} title="该模型支持缓存写入计费" style="justify-self:center">
-      <button class="btn-icon" title="删除"><i class="fa-solid fa-trash-can"></i></button>
+      <input type="number" class="budget-input-perm" value="${inputPerM ?? ''}" placeholder="0.00" step="0.0001" min="0" title="${t('js.11budgetpricing.7757f757')} 1M token ${t('js.11budgetpricing.f0215ebf')} (USD)">
+      <input type="number" class="budget-cacheread-perm" value="${cacheReadPerM ?? ''}" placeholder="0.00" step="0.0001" min="0" title="${t('js.11budgetpricing.7757f757')} 1M token ${t('js.11budgetpricing.38fc1989')} (USD)">
+      <input type="number" class="budget-output-perm" value="${outputPerM ?? ''}" placeholder="0.00" step="0.0001" min="0" title="${t('js.11budgetpricing.7757f757')} 1M token ${t('js.11budgetpricing.f23ba5f8')} (USD)">
+      <input type="number" class="budget-cachewrite-perm" value="${cacheWritePerM ?? ''}" placeholder="0.00" step="0.0001" min="0" title="${t('js.11budgetpricing.7757f757')} 1M token ${t('js.11budgetpricing.8b1130bf')} (USD)">
+      <input type="checkbox" class="budget-has-cache-write" ${hasCacheWrite ? 'checked' : ''} title="${t('js.11budgetpricing.5eaa9064')}" style="justify-self:center">
+      <button class="btn-icon" title="${t('ui.mcp.remove')}"><i class="fa-solid fa-trash-can"></i></button>
     `;
     // 当模型 ID 改变且未手动勾选过 CW 时，根据模型名自动推断
     const idEl = row.querySelector('.budget-model-id');

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 
 module.exports = function registerSerialIpc({ ipcMain }) {
   // ---- Serial Port Agent Tools ----
@@ -18,7 +19,7 @@ module.exports = function registerSerialIpc({ ipcMain }) {
   ipcMain.handle('serial:openPort', async (_, portPath, options) => {
     try {
       if (agentSerialPorts.has(portPath)) {
-        return { ok: false, error: `串口 ${portPath} 已打开` };
+        return { ok: false, error: _t('main.ipc.serial.alreadyOpen', { port: portPath }) };
       }
       const { SerialPort } = require('serialport');
       const opts = {
@@ -41,7 +42,7 @@ module.exports = function registerSerialIpc({ ipcMain }) {
         port.once('open', () =>
           resolve({
             ok: true,
-            message: `串口 ${portPath} 已打开 (${opts.baudRate}bps)`,
+            message: _t('main.ipc.serial.opened', { port: portPath, baud: opts.baudRate }),
           }),
         );
         port.once('error', (e) => {
@@ -57,7 +58,7 @@ module.exports = function registerSerialIpc({ ipcMain }) {
   ipcMain.handle('serial:writePort', async (_, portPath, data, encoding) => {
     try {
       const entry = agentSerialPorts.get(portPath);
-      if (!entry) return { ok: false, error: `串口 ${portPath} 未打开` };
+      if (!entry) return { ok: false, error: _t('main.ipc.serial.notOpen', { port: portPath }) };
       const enc = encoding || 'utf8';
       const buf = Buffer.from(data, enc);
       return new Promise((resolve) => {
@@ -77,7 +78,7 @@ module.exports = function registerSerialIpc({ ipcMain }) {
   ipcMain.handle('serial:readPort', async (_, portPath, timeout, encoding) => {
     try {
       const entry = agentSerialPorts.get(portPath);
-      if (!entry) return { ok: false, error: `串口 ${portPath} 未打开` };
+      if (!entry) return { ok: false, error: _t('main.ipc.serial.notOpen', { port: portPath }) };
       const ms = timeout || 1000;
       // Wait for data up to timeout
       if (!entry.buffer) {
@@ -108,12 +109,12 @@ module.exports = function registerSerialIpc({ ipcMain }) {
   ipcMain.handle('serial:closePort', async (_, portPath) => {
     try {
       const entry = agentSerialPorts.get(portPath);
-      if (!entry) return { ok: false, error: `串口 ${portPath} 未打开` };
+      if (!entry) return { ok: false, error: _t('main.ipc.serial.notOpen', { port: portPath }) };
       return new Promise((resolve) => {
         entry.port.close((err) => {
           agentSerialPorts.delete(portPath);
           if (err) return resolve({ ok: false, error: err.message });
-          resolve({ ok: true, message: `串口 ${portPath} 已关闭` });
+          resolve({ ok: true, message: _t('main.ipc.serial.closed', { port: portPath }) });
         });
       });
     } catch (e) {
@@ -124,7 +125,7 @@ module.exports = function registerSerialIpc({ ipcMain }) {
   ipcMain.handle('serial:setSignals', async (_, portPath, signals) => {
     try {
       const entry = agentSerialPorts.get(portPath);
-      if (!entry) return { ok: false, error: `串口 ${portPath} 未打开` };
+      if (!entry) return { ok: false, error: _t('main.ipc.serial.notOpen', { port: portPath }) };
       return new Promise((resolve) => {
         entry.port.set(signals, (err) => {
           if (err) return resolve({ ok: false, error: err.message });

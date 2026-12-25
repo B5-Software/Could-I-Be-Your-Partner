@@ -4,21 +4,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { LineEditor } = require('./editor');
-const { getLanguage } = require('./text');
-const logLabels = require('../shared/logs-labels.json');
-const appDataLabels = require('../shared/app-data-labels.json');
+const { t } = require('./text');
 
-function langKey() {
-  const lang = getLanguage();
-  return lang.startsWith('de') ? 'de' : lang.startsWith('en') ? 'en' : 'zh';
-}
-
-function fmt(dict, key, params) {
-  let out = dict[langKey()]?.[key] || dict.zh[key] || key;
-  if (params) {
-    for (const [k, v] of Object.entries(params)) out = out.replaceAll(`{${k}}`, String(v));
-  }
-  return out;
+function fmt(domain, key, params) {
+  const fullKey = 'panel.' + domain + '.' + key;
+  const val = t(fullKey, params);
+  return val !== fullKey ? val : key;
 }
 
 function formatBytes(bytes) {
@@ -44,7 +35,7 @@ class SystemPanels {
   }
 
   async openLogs() {
-    const tl = (k, p) => fmt(logLabels, k, p);
+    const tl = (k, p) => fmt('logs', k, p);
     const st = await this._request('logs:request', 'status');
     const cfg = st.config || {};
     const statusText = !cfg.enabled
@@ -69,7 +60,7 @@ class SystemPanels {
         { label: tl('export'), value: 'export' },
         { label: tl('clear'), value: 'clear' },
         { label: tl('save') + ' (/config logs)', value: 'config' },
-        { label: fmt(appDataLabels, 'cancel'), value: 'close' },
+        { label: fmt('appData', 'cancel'), value: 'close' },
       ],
       onChoose: async (value) => {
         if (value === 'close') return;
@@ -96,7 +87,7 @@ class SystemPanels {
   }
 
   async openLogViewer() {
-    const tl = (k, p) => fmt(logLabels, k, p);
+    const tl = (k, p) => fmt('logs', k, p);
     const res = await this._request('logs:request', 'tail', { lines: 120 });
     const lines = Array.isArray(res.lines) ? res.lines : [];
     this.app.state.modal = {
@@ -107,7 +98,7 @@ class SystemPanels {
       selected: 0,
       options: [
         { label: tl('refresh'), value: 'refresh' },
-        { label: fmt(appDataLabels, 'cancel'), value: 'back' },
+        { label: fmt('appData', 'cancel'), value: 'back' },
       ],
       onChoose: async (value) => {
         if (value === 'refresh') await this.openLogViewer();
@@ -117,7 +108,7 @@ class SystemPanels {
   }
 
   async exportLogs() {
-    const tl = (k, p) => fmt(logLabels, k, p);
+    const tl = (k, p) => fmt('logs', k, p);
     const res = await this._request('logs:request', 'export', { mode: 'download' });
     if (res.canceled) return;
     let outPath = res.savedPath || '';
@@ -131,7 +122,7 @@ class SystemPanels {
   }
 
   async openAppData() {
-    const ta = (k, p) => fmt(appDataLabels, k, p);
+    const ta = (k, p) => fmt('appData', k, p);
     const snap = await this._request('appdata:request', 'inspect');
     const sorted = [...(snap.categories || [])].sort((a, b) => b.bytes - a.bytes);
     const total = Math.max(1, snap.totalAgentBytes || 0);
@@ -282,7 +273,7 @@ class SystemPanels {
   }
 
   async promptMoveTarget(snap, resetToDefault) {
-    const ta = (k, p) => fmt(appDataLabels, k, p);
+    const ta = (k, p) => fmt('appData', k, p);
     const editor = new LineEditor();
     if (resetToDefault) editor.setValue(snap.defaultUserDataDir);
     this.app.state.modal = {
@@ -313,7 +304,7 @@ class SystemPanels {
   }
 
   async promptWorkspaceMoveTarget(snap, resetToDefault) {
-    const ta = (k, p) => fmt(appDataLabels, k, p);
+    const ta = (k, p) => fmt('appData', k, p);
     const editor = new LineEditor();
     if (resetToDefault) editor.setValue(snap.defaultWorkspacesDir || snap.workspacesDir);
     this.app.state.modal = {

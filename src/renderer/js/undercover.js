@@ -131,13 +131,13 @@ ${roleHint}
     players.forEach((p, i) => {
       const item = document.createElement('div');
       item.className = `uc-player-item${!p.alive ? ' eliminated' : ''}`;
-      const youLabel = t('game.common.you', '你');
+      const youLabel = t('game.common.you');
       const initial = p.isUser ? youLabel : p.name[0];
       let badge = '';
       if (!p.alive && gameOver) {
-        badge = `<span class="uc-player-badge ${p.isUndercover ? 'undercover' : 'civilian'}">${p.isUndercover ? t('game.undercover.undercover', '卧底') : t('game.undercover.civilian', '平民')}</span>`;
+        badge = `<span class="uc-player-badge ${p.isUndercover ? 'undercover' : 'civilian'}">${p.isUndercover ? t('game.undercover.undercover') : t('game.undercover.civilian')}</span>`;
       } else if (!p.alive) {
-        badge = `<span class="uc-player-badge">${t('game.undercover.eliminated', '已淘汰')}</span>`;
+        badge = `<span class="uc-player-badge">${t('game.undercover.eliminated')}</span>`;
       }
       item.innerHTML = `
         <div class="uc-player-avatar">${escapeHtml(initial)}</div>
@@ -152,12 +152,12 @@ ${roleHint}
     const list = $('desc-list');
     const entry = document.createElement('div');
     entry.className = `uc-desc-entry${isNewRound ? ' new-round' : ''}`;
-    const youLabel = t('game.common.you', '你');
+    const youLabel = t('game.common.you');
     const initial = isUser ? youLabel : name[0];
     entry.innerHTML = `
       <div class="uc-desc-avatar">${escapeHtml(initial)}</div>
       <div class="uc-desc-body">
-        <div class="uc-desc-name">${isUser ? escapeHtml(youLabel) : escapeHtml(name)} <span class="uc-desc-round-label">${escapeHtml(t('game.common.roundN', '第 {round} 轮', { round }))}</span></div>
+        <div class="uc-desc-name">${isUser ? escapeHtml(youLabel) : escapeHtml(name)} <span class="uc-desc-round-label">${escapeHtml(t('game.common.roundN', { round }))}</span></div>
         <div class="uc-desc-text">${escapeHtml(text)}</div>
       </div>`;
     list.appendChild(entry);
@@ -187,7 +187,7 @@ ${roleHint}
     const el = document.createElement('div');
     el.className = 'uc-thinking';
     el.id = 'thinking-indicator';
-    el.innerHTML = `<div class="uc-thinking-dots"><span></span><span></span><span></span></div> ${escapeHtml(t('game.common.thinking', '{name} 正在思考...', { name }))}`;
+    el.innerHTML = `<div class="uc-thinking-dots"><span></span><span></span><span></span></div> ${escapeHtml(t('game.common.thinking', { name }))}`;
     list.appendChild(el);
     el.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }
@@ -241,7 +241,7 @@ ${roleHint}
   function showGameOverResult(message, isUndercoverWin) {
     gameOver = true;
     if (window.gameAPI?.reportResult) {
-      window.gameAPI.reportResult(t('game.undercover.reportResult', '谁是卧底结束：{message}（{winner}）', { message, winner: isUndercoverWin ? t('game.undercover.undercoverWin', '卧底获胜') : t('game.undercover.civilianWin', '平民获胜') }));
+      window.gameAPI.reportResult(t('game.undercover.reportResult', { message, winner: isUndercoverWin ? t('game.undercover.undercoverWin') : t('game.undercover.civilianWin') }));
     }
     setDescInputVisible(false);
     setVoteAreaVisible(false);
@@ -249,15 +249,15 @@ ${roleHint}
     const overlay = $('status-overlay');
     overlay.classList.remove('hidden');
     $('status-content').innerHTML = `
-      <h2>${escapeHtml(isUndercoverWin ? t('game.undercover.undercoverVictory', '卧底胜利') : t('game.undercover.civilianVictory', '平民胜利'))}！</h2>
+      <h2>${escapeHtml(isUndercoverWin ? t('game.undercover.undercoverVictory') : t('game.undercover.civilianVictory'))}！</h2>
       <p>${escapeHtml(message)}</p>
       <div class="uc-word-reveal">
-        ${escapeHtml(t('game.undercover.civilianWord', '平民词'))}：<strong>${escapeHtml(wordPair[0])}</strong> &nbsp;|&nbsp; ${escapeHtml(t('game.undercover.undercoverWord', '卧底词'))}：<strong>${escapeHtml(wordPair[1])}</strong>
+        ${escapeHtml(t('game.undercover.civilianWord'))}：<strong>${escapeHtml(wordPair[0])}</strong> &nbsp;|&nbsp; ${escapeHtml(t('game.undercover.undercoverWord'))}：<strong>${escapeHtml(wordPair[1])}</strong>
       </div>
-      <p>${escapeHtml(t('game.undercover.totalRounds', '共进行了 {round} 轮', { round }))}</p>
+      <p>${escapeHtml(t('game.undercover.totalRounds', { round }))}</p>
       <div>
-        <button onclick="location.reload()">${escapeHtml(t('game.common.playAgain', '再来一局'))}</button>
-        <button onclick="window.close()">${escapeHtml(t('game.common.close', '关闭'))}</button>
+        <button onclick="location.reload()">${escapeHtml(t('game.common.playAgain'))}</button>
+        <button onclick="window.close()">${escapeHtml(t('game.common.close'))}</button>
       </div>`;
   }
 
@@ -272,7 +272,7 @@ ${roleHint}
     return new Promise((resolve) => {
       userInputResolve = resolve;
       setDescInputVisible(true);
-      $('desc-hint').textContent = t('game.undercover.descHint', '轮到你描述你的词语了（不能直接说出词语）');
+      $('desc-hint').textContent = t('game.undercover.descHint');
     });
   }
 
@@ -286,12 +286,12 @@ ${roleHint}
   // ---- Game Loop ----
   async function gameLoop() {
     const maxRounds = 8;
-    const youLabel = t('game.common.you', '你');
+    const youLabel = t('game.common.you');
 
     while (!gameOver && round < maxRounds) {
       round++;
       $('round-num').textContent = round;
-      $('phase-info').textContent = t('game.undercover.phaseDescribe', '描述阶段');
+      $('phase-info').textContent = t('game.undercover.phaseDescribe');
 
       const alive = players.filter(p => p.alive);
       if (alive.length <= 2) break;
@@ -309,7 +309,7 @@ ${roleHint}
           showThinking(p.name);
           desc = await aiDescribe(p);
           removeThinking();
-          desc = desc || t('game.undercover.silent', '(沉默)');
+          desc = desc || t('game.undercover.silent');
           // Clean up: take first line only
           desc = desc.split('\n')[0].trim();
         }
@@ -324,7 +324,7 @@ ${roleHint}
       setDescInputVisible(false);
 
       // ---- Voting Phase ----
-      $('phase-info').textContent = t('game.undercover.phaseVote', '投票阶段');
+      $('phase-info').textContent = t('game.undercover.phaseVote');
       await delay(500);
 
       const aliveForVote = players.filter(p => p.alive);
@@ -341,7 +341,7 @@ ${roleHint}
           removeThinking();
         }
         votes[votedName] = (votes[votedName] || 0) + 1;
-        addVoteEntry(`<strong>${escapeHtml(p.isUser ? youLabel : p.name)}</strong> ${escapeHtml(t('game.undercover.voted', '投了'))} <strong>${escapeHtml(votedName)}</strong>`);
+        addVoteEntry(`<strong>${escapeHtml(p.isUser ? youLabel : p.name)}</strong> ${escapeHtml(t('game.undercover.voted'))} <strong>${escapeHtml(votedName)}</strong>`);
         await delay(200);
       }
 
@@ -356,13 +356,13 @@ ${roleHint}
         if (elimPlayer) {
           elimPlayer.alive = false;
           addVoteResult(
-            t('game.undercover.eliminatedMsg', '{name} 被淘汰！（{role}）', { name: elimPlayer.isUser ? youLabel : elimPlayer.name, role: elimPlayer.isUndercover ? t('game.undercover.undercover', '卧底') : t('game.undercover.civilian', '平民') }),
+            t('game.undercover.eliminatedMsg', { name: elimPlayer.isUser ? youLabel : elimPlayer.name, role: elimPlayer.isUndercover ? t('game.undercover.undercover') : t('game.undercover.civilian') }),
             true
           );
           renderPlayers();
 
           if (elimPlayer.isUndercover) {
-            showGameOverResult(t('game.undercover.undercoverFound', '卧底「{name}」被成功找出！', { name: elimPlayer.isUser ? youLabel : elimPlayer.name }), false);
+            showGameOverResult(t('game.undercover.undercoverFound', { name: elimPlayer.isUser ? youLabel : elimPlayer.name }), false);
             return;
           }
         }
@@ -373,11 +373,11 @@ ${roleHint}
       const undercoverAlive = aliveNow.some(p => p.isUndercover);
       if (aliveNow.length <= 2 && undercoverAlive) {
         const uc = aliveNow.find(p => p.isUndercover);
-        showGameOverResult(t('game.undercover.undercoverHidden', '卧底{name}成功隐藏到最后！', { name: uc.isUser ? t('game.undercover.youParens', '（你）') : '「' + uc.name + '」' }), true);
+        showGameOverResult(t('game.undercover.undercoverHidden', { name: uc.isUser ? t('game.undercover.youParens') : '「' + uc.name + '」' }), true);
         return;
       }
       if (!undercoverAlive) {
-        showGameOverResult(t('game.undercover.allUndercoverFound', '所有卧底已被找出！'), false);
+        showGameOverResult(t('game.undercover.allUndercoverFound'), false);
         return;
       }
 
@@ -388,9 +388,9 @@ ${roleHint}
     if (!gameOver) {
       const uc = players.find(p => p.isUndercover && p.alive);
       if (uc) {
-        showGameOverResult(t('game.undercover.maxRoundsUndercoverAlive', '达到最大回合数，卧底{name}存活到最后！', { name: uc.isUser ? t('game.undercover.youParens', '（你）') : '「' + uc.name + '」' }), true);
+        showGameOverResult(t('game.undercover.maxRoundsUndercoverAlive', { name: uc.isUser ? t('game.undercover.youParens') : '「' + uc.name + '」' }), true);
       } else {
-        showGameOverResult(t('game.undercover.maxRoundsCivilianWin', '达到最大回合数，平民获胜！'), false);
+        showGameOverResult(t('game.undercover.maxRoundsCivilianWin'), false);
       }
     }
   }
@@ -430,7 +430,7 @@ ${roleHint}
     // Build players
     players = [];
     players.push({
-      name: t('game.common.you', '你'),
+      name: t('game.common.you'),
       isUser: true,
       alive: true,
       word: userIsUndercover ? wordPair[1] : wordPair[0],

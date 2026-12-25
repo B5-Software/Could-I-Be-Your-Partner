@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-import labels from '../../shared/wallet-browser-labels.json';
+import { panelGetter } from './i18n';
 import { walletStatus } from './wallet-panel';
 
 type Options = {
@@ -30,10 +30,10 @@ export class WalletBrowserPanel {
 
   open(): void {
     const language = this.options.language();
-    const t = labels[language.startsWith('en') ? 'en' : language.startsWith('de') ? 'de' : 'zh-CN'];
+    const t = panelGetter('walletBrowser', language);
     const d = this.options.dialog(
-      t.wbTitle,
-      `<p class="wallet-private-hint">${esc(t.wbHint)}</p><section data-browser-panel aria-busy="true"></section><p role="alert" hidden></p>`,
+      t('wbTitle'),
+      `<p class="wallet-private-hint">${esc(t('wbHint'))}</p><section data-browser-panel aria-busy="true"></section><p role="alert" hidden></p>`,
     );
     const panel = d.querySelector<HTMLElement>('[data-browser-panel]')!;
     const alert = d.querySelector<HTMLElement>('[role=alert]')!;
@@ -53,7 +53,7 @@ export class WalletBrowserPanel {
       `<button type="button"${['start', 'confirm', 'copy'].includes(action) ? ' class="quant-primary"' : ''} data-browser-action="${action}" data-id="${esc(id)}">${esc(name)}</button>`;
     const time = (value: number) => new Date(value).toLocaleTimeString(language);
     const identity = (v: Identity) =>
-      `<strong>${esc(v.name)}</strong><p>${esc(t.wbOrigin)} <code>${esc(v.origin)}</code></p><p>${esc(t.wbFingerprint)} <code>${esc(v.fingerprint)}</code></p>`;
+      `<strong>${esc(v.name)}</strong><p>${esc(t('wbOrigin'))} <code>${esc(v.origin)}</code></p><p>${esc(t('wbFingerprint'))} <code>${esc(v.fingerprint)}</code></p>`;
     const render = () => {
       if (!status || !d.open) return;
       const active = status.state === 'listening';
@@ -69,32 +69,32 @@ export class WalletBrowserPanel {
       last = view;
       panel.innerHTML = `
         <section class="wallet-browser-state">
-          <strong role="status">${esc(active ? t.wbRunning : t.wbStopped)}</strong>
-          <p>${esc(t.wbEnable)}</p>
-          ${status.fingerprint ? `<p>${esc(t.wbFingerprint)} <code>${esc(status.fingerprint)}</code></p>` : ''}
+          <strong role="status">${esc(active ? t('wbRunning') : t('wbStopped'))}</strong>
+          <p>${esc(t('wbEnable'))}</p>
+          ${status.fingerprint ? `<p>${esc(t('wbFingerprint'))} <code>${esc(status.fingerprint)}</code></p>` : ''}
           <footer>
-            ${active || status.enabled || retryStop ? button('stop', retryStop ? t.wbRetryStop : t.wbStop) : ''}
-            ${!active && !retryStop ? button('start', t.wbStart) : ''}
-            ${active ? button('pair', t.wbPair) : ''}
+            ${active || status.enabled || retryStop ? button('stop', retryStop ? t('wbRetryStop') : t('wbStop')) : ''}
+            ${!active && !retryStop ? button('start', t('wbStart')) : ''}
+            ${active ? button('pair', t('wbPair')) : ''}
           </footer>
         </section>
-        ${offer ? `<section class="wallet-browser-offer"><label>${esc(t.wbAddress)}<textarea readonly rows="3" data-pair-uri></textarea></label><p>${esc(t.wbPairHint)} ${esc(t.wbExpires)} ${esc(time(offer.expiresAt))}</p><footer>${button('copy', t.wbCopy)}</footer></section>` : ''}
-        ${status.pending.length ? `<h4>${esc(t.wbPending)}</h4>` : ''}
+        ${offer ? `<section class="wallet-browser-offer"><label>${esc(t('wbAddress'))}<textarea readonly rows="3" data-pair-uri></textarea></label><p>${esc(t('wbPairHint'))} ${esc(t('wbExpires'))} ${esc(time(offer.expiresAt))}</p><footer>${button('copy', t('wbCopy'))}</footer></section>` : ''}
+        ${status.pending.length ? `<h4>${esc(t('wbPending'))}</h4>` : ''}
         <div class="wallet-network-list">${status.pending
           .map(
             (p) =>
-              `<article>${identity(p)}<small>${esc(t.wbExpires)} ${esc(time(p.expiresAt))}</small>${review?.digest === p.digest ? `<p class="wallet-warning">${esc(t.wbReviewHint)}</p>` : ''}<footer>${button('deny', t.wbReject, p.id)}${review?.digest === p.digest ? button('confirm', t.wbConfirm, p.id) : button('review', t.wbReview, p.id)}</footer></article>`,
+              `<article>${identity(p)}<small>${esc(t('wbExpires'))} ${esc(time(p.expiresAt))}</small>${review?.digest === p.digest ? `<p class="wallet-warning">${esc(t('wbReviewHint'))}</p>` : ''}<footer>${button('deny', t('wbReject'), p.id)}${review?.digest === p.digest ? button('confirm', t('wbConfirm'), p.id) : button('review', t('wbReview'), p.id)}</footer></article>`,
           )
           .join('')}</div>
-        <h4>${esc(t.wbClients)}</h4>
+        <h4>${esc(t('wbClients'))}</h4>
         <div class="wallet-network-list">${status.clients
           .map(
             (c) =>
-              `<article>${identity(c)}${c.revoked ? `<small>${esc(t.wbRevoked)}</small>` : ''}<footer>${!c.revoked || c.revocationPending ? button('revoke', c.revocationPending ? t.wbRetryRevoke : t.wbRevoke, c.id) : ''}</footer></article>`,
+              `<article>${identity(c)}${c.revoked ? `<small>${esc(t('wbRevoked'))}</small>` : ''}<footer>${!c.revoked || c.revocationPending ? button('revoke', c.revocationPending ? t('wbRetryRevoke') : t('wbRevoke'), c.id) : ''}</footer></article>`,
           )
           .join('')}</div>
-        ${!status.clients.length ? `<p>${esc(t.wbNone)}</p>` : ''}
-        <footer>${button('refresh', t.wbRefresh)}</footer>`;
+        ${!status.clients.length ? `<p>${esc(t('wbNone'))}</p>` : ''}
+        <footer>${button('refresh', t('wbRefresh'))}</footer>`;
       if (offer) panel.querySelector<HTMLTextAreaElement>('[data-pair-uri]')!.value = offer.uri;
       if (focused?.browserAction)
         [...panel.querySelectorAll<HTMLButtonElement>('button')]
@@ -115,7 +115,7 @@ export class WalletBrowserPanel {
         if (status.error || cleared) report(status.error || '');
       } catch (e) {
         report(e instanceof Error ? e.message : String(e));
-        if (!status && d.open) panel.innerHTML = button('refresh', t.wbRefresh);
+        if (!status && d.open) panel.innerHTML = button('refresh', t('wbRefresh'));
       } finally {
         fetching = false;
         panel.setAttribute('aria-busy', 'false');
@@ -136,10 +136,10 @@ export class WalletBrowserPanel {
       if (action === 'copy' && offer && offer.expiresAt > Date.now()) {
         try {
           await navigator.clipboard.writeText(offer.uri);
-          target.textContent = t.wbCopied;
+          target.textContent = t('wbCopied');
         } catch {
           panel.querySelector<HTMLTextAreaElement>('[data-pair-uri]')?.select();
-          report(t.wbClipboard);
+          report(t('wbClipboard'));
         }
         return;
       }

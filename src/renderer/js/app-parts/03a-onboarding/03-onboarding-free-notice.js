@@ -1,7 +1,7 @@
   function updateObFreeNotice() {
     const model = obModels.find((entry) => entry.id === obConfig().model);
     document.getElementById('ob-model-detail').textContent = model
-      ? `${model.id}${model.contextLength ? ' · ' + Math.round(model.contextLength / 1000) + (model.free ? 'K 渠道上下文上限' : 'K 上下文') : ''}${model.vision ? ' · 视觉输入' : ''}` : '';
+      ? `${model.id}${model.contextLength ? ' · ' + Math.round(model.contextLength / 1000) + (model.free ? t('js.03onboardingfreenotice.f286ed37') : t('js.03onboardingfreenotice.cf0a4285')) : ''}${model.vision ? t('js.03onboardingfreenotice.69bcb248') : ''}` : '';
   }
   for (const id of ['ob-llm-provider', 'ob-llm-zen-key', 'ob-llm-url', 'ob-llm-key']) {
     document.getElementById(id)?.addEventListener('change', () => {
@@ -28,14 +28,14 @@
     const status = document.getElementById('ob-connection-status');
     const generation = obModelsGeneration;
     const config = obConfig();
-    if (!config.model) { status.textContent = '请先选择模型'; return; }
-    button.disabled = true; status.textContent = '正在验证…';
+    if (!config.model) { status.textContent = t('js.03onboardingfreenotice.d662727c'); return; }
+    button.disabled = true; status.textContent = t('js.03onboardingfreenotice.36a20a82');
     try {
       const result = await window.api.llmProbe(config);
       if (generation !== obModelsGeneration || config.model !== obConfig().model) return;
-      status.textContent = result.ok ? '连接成功，可以开始对话' : '连接失败：' + result.error;
+      status.textContent = result.ok ? t('js.03onboardingfreenotice.153de7d3') : t('js.03onboardingfreenotice.eb93205c') + result.error;
       status.dataset.state = result.ok ? 'success' : 'error';
-    } catch (error) { status.textContent = '连接失败：' + error.message; status.dataset.state = 'error'; }
+    } catch (error) { status.textContent = t('js.03onboardingfreenotice.eb93205c') + error.message; status.dataset.state = 'error'; }
     finally { button.disabled = false; }
   });
   async function obPickAvatar(target) {
@@ -45,7 +45,7 @@
       const preview = document.getElementById('ob-' + target + '-avatar-preview');
       const image = document.createElement('img'); image.src = result.dataUrl || result.path; image.alt = '';
       preview.replaceChildren(image); preview.dataset.avatar = result.path || result.dataUrl;
-    } catch (error) { window.showToast('无法选择头像：' + error.message, 'error'); }
+    } catch (error) { window.showToast(t('js.03onboardingfreenotice.06b5aa78') + error.message, 'error'); }
   }
   for (const target of ['ai', 'user']) {
     document.getElementById('ob-btn-' + target + '-avatar')?.addEventListener('click', () => obPickAvatar(target));
@@ -57,18 +57,18 @@
   document.getElementById('ob-btn-finish')?.addEventListener('click', async () => {
     if (obSaving) return;
     const llm = obConfig();
-    if (!llm.model || !llm.apiUrl) { window.showToast('请选择模型并填写 API 地址', 'error'); return; }
+    if (!llm.model || !llm.apiUrl) { window.showToast(t('js.03onboardingfreenotice.b197f6d0'), 'error'); return; }
     obSaving = true;
     const button = document.getElementById('ob-btn-finish'); button.disabled = true;
     try {
       if (llm.provider === 'opencode-zen' || llm.provider === 'chatgpt-codex') {
         const check = await window.api.llmProbe(llm);
-        if (!check.ok) { document.getElementById('ob-connection-status').textContent = '连接失败：' + check.error; document.getElementById('ob-connection-status').dataset.state = 'error'; if (llm.provider === 'opencode-zen') await refreshObModels(); return; }
+        if (!check.ok) { document.getElementById('ob-connection-status').textContent = t('js.03onboardingfreenotice.eb93205c') + check.error; document.getElementById('ob-connection-status').dataset.state = 'error'; if (llm.provider === 'opencode-zen') await refreshObModels(); return; }
       }
       const s = await window.api.getSettings();
       const value = (id) => document.getElementById(id).value.trim();
       const aiPersona = { ...s.aiPersona, name: value('ob-ai-name') || 'Partner', pronouns: value('ob-ai-pronouns') || 'Ta', personality: value('ob-ai-personality'), customPrompt: value('ob-ai-persona'), avatar: document.getElementById('ob-ai-avatar-preview').dataset.avatar || '' };
-      const userProfile = { ...s.userProfile, name: value('ob-user-name') || agent.systemInfo?.username || '用户', avatar: document.getElementById('ob-user-avatar-preview').dataset.avatar || '' };
+      const userProfile = { ...s.userProfile, name: value('ob-user-name') || agent.systemInfo?.username || t('js.03onboardingfreenotice.9ba763ea'), avatar: document.getElementById('ob-user-avatar-preview').dataset.avatar || '' };
       const metadata = obModels.find((model) => model.id === llm.model);
       const pool = Array.isArray(s.llm?.pool) ? s.llm.pool.slice() : [];
       const existing = pool.find((entry) => entry.provider === llm.provider && entry.model === llm.model && entry.apiKey === llm.apiKey);
@@ -82,7 +82,7 @@
       if (typeof updatePersonaDisplay === 'function') updatePersonaDisplay(aiPersona);
       fadeOutHide(document.getElementById('onboarding-modal'));
       try { await window.api.webControlSetAvatars(aiPersona.avatar, userProfile.avatar); } catch { /* optional mirror */ }
-    } catch (error) { window.showToast('保存失败：' + error.message, 'error'); }
+    } catch (error) { window.showToast(t('js.02onboardingwizard.b1216300') + error.message, 'error'); }
     finally { obSaving = false; button.disabled = false; }
   });
   showOnboardingIfNeeded();

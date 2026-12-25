@@ -66,11 +66,11 @@
       importCurrentBtn.onclick = async () => {
         const cur = await readSettings();
         const model = cur?.llm?.model;
-        if (!model) { window.showToast('未检测到当前 LLM 模型', 'warn'); return; }
+        if (!model) { window.showToast(t('js.10budgetsettings.7d1123a2'), 'warn'); return; }
         if (!listEl) return;
         // 去重添加
         const existing = Array.from(listEl.querySelectorAll('.budget-model-id')).map(i => i.value.trim());
-        if (existing.includes(model)) { window.showToast('价格表中已存在该模型', 'info'); return; }
+        if (existing.includes(model)) { window.showToast(t('js.10budgetsettings.42ee7fb4'), 'info'); return; }
         // 默认根据模型名自动推断 hasCacheWrite
         appendBudgetPricingRow(listEl, model, { hasCacheWrite: /claude/i.test(model) });
       };
@@ -81,19 +81,19 @@
         const res = await window.api.usageGetRange('monthly');
         if (!listEl) return;
         const usedModels = Object.keys(res?.models || {});
-        if (usedModels.length === 0) { window.showToast('用量记录中没有模型数据', 'info'); return; }
+        if (usedModels.length === 0) { window.showToast(t('js.10budgetsettings.73fd326c'), 'info'); return; }
         const existing = new Set(Array.from(listEl.querySelectorAll('.budget-model-id')).map(i => i.value.trim()));
         let added = 0;
         for (const m of usedModels) {
           if (!existing.has(m)) { appendBudgetPricingRow(listEl, m, { hasCacheWrite: /claude/i.test(m) }); added++; }
         }
-        window.showToast(added > 0 ? `已导入 ${added} 个模型` : '所有已用模型都已在价格表中', 'success');
+        window.showToast(added > 0 ? t('js.10budgetsettings.8c0152f0', { p0: added }) : t('js.10budgetsettings.abe4720c'), 'success');
       };
     }
     const budgetRefreshBtn = document.getElementById('btn-budget-refresh');
     if (budgetRefreshBtn) budgetRefreshBtn.onclick = async () => {
       await refreshBudgetStatus();
-      window.showToast('预算数据已刷新', 'success');
+      window.showToast(t('js.10budgetsettings.8995c664'), 'success');
     };
     // 自动保存：绑定输入事件
     [dailyCapInput, weeklyCapInput, capInput, actionSel, phEnabled, phStart, phEnd, phInMul, phCrMul, phOutMul, phCwMul,

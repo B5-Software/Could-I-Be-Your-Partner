@@ -4,29 +4,16 @@
  *
  * This file is part of Could I Be Your Partner.
  *
- * 在 Node（无 DOM）里加载渲染层的 i18n 模块与语言包。
- *
- * src/renderer/js/i18n.js 与 i18n/{en,de}.js 是经典脚本：定义函数并挂到
- * window.*，语言包再调用 i18nRegister('en', DICT) 注册。这里用沙箱 + window 桩
- * 载入它们（加载期无 DOM 调用），把需要的函数暴露出来：
- *
- *   - Agent 内核：i18nToolReturn / i18nGetSystemPrompt 等是自由标识符，
- *     由 src/agent/index.js 挂到 globalThis 后自动生效
- *   - TUI 文案：t(key, fallback) —— 中文为源文（回退），en/de 走词典
- *
- * 于是"设置 → 语言"在无头/TUI 下与 GUI 完全一致。
+ * Node-side (headless / agent core) i18n adapter wrapping the canonical flat KV
+ * store (src/shared/i18n.cjs) and dynamic LLM prompt builders
+ * (src/shared/locales/agent-prompts.js).
  */
 
 'use strict';
 
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const shared = require('../shared/i18n.cjs');
+const AGENT_PROMPTS = require('../shared/locales/agent-prompts.js');
 
-const I18N_DIR = path.resolve(__dirname, '../renderer/js/i18n');
-const CORE = path.resolve(__dirname, '../renderer/js/i18n.js');
-
-/** 暴露给外部的 API（与 window.* 上的名字一致） */
 const EXPORTS = [
   't',
   'i18nInit',
@@ -38,82 +25,92 @@ const EXPORTS = [
   'i18nGetToolSchemaDesc',
   'i18nGetCategory',
   'i18nToolReturn',
-  'i18nApplyTextMap',
   'stripThinkingTags',
 ];
 
 let cached = null;
 
+function stripThinkingTags(text) {
+  if (!text || typeof text !== 'string') return text;
+  text = text.replace(
+    /<((?:think|reasoning|reasoning_content|thought|reflection))\b[\s\S]*?<\/\1>/gi,
+    '',
+  );
+  text = text.replace(/<(?:think|reasoning|reasoning_content|thought|reflection)\b[\s\S]*$/gi, '');
+  return text;
+}
+
 function loadI18n() {
   if (cached) return cached;
 
-  const sandbox = {
-    console,
-    setTimeout,
-    clearTimeout,
-    setInterval,
-    clearInterval,
-    // i18nSetLanguage 会写 document.documentElement.lang 并启动 MutationObserver；
-    // 无 DOM 环境给最小桩，让语言切换逻辑完整跑通
-    document: {
-      documentElement: { lang: 'zh-CN', setAttribute() {}, style: {} },
-      head: {},
-      body: {},
-      querySelector: () => null,
-      querySelectorAll: () => [],
-      createElement: () => ({ style: {}, setAttribute() {}, appendChild() {}, remove() {} }),
-      addEventListener() {},
-      removeEventListener() {},
-    },
-    MutationObserver: class {
-      observe() {}
-      disconnect() {}
-      takeRecords() {
-        return [];
-      }
-    },
-    // i18nSetLanguage 会派发自定义事件；Node 19+ 自带这些构造器
-    CustomEvent: globalThis.CustomEvent,
-    Event: globalThis.Event,
-    EventTarget: globalThis.EventTarget,
-    navigator: { language: 'zh-CN' },
-  };
-  sandbox.window = sandbox;
-  sandbox.globalThis = sandbox;
-  // i18nSetLanguage 通过 window.dispatchEvent 广播语言变更
-  sandbox.dispatchEvent = () => true;
-  sandbox.addEventListener = () => {};
-  sandbox.removeEventListener = () => {};
-
-  const run = (file) => {
-    const embedded = typeof CIBYP_I18N_SOURCES === 'undefined' ? null : CIBYP_I18N_SOURCES;
-    const source = embedded?.[path.basename(file)] ?? fs.readFileSync(file, 'utf8');
-    vm.runInNewContext(source, sandbox, { filename: file });
+  const lookup = (key) => {
+    const lang = shared.getLanguage();
+    const dict = shared.LOCALES[lang];
+    if (key && dict && Object.prototype.hasOwnProperty.call(dict, key)) return dict[key];
+    const zh = shared.LOCALES['zh-CN'];
+    if (key && zh && Object.prototype.hasOwnProperty.call(zh, key)) return zh[key];
+    return undefined;
   };
 
-  run(CORE);
-  // 语言包：en / de（zh-CN 是源文，不需要包）
-  for (const name of ['en.js', 'de.js']) {
-    const file = path.join(I18N_DIR, name);
-    if (typeof CIBYP_I18N_SOURCES !== 'undefined' || fs.existsSync(file)) {
-      try {
-        run(file);
-      } catch (error) {
-        console.warn('[i18n] 加载语言包失败:', name, error.message);
+  const api = {
+    t(key, second, third) {
+      return shared.translate(shared.getLanguage(), key, second, third);
+    },
+    i18nInit(lang) {
+      return shared.setLanguage(lang || 'zh-CN');
+    },
+    i18nSetLanguage(lang) {
+      return shared.setLanguage(lang);
+    },
+    i18nGetLanguage() {
+      return shared.getLanguage();
+    },
+    i18nRegister(lang, dict) {
+      const norm = shared.normalizeLanguage(lang);
+      shared.LOCALES[norm] = dict || {};
+    },
+    i18nGetSystemPrompt(mode, fallbackPrompt, params) {
+      const lang = shared.getLanguage();
+      if (lang === 'zh-CN') return fallbackPrompt;
+      const prompts = AGENT_PROMPTS?.[lang];
+      if (prompts && prompts[mode]) {
+        const val = prompts[mode];
+        return typeof val === 'function' ? val(params || {}) : val;
       }
-    }
-  }
+      return fallbackPrompt;
+    },
+    i18nGetToolDesc(toolName, fallbackDesc) {
+      const val = lookup('tool.desc.' + toolName);
+      if (typeof val === 'string' && (shared.getLanguage() !== 'zh-CN' || !fallbackDesc)) {
+        return val;
+      }
+      return fallbackDesc !== undefined ? fallbackDesc : typeof val === 'string' ? val : toolName;
+    },
+    i18nGetToolSchemaDesc(toolName, fallbackDesc) {
+      if (shared.getLanguage() === 'zh-CN') return fallbackDesc;
+      const schema = lookup('agent.toolSchema.' + toolName);
+      if (typeof schema === 'string') return schema;
+      const desc = lookup('tool.desc.' + toolName);
+      if (typeof desc === 'string') return desc;
+      return fallbackDesc;
+    },
+    i18nGetCategory(category, fallback) {
+      if (shared.getLanguage() === 'zh-CN') return fallback || category;
+      const val = lookup('tool.category.' + category);
+      if (typeof val === 'string') return val;
+      return fallback || category;
+    },
+    i18nToolReturn(key, fallback, params) {
+      if (shared.getLanguage() === 'zh-CN' || !key) {
+        return params ? shared.fill(fallback, params) : fallback;
+      }
+      const val = lookup('agent.toolReturn.' + key);
+      const str = typeof val === 'string' ? val : fallback;
+      return params ? shared.fill(str, params) : str;
+    },
+    stripThinkingTags,
+  };
 
-  const api = {};
-  for (const key of EXPORTS) {
-    if (typeof sandbox[key] === 'function') api[key] = sandbox[key];
-  }
-  if (typeof api.t !== 'function') {
-    // 兜底：永不因缺 i18n 而崩溃（保持中文源文）
-    api.t = (key, fallback) => fallback;
-    api.i18nSetLanguage = () => {};
-    api.i18nGetLanguage = () => 'zh-CN';
-  }
   cached = api;
   return api;
 }

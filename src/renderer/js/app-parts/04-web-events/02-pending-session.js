@@ -17,10 +17,10 @@
           .slice(-1)[0];
         const lastUserText = typeof lastUserMsg?.content === 'string'
           ? lastUserMsg.content.slice(0, 200)
-          : '[多模态内容]';
+          : t('js.02pendingsession.f75dbd16');
         return {
           conversationId: ag?.conversationId || session.id,
-          conversationTitle: session.title || ag?.conversationTitle || '未命名对话',
+          conversationTitle: session.title || ag?.conversationTitle || t('ui.archive.unknown'),
           mode: session.mode,
           sessionKey: session.key,
           status: session.status,
@@ -106,7 +106,7 @@
       await ag.init();
       await ag.loadFromHistory(conv);
       wireChatAgent(ag);
-      const target = sessionManager.registerAgent('chat', ag, { id: conv.id, title: conv.title || '未命名对话' });
+      const target = sessionManager.registerAgent('chat', ag, { id: conv.id, title: conv.title || t('ui.archive.unknown') });
       agent = ag;
       activateSession('chat', target.key);
     }
@@ -131,32 +131,32 @@
             <i class="fa-solid fa-clock-rotate-left"></i>
           </div>
           <div>
-            <div style="font-size:16px;font-weight:700;color:var(--text-primary);">上次会话未结束</div>
-            <div style="font-size:12px;color:var(--text-tertiary);margin-top:2px;">中断于 ${savedAtStr}${sessions.length > 1 ? ` · ${sessions.length} 个会话` : ''}</div>
+            <div style="font-size:16px;font-weight:700;color:var(--text-primary);">${t('js.02pendingsession.a469d47a')}</div>
+            <div style="font-size:12px;color:var(--text-tertiary);margin-top:2px;">${t('js.02pendingsession.4113e745')} ${savedAtStr}${sessions.length > 1 ? t('js.02pendingsession.e721db91', { p0: sessions.length }) : ''}</div>
           </div>
         </div>
         <div style="padding:20px 24px;">
-          <div style="font-size:13px;color:var(--text-secondary);margin-bottom:14px;">检测到上次 App 异常关闭时正在执行的会话尚未保存。是否继续该会话？</div>
+          <div style="font-size:13px;color:var(--text-secondary);margin-bottom:14px;">${t('js.02pendingsession.40b584e8')} App ${t('js.02pendingsession.2e1cd1d5')}</div>
           <div style="background:var(--bg-secondary);border:1px solid var(--border);border-radius:10px;padding:12px 14px;font-size:12px;color:var(--text-secondary);">
             <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
-              <span style="color:var(--text-tertiary);">模式</span>
+              <span style="color:var(--text-tertiary);">${t('core.frontendshell.ed0eea8f')}</span>
               <span style="font-weight:600;color:var(--text-primary);">${modeLabel}</span>
             </div>
             <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
-              <span style="color:var(--text-tertiary);">会话标题</span>
-              <span style="font-weight:600;color:var(--text-primary);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${(primary.conversationTitle || '').replace(/"/g, '&quot;')}">${primary.conversationTitle || '未命名对话'}</span>
+              <span style="color:var(--text-tertiary);">${t('js.02pendingsession.fdcceaf6')}</span>
+              <span style="font-weight:600;color:var(--text-primary);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${(primary.conversationTitle || '').replace(/"/g, '&quot;')}">${primary.conversationTitle || t('ui.archive.unknown')}</span>
             </div>
             <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
-              <span style="color:var(--text-tertiary);">消息数</span>
+              <span style="color:var(--text-tertiary);">${t('ui.frontend.messagesCount')}</span>
               <span style="font-weight:600;color:var(--text-primary);">${primary.messageCount || 0}</span>
             </div>
-            ${primary.lastUserMessage ? `<div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--border);"><div style="color:var(--text-tertiary);margin-bottom:4px;">最后用户消息：</div><div style="color:var(--text-primary);white-space:pre-wrap;word-break:break-word;max-height:80px;overflow:auto;">${(primary.lastUserMessage || '').replace(/</g, '&lt;')}</div></div>` : ''}
+            ${primary.lastUserMessage ? `<div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--border);"><div style="color:var(--text-tertiary);margin-bottom:4px;">${t('js.02pendingsession.a2edbd2d')}</div><div style="color:var(--text-primary);white-space:pre-wrap;word-break:break-word;max-height:80px;overflow:auto;">${(primary.lastUserMessage || '').replace(/</g, '&lt;')}</div></div>` : ''}
           </div>
         </div>
         <div style="padding:14px 24px;border-top:1px solid var(--border);background:var(--bg-secondary);display:flex;justify-content:flex-end;gap:10px;">
-          <button type="button" id="pending-ignore-btn" style="padding:8px 16px;border:1px solid var(--border);background:var(--bg-primary);color:var(--text-secondary);border-radius:8px;cursor:pointer;font-size:13px;font-weight:600;">忽略并清除</button>
+          <button type="button" id="pending-ignore-btn" style="padding:8px 16px;border:1px solid var(--border);background:var(--bg-primary);color:var(--text-secondary);border-radius:8px;cursor:pointer;font-size:13px;font-weight:600;">${t('js.02pendingsession.a9c67992')}</button>
           <button type="button" id="pending-continue-btn" style="padding:8px 16px;border:none;background:linear-gradient(135deg,var(--accent),var(--accent-dark));color:#fff;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600;box-shadow:0 2px 8px var(--accent-bg);">
-            <i class="fa-solid fa-play" style="margin-right:6px;"></i>继续会话
+            <i class="fa-solid fa-play" style="margin-right:6px;"></i>${t('js.02pendingsession.25f724cb')}
           </button>
         </div>
       </div>

@@ -128,7 +128,7 @@
       if (input) {
         dictationBaseText = input.value;
         input.dataset.origPlaceholder = input.placeholder;
-        input.placeholder = '正在聆听…';
+        input.placeholder = t('js.voiceui.0cebd851');
         input.focus();
       }
       updateMicButton(true);
@@ -137,7 +137,7 @@
       dictating = false;
       updateMicButton(false);
       if (typeof window.showToast === 'function') {
-        window.showToast('麦克风不可用：' + (e && e.message ? e.message : e), 'error', 4000);
+        window.showToast(t('js.voiceui.c6e5058c') + (e && e.message ? e.message : e), 'error', 4000);
       }
     }
   }
@@ -325,7 +325,7 @@
           clearTtsPendingTimer();
         }
         if (typeof window.showToast === 'function' && msg && msg.error) {
-          window.showToast('语音合成失败：' + msg.error, 'warn', 4000);
+          window.showToast(t('js.voiceui.90105185') + msg.error, 'warn', 4000);
         }
         if (player && msg && msg.reqId) player.stop(String(msg.reqId));
       });
@@ -340,7 +340,7 @@
       window.api.onVoiceError((msg) => {
         if (msg?.sessionId === DICTATION_SESSION && dictating) void stopDictation(true);
         if (typeof window.showToast === 'function' && msg && msg.error) {
-          window.showToast('语音引擎：' + msg.error, 'warn', 4000);
+          window.showToast(t('js.voiceui.afbd7b1a') + msg.error, 'warn', 4000);
         }
       });
     }

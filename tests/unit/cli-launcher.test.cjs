@@ -99,6 +99,18 @@ test('GUI command launches the installed executable and forwards paths with spac
     process.env = previous;
     process.resourcesPath = resourcesPath;
   });
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'cibyp-cli-test-'));
+  t.after(() => fs.rmSync(profile, { recursive: true, force: true }));
+  process.env.CIBYP_USER_DATA = profile;
+  delete process.env.APPIMAGE;
+  let snapshot, closed = false;
+  t.mock.method(require('../../src/tui/backend-connect'), 'ensureBackend', async () => ({
+    async request(...args) {
+      snapshot = args;
+      return { pid: 1234 };
+    },
+    close() { closed = true; },
+  }));
   let call;
   await launch('gui', ['--workspace=C:\\a folder'], {
     resources: path.resolve('fixture/resources'),
@@ -113,7 +125,9 @@ test('GUI command launches the installed executable and forwards paths with spac
     },
   });
   assert.equal(call.file, 'app executable');
-  assert.deepEqual(call.args, ['--workspace=C:\\a folder']);
+  assert.deepEqual(snapshot, ['snapshot', { metadataOnly: true }]);
+  assert.equal(closed, true);
+  assert.deepEqual(call.args, ['--frontend-only', '--frontend=v1', '--workspace=C:\\a folder']);
   assert.equal(call.options.detached, true);
   assert.equal(call.options.env.ELECTRON_RUN_AS_NODE, undefined);
 });

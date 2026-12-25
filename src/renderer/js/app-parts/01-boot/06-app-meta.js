@@ -15,7 +15,7 @@
     const el = document.getElementById('about-builtins-count');
     if (!el) return;
     const count = Array.isArray(TOOL_DEFINITIONS) ? TOOL_DEFINITIONS.length : 0;
-    el.textContent = `${count}个内置工具`;
+    el.textContent = t('js.06appmeta.72478b87', { p0: count });
   }
   syncBuiltinToolCount();
 

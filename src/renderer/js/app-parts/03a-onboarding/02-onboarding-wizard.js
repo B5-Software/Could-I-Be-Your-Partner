@@ -47,7 +47,7 @@
       await window.api.setSettings({ onboardingCompleted: true });
       agent.settings.onboardingCompleted = true;
       fadeOutHide(document.getElementById('onboarding-modal'));
-    } catch (error) { window.showToast('保存失败：' + error.message, 'error'); }
+    } catch (error) { window.showToast(t('js.02onboardingwizard.b1216300') + error.message, 'error'); }
     finally { obSaving = false; }
   });
 
@@ -75,12 +75,12 @@
     const select = document.getElementById('ob-llm-model');
     const freeOnly = document.getElementById('ob-free-only').checked && document.getElementById('ob-llm-provider').value === 'opencode-zen';
     const models = obModels.filter((model) => !freeOnly || model.free);
-    const options = models.map((model) => new Option((model.free ? '免费 · ' : '') + (model.name || model.id), model.id));
-    select.replaceChildren(...(options.length ? options : [new Option(freeOnly ? '暂无免费模型，可关闭筛选' : '未发现模型，可手动输入 ID', '')]));
+    const options = models.map((model) => new Option((model.free ? t('js.02onboardingwizard.bfcae6d6') : '') + (model.name || model.id), model.id));
+    select.replaceChildren(...(options.length ? options : [new Option(freeOnly ? t('js.02onboardingwizard.a6aad3c8') : t('js.02onboardingwizard.aa3d2a33'), '')]));
     const chosen = models.find((model) => model.id === preferred) || models.find((model) => model.verified) || models.find((model) => model.id === 'big-pickle') || models.find((model) => model.free) || models[0];
     select.value = chosen?.id || '';
     select.disabled = !models.length;
-    document.getElementById('ob-model-hint').textContent = `识别到 ${obModels.length} 个模型 · ${obModels.filter((model) => model.free).length} 个免费模型`;
+    document.getElementById('ob-model-hint').textContent = t('js.02onboardingwizard.c1e0b050', { p0: obModels.length, p1: obModels.filter((model) => model.free).length });
     updateObFreeNotice();
   }
 
@@ -95,23 +95,23 @@
     refresh.disabled = true;
     select.disabled = true;
     document.getElementById('ob-btn-finish').disabled = true;
-    hint.textContent = '正在识别可用模型…';
+    hint.textContent = t('js.02onboardingwizard.b8081666');
     document.getElementById('ob-connection-status').textContent = '';
     try {
-      if (provider !== 'chatgpt-codex' && !provider.startsWith('opencode') && !config.apiUrl) throw new Error('填写 API 地址后会自动识别模型');
+      if (provider !== 'chatgpt-codex' && !provider.startsWith('opencode') && !config.apiUrl) throw new Error(t('js.02onboardingwizard.ef7df345'));
       const response = provider.startsWith('opencode')
         ? await window.api.zenFetchModels(provider === 'opencode-go' ? 'go' : 'zen', { apiKey: config.apiKey, verifyFree: true })
         : await window.api.llmFetchModels(provider, config.apiUrl, config.apiKey);
       if (generation !== obModelsGeneration) return;
-      if (!response?.ok || !Array.isArray(response.models)) throw new Error(response?.error || '模型列表格式无效');
+      if (!response?.ok || !Array.isArray(response.models)) throw new Error(response?.error || t('js.02onboardingwizard.f6735197'));
       obModels = response.models;
       renderObModels(previous);
       obPreferredModel = '';
     } catch (error) {
       if (generation !== obModelsGeneration) return;
       obModels = [];
-      select.replaceChildren(new Option('自动识别暂不可用', ''));
-      hint.textContent = error.message + '；可重试或手动输入模型 ID。';
+      select.replaceChildren(new Option(t('js.02onboardingwizard.2b216db9'), ''));
+      hint.textContent = error.message + t('js.02onboardingwizard.6f0ce5ff');
       document.getElementById('ob-model-manual').open = true;
     } finally { if (generation === obModelsGeneration) { refresh.disabled = false; document.getElementById('ob-btn-finish').disabled = obSaving; } }
   }

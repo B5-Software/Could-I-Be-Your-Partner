@@ -88,7 +88,9 @@ async function open() {
           m.content.replace(/^【用户追加消息】/, '').startsWith('{') &&
           m.content.includes('"events"'),
       ),
-      input = JSON.parse(messages[lastUser].content.replace(/^【用户追加消息】/, ''));
+      input = JSON.parse(
+        messages[lastUser].content.replace(/^【用户追加消息】/, '').split(/\r?\n/, 1)[0],
+      );
     const tail = messages.slice(lastUser + 1);
     if (system.includes('SuperAgent Router')) {
       if (tail.some((m) => m.role === 'tool')) return reply();

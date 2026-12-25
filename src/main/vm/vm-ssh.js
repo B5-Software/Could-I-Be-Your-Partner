@@ -17,7 +17,6 @@
 'use strict';
 
 const { EventEmitter } = require('events');
-const { Client } = require('ssh2');
 const { StringDecoder } = require('node:string_decoder');
 
 class VmSsh extends EventEmitter {
@@ -45,6 +44,8 @@ class VmSsh extends EventEmitter {
     if (this.connected) return Promise.resolve(this);
     if (this._connecting) return this._connecting;
     this._connecting = new Promise((resolve, reject) => {
+      // Loading ssh2 also initializes its WebAssembly heap. Host-only sessions need neither.
+      const { Client } = require('ssh2');
       const c = new Client();
       this.client = c;
       c.on('ready', () => {

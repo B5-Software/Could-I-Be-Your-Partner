@@ -29,114 +29,59 @@ function localizeCommand(cmd) {
   if (!cmd) return { desc: '', args: '' };
   if (cmd.custom) return { desc: cmd.desc || '', args: cmd.args || '' };
   return {
-    desc: t('ui.tui.cmd.' + cmd.name, cmd.desc),
-    args: t('ui.tui.args.' + cmd.name, cmd.args),
+    desc: t('ui.tui.cmd.' + cmd.name),
+    args: cmd.args ? t('ui.tui.args.' + cmd.name) : '',
   };
 }
 
 /** 内置命令表 */
 const COMMANDS = [
-  { name: 'super', args: '', desc: 'SuperAgent', group: 'general' },
-  {
-    name: 'goal',
-    args: '[目标|status|pause|resume|clear]',
-    desc: '设置持续推进的目标，直至 Agent 标记完成',
-    group: 'session',
-  },
-  { name: 'quant', args: '', desc: '查看量化项目和模拟执行状态', group: 'general' },
-  { name: 'wallet', args: '', desc: '管理原生钱包、解锁、实盘授权与交易历史', group: 'general' },
-  {
-    name: 'claude',
-    args: '[login|code|cancel|logout|model]',
-    desc: '管理 Claude Pro / Max 登录和模型',
-    group: 'general',
-  },
-  { name: 'devices', args: '[ID]', desc: '查看已配对 Remote 设备与资源权限', group: 'general' },
-  { name: 'hardware', args: '', desc: '查看当前可用的硬件工具', group: 'general' },
-  { name: 'undo', args: '', desc: '停止并撤回最近一条用户消息及对应回复', group: 'message' },
-  { name: 'cwd', args: '', desc: '用系统文件管理器打开当前工作区', group: 'general' },
-  { name: 'config', args: '[搜索]', desc: '搜索和编辑共享设置', group: 'general' },
-  { name: 'logs', args: '', desc: '查看、配置、清理与导出运行日志', group: 'general' },
-  {
-    name: 'appdata',
-    args: '',
-    desc: '查看 Agent 存储占用分类、清理缓存或移动数据位置',
-    group: 'general',
-  },
-  { name: 'theme', args: '[on|off]', desc: '切换是否沿用 GUI 色系（持久化）', group: 'general' },
-  { name: 'minimal', args: '[on|off]', desc: '切换极简模式（保存到当前会话）', group: 'session' },
-  { name: 'help', args: '', desc: '显示帮助', group: 'general' },
-  {
-    name: 'mode',
-    args: '<chat|babe|code>',
-    desc: '切换模式（无参数弹出选择器）',
-    group: 'session',
-  },
-  { name: 'new', args: '[mode]', desc: '新建会话', group: 'session' },
-  { name: 'temp', args: '[on|off]', desc: '新建临时对话或返回普通会话', group: 'session' },
-  {
-    name: 'topics',
-    args: '[话题]',
-    desc: '话题集与检索，发送时用 /plain 保留普通 # 文本',
-    group: 'session',
-  },
-  {
-    name: 'plain',
-    args: '<消息>',
-    desc: '发送消息，本条中的 # 标签不归入话题集',
-    group: 'message',
-  },
-  { name: 'variant', args: '[强度|auto]', desc: '查看或切换本会话的推理强度', group: 'session' },
-  { name: 'doctor', args: '', desc: '检测开发环境', group: 'info' },
-  { name: 'fork', args: '[N]', desc: '从当前对话或第 N 条用户消息创建分支', group: 'session' },
-  { name: 'export', args: '[md|json]', desc: '将当前对话导出至终端工作目录', group: 'session' },
-  { name: 'sessions', args: '', desc: '会话列表 / 切换', group: 'session' },
-  { name: 'history', args: '', desc: '历史会话（按模式）', group: 'session' },
-  { name: 'open', args: '[关键词]', desc: '选择并打开历史会话', group: 'session' },
-  {
-    name: 'rename',
-    args: '[标题]',
-    desc: '选择会话重命名；带标题时重命名当前会话',
-    group: 'session',
-  },
-  { name: 'delete', args: '[关键词]', desc: '选择并删除历史会话', group: 'session' },
-  { name: 'commands', args: '', desc: '查看 / 重载自定义命令', group: 'general' },
-  { name: 'attach', args: '<文件路径>', desc: '附加文件给下一条消息', group: 'message' },
-  {
-    name: 'workspace',
-    args: '[路径|sync]',
-    desc: '选择本地工作区；sync 取回 VM 文件',
-    group: 'session',
-  },
-  { name: 'todo', args: '', desc: '查看待办清单', group: 'info' },
-  { name: 'usage', args: '', desc: '查看 Token、消费与订阅额度', group: 'info' },
-  { name: 'relationship', args: '', desc: '查看 Babe 跨会话关系与共同记忆', group: 'info' },
-  { name: 'mouse', args: '[on|off]', desc: '切换鼠标捕获（持久保存）', group: 'general' },
-  {
-    name: 'model',
-    args: '[名称]',
-    desc: '从模型池选择并切换当前会话模型',
-    group: 'session',
-  },
-  { name: 'status', args: '', desc: '查看运行状态', group: 'info' },
-  { name: 'thinking', args: '', desc: '切换推理内容折叠/展开', group: 'info' },
-  {
-    name: 'vmdesk',
-    args: '',
-    desc: '打开 VM 桌面（虚拟机图形环境）',
-    group: 'session',
-  },
-  {
-    name: 'clear',
-    args: '[context]',
-    desc: '清屏，或用 context 仅清空模型上下文',
-    group: 'general',
-  },
-  { name: 'stop', args: '', desc: '停止当前任务', group: 'message' },
-  { name: 'continue', args: '[补充说明]', desc: '继续 / 热消息注入', group: 'message' },
-  { name: 'compact', args: '', desc: '压缩上下文（释放窗口）', group: 'message' },
-  { name: 'quit', args: '', desc: '退出（等价 Ctrl+C 两次）', group: 'general' },
-  { name: 'update', args: '[install]', desc: '下载新版；下载完成后重启安装', group: 'general' },
+  { name: 'super', args: false, group: 'general' },
+  { name: 'goal', args: true, group: 'session' },
+  { name: 'quant', args: false, group: 'general' },
+  { name: 'wallet', args: false, group: 'general' },
+  { name: 'claude', args: true, group: 'general' },
+  { name: 'devices', args: true, group: 'general' },
+  { name: 'hardware', args: false, group: 'general' },
+  { name: 'undo', args: false, group: 'message' },
+  { name: 'cwd', args: false, group: 'general' },
+  { name: 'config', args: true, group: 'general' },
+  { name: 'logs', args: false, group: 'general' },
+  { name: 'appdata', args: false, group: 'general' },
+  { name: 'theme', args: true, group: 'general' },
+  { name: 'minimal', args: true, group: 'session' },
+  { name: 'help', args: false, group: 'general' },
+  { name: 'mode', args: true, group: 'session' },
+  { name: 'new', args: true, group: 'session' },
+  { name: 'temp', args: true, group: 'session' },
+  { name: 'topics', args: true, group: 'session' },
+  { name: 'plain', args: true, group: 'message' },
+  { name: 'variant', args: true, group: 'session' },
+  { name: 'doctor', args: false, group: 'info' },
+  { name: 'fork', args: true, group: 'session' },
+  { name: 'export', args: true, group: 'session' },
+  { name: 'sessions', args: false, group: 'session' },
+  { name: 'history', args: false, group: 'session' },
+  { name: 'open', args: true, group: 'session' },
+  { name: 'rename', args: true, group: 'session' },
+  { name: 'delete', args: true, group: 'session' },
+  { name: 'commands', args: false, group: 'general' },
+  { name: 'attach', args: true, group: 'message' },
+  { name: 'workspace', args: true, group: 'session' },
+  { name: 'todo', args: false, group: 'info' },
+  { name: 'usage', args: false, group: 'info' },
+  { name: 'relationship', args: false, group: 'info' },
+  { name: 'mouse', args: true, group: 'general' },
+  { name: 'model', args: true, group: 'session' },
+  { name: 'status', args: false, group: 'info' },
+  { name: 'thinking', args: false, group: 'info' },
+  { name: 'vmdesk', args: false, group: 'session' },
+  { name: 'clear', args: true, group: 'general' },
+  { name: 'stop', args: false, group: 'message' },
+  { name: 'continue', args: true, group: 'message' },
+  { name: 'compact', args: false, group: 'message' },
+  { name: 'quit', args: false, group: 'general' },
+  { name: 'update', args: true, group: 'general' },
 ];
 
 /** 解析 markdown 自定义命令文件（简单 frontmatter） */
@@ -159,8 +104,8 @@ function parseCommandFile(name, text) {
   }
   return {
     name,
-    args: t('ui.tui.customArgs', '[参数]'),
-    desc: description || t('ui.tui.customCommand', '自定义命令'),
+    args: t('ui.tui.customArgs'),
+    desc: description || t('ui.tui.customCommand'),
     group: 'custom',
     custom: true,
     agent: ['chat', 'babe', 'code'].includes(agent) ? agent : '',
@@ -230,11 +175,7 @@ function parseInput(raw, options = {}) {
     kind: 'command',
     name,
     argText,
-    error: t(
-      'ui.tui.unknownCommandHelp',
-      '未知命令 /{name}（/help 查看命令表，/commands 查看自定义命令）',
-      { name },
-    ),
+    error: t('ui.tui.unknownCommandHelp', { name }),
   };
 }
 
@@ -265,7 +206,7 @@ function suggestCommands(partial, options = {}) {
         label: '/' + cmd.name,
         value: '/' + cmd.name,
         description: cmd.desc,
-        hint: t('ui.tui.customTag', '自定义'),
+        hint: t('ui.tui.customTag'),
       });
     }
   }
@@ -296,10 +237,10 @@ function suggestArgs(name, argPrefix, context = {}) {
         value: mode,
         description:
           mode === 'chat'
-            ? t('ui.tui.modeOptionChat', '日常对话（全工具面）')
+            ? t('ui.tui.modeOptionChat')
             : mode === 'babe'
-              ? t('ui.tui.modeOptionBabe', '陪伴模式（好感度）')
-              : t('ui.tui.modeOptionCode', '编码模式（工作区为中心）'),
+              ? t('ui.tui.modeOptionBabe')
+              : t('ui.tui.modeOptionCode'),
       });
     }
   }
@@ -345,13 +286,6 @@ function helpLines(customCommands) {
   COMMANDS.forEach(push);
   if (customCommands) for (const cmd of customCommands.values()) push(cmd);
 
-  const titles = {
-    general: '通用',
-    session: '会话',
-    message: '消息',
-    info: '信息',
-    custom: '自定义命令',
-  };
   const lines = [];
   for (const [key, list] of groups) {
     const localized = list.map((cmd) => {
@@ -359,7 +293,7 @@ function helpLines(customCommands) {
       return { head: '/' + cmd.name + ' ' + text.args, desc: text.desc };
     });
     const width = Math.max(...localized.map((c) => c.head.length)) + 3;
-    lines.push(t('ui.tui.group.' + key, titles[key] || key));
+    lines.push(t('ui.tui.group.' + key));
     for (const entry of localized) {
       lines.push('  ' + entry.head.padEnd(width) + entry.desc);
     }

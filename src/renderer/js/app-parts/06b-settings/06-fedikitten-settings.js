@@ -17,15 +17,15 @@
     } catch (e) {
       card.classList.remove('fedikitten-connected');
       card.classList.add('fedikitten-disconnected');
-      titleEl.textContent = '状态未知';
-      subEl.textContent = '无法读取登录状态';
+      titleEl.textContent = t('js.06fedikittensettings.95abdc4e');
+      subEl.textContent = t('js.06fedikittensettings.bff48680');
       if (statusEl) statusEl.textContent = '';
       return;
     }
     if (result && result.ok && result.loggedIn) {
       card.classList.add('fedikitten-connected');
       card.classList.remove('fedikitten-disconnected');
-      titleEl.textContent = `已连接 · ${fedikittenEscapeHtml(result.username || '')}`;
+      titleEl.textContent = t('js.06fedikittensettings.ed4d9a2c', { p0: fedikittenEscapeHtml(result.username || '') });
       subEl.textContent = fedikittenEscapeHtml(result.url);
       if (loginBtn) loginBtn.style.display = 'none';
       if (logoutBtn) logoutBtn.style.display = '';
@@ -37,8 +37,8 @@
     } else {
       card.classList.remove('fedikitten-connected');
       card.classList.add('fedikitten-disconnected');
-      titleEl.textContent = '未连接';
-      subEl.textContent = '登录后即可让 AI 伙伴使用 FediKitten 能力';
+      titleEl.textContent = t('ui.mcp.disconnected');
+      subEl.textContent = t('html.index.abf4fec4');
       if (loginBtn) loginBtn.style.display = '';
       if (logoutBtn) logoutBtn.style.display = 'none';
       if (statusEl) statusEl.textContent = '';
@@ -60,10 +60,10 @@
         const password = document.getElementById('setting-fedikitten-password')?.value || '';
         const statusEl = document.getElementById('fedikitten-status');
         if (!url || !username || !password) {
-          if (statusEl) { statusEl.innerHTML = '<span style="color:var(--error-color,#f44336)">请填写实例地址、用户名和密码</span>'; }
+          if (statusEl) { statusEl.innerHTML = t('js.06fedikittensettings.a08dbd81'); }
           return;
         }
-        if (statusEl) { statusEl.textContent = '正在登录...'; statusEl.style.color = 'var(--text-secondary)'; }
+        if (statusEl) { statusEl.textContent = t('js.06fedikittensettings.b64804ba'); statusEl.style.color = 'var(--text-secondary)'; }
         const result = await window.api.fedikittenLogin(url, username, password);
         if (result && result.ok) {
           const passEl = document.getElementById('setting-fedikitten-password');
@@ -72,7 +72,7 @@
           if (statusEl) { statusEl.style.color = ''; }
         } else {
           if (statusEl) {
-            statusEl.innerHTML = `<span style="color:var(--error-color,#f44336)"><i class="fa-solid fa-circle-xmark"></i> ${fedikittenEscapeHtml((result && result.error) || '登录失败')}</span>`;
+            statusEl.innerHTML = `<span style="color:var(--error-color,#f44336)"><i class="fa-solid fa-circle-xmark"></i> ${fedikittenEscapeHtml((result && result.error) || t('ui.remote.loginFailed'))}</span>`;
           }
         }
       });

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 
 const mainDir = require('node:path').resolve(__dirname, '..');
 
@@ -18,7 +19,7 @@ module.exports = function registerCadIpc({
     recoveryDirectory: path.join(app.getPath('userData'), 'recovery'),
   });
   // ===========================================================================
-  // CIPYP-CAD - 2D Drafting CAD sub-application
+  // CIBYP-CAD - 2D Drafting CAD sub-application
   // ===========================================================================
   let cipypCadWindow = null;
 
@@ -33,7 +34,7 @@ module.exports = function registerCadIpc({
         height: 800,
         minWidth: 900,
         minHeight: 600,
-        title: 'CIPYP-CAD',
+        title: 'CIBYP-CAD',
         frame: false,
         titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
         icon: path.join(mainDir, '../../assets/icons/icon.png'),
@@ -135,7 +136,7 @@ module.exports = function registerCadIpc({
     } catch (e) {
       return {
         ok: false,
-        error: 'CAD 自动保存失败，窗口保持打开: ' + e.message,
+        error: _t('main.ipc.cad.autoSaveFailed') + e.message,
       };
     }
     cipypCadWindow.removeAllListeners('close');
@@ -150,7 +151,7 @@ module.exports = function registerCadIpc({
     if (!cipypCadWindow || cipypCadWindow.isDestroyed()) {
       return {
         ok: false,
-        error: 'CIPYP-CAD 窗口未打开，请先调用 initCipypCad',
+        error: _t('main.ipc.cad.windowNotOpenInit'),
       };
     }
     try {
@@ -191,12 +192,12 @@ module.exports = function registerCadIpc({
 
   ipcMain.handle('cipypcad:saveProjectDialog', async () => {
     if (!cipypCadWindow || cipypCadWindow.isDestroyed())
-      return { ok: false, error: 'CAD 窗口未打开' };
+      return { ok: false, error: _t('main.ipc.cad.windowNotOpen') };
     const result = await dialog.showSaveDialog(cipypCadWindow, {
-      title: '保存 CIPYP-CAD 工程',
+      title: _t('main.ipc.cad.saveTitle'),
       defaultPath: 'project.cipyproj',
       filters: [
-        { name: 'CIPYP-CAD Project', extensions: ['cipyproj'] },
+        { name: 'CIBYP-CAD Project', extensions: ['cipyproj'] },
         { name: 'JSON', extensions: ['json'] },
         { name: 'All Files', extensions: ['*'] },
       ],
@@ -207,12 +208,12 @@ module.exports = function registerCadIpc({
 
   ipcMain.handle('cipypcad:loadProjectDialog', async () => {
     if (!cipypCadWindow || cipypCadWindow.isDestroyed())
-      return { ok: false, error: 'CAD 窗口未打开' };
+      return { ok: false, error: _t('main.ipc.cad.windowNotOpen') };
     const result = await dialog.showOpenDialog(cipypCadWindow, {
-      title: '加载 CIPYP-CAD 工程',
+      title: _t('main.ipc.cad.loadTitle'),
       properties: ['openFile'],
       filters: [
-        { name: 'CIPYP-CAD Project', extensions: ['cipyproj'] },
+        { name: 'CIBYP-CAD Project', extensions: ['cipyproj'] },
         { name: 'JSON', extensions: ['json'] },
         { name: 'All Files', extensions: ['*'] },
       ],
@@ -223,7 +224,7 @@ module.exports = function registerCadIpc({
 
   ipcMain.handle('cipypcad:saveImageDialog', async (_, defaultName, filter) => {
     if (!cipypCadWindow || cipypCadWindow.isDestroyed())
-      return { ok: false, error: 'CAD 窗口未打开' };
+      return { ok: false, error: _t('main.ipc.cad.windowNotOpen') };
     let filters;
     if (filter === 'DXF') {
       filters = [
@@ -242,7 +243,7 @@ module.exports = function registerCadIpc({
       ];
     }
     const result = await dialog.showSaveDialog(cipypCadWindow, {
-      title: '导出',
+      title: _t('main.ipc.cad.exportTitle'),
       defaultPath: defaultName || 'export.png',
       filters,
     });
@@ -266,7 +267,7 @@ module.exports = function registerCadIpc({
   ipcMain.handle('cipypcad:loadProject', async (_, filePath) => {
     try {
       if (!(await toolFiles.exists(filePath)))
-        return { ok: false, error: '文件不存在: ' + filePath };
+        return { ok: false, error: _t('main.ipc.cad.fileNotFound') + filePath };
       const content = await toolFiles.read(filePath, 'utf-8');
       const data = JSON.parse(content);
       const safe = JSON.stringify(data);
@@ -292,9 +293,9 @@ module.exports = function registerCadIpc({
 
   ipcMain.handle('cipypcad:importDxfDialog', async () => {
     if (!cipypCadWindow || cipypCadWindow.isDestroyed())
-      return { ok: false, error: 'CAD 窗口未打开' };
+      return { ok: false, error: _t('main.ipc.cad.windowNotOpen') };
     const result = await dialog.showOpenDialog(cipypCadWindow, {
-      title: '导入 DXF 文件',
+      title: _t('main.ipc.cad.importDxfTitle'),
       properties: ['openFile'],
       filters: [
         { name: 'AutoCAD DXF', extensions: ['dxf'] },

@@ -58,6 +58,7 @@ module.exports = function createDefaultSettings({ DEFAULT_DECISION_SETTINGS }) {
       iterationLimit: require('../../shared/agent-iterations').DEFAULT_ITERATIONS,
       autoCompactMaxFailures: 3,
       restrictDiskScan: true,
+      toolCallStrategy: 'balanced',
     },
     // 上下文压缩（水位线策略，借鉴 DeepSeek Harness compaction-basic）
     // - enabled           : 自动压缩总开关
@@ -67,9 +68,14 @@ module.exports = function createDefaultSettings({ DEFAULT_DECISION_SETTINGS }) {
     // - summarizeMaxTokens: 摘要请求最大输出 token
     contextCompaction: {
       enabled: true,
+      semanticSummary: true,
+      pruneToolResults: false,
+      decisionPruning: false,
+      truncateOnOverflow: false,
       thresholdRatio: 0.8,
       retainRatio: 0.16,
       compactionRetries: 1,
+      limitSummaryTokens: false,
       summarizeMaxTokens: 2048,
     },
     // 沙箱（借鉴 DeepSeek Harness：read-only / workspace-write / danger-full-access）
@@ -186,7 +192,8 @@ module.exports = function createDefaultSettings({ DEFAULT_DECISION_SETTINGS }) {
     modalAnimations: true,
     language: 'zh-CN',
     tools: {},
-    autoApproveSensitive: false,
+    approval: { defaultPolicy: 'ask', reviewer: 'llm' },
+    autoApproveSensitive: false, // Legacy projection for older frontends.
     autoOptimizeToolSelection: false,
     toolExposure: { mode: 'adaptive', budgetTokens: 4000 },
     // 隐私信息保护：在工具调用过程中过滤隐私信息（手机号/证件号/SSN/API Key/SSH 私钥/.env/Tor/git key/配置密码）

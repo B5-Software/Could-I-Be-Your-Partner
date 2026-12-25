@@ -50,7 +50,7 @@
       const el = document.getElementById('decision-usage');
       if (el && st && st.ok) {
         const limit = st.dailyMaxCalls > 0 ? ` / ${st.dailyMaxCalls}` : '';
-        el.textContent = t('ui.systemOne.usage', '今日已调用: {calls}{limit} · 模型 {model}', { calls: st.callsToday || 0, limit, model: st.model || t('ui.systemOne.serverDefault', '服务端默认') });
+        el.textContent = t('ui.systemOne.usage', { calls: st.callsToday || 0, limit, model: st.model || t('ui.systemOne.serverDefault') });
       }
       const provider = document.getElementById('setting-decision-provider')?.value;
       const preset = st?.providers?.[provider];
@@ -58,7 +58,7 @@
         const url = document.getElementById('setting-decision-url');
         const model = document.getElementById('setting-decision-model');
         if (url) url.placeholder = preset.url || (provider === 'cloudflare' ? 'https://api.cloudflare.com/client/v4/accounts/ACCOUNT_ID/ai/run/@cf/cloudflare/clef' : 'http://127.0.0.1:8000/v1/systemone');
-        if (model) model.placeholder = preset.model || t('ui.systemOne.modelHint', '选择或输入决策模型 ID');
+        if (model) model.placeholder = preset.model || t('ui.systemOne.modelHint');
       }
     } catch (_) {}
   }
@@ -132,7 +132,7 @@
         await saveSettings(s);
         if (status) status.textContent = '';
       } catch (err) {
-        if (status) status.textContent = t('ui.systemOne.invalidJson', 'JSON 格式无效: {error}', { error: err.message });
+        if (status) status.textContent = t('ui.systemOne.invalidJson', { error: err.message });
       }
     });
     document.getElementById('setting-decision-extra-body')?.addEventListener('change', async (e) => {
@@ -146,18 +146,18 @@
         await saveSettings(s);
         if (status) status.textContent = '';
       } catch (err) {
-        if (status) status.textContent = t('ui.systemOne.invalidJson', 'JSON 格式无效: {error}', { error: err.message });
+        if (status) status.textContent = t('ui.systemOne.invalidJson', { error: err.message });
       }
     });
     document.getElementById('btn-decision-models')?.addEventListener('click', async (e) => {
       const generation = ++_decisionDiscoveryGeneration;
       const status = document.getElementById('decision-models-status');
       e.currentTarget.disabled = true;
-      if (status) status.textContent = t('ui.systemOne.loadingModels', '正在获取决策模型…');
+      if (status) status.textContent = t('ui.systemOne.loadingModels');
       try {
         const result = await window.api.decisionModels();
         if (generation !== _decisionDiscoveryGeneration) { if (status) status.textContent = ''; return; }
-        if (!result?.ok) throw new Error(result?.error || t('ui.systemOne.noModels', '服务商未提供模型列表，可手动输入模型 ID'));
+        if (!result?.ok) throw new Error(result?.error || t('ui.systemOne.noModels'));
         const list = document.getElementById('system-one-models');
         if (list) list.replaceChildren(...result.models.map((model) => {
           const option = document.createElement('option');
@@ -165,9 +165,9 @@
           option.textContent = model.name;
           return option;
         }));
-        if (status) status.textContent = result.models.length ? t('ui.systemOne.modelsFound', '找到 {count} 个决策模型，可在模型框中选择', { count: result.models.length }) : t('ui.systemOne.noModels', '服务商未提供模型列表，可手动输入模型 ID');
+        if (status) status.textContent = result.models.length ? t('ui.systemOne.modelsFound', { count: result.models.length }) : t('ui.systemOne.noModels');
       } catch (error) {
-        if (status) status.textContent = t('ui.systemOne.failure', '失败: {error}', { error: error.message });
+        if (status) status.textContent = t('ui.systemOne.failure', { error: error.message });
       } finally { document.getElementById('btn-decision-models').disabled = false; }
     });
     saveField('setting-decision-threshold', 'confidenceThreshold', (v) => Math.max(0.05, Math.min(0.99, parseFloat(v) || 0.5)));
@@ -186,12 +186,12 @@
       const statusEl = document.getElementById('decision-test-status');
       const button = document.getElementById('btn-decision-test');
       button.disabled = true;
-      if (statusEl) statusEl.textContent = t('ui.systemOne.testing', '测试中…');
+      if (statusEl) statusEl.textContent = t('ui.systemOne.testing');
       try {
         const r = await window.api.decisionTest();
-        if (statusEl) statusEl.textContent = r && r.ok ? t('ui.systemOne.connected', '连通正常') : t('ui.systemOne.failure', '失败: {error}', { error: r?.error || t('ui.systemOne.noResponse', '无响应') });
+        if (statusEl) statusEl.textContent = r && r.ok ? t('ui.systemOne.connected') : t('ui.systemOne.failure', { error: r?.error || t('ui.systemOne.noResponse') });
       } catch (e) {
-        if (statusEl) statusEl.textContent = t('ui.systemOne.failure', '失败: {error}', { error: e.message });
+        if (statusEl) statusEl.textContent = t('ui.systemOne.failure', { error: e.message });
       }
       button.disabled = false;
       refreshDecisionStatus().catch(() => {});

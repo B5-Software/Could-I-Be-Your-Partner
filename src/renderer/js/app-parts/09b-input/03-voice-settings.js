@@ -28,7 +28,7 @@
     const chunkChars = v.ttsChunkChars != null ? Math.round(v.ttsChunkChars) : 120;
     if (chunkSizeEl) {
       chunkSizeEl.value = Math.max(40, Math.min(300, chunkChars));
-      if (chunkSizeValEl) chunkSizeValEl.textContent = Math.max(40, Math.min(300, chunkChars)) + '字';
+      if (chunkSizeValEl) chunkSizeValEl.textContent = Math.max(40, Math.min(300, chunkChars)) + t('js.03voicesettings.582c5006');
     }
     const chunkRow = chunkSizeEl && chunkSizeEl.closest('.setting-item');
     if (chunkRow) chunkRow.style.opacity = chunkEnabled ? '1' : '0.4';
@@ -45,7 +45,7 @@
     listEl.innerHTML = '';
     const words = (s && s.voice && s.voice.wakeWords) || [];
     if (words.length === 0) {
-      listEl.innerHTML = '<span style="font-size:11px;color:var(--text-tertiary)">暂无唤醒词</span>';
+      listEl.innerHTML = t('js.03voicesettings.61efb148');
       return;
     }
     words.forEach((w, idx) => {
@@ -54,14 +54,14 @@
       const tag = document.createElement('span');
       tag.textContent = w.phrase;
       tag.style.cssText = 'flex:1;padding:2px 8px;background:var(--surface-alt);border-radius:4px;';
-      const actLabel = w.action === 'mainwindow' ? '弹主窗' : '语音条';
+      const actLabel = w.action === 'mainwindow' ? t('js.03voicesettings.e0579947') : t('js.03voicesettings.b4ccfad4');
       const actEl = document.createElement('span');
       actEl.textContent = actLabel;
       actEl.style.cssText = 'font-size:10px;color:var(--text-tertiary);min-width:40px;text-align:right;';
       const enChk = document.createElement('input');
       enChk.type = 'checkbox';
       enChk.checked = w.enabled !== false;
-      enChk.title = '启用';
+      enChk.title = t('v3.bridge.d4e9ca3d');
       enChk.style.cssText = 'margin:0;cursor:pointer';
       enChk.addEventListener('change', async () => {
         const currentS = await window.api.getSettings();
@@ -69,7 +69,7 @@
         if (currentW[idx]) currentW[idx].enabled = enChk.checked;
         if (!currentS.voice) currentS.voice = {};
         currentS.voice.wakeWords = currentW;
-        await saveVoiceSettings(currentS, '唤醒词已更新');
+        await saveVoiceSettings(currentS, t('js.03voicesettings.ae14413a'));
       });
       const delBtn = document.createElement('button');
       delBtn.className = 'btn-icon';
@@ -81,7 +81,7 @@
         currentW.splice(idx, 1);
         if (!currentS.voice) currentS.voice = {};
         currentS.voice.wakeWords = currentW;
-        await saveVoiceSettings(currentS, '唤醒词已删除');
+        await saveVoiceSettings(currentS, t('js.03voicesettings.bbe0e8c8'));
         renderWakeWordsList(currentS);
       });
       row.appendChild(tag);
@@ -99,7 +99,7 @@
       await saveSettings(s);
       if (toast && typeof window.showToast === 'function') window.showToast(toast, 'success', 2000);
     } catch (e) {
-      if (typeof window.showToast === 'function') window.showToast('保存失败: ' + (e && e.message), 'error', 3000);
+      if (typeof window.showToast === 'function') window.showToast(t('js.03voicesettings.7b1be8c4') + (e && e.message), 'error', 3000);
     }
   }
 
@@ -111,19 +111,19 @@
       if (r && r.ok) {
         const caps = r.capabilities;
         if (caps) {
-          const mark = (ok) => (ok ? '就绪' : '缺失');
-          const deNote = caps.ttsDe && caps.ttsDe.ready === false ? '（德语音色可选，未下载）' : '';
-          el.textContent = `语音识别: ${mark(caps.stt?.ready !== false)} · 语音朗读: ${mark(caps.tts?.ready !== false)}${deNote} · 后台唤醒: ${mark(caps.wake?.ready !== false)}`;
+          const mark = (ok) => (ok ? t('cad.status.ready') : t('js.03voicesettings.2fe9b758'));
+          const deNote = caps.ttsDe && caps.ttsDe.ready === false ? t('js.03voicesettings.e784dae9') : '';
+          el.textContent = t('js.03voicesettings.d3d3649c', { p0: mark(caps.stt?.ready !== false), p1: mark(caps.tts?.ready !== false), p2: deNote, p3: mark(caps.wake?.ready !== false) });
         } else if (r.missing && r.missing.length) {
-          el.textContent = '缺失模型: ' + r.missing.join(', ');
+          el.textContent = t('js.03voicesettings.13722e76') + r.missing.join(', ');
         } else {
-          el.textContent = '模型就绪（Whisper 识别 + Kokoro 中英 + Piper 德语）';
+          el.textContent = t('js.03voicesettings.2eae1fe3');
         }
       } else {
-        el.textContent = '语音引擎未启动或模型缺失';
+        el.textContent = t('js.03voicesettings.e7963e44');
       }
     } catch {
-      el.textContent = '无法查询引擎状态';
+      el.textContent = t('js.03voicesettings.f84feab6');
     }
     refreshVoiceGate().catch(() => {});
   }
@@ -160,19 +160,19 @@
     gate.classList.toggle('hidden', allReady);
     const txt = document.getElementById('voice-model-gate-text');
     if (txt && !allReady) {
-      const labelMap = { vad: 'VAD', kws: '唤醒词 KWS', 'stt-base': 'Whisper base', 'stt-tiny': 'Whisper tiny', 'tts-kokoro': 'Kokoro 语音合成', 'tts-piper-de': 'Piper 德语' };
+      const labelMap = { vad: 'VAD', kws: t('js.03voicesettings.f701c904'), 'stt-base': 'Whisper base', 'stt-tiny': 'Whisper tiny', 'tts-kokoro': t('js.03voicesettings.bba86c5d'), 'tts-piper-de': t('js.03voicesettings.fdf3535e') };
       const fmt = (arr) => (arr || []).map(id => labelMap[id] || id).join('、');
       const parts = [];
-      if (!sttReady) parts.push(`语音识别（缺 ${fmt(caps?.stt?.missing) || 'Whisper'}）`);
-      if (!ttsReady) parts.push(`语音朗读（缺 ${fmt(caps?.tts?.missing) || 'Kokoro'}）`);
-      if (!wakeReady) parts.push(`后台唤醒（缺 ${fmt(caps?.wake?.missing) || 'KWS/VAD'}）`);
+      if (!sttReady) parts.push(t('js.03voicesettings.b09ecd20', { p0: fmt(caps?.stt?.missing) || 'Whisper' }));
+      if (!ttsReady) parts.push(t('js.03voicesettings.06d8cb3e', { p0: fmt(caps?.tts?.missing) || 'Kokoro' }));
+      if (!wakeReady) parts.push(t('js.03voicesettings.f37b4ec5', { p0: fmt(caps?.wake?.missing) || 'KWS/VAD' }));
       const usable = [];
-      if (sttReady) usable.push('语音识别');
-      if (ttsReady) usable.push('语音朗读');
-      if (wakeReady) usable.push('后台唤醒');
+      if (sttReady) usable.push(t('html.index.df3dd6ab'));
+      if (ttsReady) usable.push(t('html.index.2789abfc'));
+      if (wakeReady) usable.push(t('html.index.1a7d529a'));
       const titleEl = gate.querySelector('.voice-model-gate-text strong');
-      if (titleEl) titleEl.textContent = allReady ? '语音模型未就绪' : '部分语音模型未就绪';
-      txt.textContent = `${parts.join('；')}。${usable.length ? usable.join('、') + ' 仍可正常使用；' : ''}可前往「资源下载」按需下载缺失模型。`;
+      if (titleEl) titleEl.textContent = allReady ? t('html.index.d745ae8c') : t('js.03voicesettings.51c10cd1');
+      txt.textContent = `${parts.join('；')}。${usable.length ? usable.join('、') + t('js.03voicesettings.66b84b1c') : ''}${t('js.03voicesettings.af375b46')}`;
     }
     try { window.VoiceUI?.refreshMicVisibility?.(); } catch (_) {}
   }

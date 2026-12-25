@@ -5,28 +5,28 @@ use crate::{paint::*, state::*, ui};
 use Action::*;
 
 const SUPER_TEMPLATES: &[(&str, &str, &str)] = &[
-    ("CODE", "代码审查与测试修复", "全面检查当前项目的潜在缺陷、边界条件与测试覆盖，定位并修复发现的问题，运行测试验证修改。"),
-    ("CHAT", "多源技术调研报告", "检索并核对一手技术资料，对比主流方案的架构权衡、性能数据与适用边界，提供带来源的报告。"),
-    ("CODE", "模块重构与架构清理", "分析目标模块的耦合与技术债，制定最小侵入的重构方案并分步实施，确保原有功能和测试通过。"),
-    ("CHAT", "自动化巡检与排查", "检查运行日志、依赖安全与配置一致性，梳理异常根因并给出可验证的修复方案。"),
+    ("CODE", "v3.super.tpl0.title", "v3.super.tpl0.desc"),
+    ("CHAT", "v3.super.tpl1.title", "v3.super.tpl1.desc"),
+    ("CODE", "v3.super.tpl2.title", "v3.super.tpl2.desc"),
+    ("CHAT", "v3.super.tpl3.title", "v3.super.tpl3.desc"),
 ];
 
 const QUANT_PROMPTS: &[&str] = &[
-    "分析当前 BTC-USD 行情结构与波动率",
-    "回测双均线策略并评估最大回撤",
-    "检查当前风控限额是否合理",
+    "v3.quant.prompt0",
+    "v3.quant.prompt1",
+    "v3.quant.prompt2",
 ];
 
 fn super_status(status: &str) -> &str {
     match status {
-        "running" => tr("执行中"),
-        "queued" => tr("排队中"),
-        "waiting" => tr("等待中"),
-        "needs_attention" => tr("需要处理"),
-        "completed" => tr("已交付"),
-        "stopped" => tr("已停止"),
-        "pending" => tr("待路由"),
-        "routing" => tr("路由中"),
+        "running" => tr("ui.tui.toolRunning"),
+        "queued" => tr("panel.superAgent.queued"),
+        "waiting" => tr("v3.ui.bd3488d0"),
+        "needs_attention" => tr("v3.ui.8036f192"),
+        "completed" => tr("panel.superAgent.completed"),
+        "stopped" => tr("panel.superAgent.stopped"),
+        "pending" => tr("panel.superAgent.pending"),
+        "routing" => tr("v3.ui.05496dec"),
         _ => status,
     }
 }
@@ -41,7 +41,7 @@ pub fn render_superagent(p: &mut Canvas, s: &mut State, c: Colors, area: R, snap
     p.text(r(tb.x + 44, tb.y + 7, 130, 25), "SuperAgent", 15, BOLD, c.ink, LEFT);
     p.text(
         r(tb.x + 44, tb.y + 29, 180, 22),
-        &crate::i18n::ui_format!("{} · {}/{} 并发", "{} · {}/{} concurrent", "{} · {}/{} parallel", if s.super_paused { tr("已暂停") } else { tr("运行中") }, s.super_counts[2], s.super_max_concurrency),
+        &crate::i18n::tf("v3.fmt.79d80068", &[("p0", (if s.super_paused { tr("panel.walletStatus.paused") } else { tr("ui.tui.running") })), ("p1", &format!("{}", s.super_counts[2])), ("p2", &format!("{}", s.super_max_concurrency))]),
         11,
         NORMAL,
         c.muted,
@@ -51,7 +51,7 @@ pub fn render_superagent(p: &mut Canvas, s: &mut State, c: Colors, area: R, snap
     // Clickable status count chips in topbar when wide enough
     if tb.w > 780 {
         let mut cx = tb.x + 228;
-        for (i, (key, label)) in [("needs_attention", tr("待处理")), ("running", tr("运行")), ("queued", tr("排队")), ("completed", tr("交付"))].into_iter().enumerate() {
+        for (i, (key, label)) in [("needs_attention", tr("v3.ui.59a9eb4e")), ("running", tr("v3.ui.0c3acd44")), ("queued", tr("v3.ui.cfb281f6")), ("completed", tr("v3.ui.7dda5677"))].into_iter().enumerate() {
             let txt = format!("{label} {}", s.super_counts[i + 1]);
             let cw = p.width_of(&txt, 10, MEDIUM) + 16;
             if cx + cw > tb.right() - 280 {
@@ -67,12 +67,12 @@ pub fn render_superagent(p: &mut Canvas, s: &mut State, c: Colors, area: R, snap
     }
 
     let unread = s.super_deliveries.iter().filter(|d| !d.read).count() + s.super_pending;
-    let insp_lbl = if unread > 0 { crate::i18n::ui_format!("控制面板 ({unread})", "Controls ({unread})", "Steuerung ({unread})") } else { tr("控制面板").into() };
+    let insp_lbl = if unread > 0 { crate::i18n::tf("v3.fmt.c9bda7f0", &[("unread", &format!("{unread}"))]) } else { tr("panel.superAgent.inspector").into() };
     let mut rx = tb.right() - 8;
     for (label, act, primary, w) in [
         (insp_lbl.as_str(), SuperInspectorToggle, false, if unread > 0 { 104 } else { 80 }),
-        (if s.super_paused { tr("恢复接单") } else { tr("暂停接单") }, SuperTogglePause, false, 80),
-        (tr("新任务"), SuperNewTask, true, 76),
+        (if s.super_paused { tr("panel.superAgent.resume") } else { tr("panel.superAgent.pause") }, SuperTogglePause, false, 80),
+        (tr("panel.superAgent.new"), SuperNewTask, true, 76),
     ] {
         rx -= w + 6;
         ui::pill_btn(p, s, c, r(rx, tb.y + 13, w, 30), act, None, label, primary);
@@ -82,7 +82,7 @@ pub fn render_superagent(p: &mut Canvas, s: &mut State, c: Colors, area: R, snap
     if !s.super_enabled || s.super_paused {
         let banner = r(area.x, body_y, area.w, 28);
         p.fill(banner, mix_color(c.warn, c.bg, 0.86));
-        let msg = if !s.super_enabled { tr("SuperAgent 调度已禁用，可在右侧控制面板重新开启") } else { tr("SuperAgent 当前已暂停接单，现有任务继续运行") };
+        let msg = if !s.super_enabled { tr("v3.ui.dec88dc4") } else { tr("v3.ui.ca1f0a27") };
         p.text(r(banner.x + 14, banner.y, banner.w - 28, banner.h), msg, 11, MEDIUM, c.warn, LEFT);
         body_y += 28;
     }
@@ -113,11 +113,11 @@ fn render_super_list(p: &mut Canvas, s: &mut State, c: Colors, a: R) {
     p.icon("search", r(search.x + 8, search.y + 8, 14, 14), c.muted);
     ui::link(s, search, InlineFocus(InlineTarget::SuperSearch, s.super_query.clone()));
     if s.inline_target == Some(InlineTarget::SuperSearch) {
-        s.inline_rect = r(search.x + 25, search.y + 6, search.w - 31, 18);
+        s.set_inline(r(search.x + 25, search.y + 6, search.w - 31, 18), c.bg);
     } else {
         p.text(
             r(search.x + 25, search.y, search.w - 31, search.h),
-            if s.super_query.is_empty() { tr("搜索任务…") } else { &s.super_query },
+            if s.super_query.is_empty() { tr("v3.ui.4baed444") } else { &s.super_query },
             11,
             NORMAL,
             c.muted,
@@ -131,18 +131,18 @@ fn render_super_list(p: &mut Canvas, s: &mut State, c: Colors, a: R) {
         r(search.right() + 5, search.y, 61, 30),
         SuperSortToggle,
         None,
-        if s.super_sort == "priority" { tr("优先级") } else { tr("更新时间") },
+        if s.super_sort == "priority" { tr("v3.ui.7cabe771") } else { tr("v3.ui.093dea88") },
         false,
     );
     let mut x = a.x + 8;
     let mut y = search.bottom() + 10;
     for (i, (key, label)) in [
-        ("all", tr("全部")),
-        ("needs_attention", tr("需要你")),
-        ("running", tr("执行中")),
-        ("queued", tr("排队中")),
-        ("completed", tr("已交付")),
-        ("stopped", tr("已停止")),
+        ("all", tr("panel.superAgent.all")),
+        ("needs_attention", tr("panel.superAgent.needs_attention")),
+        ("running", tr("ui.tui.toolRunning")),
+        ("queued", tr("panel.superAgent.queued")),
+        ("completed", tr("panel.superAgent.completed")),
+        ("stopped", tr("panel.superAgent.stopped")),
     ]
     .into_iter()
     .enumerate()
@@ -195,7 +195,7 @@ fn render_super_list(p: &mut Canvas, s: &mut State, c: Colors, a: R) {
     let max_offset = tasks.len().saturating_sub(1) / visible * visible;
     s.super_offset = s.super_offset.min(max_offset);
     if tasks.is_empty() {
-        p.text(viewport, if query.is_empty() { tr("暂无匹配任务") } else { tr("没有搜索结果") }, 12, NORMAL, c.muted, CENTER);
+        p.text(viewport, if query.is_empty() { tr("v3.ui.a8aff7b5") } else { tr("v3.ui.8c4e8c45") }, 12, NORMAL, c.muted, CENTER);
     }
     for (i, t) in tasks.iter().skip(s.super_offset).take(visible).enumerate() {
         let b = r(viewport.x, viewport.y + i as i32 * 78, viewport.w, 72);
@@ -207,9 +207,18 @@ fn render_super_list(p: &mut Canvas, s: &mut State, c: Colors, a: R) {
         let badge = r(b.right() - 48, b.y + 6, 40, 16);
         p.round(badge, 4, c.raised);
         p.text(badge, &mode_lbl.to_uppercase(), 9, MEDIUM, c.sub, CENTER);
-        p.text(r(b.x + 10, b.y + 27, b.w - 20, 17), &crate::i18n::ui_format!("{} · {} 次 · {} tokens", "{} · {} attempts · {} tokens", "{} · {} Versuche · {} Token", super_status(&t.status), t.attempts, t.tokens), 10, NORMAL, if t.status == "needs_attention" { c.warn } else { c.muted }, LEFT);
+        p.text(r(b.x + 10, b.y + 27, b.w - 20, 17), &crate::i18n::tf("v3.fmt.1b059ee4", &[("p0", super_status(&t.status)), ("p1", &format!("{}", t.attempts)), ("p2", &format!("{}", t.tokens))]), 10, NORMAL, if t.status == "needs_attention" { c.warn } else { c.muted }, LEFT);
         p.text(r(b.x + 10, b.y + 46, b.w - 20, 18), &t.summary, 10, NORMAL, c.sub, LEFT);
     }
+    ui::fade_veil(
+        p,
+        s,
+        viewport,
+        c.bg,
+        crate::anim::anim_key("super_list_fade"),
+        crate::anim::anim_key_str_i("sf", s.super_filter, s.super_offset as i64),
+        160.0,
+    );
     let footer = r(a.x + 7, a.bottom() - 35, a.w - 14, 30);
     p.text(r(footer.x, footer.y, footer.w - 88, 30), &format!("{} / {}", (s.super_offset + visible).min(tasks.len()), tasks.len()), 11, NORMAL, c.muted, LEFT);
     if s.super_offset > 0 {
@@ -222,39 +231,39 @@ fn render_super_list(p: &mut Canvas, s: &mut State, c: Colors, a: R) {
 
 fn render_super_composer(p: &mut Canvas, s: &mut State, c: Colors, b: R, snap: bool, followup: bool) {
     p.panel(b, 11, if s.focused && s.focus_outlines { c.accent } else { c.line }, c.surface);
-    s.input = r(b.x + 12, b.y + 10, b.w - 24, b.h - 52);
+    s.set_input(r(b.x + 12, b.y + 10, b.w - 24, b.h - 52), c.surface);
     if snap {
-        p.text(s.input, if followup { tr("追加任务说明…") } else { tr("描述目标、约束与验收标准…") }, 12, NORMAL, c.muted, LEFT);
+        p.text(s.input, if followup { tr("v3.ui.2aa39b19") } else { tr("v3.ui.11244176") }, 12, NORMAL, c.muted, LEFT);
     }
     let y = b.bottom() - 36;
     if !followup {
         ui::pill_btn(p, s, c, r(b.x + 10, y, 64, 28), SuperMode, None, if s.super_mode == "code" { "Code" } else { "Chat" }, false);
         if s.super_mode == "code" {
             let ws_lbl = if s.super_workspace.is_empty() {
-                tr("选择工作区").to_owned()
+                tr("v3.ui.b6eef2b9").to_owned()
             } else {
                 std::path::Path::new(&s.super_workspace)
                     .file_name()
                     .and_then(|n| n.to_str())
-                    .unwrap_or(tr("已选工作区"))
+                    .unwrap_or(tr("v3.ui.0b46e2a4"))
                     .to_owned()
             };
             ui::pill_btn(p, s, c, r(b.x + 80, y, (b.w - 186).clamp(80, 190), 28), SuperWorkspace, Some("folder"), &ws_lbl, false);
         }
     }
-    ui::pill_btn(p, s, c, r(b.right() - 94, y, 84, 28), Send, Some("arrow-up"), if followup { tr("追加") } else { tr("派发任务") }, true);
+    ui::pill_btn(p, s, c, r(b.right() - 94, y, 84, 28), Send, Some("arrow-up"), if followup { tr("panel.superAgent.add") } else { tr("panel.superAgent.send") }, true);
 }
 
 fn render_super_dispatch(p: &mut Canvas, s: &mut State, c: Colors, a: R, snap: bool) {
     let w = (a.w - 28).clamp(150, 640);
     let x = a.x + (a.w - w) / 2;
     let y = a.y + 32;
-    p.text(r(x, y, w, 32), tr("新任务"), 22, BOLD, c.ink, LEFT);
-    p.text(r(x, y + 38, w, 31), tr("描述任务目标、约束和验收标准，后台会分派并跟踪执行。"), 12, NORMAL, c.sub, WRAP);
+    p.text(r(x, y, w, 32), tr("panel.superAgent.new"), 22, BOLD, c.ink, LEFT);
+    p.text(r(x, y + 38, w, 31), tr("v3.ui.49104b8d"), 12, NORMAL, c.sub, WRAP);
     let b = r(x, y + 78, w, 152);
     render_super_composer(p, s, c, b, snap, false);
     let sy = b.bottom() + 26;
-    p.text(r(x, sy, w, 22), tr("快速任务模板"), 12, SEMIBOLD, c.muted, LEFT);
+    p.text(r(x, sy, w, 22), tr("panel.superAgent.templatesTitle"), 12, SEMIBOLD, c.muted, LEFT);
     let tw = (w - 8) / 2;
     for (i, (tag, title, desc)) in SUPER_TEMPLATES.iter().enumerate() {
         let (title, desc) = (tr(title), tr(desc));
@@ -272,7 +281,7 @@ fn render_super_detail(p: &mut Canvas, s: &mut State, c: Colors, a: R, task: &Su
     p.text(r(body.x, body.y, body.w, 30), &task.title, 17, SEMIBOLD, c.ink, LEFT);
     p.text(
         r(body.x, body.y + 34, body.w - 156, 24),
-        &crate::i18n::ui_format!("{} · {} · {} 次 · {} Token", "{} · {} · {} attempts · {} tokens", "{} · {} · {} Versuche · {} Token", super_status(&task.status), task.mode.to_uppercase(), task.attempts, task.tokens),
+        &crate::i18n::tf("v3.fmt.e038c9af", &[("p0", super_status(&task.status)), ("p1", &task.mode.to_uppercase().to_string()), ("p2", &format!("{}", task.attempts)), ("p3", &format!("{}", task.tokens))]),
         12,
         NORMAL,
         c.muted,
@@ -286,11 +295,11 @@ fn render_super_detail(p: &mut Canvas, s: &mut State, c: Colors, a: R, task: &Su
         r(body.right() - 146, body.y + 32, 68, 28),
         if active { SuperStop(task.id.clone()) } else { SuperRetry(task.id.clone()) },
         None,
-        if active { tr("停止") } else { tr("重试") },
+        if active { tr("ui.chat.stop") } else { tr("ui.camera.retry") },
         false,
     );
     if !active {
-        ui::pill_btn(p, s, c, r(body.right() - 70, body.y + 32, 70, 28), SuperDelete(task.id.clone()), None, tr("删除"), false);
+        ui::pill_btn(p, s, c, r(body.right() - 70, body.y + 32, 70, 28), SuperDelete(task.id.clone()), None, tr("ui.mcp.remove"), false);
     }
     let composer = r(body.x, body.bottom() - 118, body.w, 116);
     let prompt_h = if s.super_detail_prompt.is_some() { 44 } else { 0 };
@@ -298,15 +307,15 @@ fn render_super_detail(p: &mut Canvas, s: &mut State, c: Colors, a: R, task: &Su
     s.super_detail_rect = list;
     let mut text = Vec::new();
     if !s.super_detail_summary.is_empty() {
-        text.push((tr("任务报告 / 摘要").to_string(), s.super_detail_summary.clone()));
+        text.push((tr("v3.ui.6914469c").to_string(), s.super_detail_summary.clone()));
     }
     text.extend(s.super_detail_rows.iter().map(|m| {
         let lbl = if m.role == "user" {
-            tr("任务输入")
+            tr("v3.ui.ccf5314c")
         } else if m.role == "tool" {
-            if m.tool_name.is_empty() { tr("工具调用") } else { m.tool_name.as_str() }
+            if m.tool_name.is_empty() { tr("v3.ui.3d4d1075") } else { m.tool_name.as_str() }
         } else {
-            tr("执行 Agent")
+            tr("v3.ui.b47dee4a")
         };
         (lbl.to_string(), m.text.clone())
     }));
@@ -326,12 +335,12 @@ fn render_super_detail(p: &mut Canvas, s: &mut State, c: Colors, a: R, task: &Su
     if let Some(prompt) = &s.super_detail_prompt {
         let b = r(body.x, composer.y - 42, body.w, 36);
         p.panel(b, 7, c.accent, c.surface);
-        p.text(r(b.x + 8, b.y, b.w - 148, b.h), tr("任务需要你的确认"), 12, MEDIUM, c.ink, LEFT);
+        p.text(r(b.x + 8, b.y, b.w - 148, b.h), tr("v3.ui.dce505db"), 12, MEDIUM, c.ink, LEFT);
         if prompt.kind == "questions" {
-            ui::pill_btn(p, s, c, r(b.right() - 98, b.y + 4, 90, 28), SuperRespond(true), None, tr("回答问题"), true);
+            ui::pill_btn(p, s, c, r(b.right() - 98, b.y + 4, 90, 28), SuperRespond(true), None, tr("v3.ui.4df841e3"), true);
         } else {
-            ui::pill_btn(p, s, c, r(b.right() - 138, b.y + 4, 60, 28), SuperRespond(false), None, tr("拒绝"), false);
-            ui::pill_btn(p, s, c, r(b.right() - 72, b.y + 4, 64, 28), SuperRespond(true), None, tr("确认"), true);
+            ui::pill_btn(p, s, c, r(b.right() - 138, b.y + 4, 60, 28), SuperRespond(false), None, tr("ui.tui.deny"), false);
+            ui::pill_btn(p, s, c, r(b.right() - 72, b.y + 4, 64, 28), SuperRespond(true), None, tr("ui.modal.confirm"), true);
         }
     }
     render_super_composer(p, s, c, composer, snap, true);
@@ -341,17 +350,20 @@ fn render_super_inspector(p: &mut Canvas, s: &mut State, c: Colors, a: R) {
     p.fill(a, c.side);
     p.fill(r(a.x, a.y, 1, a.h), c.line_light);
     let tw = a.w / 3;
-    for (i, label) in [tr("运行偏好"), tr("交付动态"), tr("待路由")].into_iter().enumerate() {
+    let bar_target_x = a.x + s.super_inspector_tab.min(2) as i32 * tw + 6;
+    let bar_x = s.anim.tween_px(crate::anim::anim_key("super_insp_x"), bar_target_x as f32, 160.0);
+    for (i, label) in [tr("panel.superAgent.settings"), tr("panel.superAgent.deliveries"), tr("panel.superAgent.pending")].into_iter().enumerate() {
         let b = r(a.x + i as i32 * tw, a.y, tw, 40);
+        let active = s.super_inspector_tab == i as u8;
         let hot = ui::link(s, b, SuperInspectorTab(i as u8));
-        if hot || s.super_inspector_tab == i as u8 {
-            p.fill(b, c.hover);
+        let ht = s.anim.tween_hover(crate::anim::anim_key_i("super_insp_h", i as i64, 0), hot && !active, 120.0);
+        let at = s.anim.tween_active(crate::anim::anim_key_i("super_insp_a", i as i64, 0), active, 140.0);
+        if at.max(ht) > 0.01 {
+            p.layer(b, 0, c.hover, (at.max(ht) * 255.0).round() as u8);
         }
         p.text(b, label, 12, MEDIUM, c.ink, CENTER);
-        if s.super_inspector_tab == i as u8 {
-            p.fill(r(b.x + 6, b.bottom() - 2, b.w - 12, 2), c.accent);
-        }
     }
+    p.fill(r(bar_x.round() as i32, a.y + 38, (tw - 12).max(12), 2), c.accent);
     let viewport = r(a.x + 10, a.y + 48, a.w - 20, a.h - 58);
     s.super_inspector_rect = viewport;
     let mut y = viewport.y - s.super_inspector_scroll;
@@ -359,9 +371,9 @@ fn render_super_inspector(p: &mut Canvas, s: &mut State, c: Colors, a: R) {
     p.with_clip(viewport, |p| {
         if s.super_inspector_tab == 0 {
             for (i, (label, on)) in [
-                (tr("启用 SuperAgent"), s.super_enabled),
-                (tr("独立进展检查"), s.super_independent),
-                (tr("主动观察"), s.super_observe),
+                (tr("panel.superAgent.enabled"), s.super_enabled),
+                (tr("panel.superAgent.watchdog"), s.super_independent),
+                (tr("v3.ui.b3e1bf5b"), s.super_observe),
             ]
             .into_iter()
             .enumerate()
@@ -370,16 +382,16 @@ fn render_super_inspector(p: &mut Canvas, s: &mut State, c: Colors, a: R) {
                 p.text(r(b.x, b.y, b.w - 48, b.h), label, 12, NORMAL, c.ink, LEFT);
                 let sw = r(b.right() - 40, b.y + 6, 40, 22);
                 ui::link(s, sw, SuperConfigToggle(i as u8));
-                p.toggle_switch(sw, on, c);
+                ui::toggle_switch(p, s, c, sw, crate::anim::anim_key_i("super_cfg_sw", i as i64, 0), on);
                 y += 38;
             }
             for (key, label, value) in [
-                ("router", tr("协调模型 ID"), s.super_router_model.clone()),
-                ("worker", tr("执行模型 ID"), s.super_worker_model.clone()),
-                ("workers", tr("并发任务"), s.super_max_concurrency.to_string()),
-                ("attempts", tr("每任务最多执行轮次"), s.super_max_turns.to_string()),
-                ("tokens", tr("每任务 Token 上限"), s.super_max_tokens.to_string()),
-                ("rules", tr("观察策略"), s.super_rules.clone()),
+                ("router", tr("v3.ui.e68b08a1"), s.super_router_model.clone()),
+                ("worker", tr("v3.ui.8a4848ef"), s.super_worker_model.clone()),
+                ("workers", tr("panel.superAgent.maxWorkers"), s.super_max_concurrency.to_string()),
+                ("attempts", tr("panel.superAgent.maxAttempts"), s.super_max_turns.to_string()),
+                ("tokens", tr("v3.ui.8ad07121"), s.super_max_tokens.to_string()),
+                ("rules", tr("panel.superAgent.rules"), s.super_rules.clone()),
             ] {
                 p.text(r(viewport.x, y, viewport.w, 20), label, 11, MEDIUM, c.sub, LEFT);
                 y += 22;
@@ -388,20 +400,20 @@ fn render_super_inspector(p: &mut Canvas, s: &mut State, c: Colors, a: R) {
                 let target = InlineTarget::SuperConfig(key);
                 ui::link(s, b, InlineFocus(target.clone(), value.clone()));
                 if s.inline_target == Some(target) {
-                    s.inline_rect = b.pad(6);
+                    s.set_inline(b.pad(6), c.bg);
                 } else {
-                    p.text(b.pad(6), if value.is_empty() { tr("沿用默认 / 点击输入") } else { &value }, 12, NORMAL, c.ink, LEFT);
+                    p.text(b.pad(6), if value.is_empty() { tr("v3.ui.d8d0a7c1") } else { &value }, 12, NORMAL, c.ink, LEFT);
                 }
                 y += 43;
             }
-            p.text(r(viewport.x, y, viewport.w, 20), tr("允许的事件来源"), 11, MEDIUM, c.muted, LEFT);
+            p.text(r(viewport.x, y, viewport.w, 20), tr("panel.superAgent.sources"), 11, MEDIUM, c.muted, LEFT);
             y += 26;
             for source in ["github", "automation", "notification"] {
                 let b = r(viewport.x, y, viewport.w, 28);
                 ui::pill_btn(p, s, c, b, SuperSourceToggle(source), None, source, s.super_sources.iter().any(|v| v == source));
                 y += 33;
             }
-            ui::pill_btn(p, s, c, r(viewport.x, y, viewport.w, 32), SuperSaveConfig, None, tr("保存偏好"), true);
+            ui::pill_btn(p, s, c, r(viewport.x, y, viewport.w, 32), SuperSaveConfig, None, tr("panel.superAgent.save"), true);
             y += 42;
         } else {
             let deliveries = if s.super_inspector_tab == 1 {
@@ -410,7 +422,7 @@ fn render_super_inspector(p: &mut Canvas, s: &mut State, c: Colors, a: R) {
                 s.super_events.clone()
             };
             if deliveries.is_empty() {
-                p.text(r(viewport.x, y, viewport.w, 40), tr("暂无记录"), 12, NORMAL, c.muted, CENTER);
+                p.text(r(viewport.x, y, viewport.w, 40), tr("panel.walletMessage.msgNone"), 12, NORMAL, c.muted, CENTER);
                 y += 40;
             }
             for d in deliveries {
@@ -421,19 +433,28 @@ fn render_super_inspector(p: &mut Canvas, s: &mut State, c: Colors, a: R) {
                     p.text(r(b.x + 8, b.y + 26, b.w - 16, 24), &d.summary, 11, NORMAL, c.ink, WRAP);
                     if s.super_inspector_tab == 1 {
                         if !d.task_id.is_empty() {
-                            ui::pill_btn(p, s, c, r(b.x + 8, b.y + 54, (b.w / 2 - 10).max(50), 22), SuperSelect(d.task_id), None, tr("查看"), false);
+                            ui::pill_btn(p, s, c, r(b.x + 8, b.y + 54, (b.w / 2 - 10).max(50), 22), SuperSelect(d.task_id), None, tr("panel.quantEvent.qeView"), false);
                         }
                         if !d.read {
-                            ui::pill_btn(p, s, c, r(b.x + b.w / 2, b.y + 54, b.w / 2 - 8, 22), SuperMarkRead(d.id), None, tr("标记已读"), false);
+                            ui::pill_btn(p, s, c, r(b.x + b.w / 2, b.y + 54, b.w / 2 - 8, 22), SuperMarkRead(d.id), None, tr("v3.ui.504ecf73"), false);
                         }
                     } else if d.status == "needs_attention" {
-                        ui::pill_btn(p, s, c, r(b.x + 8, b.y + 54, b.w - 16, 22), SuperRetryEvent(d.id), None, tr("重新路由"), false);
+                        ui::pill_btn(p, s, c, r(b.x + 8, b.y + 54, b.w - 16, 22), SuperRetryEvent(d.id), None, tr("panel.superAgent.retryEvent"), false);
                     }
                 }
                 y += 90;
             }
         }
     });
+    ui::fade_veil(
+        p,
+        s,
+        viewport,
+        c.side,
+        crate::anim::anim_key("super_insp_fade"),
+        crate::anim::anim_key_str_i("si", &s.super_selected, s.super_inspector_tab as i64),
+        160.0,
+    );
     ui::clip_hits(s, start, viewport);
     if matches!(s.inline_target, Some(InlineTarget::SuperConfig(_)))
         && (s.inline_rect.y < viewport.y || s.inline_rect.bottom() > viewport.bottom())
@@ -452,7 +473,7 @@ pub fn render_quant(p: &mut Canvas, s: &mut State, c: Colors, area: R, _snap: bo
     let icon_box = r(tb.x + 14, tb.y + 11, 30, 30);
     p.panel(icon_box, 8, c.line_light, c.surface);
     p.icon("chart-line", icon_box.center(16), c.ink);
-    p.text(r(icon_box.right() + 10, tb.y, 110, 52), tr("量化工作台"), 15, BOLD, c.ink, LEFT);
+    p.text(r(icon_box.right() + 10, tb.y, 110, 52), tr("ui.quant.title"), 15, BOLD, c.ink, LEFT);
     let paper_badge = r(icon_box.right() + 120, tb.y + 16, 48, 20);
     p.round(paper_badge, 4, mix_color(c.green, c.bg, 0.85));
     p.text(paper_badge, "Paper", 10, SEMIBOLD, c.green, CENTER);
@@ -462,17 +483,17 @@ pub fn render_quant(p: &mut Canvas, s: &mut State, c: Colors, area: R, _snap: bo
         let mark = r(area.x + area.w / 2 - 28, cy, 56, 56);
         p.panel(mark, 14, c.line_light, c.surface);
         p.icon("chart-line", mark.center(24), c.muted);
-        p.text(r(area.x, cy + 72, area.w, 28), tr("暂无量化项目"), 18, BOLD, c.ink, CENTER);
-        p.text(r(area.x, cy + 104, area.w, 22), tr("新建项目以查看行情、执行模拟交易和回测策略"), 13, NORMAL, c.muted, CENTER);
-        ui::pill_btn(p, s, c, r(area.x + area.w / 2 - 58, cy + 140, 116, 34), QuantNew, Some("plus"), tr("新建项目"), true);
+        p.text(r(area.x, cy + 72, area.w, 28), tr("v3.ui.4bda877c"), 18, BOLD, c.ink, CENTER);
+        p.text(r(area.x, cy + 104, area.w, 22), tr("v3.ui.509a4a7b"), 13, NORMAL, c.muted, CENTER);
+        ui::pill_btn(p, s, c, r(area.x + area.w / 2 - 58, cy + 140, 116, 34), QuantNew, Some("plus"), tr("v3.ui.32b98c60"), true);
         return;
     }
 
     let mut rx = tb.right() - 12;
     rx -= 88;
-    ui::pill_btn(p, s, c, r(rx, tb.y + 11, 88, 30), QuantNew, Some("plus"), tr("新建"), true);
+    ui::pill_btn(p, s, c, r(rx, tb.y + 11, 88, 30), QuantNew, Some("plus"), tr("v3.ui.0cda8d1c"), true);
     rx -= 82;
-    ui::pill_btn(p, s, c, r(rx, tb.y + 11, 76, 30), QuantRefresh, Some("refresh"), tr("刷新"), false);
+    ui::pill_btn(p, s, c, r(rx, tb.y + 11, 76, 30), QuantRefresh, Some("refresh"), tr("ui.vmFiles.refresh"), false);
     rx -= 86;
     ui::pill_btn(
         p,
@@ -481,11 +502,11 @@ pub fn render_quant(p: &mut Canvas, s: &mut State, c: Colors, area: R, _snap: bo
         r(rx, tb.y + 11, 80, 30),
         QuantLayoutToggle,
         Some(if s.quant_ext.layout_immersive { "minimize" } else { "maximize" }),
-        if s.quant_ext.layout_immersive { tr("显示 AI") } else { tr("专注图表") },
+        if s.quant_ext.layout_immersive { tr("v3.ui.6a508060") } else { tr("v3.ui.29111db2") },
         false,
     );
     rx -= 88;
-    ui::pill_btn(p, s, c, r(rx, tb.y + 11, 82, 30), QuantImportDataset, Some("file-import"), tr("导入数据"), false);
+    ui::pill_btn(p, s, c, r(rx, tb.y + 11, 82, 30), QuantImportDataset, Some("file-import"), tr("v3.ui.5e1024da"), false);
 
     // Tools dock strip (all 6 sub-workbenches + wallet + settings)
     let dock_h = 34;
@@ -496,12 +517,12 @@ pub fn render_quant(p: &mut Canvas, s: &mut State, c: Colors, area: R, _snap: bo
     let is_kraken = venue_lower == "kraken";
     let mut dx = dock.x + 12;
     let tools: &[(&str, &str)] = &[
-        ("events", tr("事件录制")),
-        ("strategies", tr("原生策略")),
-        ("native-paper", tr("原生模拟")),
-        ("execution", tr("Base 执行")),
-        ("exchange", tr("Coinbase 实盘")),
-        ("risk", tr("风控预算")),
+        ("events", tr("v3.ui.a12406b1")),
+        ("strategies", tr("v3.ui.5902cebe")),
+        ("native-paper", tr("v3.ui.9d3df0cc")),
+        ("execution", tr("v3.ui.ec06a92f")),
+        ("exchange", tr("v3.ui.d1c4ee1a")),
+        ("risk", tr("v3.ui.d332b3c3")),
     ];
     for &(id, lbl) in tools {
         if is_kraken && (id == "execution" || id == "exchange") {
@@ -514,8 +535,8 @@ pub fn render_quant(p: &mut Canvas, s: &mut State, c: Colors, area: R, _snap: bo
         ui::pill_btn(p, s, c, r(dx, dock.y + 5, bw, 24), QuantOpenSub(id), None, lbl, s.quant_ext.sub_modal == id);
         dx += bw + 6;
     }
-    ui::pill_btn(p, s, c, r(dock.right() - 166, dock.y + 5, 72, 24), QuantOpenWallet, Some("key"), tr("钱包"), false);
-    ui::pill_btn(p, s, c, r(dock.right() - 88, dock.y + 5, 76, 24), QuantSettingsOpen, Some("settings"), tr("设置"), false);
+    ui::pill_btn(p, s, c, r(dock.right() - 166, dock.y + 5, 72, 24), QuantOpenWallet, Some("key"), tr("ui.wallet.title"), false);
+    ui::pill_btn(p, s, c, r(dock.right() - 88, dock.y + 5, 76, 24), QuantSettingsOpen, Some("settings"), tr("ui.tui.configTitle"), false);
 
     let body = r(area.x + 10, dock.bottom() + 10, area.w - 20, area.bottom() - dock.bottom() - 20);
     if s.quant_ext.chart_fullscreen {
@@ -531,7 +552,7 @@ pub fn render_quant(p: &mut Canvas, s: &mut State, c: Colors, area: R, _snap: bo
 
     // Project selector list
     p.panel(list_r, 9, c.line_light, c.surface);
-    p.text(r(list_r.x + 10, list_r.y + 8, list_w - 20, 20), tr("项目"), 12, SEMIBOLD, c.ink, LEFT);
+    p.text(r(list_r.x + 10, list_r.y + 8, list_w - 20, 20), tr("v3.ui.22336e6b"), 12, SEMIBOLD, c.ink, LEFT);
     let projects = s.quant_projects.clone();
     let project_list = r(list_r.x + 5, list_r.y + 32, list_w - 10, list_r.h - 40);
     s.page_scroll = s.page_scroll.clamp(0, (projects.len() as i32 * 48 - project_list.h).max(0));
@@ -566,10 +587,10 @@ pub fn render_quant(p: &mut Canvas, s: &mut State, c: Colors, area: R, _snap: bo
     p.panel(kpi_r, 8, c.line_light, c.surface);
     let kw = (mid_w - 118) / 4;
     let metrics = [
-        (tr("模拟权益"), if s.quant_ext.equity.is_empty() { sel.map_or("0", |p| p.cash.as_str()) } else { s.quant_ext.equity.as_str() }),
-        (tr("模拟现金"), sel.map_or("0", |p| p.cash.as_str())),
-        (tr("当前持仓"), sel.map_or("0", |p| p.position.as_str())),
-        (tr("手续费"), sel.map_or("0", |p| p.fees.as_str())),
+        (tr("v3.ui.1285bae0"), if s.quant_ext.equity.is_empty() { sel.map_or("0", |p| p.cash.as_str()) } else { s.quant_ext.equity.as_str() }),
+        (tr("v3.ui.2bb704d9"), sel.map_or("0", |p| p.cash.as_str())),
+        (tr("v3.ui.724084b5"), sel.map_or("0", |p| p.position.as_str())),
+        (tr("v3.ui.307d6667"), sel.map_or("0", |p| p.fees.as_str())),
     ];
     for (i, (lbl, val)) in metrics.into_iter().enumerate() {
         let x = kpi_r.x + 10 + i as i32 * kw;
@@ -583,7 +604,7 @@ pub fn render_quant(p: &mut Canvas, s: &mut State, c: Colors, area: R, _snap: bo
         r(kpi_r.right() - 100, kpi_r.y + 12, 90, 30),
         QuantPaperToggle,
         Some(if s.quant_ext.paper_running { "player-pause" } else { "player-play" }),
-        if s.quant_ext.paper_running { tr("暂停模拟") } else { tr("启动模拟") },
+        if s.quant_ext.paper_running { tr("v3.ui.510219ce") } else { tr("v3.ui.730af63c") },
         !s.quant_ext.paper_running,
     );
 
@@ -600,7 +621,7 @@ pub fn render_quant(p: &mut Canvas, s: &mut State, c: Colors, area: R, _snap: bo
 
 fn render_quant_chart(p: &mut Canvas, s: &mut State, c: Colors, a: R) {
     let hdr = r(a.x, a.y, a.w, 28);
-    let price = if s.quant_quote.is_empty() { tr("等待行情").into() } else { format!("{} · {}", s.quant_ext.product, s.quant_quote) };
+    let price = if s.quant_quote.is_empty() { tr("v3.ui.844f7826").into() } else { format!("{} · {}", s.quant_ext.product, s.quant_quote) };
     p.mono_text(r(hdr.x + 4, hdr.y, 200, 28), &price, 12, SEMIBOLD, c.ink, LEFT);
     let mut tx = hdr.x + 206;
     let ivs = if s.quant_ext.intervals.is_empty() { vec![60, 300, 900, 3600, 86400] } else { s.quant_ext.intervals.clone() };
@@ -647,7 +668,7 @@ fn render_quant_bottom(p: &mut Canvas, s: &mut State, c: Colors, bot: R) {
     p.panel(bot, 9, c.line_light, c.surface);
     let tab_bar = r(bot.x + 8, bot.y + 6, bot.w - 16, 28);
     let mut tx = tab_bar.x;
-    for (i, lbl) in [tr("实验回测"), tr("委托单"), tr("研究文档"), tr("风控"), tr("审计日志"), tr("盘口")].into_iter().enumerate() {
+    for (i, lbl) in [tr("v3.ui.76173a2e"), tr("v3.ui.1e6a5c0a"), tr("v3.ui.27e295f3"), tr("v3.ui.5bb13399"), tr("v3.ui.7666cd43"), tr("v3.ui.8ccb70ab")].into_iter().enumerate() {
         let tw = (p.width_of(lbl, 11, MEDIUM) + 18).min(96);
         ui::pill_btn(p, s, c, r(tx, tab_bar.y, tw, 24), QuantSubTab(i as u8), None, lbl, s.quant_ext.sub_tab == i as u8);
         tx += tw + 5;
@@ -655,48 +676,48 @@ fn render_quant_bottom(p: &mut Canvas, s: &mut State, c: Colors, bot: R) {
     let body = r(bot.x + 10, tab_bar.bottom() + 6, bot.w - 20, (bot.bottom() - tab_bar.bottom() - 12).max(40));
     p.with_clip(body, |p| match s.quant_ext.sub_tab {
         0 => {
-            ui::pill_btn(p, s, c, r(body.x, body.y, 76, 24), QuantStrategy("sma-cross"), None, tr("双均线"), s.quant_ext.strategy == "sma-cross");
-            ui::pill_btn(p, s, c, r(body.x + 82, body.y, 82, 24), QuantStrategy("walk-forward"), None, tr("滚动验证"), s.quant_ext.strategy == "walk-forward");
-            ui::pill_btn(p, s, c, r(body.x + 170, body.y, 72, 24), QuantStrategy("amm"), None, tr("AMM 池"), s.quant_ext.strategy == "amm");
-            ui::pill_btn(p, s, c, r(body.right() - 88, body.y, 88, 24), QuantBacktestRun, Some("player-play"), tr("运行回测"), true);
+            ui::pill_btn(p, s, c, r(body.x, body.y, 76, 24), QuantStrategy("sma-cross"), None, tr("v3.ui.577b8d69"), s.quant_ext.strategy == "sma-cross");
+            ui::pill_btn(p, s, c, r(body.x + 82, body.y, 82, 24), QuantStrategy("walk-forward"), None, tr("v3.ui.5f16d155"), s.quant_ext.strategy == "walk-forward");
+            ui::pill_btn(p, s, c, r(body.x + 170, body.y, 72, 24), QuantStrategy("amm"), None, tr("v3.ui.0d2bb676"), s.quant_ext.strategy == "amm");
+            ui::pill_btn(p, s, c, r(body.right() - 88, body.y, 88, 24), QuantBacktestRun, Some("player-play"), tr("v3.ui.283a7b05"), true);
             let mut ry = body.y + 32;
             let runs = s.quant_ext.runs.clone();
             if runs.is_empty() {
-                p.text(r(body.x, ry + 12, body.w, 28), tr("点击运行回测生成实验报告与净值曲线"), 11, NORMAL, c.muted, LEFT);
+                p.text(r(body.x, ry + 12, body.w, 28), tr("v3.ui.e9328bc4"), 11, NORMAL, c.muted, LEFT);
             } else {
                 for run in runs.iter().take(4) {
                     if ry + 42 > body.bottom() { break; }
                     let rb = r(body.x, ry, body.w, 38);
                     p.panel(rb, 6, c.line_light, c.bg);
                     p.text(r(rb.x + 8, rb.y + 4, 190, 16), &format!("{} · {}", run.strategy, run.return_pct), 11, SEMIBOLD, c.ink, LEFT);
-                    p.text(r(rb.x + 8, rb.y + 20, 210, 14), &crate::i18n::ui_format!("夏普 {} · 回撤 {} · {} 笔", "Sharpe {} · Drawdown {} · {} trades", "Sharpe {} · Drawdown {} · {} Trades", run.sharpe, run.drawdown, run.trades), 9, NORMAL, c.muted, LEFT);
+                    p.text(r(rb.x + 8, rb.y + 20, 210, 14), &crate::i18n::tf("v3.fmt.dced69a1", &[("p0", &run.sharpe.to_string()), ("p1", &run.drawdown.to_string()), ("p2", &format!("{}", run.trades))]), 9, NORMAL, c.muted, LEFT);
                     if run.equity.len() >= 2 {
                         p.sparkline_chart(r(rb.right() - 180, rb.y + 4, 110, 30), &run.equity, c.accent, mix_color(c.accent, c.bg, 0.85));
                     }
-                    ui::pill_btn(p, s, c, r(rb.right() - 62, rb.y + 8, 56, 22), QuantExportRun(run.id.clone()), None, tr("导出"), false);
+                    ui::pill_btn(p, s, c, r(rb.right() - 62, rb.y + 8, 56, 22), QuantExportRun(run.id.clone()), None, tr("eda.btn.exportLabel"), false);
                     ry += 44;
                 }
             }
         }
         1 => {
-            ui::pill_btn(p, s, c, r(body.x, body.y, 48, 24), QuantOrderSide("buy"), None, tr("买入"), s.quant_ext.order_side == "buy");
-            ui::pill_btn(p, s, c, r(body.x + 52, body.y, 48, 24), QuantOrderSide("sell"), None, tr("卖出"), s.quant_ext.order_side == "sell");
-            ui::pill_btn(p, s, c, r(body.x + 108, body.y, 50, 24), QuantOrderType("market"), None, tr("市价"), s.quant_ext.order_type == "market");
-            ui::pill_btn(p, s, c, r(body.x + 162, body.y, 50, 24), QuantOrderType("limit"), None, tr("限价"), s.quant_ext.order_type == "limit");
+            ui::pill_btn(p, s, c, r(body.x, body.y, 48, 24), QuantOrderSide("buy"), None, tr("panel.quantEvent.qeBuy"), s.quant_ext.order_side == "buy");
+            ui::pill_btn(p, s, c, r(body.x + 52, body.y, 48, 24), QuantOrderSide("sell"), None, tr("panel.quantEvent.qeSell"), s.quant_ext.order_side == "sell");
+            ui::pill_btn(p, s, c, r(body.x + 108, body.y, 50, 24), QuantOrderType("market"), None, tr("v3.ui.7b4f88f8"), s.quant_ext.order_type == "market");
+            ui::pill_btn(p, s, c, r(body.x + 162, body.y, 50, 24), QuantOrderType("limit"), None, tr("panel.quantExchange.price"), s.quant_ext.order_type == "limit");
             let qb = r(body.x + 220, body.y, 76, 24);
             let qf = s.inline_target == Some(InlineTarget::QuantOrderQty);
             p.panel(qb, 5, if qf { c.accent } else { c.line }, c.bg);
             ui::link(s, qb, InlineFocus(InlineTarget::QuantOrderQty, s.quant_ext.order_qty.clone()));
-            if qf { s.inline_rect = qb.pad(4); } else { p.mono_text(qb.pad(5), &s.quant_ext.order_qty, 10, NORMAL, c.ink, LEFT); }
+            if qf { s.set_inline(qb.pad(4), c.bg); } else { p.mono_text(qb.pad(5), &s.quant_ext.order_qty, 10, NORMAL, c.ink, LEFT); }
             if s.quant_ext.order_type == "limit" {
                 let pb = r(qb.right() + 6, body.y, 82, 24);
                 let pf = s.inline_target == Some(InlineTarget::QuantOrderPrice);
                 p.panel(pb, 5, if pf { c.accent } else { c.line }, c.bg);
                 ui::link(s, pb, InlineFocus(InlineTarget::QuantOrderPrice, s.quant_ext.order_price.clone()));
-                if pf { s.inline_rect = pb.pad(4); } else { p.mono_text(pb.pad(5), if s.quant_ext.order_price.is_empty() { tr("价格") } else { &s.quant_ext.order_price }, 10, NORMAL, c.ink, LEFT); }
+                if pf { s.set_inline(pb.pad(4), c.bg); } else { p.mono_text(pb.pad(5), if s.quant_ext.order_price.is_empty() { tr("v3.ui.b70c2d28") } else { &s.quant_ext.order_price }, 10, NORMAL, c.ink, LEFT); }
             }
-            ui::pill_btn(p, s, c, r(body.right() - 144, body.y, 68, 24), QuantOrderSubmit, None, tr("下单"), true);
-            ui::pill_btn(p, s, c, r(body.right() - 70, body.y, 70, 24), QuantOrderCancelAll, None, tr("全撤"), false);
+            ui::pill_btn(p, s, c, r(body.right() - 144, body.y, 68, 24), QuantOrderSubmit, None, tr("v3.ui.fd6ce2a7"), true);
+            ui::pill_btn(p, s, c, r(body.right() - 70, body.y, 70, 24), QuantOrderCancelAll, None, tr("v3.ui.c6efed81"), false);
             let mut ry = body.y + 32;
             let orders = s.quant_ext.orders.clone();
             for ord in orders.iter().take(5) {
@@ -704,7 +725,7 @@ fn render_quant_bottom(p: &mut Canvas, s: &mut State, c: Colors, bot: R) {
                 let rb = r(body.x, ry, body.w, 24);
                 p.text(r(rb.x + 6, rb.y, rb.w - 76, 24), &format!("{} · {} · {}", ord.title, ord.detail, ord.status), 10, NORMAL, c.sub, LEFT);
                 if ord.cancellable {
-                    ui::pill_btn(p, s, c, r(rb.right() - 56, rb.y + 1, 52, 22), QuantOrderCancel(ord.id.clone()), None, tr("撤单"), false);
+                    ui::pill_btn(p, s, c, r(rb.right() - 56, rb.y + 1, 52, 22), QuantOrderCancel(ord.id.clone()), None, tr("v3.ui.fc150cab"), false);
                 }
                 ry += 26;
             }
@@ -713,7 +734,7 @@ fn render_quant_bottom(p: &mut Canvas, s: &mut State, c: Colors, bot: R) {
             let mut ry = body.y;
             let docs = s.quant_ext.research.clone();
             if docs.is_empty() {
-                p.text(body, tr("暂无研究文档"), 11, NORMAL, c.muted, LEFT);
+                p.text(body, tr("v3.ui.33715aad"), 11, NORMAL, c.muted, LEFT);
             } else {
                 for doc in docs.iter().take(6) {
                     if ry + 30 > body.bottom() { break; }
@@ -728,11 +749,11 @@ fn render_quant_bottom(p: &mut Canvas, s: &mut State, c: Colors, bot: R) {
         }
         3 => {
             let fields = [
-                ("maxOrder", tr("单笔上限"), s.quant_ext.max_order.clone()),
-                ("maxExposure", tr("总敞口"), s.quant_ext.max_exposure.clone()),
-                ("maxPosition", tr("最大持仓"), s.quant_ext.max_position.clone()),
-                ("feeBps", tr("费率 bps"), s.quant_ext.risk_fee_bps.clone()),
-                ("slippageBps", tr("滑点 bps"), s.quant_ext.risk_slippage_bps.clone()),
+                ("maxOrder", tr("v3.ui.9f365c36"), s.quant_ext.max_order.clone()),
+                ("maxExposure", tr("v3.ui.dee2185b"), s.quant_ext.max_exposure.clone()),
+                ("maxPosition", tr("panel.quantNativePaper.npPositionLimit"), s.quant_ext.max_position.clone()),
+                ("feeBps", tr("v3.ui.a64af8d9"), s.quant_ext.risk_fee_bps.clone()),
+                ("slippageBps", tr("v3.ui.d78d9a87"), s.quant_ext.risk_slippage_bps.clone()),
             ];
             let fw = (body.w - 24) / 3;
             for (i, (k, lbl, val)) in fields.into_iter().enumerate() {
@@ -744,14 +765,14 @@ fn render_quant_bottom(p: &mut Canvas, s: &mut State, c: Colors, bot: R) {
                 let foc = s.inline_target.as_ref() == Some(&target);
                 p.panel(ib, 5, if foc { c.accent } else { c.line }, c.bg);
                 ui::link(s, ib, InlineFocus(target, val.clone()));
-                if foc { s.inline_rect = ib.pad(4); } else { p.mono_text(ib.pad(5), if val.is_empty() { "—" } else { &val }, 10, NORMAL, c.ink, LEFT); }
+                if foc { s.set_inline(ib.pad(4), c.bg); } else { p.mono_text(ib.pad(5), if val.is_empty() { "—" } else { &val }, 10, NORMAL, c.ink, LEFT); }
             }
-            ui::pill_btn(p, s, c, r(body.right() - 88, body.y + 60, 88, 26), QuantRiskSave, None, tr("保存风控"), true);
+            ui::pill_btn(p, s, c, r(body.right() - 88, body.y + 60, 88, 26), QuantRiskSave, None, tr("v3.ui.0c42ce7a"), true);
         }
         4 => {
             let mut ry = body.y;
             if s.quant_ext.audit.is_empty() {
-                p.text(body, tr("暂无审计日志"), 11, NORMAL, c.muted, LEFT);
+                p.text(body, tr("v3.ui.4e953312"), 11, NORMAL, c.muted, LEFT);
             } else {
                 for item in s.quant_ext.audit.iter().take(6) {
                     if ry + 22 > body.bottom() { break; }
@@ -762,8 +783,8 @@ fn render_quant_bottom(p: &mut Canvas, s: &mut State, c: Colors, bot: R) {
         }
         _ => {
             let hw = (body.w - 12) / 2;
-            p.text(r(body.x, body.y, hw, 18), tr("买盘 (Bids)"), 10, SEMIBOLD, c.green, LEFT);
-            p.text(r(body.x + hw + 12, body.y, hw, 18), tr("卖盘 (Asks)"), 10, SEMIBOLD, c.danger, LEFT);
+            p.text(r(body.x, body.y, hw, 18), tr("v3.ui.fdb8a59b"), 10, SEMIBOLD, c.green, LEFT);
+            p.text(r(body.x + hw + 12, body.y, hw, 18), tr("v3.ui.f56fc462"), 10, SEMIBOLD, c.danger, LEFT);
             for (i, row) in s.quant_ext.bids.iter().take(6).enumerate() {
                 let ry = body.y + 20 + i as i32 * 18;
                 p.mono_text(r(body.x, ry, hw, 16), &format!("{}  {}", row.price, row.size), 10, NORMAL, c.green, LEFT);
@@ -774,12 +795,21 @@ fn render_quant_bottom(p: &mut Canvas, s: &mut State, c: Colors, bot: R) {
             }
         }
     });
+    ui::fade_veil(
+        p,
+        s,
+        body,
+        c.surface,
+        crate::anim::anim_key("quant_tab_fade"),
+        crate::anim::anim_key_i("qt", s.quant_selected as i64, s.quant_ext.sub_tab as i64),
+        160.0,
+    );
 }
 
 fn render_quant_ai(p: &mut Canvas, s: &mut State, c: Colors, a: R) {
     p.panel(a, 9, c.line_light, c.surface);
     p.icon("wand", r(a.x + 12, a.y + 11, 14, 14), c.accent);
-    p.text(r(a.x + 32, a.y + 6, a.w - 120, 24), tr("量化 AI 助手"), 12, SEMIBOLD, c.ink, LEFT);
+    p.text(r(a.x + 32, a.y + 6, a.w - 120, 24), tr("v3.ui.5db2516b"), 12, SEMIBOLD, c.ink, LEFT);
     ui::pill_btn(
         p,
         s,
@@ -787,7 +817,7 @@ fn render_quant_ai(p: &mut Canvas, s: &mut State, c: Colors, a: R) {
         r(a.right() - 78, a.y + 7, 68, 22),
         QuantChatAutonomousToggle,
         None,
-        if s.quant_ext.chat_autonomous { tr("自主:开") } else { tr("自主:关") },
+        if s.quant_ext.chat_autonomous { tr("v3.ui.08cf5d18") } else { tr("v3.ui.cbb22526") },
         s.quant_ext.chat_autonomous,
     );
     p.fill(r(a.x, a.y + 36, a.w, 1), c.line_light);
@@ -796,7 +826,7 @@ fn render_quant_ai(p: &mut Canvas, s: &mut State, c: Colors, a: R) {
     let list = r(a.x + 10, a.y + 44, a.w - 20, (a.h - comp_h - 54).max(60));
     if s.quant_ext.chat_messages.is_empty() {
         let mut py = list.y + 12;
-        p.text(r(list.x, py, list.w, 22), tr("快速提问"), 11, SEMIBOLD, c.muted, LEFT);
+        p.text(r(list.x, py, list.w, 22), tr("v3.ui.2e1300a1"), 11, SEMIBOLD, c.muted, LEFT);
         py += 26;
         for prompt in QUANT_PROMPTS {
             let prompt = tr(prompt);
@@ -810,7 +840,7 @@ fn render_quant_ai(p: &mut Canvas, s: &mut State, c: Colors, a: R) {
         p.with_clip(list, |p| {
             let mut y = list.y - s.quant_ext.chat_scroll;
             for m in &s.quant_ext.chat_messages {
-                let lbl = if m.role == "user" { tr("你") } else { "Quant AI" };
+                let lbl = if m.role == "user" { tr("game.common.you") } else { "Quant AI" };
                 let mh = measure_markdown(p, &m.text, list.w - 8) + 24;
                 if y + mh > list.y && y < list.bottom() {
                     p.text(r(list.x, y, list.w, 18), lbl, 10, SEMIBOLD, c.muted, LEFT);
@@ -827,9 +857,9 @@ fn render_quant_ai(p: &mut Canvas, s: &mut State, c: Colors, a: R) {
     s.quant_ext.chat_input_rect = cb;
     ui::link(s, cb, InlineFocus(InlineTarget::QuantChatInput, String::new()));
     if focused {
-        s.inline_rect = r(cb.x + 8, cb.y + 8, cb.w - 16, 18);
+        s.set_inline(r(cb.x + 8, cb.y + 8, cb.w - 16, 18), c.bg);
     } else {
-        p.text(cb.pad(8), tr("询问行情、回测或策略…"), 11, NORMAL, c.muted, LEFT);
+        p.text(cb.pad(8), tr("v3.ui.bf33184f"), 11, NORMAL, c.muted, LEFT);
     }
     ui::pill_btn(
         p,
@@ -838,8 +868,8 @@ fn render_quant_ai(p: &mut Canvas, s: &mut State, c: Colors, a: R) {
         r(a.right() - 78, a.bottom() - 34, 68, 26),
         if s.quant_ext.chat_busy { QuantChatStop } else { QuantChatSend },
         None,
-        if s.quant_ext.chat_busy { tr("停止") } else { tr("发送") },
+        if s.quant_ext.chat_busy { tr("ui.chat.stop") } else { tr("ui.chat.send") },
         true,
     );
-    p.text(r(a.x + 12, a.bottom() - 34, a.w - 98, 26), if s.quant_ext.chat_model.is_empty() { tr("默认模型") } else { &s.quant_ext.chat_model }, 10, NORMAL, c.muted, LEFT);
+    p.text(r(a.x + 12, a.bottom() - 34, a.w - 98, 26), if s.quant_ext.chat_model.is_empty() { tr("v3.ui.b5bff31c") } else { &s.quant_ext.chat_model }, 10, NORMAL, c.muted, LEFT);
 }

@@ -8,7 +8,7 @@
   function renderClaudeAccounts(state) {
     claudeAccountState = state;
     const select = document.getElementById('claude-account-select');
-    select.replaceChildren(new Option(claudeText('notLoggedIn', '尚未登录 Claude'), ''), ...state.accounts.map(a => new Option(a.label + ' · ' + a.plan, a.id)));
+    select.replaceChildren(new Option(claudeText('notLoggedIn', t('ui.claudeSubscription.notLoggedIn')), ''), ...state.accounts.map(a => new Option(a.label + ' · ' + a.plan, a.id)));
     select.value = state.activeId || '';
     document.getElementById('btn-claude-login').disabled = !!state.pending;
     document.getElementById('btn-claude-cancel').hidden = !state.pending;
@@ -16,7 +16,7 @@
     const link = document.getElementById('claude-login-url'); link.hidden = !state.pending?.url;
     if (state.pending?.url) link.href = state.pending.url; else link.removeAttribute('href');
     document.getElementById('claude-login-manual').hidden = !state.pending;
-    claudeStatusMessage(state.error || (state.pending ? claudeText('pending', '请在浏览器中完成 Claude 登录…') : state.activeId ? claudeText('ready', '已登录 Claude 订阅账号') : claudeText('notLoggedIn', '尚未登录 Claude')));
+    claudeStatusMessage(state.error || (state.pending ? claudeText('pending', t('ui.claudeSubscription.pending')) : state.activeId ? claudeText('ready', t('ui.claudeSubscription.ready')) : claudeText('notLoggedIn', t('ui.claudeSubscription.notLoggedIn'))));
     if (!state.activeId) { ++claudeModelGeneration; claudeAvailableModels = []; document.getElementById('claude-model-select').replaceChildren(); }
   }
   async function refreshClaudeModels() {
@@ -50,7 +50,7 @@
         apiUrl: 'claude-sdk://subscription', apiKey: '', contextLength: model.contextLength || 200000, vision: true,
         effort: 'auto', intelligence: 80, priority: 0, enabled: true }; pool.push(entry); }
       await savePool(pool, { activeEntryId: entry.id });
-      claudeStatusMessage(claudeText('added', '已添加到模型池；新会话将使用此模型'));
+      claudeStatusMessage(claudeText('added', t('ui.claudeSubscription.added')));
       return { ok: true };
     });
   });

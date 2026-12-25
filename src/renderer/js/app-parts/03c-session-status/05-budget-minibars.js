@@ -32,16 +32,16 @@
             const known = equivalent && (equivalent.pricedRequests > 0 || equivalent.unknownRequests === 0);
             const limit = subscription.equivalentLimitUSD;
             pct = known && limit > 0 ? equivalent.costUSD / limit * 100 : 0;
-            if (label) label.textContent = known ? `${chatGPTText('API 等效')} $${equivalent.costUSD.toFixed(4)}${limit > 0 ? ' / $' + limit.toFixed(2) : ''}${equivalent.unknownRequests > 0 ? ' *' : ''}` : chatGPTText('自动价格暂不可用');
-            el.title = chatGPTText('今日 API 等效消费；仅供比较，不代表订阅扣费') + (equivalent?.unknownRequests > 0 ? '\n' + chatGPTText('部分请求没有参考价格') : '');
+            if (label) label.textContent = known ? `${chatGPTText(t('panel.usage.equivalent'))} $${equivalent.costUSD.toFixed(4)}${limit > 0 ? ' / $' + limit.toFixed(2) : ''}${equivalent.unknownRequests > 0 ? ' *' : ''}` : chatGPTText(t('js.05budgetminibars.e5906b04'));
+            el.title = chatGPTText(t('js.05budgetminibars.4a2e7050')) + (equivalent?.unknownRequests > 0 ? '\n' + chatGPTText(t('js.05budgetminibars.84527a62')) : '');
           } else if (quota) {
             pct = quota.usedPercent;
-            const period = chatGPTText(quota.period === '5hour' ? '5 小时' : quota.period === 'weekly' ? '每周' : quota.period === 'monthly' ? '每月' : '额度');
-            if (label) label.textContent = `${period} · ${(100 - pct).toFixed(0)}% ${chatGPTText('剩余')}`;
-            el.title = `${quota.label} · ${period}${quota.resetsAt ? '\n' + chatGPTText('重置时间') + ': ' + new Date(quota.resetsAt).toLocaleString() : ''}`;
+            const period = chatGPTText(quota.period === '5hour' ? t('panel.usage.5hour') : quota.period === 'weekly' ? t('panel.usage.weekly') : quota.period === 'monthly' ? t('panel.usage.monthly') : t('panel.usage.other'));
+            if (label) label.textContent = `${period} · ${(100 - pct).toFixed(0)}% ${chatGPTText(t('panel.usage.remaining'))}`;
+            el.title = `${quota.label} · ${period}${quota.resetsAt ? '\n' + chatGPTText(t('panel.usage.reset')) + ': ' + new Date(quota.resetsAt).toLocaleString() : ''}`;
           } else {
-            if (label) label.textContent = chatGPTText('额度不可用');
-            el.title = subscription.error || chatGPTText('账号暂未提供对应额度数据');
+            if (label) label.textContent = chatGPTText(t('panel.usage.unavailable'));
+            el.title = subscription.error || chatGPTText(t('js.05budgetminibars.03f7cc8a'));
           }
           if (fill) fill.style.width = Math.max(0, Math.min(100, pct)) + '%';
           el.dataset.level = pct >= 100 ? 'danger' : pct >= 80 ? 'warn' : 'normal';
@@ -61,8 +61,8 @@
             costEl.textContent = limit > 0 ? `${fmtCost} / $${limit.toFixed(2)}` : fmtCost;
           }
           // title 包含今日/本月详情
-          const peakTag = (st.peakHours?.enabled) ? ` · 峰时段 ${st.peakHours.start}-${st.peakHours.end}` : '';
-          el.title = `今日 $${cost.toFixed(4)}${limit > 0 ? ` / $${limit.toFixed(2)}` : ''} · 本月 $${(monthly.costUSD || 0).toFixed(4)}${peakTag}`;
+          const peakTag = (st.peakHours?.enabled) ? t('js.05budgetminibars.2981c7f8', { p0: st.peakHours.start, p1: st.peakHours.end }) : '';
+          el.title = t('js.05budgetminibars.d33b24e9', { p0: cost.toFixed(4), p1: limit > 0 ? ` / $${limit.toFixed(2)}` : '', p2: (monthly.costUSD || 0).toFixed(4), p3: peakTag });
         } else {
           el.style.display = 'none';
         }
@@ -124,7 +124,7 @@
           const fmtCost = totalCost >= 0.01 ? `$${totalCost.toFixed(4)}` : `$${totalCost.toFixed(6)}`;
           if (valEl) valEl.textContent = (su.estimated ? '~' : '') + fmtCost;
           const subscription = ['chatgpt-codex', 'opencode-go'].includes(a.llmOverride?.provider || a.settings?.llm?.provider);
-          el.title = `${subscription ? chatGPTText('API 等效消费；订阅不按此扣费') : chatGPTText('当前会话消费')}${su.estimated ? ' ~' : ''}: ${fmtCost}\n${modelLabel || ''}`;
+          el.title = `${subscription ? chatGPTText(t('js.05budgetminibars.66f120ea')) : chatGPTText(t('js.05budgetminibars.621fb7e2'))}${su.estimated ? ' ~' : ''}: ${fmtCost}\n${modelLabel || ''}`;
         } else {
           el.style.display = 'none';
         }
@@ -135,8 +135,8 @@
 
   btnReoptimizeTools?.addEventListener('click', async () => {
     if (!agent.settings?.autoOptimizeToolSelection) return;
-    const seed = chatInput.value.trim() || (typeof agent.getLatestUserMessageText === 'function' ? agent.getLatestUserMessageText() : '') || '手动触发工具重优化';
-    await agent.optimizeToolsForConversation(seed, '用户手动点击“重新优化工具选择”');
+    const seed = chatInput.value.trim() || (typeof agent.getLatestUserMessageText === 'function' ? agent.getLatestUserMessageText() : '') || t('js.05budgetminibars.c08aee08');
+    await agent.optimizeToolsForConversation(seed, t('js.05budgetminibars.c8897bbc'));
     updateReoptimizeButtonVisibility();
     if (document.getElementById('page-tools')?.classList.contains('active')) {
       loadToolsPage();

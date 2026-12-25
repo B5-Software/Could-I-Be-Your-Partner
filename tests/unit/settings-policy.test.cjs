@@ -295,3 +295,49 @@ test('email resend limits preserve zero and count resends separately from the fi
     global.clearInterval = originalClear;
   }
 });
+
+test('older settings use semantic-only compaction and honor explicit opt-ins', () => {
+  const legacy = loadSettings(DEFAULT_SETTINGS, { contextCompaction: { thresholdRatio: 0.75 } });
+  assert.equal(legacy.contextCompaction.semanticSummary, true);
+  assert.equal(legacy.contextCompaction.thresholdRatio, 0.75);
+  for (const key of ['decisionPruning', 'pruneToolResults', 'truncateOnOverflow']) {
+    assert.equal(legacy.contextCompaction[key], false);
+    const saved = loadSettings(DEFAULT_SETTINGS, { contextCompaction: { [key]: true, semanticSummary: false } });
+    assert.equal(saved.contextCompaction[key], true);
+    assert.equal(saved.contextCompaction.semanticSummary, false);
+  }
+});
+
+test('legacy approval toggles migrate, partial saves preserve the reviewer, invalid policies fail closed', () => {
+  const {mergePreferences} = require('../../src/main/settings/merge');
+  const legacy = loadSettings(DEFAULT_SETTINGS, {autoApproveSensitive:true});
+  assert.deepEqual(legacy.approval, {defaultPolicy:'full',reviewer:'llm'});
+  const revised = mergePreferences(legacy,{approval:{reviewer:'system-one'}});
+  const manual = mergePreferences(revised,{autoApproveSensitive:false});
+  assert.deepEqual(manual.approval, {defaultPolicy:'ask',reviewer:'system-one'});
+  const assisted = mergePreferences(manual,{approval:{defaultPolicy:'assist'}});
+  assert.equal(assisted.autoApproveSensitive,false);
+  assert.equal(assisted.approval.reviewer,'system-one');
+  assert.equal(mergePreferences(legacy,{approval:{defaultPolicy:'bad'}}).approval.defaultPolicy,'ask');
+});
+
+test('summary limits are opt-in on the wire, including for legacy 2048 settings', () => {
+  const legacy = loadSettings(DEFAULT_SETTINGS, { contextCompaction: { summarizeMaxTokens: 2048 } });
+  assert.equal(legacy.contextCompaction.limitSummaryTokens, false);
+  assert.equal(policy.resolve(legacy).summaryTokens, undefined);
+  const limited = loadSettings(DEFAULT_SETTINGS, { contextCompaction: { limitSummaryTokens: true, summarizeMaxTokens: 1024 } });
+  assert.equal(policy.resolve(limited).summaryTokens, 1024);
+  const messages = [{role:'user', content:'please summarize'}];
+  for (const [provider, key] of [['openai-compat', 'max_tokens'], ['openai-responses','max_output_tokens'], ['anthropic-compat','max_tokens']]) {
+    const settings = { provider, apiUrl:'https://example.invalid', model:'fixture-model', maxResponseTokens:8192 };
+    const request = options => LLM.buildLLMRequest(settings, { messages, ...options }).body;
+    assert.equal(request({})[key], 8192);
+    const noLimit = request({ purpose:'compaction', max_tokens:policy.resolve(legacy).summaryTokens });
+    if (provider === 'anthropic-compat') assert.equal(noLimit.max_tokens, 8192);
+    else assert.equal(Object.hasOwn(noLimit, key), false);
+    assert.equal(request({purpose:'compaction', max_tokens:policy.resolve(limited).summaryTokens})[key], 1024);
+  }
+  for (const [value, expected] of [['parallel','parallel'],['sequential','sequential'],['invalid','balanced']]) {
+    assert.equal(loadSettings(DEFAULT_SETTINGS, {agent:{toolCallStrategy:value}}).agent.toolCallStrategy, expected);
+  }
+});

@@ -84,7 +84,7 @@
   // Quick actions
   document.querySelectorAll('.quick-action-btn').forEach(btn => {
     btn.addEventListener('click', () => {
-      chatInput.value = btn.dataset.prompt;
+      chatInput.value = btn.dataset.promptKey ? t(btn.dataset.promptKey) : (btn.dataset.prompt || '');
       sendMessage();
     });
   });

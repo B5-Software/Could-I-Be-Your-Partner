@@ -20,7 +20,7 @@
       agent.contextManager?.setSystemPrompt(agent.getSystemPrompt());
       if (document.getElementById('page-tools')?.classList.contains('active')) loadToolsPage();
     } catch (e) {
-      console.error('[DS Plugins] 刷新工具失败', e);
+      console.error(t('js.17dsplugins.714c0213'), e);
     }
   }
   async function renderPluginsList() {
@@ -29,13 +29,13 @@
     const res = await window.api.dsListPlugins();
     const plugins = (res && res.ok && Array.isArray(res.plugins)) ? res.plugins : [];
     if (plugins.length === 0) {
-      listEl.innerHTML = '<p style="font-size:12px;color:var(--text-tertiary)">尚未安装任何 DeepSeek 插件</p>';
+      listEl.innerHTML = t('js.17dsplugins.b13422c6');
       return;
     }
     listEl.innerHTML = plugins.map(p => {
       const tier = p.compatTier || 'native';
       const issues = (p.compatIssues || []).slice(0, 2).map(i => `<div style="color:var(--error-color,#d04848);font-size:11px">⚠ ${escapeHtml(i)}</div>`).join('');
-      const srcLabel = p.source?.type === 'local' ? '本地' : p.source?.type === 'npm' ? 'npm' : p.source?.type === 'github' ? 'GitHub' : 'tgz';
+      const srcLabel = p.source?.type === 'local' ? t('js.17dsplugins.e8666c37') : p.source?.type === 'npm' ? 'npm' : p.source?.type === 'github' ? 'GitHub' : 'tgz';
       return `
         <div class="plugin-card" data-plugin-id="${escapeHtml(p.id)}">
           <div class="plugin-card-main">
@@ -45,13 +45,13 @@
               <span class="ds-compat-badge ${tier}">${tier}</span>
             </div>
             <div class="plugin-card-desc">${escapeHtml(p.description || '')}</div>
-            <div style="font-size:11px;color:var(--text-tertiary);margin-top:3px">${srcLabel} · ${p.toolCount} 个工具</div>
+            <div style="font-size:11px;color:var(--text-tertiary);margin-top:3px">${srcLabel} · ${p.toolCount} ${t('js.01toolspage.2a84b2cc')}</div>
             ${issues}
           </div>
           <div class="plugin-card-actions">
             <div class="toggle-switch"><input type="checkbox" ${p.enabled ? 'checked' : ''} data-plugin-toggle="${escapeHtml(p.id)}"><span class="toggle-slider"></span></div>
-            <button class="btn-secondary btn-sm" data-plugin-config="${escapeHtml(p.id)}">配置</button>
-            <button class="btn-secondary btn-sm" data-plugin-update="${escapeHtml(p.id)}" title="更新"><i class="fa-solid fa-rotate"></i></button>
+            <button class="btn-secondary btn-sm" data-plugin-config="${escapeHtml(p.id)}">${t('js.17dsplugins.d7d7ce79')}</button>
+            <button class="btn-secondary btn-sm" data-plugin-update="${escapeHtml(p.id)}" title="${t('ui.settings.tabs.updates')}"><i class="fa-solid fa-rotate"></i></button>
             <button class="btn-secondary btn-sm" data-plugin-uninstall="${escapeHtml(p.id)}"><i class="fa-solid fa-trash-can"></i></button>
           </div>
         </div>`;
@@ -60,14 +60,14 @@
       cb.addEventListener('change', async () => {
         const r = await window.api.dsSetPluginEnabled(cb.dataset.pluginToggle, cb.checked);
         if (!r.ok) { cb.checked = !cb.checked; window.showToast?.(r.error, 'error', 3000); return; }
-        window.showToast?.(`插件已${cb.checked ? '启用' : '禁用'}（工具集下个会话生效）`, 'success', 2500);
+        window.showToast?.(`${t('js.17dsplugins.d6157230')}${cb.checked ? t('v3.bridge.d4e9ca3d') : t('js.17dsplugins.be70be5a')}${t('js.17dsplugins.8062ab35')}`, 'success', 2500);
         await renderPluginsList();
         await refreshDsPluginTools();
       });
     });
     listEl.querySelectorAll('[data-plugin-uninstall]').forEach(btn => {
       btn.addEventListener('click', async () => {
-        const ok = await window.confirmDialog(`卸载插件并删除其文件？此操作不可恢复。`, '卸载插件');
+        const ok = await window.confirmDialog(t('js.17dsplugins.6faec6d6'), t('js.17dsplugins.af91141a'));
         if (!ok) return;
         const r = await window.api.dsUninstallPlugin(btn.dataset.pluginUninstall);
         if (!r.ok) { window.showToast?.(r.error, 'error', 3000); return; }
@@ -90,22 +90,22 @@
         let ref = null;
         if (isLocal) {
           // 本地安装：更新需选择一个新目录（或原来的目录）
-          const pick = await window.api.openFileDialog({ directory: true, title: `选择 ${plugin.name} 的插件目录` });
+          const pick = await window.api.openFileDialog({ directory: true, title: t('js.17dsplugins.f6a3403b', { p0: plugin.name }) });
           if (!pick || !pick.ok || !Array.isArray(pick.paths) || !pick.paths.length) return;
           ref = pick.paths[0];
         }
         const confirmText = isLocal
-          ? `更新本地插件 ${plugin.name}？将从所选目录重新复制安装。`
-          : `更新插件 ${plugin.name}？将从 ${(plugin.source?.type || '来源').toUpperCase()} 重新安装。`;
-        if (!await window.confirmDialog(confirmText, '更新插件')) return;
+          ? t('js.17dsplugins.8b0bb6f3', { p0: plugin.name })
+          : `${t('js.17dsplugins.e768c8fe')}${plugin.name}${t('js.17dsplugins.8962c439')}${(plugin.source?.type || t('tui.quant.source')).toUpperCase()}${t('js.17dsplugins.ec1a6cfe')}`;
+        if (!await window.confirmDialog(confirmText, t('js.17dsplugins.42afb389'))) return;
 
         const statusEl = document.getElementById('plugin-install-status');
-        if (statusEl) statusEl.textContent = `正在更新 ${plugin.name}…`;
+        if (statusEl) statusEl.textContent = t('js.17dsplugins.44c78ce6', { p0: plugin.name });
         let offProgress = null;
         if (typeof window.api.onPluginsInstallProgress === 'function') {
           offProgress = window.api.onPluginsInstallProgress((p) => {
             if (!statusEl || !p) return;
-            statusEl.textContent = `更新中… ${String(p.line || p.stage || '').slice(-140)}`;
+            statusEl.textContent = t('js.17dsplugins.fb22812c', { p0: String(p.line || p.stage || '').slice(-140) });
           });
         }
         let r;
@@ -118,8 +118,8 @@
         }
         if (statusEl) {
           statusEl.textContent = (r && r.ok)
-            ? `✅ 已更新 ${(r.plugin && r.plugin.name) || plugin.name} 到 v${(r.plugin && r.plugin.version) || ''}`
-            : `❌ ${(r && r.error) || '更新失败'}`;
+            ? t('js.17dsplugins.58eceac3', { p0: (r.plugin && r.plugin.name) || plugin.name, p1: (r.plugin && r.plugin.version) || '' })
+            : `❌ ${(r && r.error) || t('v3.bridge.8f8818f0')}`;
         }
         await renderPluginsList();
         await refreshDsPluginTools();

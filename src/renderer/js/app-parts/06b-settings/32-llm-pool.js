@@ -1,17 +1,17 @@
   // ---- LLM 模型池（单层：每条自带 provider/URL/Key）----
   const POOL_PROVIDER_LABELS = {
-    auto: '自动识别 API 格式',
+    auto: t('html.index.168617ef'),
     'chatgpt-codex': 'ChatGPT / Codex',
     'claude-subscription': 'Claude Pro / Max',
     'opencode-zen': 'OpenCode Zen',
     'opencode-go': 'OpenCode Go',
-    'openai-compat': 'OpenAI 兼容',
+    'openai-compat': t('html.index.83a19c76'),
     'openai-responses': 'OpenAI Responses',
-    'anthropic-compat': 'Anthropic 兼容',
+    'anthropic-compat': t('html.index.8daeb990'),
   };
   const POOL_EFFORT_LABELS = {
-    off: '关闭', auto: '自动', none: '无推理', minimal: '极低',
-    low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高'
+    off: t('ui.common.close'), auto: t('panel.superAgent.approach'), none: t('js.29llmvariants.1378b106'), minimal: t('v3.ui.db71a9ec'),
+    low: t('ui.models.effort.low'), medium: t('ui.models.effort.medium'), high: t('ui.models.effort.high'), xhigh: t('js.29llmvariants.1cb58b7b'), max: t('v3.effort.max')
   };
   let _poolEditingId = null;
   let _poolBound = false;
@@ -24,14 +24,14 @@
     const current = document.getElementById('pool-edit-model').value;
     const zen = document.getElementById('pool-edit-provider').value === 'opencode-zen';
     const models = _poolModels.filter((model) => !zen || !document.getElementById('pool-edit-free-only').checked || model.free);
-    select.replaceChildren(new Option('选择模型', ''), ...models.map((model) => new Option((model.free ? '免费 · ' : '') + (model.name || model.id), model.id)));
+    select.replaceChildren(new Option(t('v3.ui.4e769dd2'), ''), ...models.map((model) => new Option((model.free ? t('js.32llmpool.bfcae6d6') : '') + (model.name || model.id), model.id)));
     select.classList.remove('hidden');
     select.value = models.some((model) => model.id === current) ? current : '';
     if (!current && zen && models.length) {
       const model = models.find((model) => model.verified) || models.find((model) => model.id === 'big-pickle') || models.find((model) => model.free);
       if (model) { select.value = model.id; document.getElementById('pool-edit-model').value = model.id; applyPoolModelMetadata(model); }
     }
-    document.getElementById('pool-edit-model-status').textContent = models.length ? `识别到 ${models.length} 个模型` : '暂无模型；可关闭免费筛选或手动填写 ID';
+    document.getElementById('pool-edit-model-status').textContent = models.length ? t('js.32llmpool.b644693c', { p0: models.length }) : t('js.32llmpool.8a5c7957');
   }
 
   function applyPoolModelMetadata(model) {
@@ -54,15 +54,15 @@
     button.disabled = true;
     _poolModels = [];
     document.getElementById('pool-edit-model-select').classList.add('hidden');
-    status.textContent = '正在识别模型…';
+    status.textContent = t('js.32llmpool.023b5fae');
     try {
-      if (!zen && !['chatgpt-codex', 'claude-subscription'].includes(provider) && !provider.startsWith('dsh:') && !apiUrl) throw new Error('填写 API 地址后自动识别模型');
+      if (!zen && !['chatgpt-codex', 'claude-subscription'].includes(provider) && !provider.startsWith('dsh:') && !apiUrl) throw new Error(t('js.32llmpool.2a7c4635'));
       const result = zen ? await window.api.zenFetchModels(provider === 'opencode-go' ? 'go' : 'zen', { apiKey: apiKey || 'public', verifyFree: document.getElementById('pool-edit-opencode-transport').value !== 'sdk' })
         : await window.api.llmFetchModels(provider, apiUrl, apiKey);
       if (generation !== _poolModelsGeneration) return;
-      if (!result?.ok || !Array.isArray(result.models)) throw new Error(result?.error || '模型列表格式无效');
+      if (!result?.ok || !Array.isArray(result.models)) throw new Error(result?.error || t('js.02onboardingwizard.f6735197'));
       _poolModels = result.models; renderPoolModels();
-    } catch (error) { if (generation === _poolModelsGeneration) status.textContent = error.message + '；可手动填写模型 ID。'; }
+    } catch (error) { if (generation === _poolModelsGeneration) status.textContent = error.message + t('js.32llmpool.305309c4'); }
     finally { if (generation === _poolModelsGeneration) button.disabled = false; }
   }
 
@@ -73,7 +73,7 @@
   }
 
   function poolEntryLabel(e) {
-    return e.label || e.model || '未命名模型';
+    return e.label || e.model || t('js.32llmpool.9e035909');
   }
 
   function renderPoolList(s) {
@@ -82,7 +82,7 @@
     const pool = Array.isArray(s?.llm?.pool) ? s.llm.pool : [];
     const activeId = s?.llm?.activeEntryId || '';
     if (pool.length === 0) {
-      listEl.innerHTML = '<div class="empty-state"><i class="fa-solid fa-layer-group"></i><p>模型池为空：点击下方「添加模型」，可自由组合 OpenCode Zen/Go、OpenAI 兼容、Anthropic 兼容等</p></div>';
+      listEl.innerHTML = t('js.32llmpool.6d8a2901');
     } else {
       const sorted = pool.slice().sort((a, b) => (a.priority || 0) - (b.priority || 0));
       listEl.innerHTML = sorted.map((e) => {
@@ -93,16 +93,16 @@
             <div class="llm-pool-main">
               <div class="llm-pool-name">${poolEsc(poolEntryLabel(e))}
                 <span class="pool-badge provider">${poolEsc(POOL_PROVIDER_LABELS[e.provider] || e.provider || '?')}</span>
-                ${active ? '<span class="pool-badge default">默认</span>' : ''}
-                ${e.vision ? '<span class="pool-badge vision">视觉</span>' : ''}
-                ${enabled ? '' : '<span class="pool-badge off">已禁用</span>'}
+                ${active ? t('js.32llmpool.855ad404') : ''}
+                ${e.vision ? t('js.32llmpool.424f6112') : ''}
+                ${enabled ? '' : t('js.32llmpool.86bd2643')}
               </div>
-              <div class="llm-pool-meta">${poolEsc(e.model || '')} · 智慧 ${Number(e.intelligence) || 0} · 优先级 ${Number(e.priority) || 0} · Effort ${poolEsc(POOL_EFFORT_LABELS[e.effort] || e.effort || '关闭')}${['chatgpt-codex', 'claude-subscription'].includes(e.provider) ? ' · 订阅账号' : e.apiKey ? ' · 已配 Key' : ' · 无 Key'}</div>
+              <div class="llm-pool-meta">${poolEsc(e.model || '')} ${t('js.32llmpool.feb16dfb')} ${Number(e.intelligence) || 0} ${t('js.32llmpool.7338a068')} ${Number(e.priority) || 0} · Effort ${poolEsc(POOL_EFFORT_LABELS[e.effort] || e.effort || t('ui.common.close'))}${['chatgpt-codex', 'claude-subscription'].includes(e.provider) ? t('js.32llmpool.1d2d0360') : e.apiKey ? t('js.32llmpool.e8677d25') : t('js.32llmpool.fe53b88a')}</div>
             </div>
             <div class="llm-pool-actions">
-              ${active ? '' : '<button class="btn-secondary btn-sm" data-pool-act="default">设为默认</button>'}
-              <button class="btn-secondary btn-sm" data-pool-act="edit">编辑</button>
-              <button class="btn-secondary btn-sm" data-pool-act="delete">删除</button>
+              ${active ? '' : t('js.32llmpool.fd73f85a')}
+              <button class="btn-secondary btn-sm" data-pool-act="edit">${t('v3.bridge.a7f814c0')}</button>
+              <button class="btn-secondary btn-sm" data-pool-act="delete">${t('ui.mcp.remove')}</button>
             </div>
           </div>`;
       }).join('');
@@ -115,7 +115,7 @@
     const hintEl = document.getElementById('llm-pool-hint');
     if (hintEl) {
       const enabledCount = pool.filter(e => e.enabled !== false).length;
-      hintEl.textContent = pool.length ? `${enabledCount}/${pool.length} 个启用；优先级越小越先被选中` : '';
+      hintEl.textContent = pool.length ? t('js.32llmpool.e9dd23be', { p0: enabledCount, p1: pool.length }) : '';
     }
   }
 
@@ -219,7 +219,7 @@
     _poolEditingId = entry ? entry.id : null;
     _poolCtxTouched = false;
     const title = document.getElementById('llm-pool-editor-title');
-    if (title) title.textContent = entry ? '编辑模型' : '添加模型';
+    if (title) title.textContent = entry ? t('js.32llmpool.29e31e4f') : t('v3.bridge.532a64e1');
     fillPoolEditor(entry);
     document.getElementById('llm-pool-editor')?.classList.remove('hidden');
     document.getElementById('pool-edit-free-only').checked = !entry || /-free$/.test(entry.model) || entry.model === 'big-pickle';
@@ -239,7 +239,7 @@
     const chk = (id) => !!document.getElementById(id)?.checked;
     const provider = val('pool-edit-provider') || 'openai-compat';
     const model = val('pool-edit-model');
-    if (!model) { window.showToast('请填写模型 ID', 'error'); return; }
+    if (!model) { window.showToast(t('js.32llmpool.9203cc80'), 'error'); return; }
     const entry = {
       id: _poolEditingId || ('pool-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)),
       label: val('pool-edit-label') || model,
@@ -274,7 +274,7 @@
     }
     await savePool(pool, extra);
     closePoolEditor();
-    window.showToast(idx >= 0 ? '模型已更新' : '模型已添加', 'success', 2000);
+    window.showToast(idx >= 0 ? t('js.32llmpool.488b763f') : t('js.32llmpool.db5ac3f8'), 'success', 2000);
   }
 
   function bindPoolUI() {
@@ -283,7 +283,7 @@
     document.getElementById('btn-pool-add')?.addEventListener('click', () => openPoolEditor(null));
     document.getElementById('btn-pool-editor-close')?.addEventListener('click', closePoolEditor);
     document.getElementById('btn-pool-editor-cancel')?.addEventListener('click', closePoolEditor);
-    document.getElementById('btn-pool-editor-save')?.addEventListener('click', () => { savePoolEditor().catch(e => window.showToast('保存失败: ' + e.message, 'error')); });
+    document.getElementById('btn-pool-editor-save')?.addEventListener('click', () => { savePoolEditor().catch(e => window.showToast(t('js.32llmpool.7b1be8c4') + e.message, 'error')); });
     if (typeof bindBackdropClose === 'function') {
       bindBackdropClose(document.getElementById('llm-pool-editor'), closePoolEditor);
     }
@@ -310,7 +310,7 @@
       const urlEl = document.getElementById('pool-edit-url');
       if (urlEl && !urlEl.value.trim()) {
         urlEl.placeholder = (e.target.value === 'opencode-zen' || e.target.value === 'opencode-go')
-          ? '留空自动使用 OpenCode 端点'
+          ? t('js.32llmpool.bb2e8bd9')
           : 'https://api.example.com/v1/chat/completions';
       }
     });
@@ -335,7 +335,7 @@
         });
       }
       else if (act === 'delete') {
-        const ok = window.api.confirmSensitive ? await window.api.confirmSensitive('确定删除该模型条目吗？') : window.confirm('确定删除该模型条目吗？');
+        const ok = window.api.confirmSensitive ? await window.api.confirmSensitive(t('js.32llmpool.6dacda9f')) : window.confirm(t('js.32llmpool.6dacda9f'));
         if (!ok) return;
         const wasActive = s.llm.activeEntryId === id;
         pool.splice(idx, 1);

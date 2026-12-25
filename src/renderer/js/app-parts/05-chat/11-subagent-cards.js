@@ -19,19 +19,19 @@
       return `${mm}:${ss}`;
     };
     el.innerHTML = `
-      <div class="sub-agent-card-header" title="点击查看完整记录">
+      <div class="sub-agent-card-header" title="${t('js.11subagentcards.05b0c65e')}">
         <div class="sub-agent-card-icon"><i class="fa-solid fa-robot"></i></div>
         <div class="sub-agent-card-meta">
           <div class="sub-agent-card-title">${escapeHtml(title)}</div>
           <div class="sub-agent-card-task">${escapeHtml(task || '').slice(0, 120)}${(task || '').length > 120 ? '…' : ''}</div>
         </div>
         <div class="sub-agent-card-stats">
-          <span class="sub-agent-stat sub-agent-status"><i class="fa-solid fa-circle-notch fa-spin"></i> 运行中</span>
+          <span class="sub-agent-stat sub-agent-status"><i class="fa-solid fa-circle-notch fa-spin"></i> ${t('ui.tui.running')}</span>
           <span class="sub-agent-stat sub-agent-duration"><i class="fa-regular fa-clock"></i> <span class="dur-text">00:00</span></span>
           <span class="sub-agent-stat sub-agent-tools hidden"><i class="fa-solid fa-wrench"></i> <span class="tools-text">0</span></span>
           <span class="sub-agent-stat sub-agent-tokens hidden"><i class="fa-solid fa-coins"></i> <span class="tokens-text">0</span></span>
         </div>
-        <button class="btn-icon sub-agent-card-expand" title="查看完整对话"><i class="fa-solid fa-window-maximize"></i></button>
+        <button class="btn-icon sub-agent-card-expand" title="${t('js.11subagentcards.c366c92a')}"><i class="fa-solid fa-window-maximize"></i></button>
       </div>
       <div class="sub-agent-card-log"></div>`;
     appendChatElement(el);
@@ -65,7 +65,7 @@
       el.dataset.status = 'done';
       if (timer) { clearInterval(timer); rec.timer = null; }
       const statusEl = el.querySelector('.sub-agent-status');
-      if (statusEl) statusEl.innerHTML = '<i class="fa-solid fa-circle-check" style="color:var(--success, #4caf50)"></i> 完成';
+      if (statusEl) statusEl.innerHTML = t('js.11subagentcards.bbca682a');
       // 最终用时
       const durText = el.querySelector('.dur-text');
       if (durText && updates.duration != null) {
@@ -97,8 +97,8 @@
           : updates.result;
         resultEl.innerHTML = `
           <div class="sub-agent-card-result-header">
-            <span class="sub-agent-card-result-label">最终结果</span>
-            <button class="btn-icon btn-xs sub-agent-result-toggle" title="展开/折叠">
+            <span class="sub-agent-card-result-label">${t('js.11subagentcards.4f42cec6')}</span>
+            <button class="btn-icon btn-xs sub-agent-result-toggle" title="${t('js.11subagentcards.d6dc4d86')}">
               <i class="fa-solid fa-chevron-down"></i>
             </button>
           </div>
@@ -123,7 +123,7 @@
       if (updates.hitMaxIter) {
         const warnEl = document.createElement('div');
         warnEl.className = 'sub-agent-card-warn';
-        warnEl.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> 已达迭代上限，结果为完整报告';
+        warnEl.innerHTML = t('js.11subagentcards.43280ded');
         el.appendChild(warnEl);
       }
     }

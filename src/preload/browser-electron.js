@@ -145,7 +145,7 @@ const detachClientEvents = client.onEvent(event => {
   if (!rust && event.type === 'authentication-required') window.location.replace('/login');
   for (const listener of listeners.get(event.channel) || []) listener({}, event.payload);
 });
-const ready = client.connect().then(snapshot => {
+const ready = client.connect({ metadataOnly: true }).then(snapshot => {
   if (!rust) window.cibypBackend = client;
   window.cibypPlatform = snapshot.platform;
   return snapshot.platform;

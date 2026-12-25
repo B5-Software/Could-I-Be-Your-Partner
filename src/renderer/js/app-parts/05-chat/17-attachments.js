@@ -2,7 +2,7 @@
   function attachmentPreviewCopy(att) {
     const extension = String(att.name || '').split('.').slice(1).pop()?.slice(0, 12).toUpperCase();
     const size = Number(att.size);
-    const detail = [extension || t('ui.attachments.file', '文件'), Number.isFinite(size) && size > 0 ? (size >= 1048576 ? (size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(size / 1024)) + ' KB') : ''].filter(Boolean).join(' · ');
+    const detail = [extension || t('ui.attachments.file'), Number.isFinite(size) && size > 0 ? (size >= 1048576 ? (size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(size / 1024)) + ' KB') : ''].filter(Boolean).join(' · ');
     return `<span class="attachment-copy"><span class="attachment-name" title="${escapeHtml(att.name)}">${escapeHtml(att.name)}</span><small>${escapeHtml(detail)}</small></span>`;
   }
   async function chooseAttachmentFiles(button, options = { multiple: true }) {
@@ -12,7 +12,7 @@
     const local = await new Promise(resolve => {
       const menu = document.createElement('dialog'); menu.className = 'attachment-source-menu';
       const language = (agent.settings?.language || 'zh').split('-')[0];
-      const labels = language === 'de' ? ['Dateien auf diesem Gerät', 'Dateien im Arbeitsbereich', 'Abbrechen'] : language === 'en' ? ['Files on this device', 'Workspace files', 'Cancel'] : ['本机文件', '工作区文件', '取消'];
+      const labels = language === 'de' ? ['Dateien auf diesem Gerät', 'Dateien im Arbeitsbereich', 'Abbrechen'] : language === 'en' ? ['Files on this device', 'Workspace files', 'Cancel'] : [t('js.17attachments.1f4213a5'), t('v3.ui.9af6ab8e'), t('ui.camera.cancel')];
       labels.forEach((label, index) => { const item = document.createElement('button'); item.textContent = label; item.className = 'btn-secondary'; item.onclick = () => { menu.close(); menu.remove(); resolve(index === 2 ? null : index === 0); }; menu.append(item); });
       menu.addEventListener('cancel', () => { menu.remove(); resolve(null); }); document.body.append(menu); menu.showModal();
       menu.addEventListener('close', () => button?.focus());
@@ -132,7 +132,7 @@
         <i class="fa-solid ${att.isImage ? 'fa-image' : 'fa-file'}"></i>
         ${attachmentPreviewCopy(att)}
         ${att.error ? `<span class="attachment-error" title="${escapeHtml(att.error)}"><i class="fa-solid fa-triangle-exclamation"></i></span>` : ''}
-        <button type="button" class="btn-icon attachment-remove" data-index="${i}" aria-label="${escapeHtml(t('ui.attachments.remove', '移除附件'))}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+        <button type="button" class="btn-icon attachment-remove" data-index="${i}" aria-label="${escapeHtml(t('ui.attachments.remove'))}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
       </div>
     `).join('');
     attachmentsPreview.querySelectorAll('.attachment-remove').forEach(btn => {

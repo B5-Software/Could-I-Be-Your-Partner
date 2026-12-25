@@ -22,13 +22,13 @@
     // provider 决定 Zen / Go 端点
     const provider = document.getElementById('setting-llm-provider')?.value || 'opencode-zen';
     const isGo = provider === 'opencode-go';
-    sel.innerHTML = '<option value="">加载中...</option>';
-    if (hint) hint.textContent = '正在获取模型列表...';
+    sel.innerHTML = t('js.01llmprovider.5313c39e');
+    if (hint) hint.textContent = t('js.01llmprovider.9b0cd0bc');
     try {
       const res = await window.api.zenFetchModels(isGo ? 'go' : 'zen', { apiKey: document.getElementById('setting-llm-zen-key')?.value || 'public' });
       if (!res || !res.ok || !Array.isArray(res.models)) {
-        sel.innerHTML = '<option value="">(获取失败)</option>';
-        if (hint) hint.textContent = res?.error || '获取失败，请检查 OpenCode API Key 或网络';
+        sel.innerHTML = t('js.01llmprovider.44d8b887');
+        if (hint) hint.textContent = res?.error || t('js.01llmprovider.2fe091b8');
         return;
       }
       const FREE_KEYWORDS = /free|big-pickle|mimo|north-mini|nemotron|hy3/;
@@ -50,7 +50,7 @@
         const opt = document.createElement('option');
         opt.value = m.id;
         const isFree = !isGo && m.free;
-        opt.textContent = (isFree ? '[免费] ' : '') + (m.name || m.id);
+        opt.textContent = (isFree ? t('js.01llmprovider.e6f0016f') : '') + (m.name || m.id);
         sel.appendChild(opt);
       }
       if (selectedModel) {
@@ -64,12 +64,12 @@
         }
       }
       if (hint) hint.textContent = isGo
-        ? `共 ${models.length} 个 Go 订阅模型`
-        : `共 ${models.length} 个可用模型（标 [免费] 的为免费模型）`;
+        ? t('js.01llmprovider.6def2144', { p0: models.length })
+        : t('js.01llmprovider.a4974232', { p0: models.length });
       updateZenFreeNotice().catch(() => {});
     } catch (e) {
-      sel.innerHTML = '<option value="">(获取失败)</option>';
-      if (hint) hint.textContent = '错误: ' + (e?.message || e);
+      sel.innerHTML = t('js.01llmprovider.44d8b887');
+      if (hint) hint.textContent = t('js.01llmprovider.3aa87255') + (e?.message || e);
       updateZenFreeNotice().catch(() => {});
     }
   }

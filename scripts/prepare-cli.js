@@ -25,9 +25,12 @@ function checkedAsset(target) {
   return absolute;
 }
 
-async function prepareCLI(platform = process.platform, arch = process.arch) {
+async function prepareCLI(platform = process.platform, arch = process.arch, { sourceBuild } = {}) {
   const key = `${platform}-${arch}`;
   const asset = lock.targets[key];
+  if (sourceBuild && key !== 'win32-x64') throw Error('Unexpected source build target');
+  const source = lock.windowsSource;
+  const localHash = sourceBuild && (await checksum(sourceBuild.binary));
   if (!asset) throw new Error(`Unsupported CLI target: ${key}`);
   const os = platform === 'win32' ? 'win' : platform === 'darwin' ? 'mac' : platform;
   const destination = checkedAsset(path.join(root, 'assets/node', `${os}-${arch}`));
@@ -35,7 +38,11 @@ async function prepareCLI(platform = process.platform, arch = process.arch) {
   try {
     const marker = JSON.parse(await fsp.readFile(path.join(destination, 'runtime.json'), 'utf8'));
     if (
-      marker.archiveSha256 === asset.sha256 &&
+      marker.version === lock.version && marker.arch === arch && marker.platform === platform &&
+      ((!sourceBuild && marker.archiveSha256 === asset.sha256) ||
+        (key === 'win32-x64' && (sourceBuild || process.env.CIBYP_STOCK_NODE !== '1') &&
+          marker.archiveSha256 === source.sha256 && marker.threadSha256 === source.patchedThreadSha256 &&
+          (!localHash || localHash === marker.binarySha256))) &&
       marker.binarySha256 === (await checksum(path.join(destination, binaryName)))
     )
       return destination;
@@ -45,7 +52,7 @@ async function prepareCLI(platform = process.platform, arch = process.arch) {
   const cache = path.join(root, '.cache/node', lock.version, key);
   await fsp.mkdir(cache, { recursive: true });
   const archive = path.join(cache, asset.file);
-  if (!fs.existsSync(archive) || (await checksum(archive)) !== asset.sha256) {
+  if (!sourceBuild && (!fs.existsSync(archive) || (await checksum(archive)) !== asset.sha256)) {
     console.log(`[cli] Downloading verified Node.js ${lock.version} (${key})`);
     for (let attempt = 1; ; attempt++) {
       try {
@@ -67,7 +74,11 @@ async function prepareCLI(platform = process.platform, arch = process.arch) {
   await fsp.mkdir(staging, { recursive: true });
   try {
     const prefix = asset.file.replace(/\.(zip|tar\.gz)$/, '');
-    if (platform === 'win32') {
+    if (sourceBuild) {
+      await fsp.copyFile(sourceBuild.binary, path.join(staging, binaryName));
+      await fsp.copyFile(sourceBuild.license, path.join(staging, 'LICENSE'));
+      if ((await checksum(path.join(staging, binaryName))) !== localHash) throw Error('Runtime changed while staging');
+    } else if (platform === 'win32') {
       const zip = new (require('adm-zip'))(archive);
       for (const name of [binaryName, 'LICENSE']) {
         const entry = zip.getEntry(`${prefix}/${name}`);
@@ -101,7 +112,8 @@ async function prepareCLI(platform = process.platform, arch = process.arch) {
           version: lock.version,
           platform,
           arch,
-          archiveSha256: asset.sha256,
+          archiveSha256: sourceBuild ? source.sha256 : asset.sha256,
+          ...(sourceBuild ? { threadSha256: source.patchedThreadSha256 } : {}),
           binarySha256: await checksum(path.join(staging, binaryName)),
         },
         null,
@@ -140,7 +152,7 @@ function prepareLinuxInstallers() {
   }
 }
 
-module.exports = { prepareCLI, prepareLinuxInstallers };
+module.exports = { prepareCLI, prepareLinuxInstallers, checksum };
 if (require.main === module)
   prepareCLI().catch((error) => {
     console.error(error);

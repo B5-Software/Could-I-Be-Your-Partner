@@ -33,7 +33,8 @@
     '_': '——',
   };
 
-  function OskIme() {
+  function OskIme(engine) {
+    this._engine = engine || null;
     this.mode = 'zh';           // 'zh' | 'en' | 'de'
     this.shift = false;
     this.buffer = '';           // 当前未定稿拼音缓冲区（小写，可含 ' 分词符）
@@ -79,7 +80,7 @@
       ? (activePreedit ? confirmed + ' ' + activePreedit : confirmed)
       : activePreedit;
     const totalPages = this.getTotalPages();
-    const engine = global.ImeEngineInstance;
+    const engine = this._engine || global.ImeEngineInstance;
     return {
       mode: this.mode,
       buffer: displayBuffer,
@@ -147,7 +148,6 @@
   /* ---------- 翻页 ---------- */
 
   OskIme.prototype.nextPage = function () {
-    if (this.mode !== 'zh') return false;
     if (this.page + 1 >= this.getTotalPages()) return false;
     this.page += 1;
     this.selected = 0;
@@ -157,7 +157,6 @@
   };
 
   OskIme.prototype.prevPage = function () {
-    if (this.mode !== 'zh') return false;
     if (this.page <= 0) return false;
     this.page -= 1;
     this.selected = 0;
@@ -223,7 +222,7 @@
 
   OskIme.prototype._refreshZh = function () {
     if (this.mode !== 'zh') return;
-    const engine = global.ImeEngineInstance;
+    const engine = this._engine || global.ImeEngineInstance;
     const fetchLimit = Math.max(45, this.maxCandidates * 6);
     this.allCandidates = (engine && engine.hasZh() && this.buffer)
       ? engine.getCandidates(this.buffer, { limit: fetchLimit })
@@ -237,7 +236,7 @@
   // en/de 模式：根据当前输入前缀刷新预测候选
   OskIme.prototype._refreshLatin = function () {
     if (this.mode === 'zh') return;
-    const preds = this.predict(this.buffer);
+    const preds = this.predict(this.buffer, this.maxCandidates * 6);
     this.allCandidates = preds.map((w) => ({ word: w, weight: 0, type: 'predict', code: this.buffer }));
     this.page = 0;
     this.selected = 0;
@@ -329,7 +328,7 @@
 
     const fullWord = this.getConfirmedText() + cand.word;
     const fullCode = segments.map((s) => s.code || '').join('');
-    const engine = global.ImeEngineInstance;
+    const engine = this._engine || global.ImeEngineInstance;
     if (engine && typeof engine.recordCommit === 'function' && cand.type !== 'english') {
       engine.recordCommit(fullCode, fullWord, segments);
     }
@@ -342,7 +341,7 @@
     if (this.mode !== 'zh') return false;
     const i = idx === undefined ? this.selected : idx;
     const cand = this.candidates[i];
-    const engine = global.ImeEngineInstance;
+    const engine = this._engine || global.ImeEngineInstance;
     if (!cand || !engine || typeof engine.forgetUserWord !== 'function') return false;
     engine.forgetUserWord(cand.code || '', cand.word);
     this._refreshZh();
@@ -391,9 +390,10 @@
 
   /* ---------- 英文/德文预测补全 ---------- */
 
-  OskIme.prototype.predict = function (prefix) {
-    if (this.mode === 'en') return global.ImeEngineInstance.predictEn(prefix, this.maxCandidates);
-    if (this.mode === 'de') return global.ImeEngineInstance.predictDe(prefix, this.maxCandidates);
+  OskIme.prototype.predict = function (prefix, limit = this.maxCandidates) {
+    const engine = this._engine || global.ImeEngineInstance;
+    if (this.mode === 'en') return engine.predictEn(prefix, limit);
+    if (this.mode === 'de') return engine.predictDe(prefix, limit);
     return [];
   };
 

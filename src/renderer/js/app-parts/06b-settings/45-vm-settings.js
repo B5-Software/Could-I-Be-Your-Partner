@@ -25,16 +25,16 @@
       const info = VM_VARIANT_INFO[variant] || {};
       if (st && st.installed) {
         const sel = st.selected || (st.versions || [])[0] || {};
-        _vmSetText('vm-assets-status', `✅ 已安装：${variant} ${sel.version || ''}（${_fmtBytes(sel.bytes)}）· ${st.dir}`, false);
+        _vmSetText('vm-assets-status', t('js.45vmsettings.494cd01f', { p0: variant, p1: sel.version || '', p2: _fmtBytes(sel.bytes), p3: st.dir }), false);
         const btn = document.getElementById('btn-vm-download');
-        if (btn) btn.innerHTML = '<i class="fa-solid fa-download"></i> 检查更新';
+        if (btn) btn.innerHTML = t('js.45vmsettings.1e51f7ae');
       } else if (st && (st.versions || []).length) {
-        _vmSetText('vm-assets-status', `⚠️ 安装不完整（缺少：${(st.missing || []).join(', ')}）`, true);
+        _vmSetText('vm-assets-status', t('js.45vmsettings.cd5df14f', { p0: (st.missing || []).join(', ') }), true);
       } else {
-        _vmSetText('vm-assets-status', `未安装${info.limitMB ? `（预计下载 ≤ ${info.limitMB}MB）` : ''}`, true);
+        _vmSetText('vm-assets-status', `${t('v3.bridge.6f7dc945')}${info.limitMB ? t('js.45vmsettings.069d9770', { p0: info.limitMB }) : ''}`, true);
       }
     } catch (e) {
-      _vmSetText('vm-assets-status', '状态获取失败：' + (e.message || e), true);
+      _vmSetText('vm-assets-status', t('js.15sandboxsettings.152af7db') + (e.message || e), true);
     }
   }
 
@@ -44,14 +44,14 @@
       const st = await window.api.vm.status();
       const inst = (st && st.inst) || {};
       const label = {
-        idle: '未运行', checking: '检查资源', booting: '启动中', preparing: '等待就绪',
-        ready: '已就绪', restoring: '正在恢复状态', saving: '正在保存状态', stopping: '正在关闭', failed: '启动失败'
-      }[inst.state] || inst.state || '未知';
-      const accel = inst.accel ? ` · 加速：${inst.accel}` : '';
+        idle: t('html.index.b2ba9634'), checking: t('js.45vmsettings.989aa8fc'), booting: t('js.45vmsettings.7e0798ca'), preparing: t('js.45vmsettings.5456ad88'),
+        ready: t('v3.perms.ready'), restoring: t('js.45vmsettings.17c9c091'), saving: t('js.45vmsettings.954d938d'), stopping: t('page.splash.state.stopping'), failed: t('page.splash.state.failed')
+      }[inst.state] || inst.state || t('v3.perms.unknown');
+      const accel = inst.accel ? t('js.45vmsettings.c70dd8e0', { p0: inst.accel }) : '';
       _vmSetText('vm-runtime-status',
         `${inst.state === 'ready' ? '✅' : inst.state === 'failed' ? '⚠️' : 'ℹ️'} ${label}${inst.imageVersion ? ` · ${inst.variant} ${inst.imageVersion}` : ''}${accel}` +
         (inst.detail ? ` · ${inst.detail}` : '') +
-        (inst.uptimeMs ? ` · 已运行 ${Math.round(inst.uptimeMs / 1000)}s` : ''),
+        (inst.uptimeMs ? t('js.45vmsettings.d8ae440d', { p0: Math.round(inst.uptimeMs / 1000) }) : ''),
         inst.state === 'failed');
       const pre = document.getElementById('vm-serial-tail');
       if (pre) {
@@ -60,7 +60,7 @@
         if (tail) pre.textContent = tail.slice(-4000);
       }
     } catch (e) {
-      _vmSetText('vm-runtime-status', '状态获取失败：' + (e.message || e), true);
+      _vmSetText('vm-runtime-status', t('js.15sandboxsettings.152af7db') + (e.message || e), true);
     }
   }
 
@@ -70,19 +70,19 @@
     if (!el || !window.api.vm.syncStatus) return;
     try {
       const st = await window.api.vm.syncStatus();
-      const when = st.lastSyncAt ? new Date(st.lastSyncAt).toLocaleTimeString() : '尚未同步';
-      if (rootEl) rootEl.textContent = st.workspaceRoot ? `宿主目录：${st.workspaceRoot}` : '';
+      const when = st.lastSyncAt ? new Date(st.lastSyncAt).toLocaleTimeString() : t('js.45vmsettings.eeee8928');
+      if (rootEl) rootEl.textContent = st.workspaceRoot ? t('js.45vmsettings.b73d5888', { p0: st.workspaceRoot }) : '';
       if (st.workspaceMode === 'isolated') {
-        _vmSetText('vm-sync-status', '独立工作区模式：不自动同步（导出/导入请用下方按钮）', false);
+        _vmSetText('vm-sync-status', t('js.45vmsettings.15b6fc16'), false);
         return;
       }
-      const modeNote = '手动';
+      const modeNote = t('js.45vmsettings.2a4a4de8');
       const detail = extra || '';
       _vmSetText('vm-sync-status',
-        `上次同步：${when}（${st.lastReason || modeNote}）· 基线文件 ${st.baselineFiles || 0} 个` +
+        t('js.45vmsettings.8c949bba', { p0: when, p1: st.lastReason || modeNote, p2: st.baselineFiles || 0 }) +
         (detail ? ` · ${detail}` : ''), false);
     } catch (e) {
-      _vmSetText('vm-sync-status', '状态获取失败：' + (e.message || e), true);
+      _vmSetText('vm-sync-status', t('js.15sandboxsettings.152af7db') + (e.message || e), true);
     }
   }
 
@@ -93,33 +93,33 @@
 
   function _vmBindSyncButtons() {
     const run = async (direction, label) => {
-      _vmSetText('vm-sync-status', `${label}中…`, false);
+      _vmSetText('vm-sync-status', t('js.45vmsettings.79f30cbf', { p0: label }), false);
       try {
         const r = await window.api.vm.sync({ direction });
         if (r && r.ok) {
-          window.showToast?.(`同步完成：推送 ${r.pushed} / 拉回 ${r.pulled} / 删除 ${r.deleted}${r.conflicts && r.conflicts.length ? ` / 冲突 ${r.conflicts.length}` : ''}`, 'success', 3000);
-          refreshVmSyncStatus(`用时 ${r.ms}ms`);
+          window.showToast?.(`${t('js.45vmsettings.e5c86fdd')}${r.pushed}${t('js.45vmsettings.dd0f32a3')}${r.pulled}${t('js.45vmsettings.a2ac802f')}${r.deleted}${r.conflicts && r.conflicts.length ? t('js.45vmsettings.ac838fb1', { p0: r.conflicts.length }) : ''}`, 'success', 3000);
+          refreshVmSyncStatus(t('js.45vmsettings.0e0edf12', { p0: r.ms }));
         } else {
-          _vmSetText('vm-sync-status', `${label}失败：` + ((r && r.error) || '未知错误'), true);
+          _vmSetText('vm-sync-status', t('js.45vmsettings.e70a9ddf', { p0: label }) + ((r && r.error) || t('ui.tui.unknownError')), true);
         }
       } catch (e) {
-        _vmSetText('vm-sync-status', `${label}失败：` + (e.message || e), true);
+        _vmSetText('vm-sync-status', t('js.45vmsettings.e70a9ddf', { p0: label }) + (e.message || e), true);
       }
     };
-    document.getElementById('btn-vm-sync')?.addEventListener('click', () => run('both', '双向同步'));
-    document.getElementById('btn-vm-sync-push')?.addEventListener('click', () => run('push', '推送'));
-    document.getElementById('btn-vm-sync-pull')?.addEventListener('click', () => run('pull', '拉回'));
+    document.getElementById('btn-vm-sync')?.addEventListener('click', () => run('both', t('js.45vmsettings.e21a8984')));
+    document.getElementById('btn-vm-sync-push')?.addEventListener('click', () => run('push', t('js.45vmsettings.a71772f6')));
+    document.getElementById('btn-vm-sync-pull')?.addEventListener('click', () => run('pull', t('js.45vmsettings.c8380ad7')));
     document.getElementById('btn-vm-ws-root')?.addEventListener('click', async () => {
       const r = await window.api.vm.chooseWorkspaceRoot();
       if (r && r.ok) {
-        window.showToast?.('工作区目录已更改，重启应用后生效：' + r.dir, 'success', 3500);
-        _vmMarkRestartRequired('工作区目录已变更，需要重启应用后生效。');
+        window.showToast?.(t('js.45vmsettings.69804ef7') + r.dir, 'success', 3500);
+        _vmMarkRestartRequired(t('js.45vmsettings.8b3f52bd'));
         refreshVmSyncStatus();
       }
     });
     if (typeof window.api.vm.onSyncDone === 'function') {
       window.api.vm.onSyncDone((r) => {
-        if (r && r.ok) refreshVmSyncStatus(`自动同步：推 ${r.pushed} / 拉 ${r.pulled}`);
+        if (r && r.ok) refreshVmSyncStatus(t('js.45vmsettings.2660bcc7', { p0: r.pushed, p1: r.pulled }));
       });
     }
     if (typeof window.api.vm.onSyncWarn === 'function') {
@@ -130,7 +130,7 @@
   }
 
   function _vmUpdateKindsLabel(p) {
-    return { qemu: 'QEMU 运行时', image: '系统镜像', kernel: '内核', initrd: 'initrd' }[p.kind] || p.kind || '';
+    return { qemu: t('js.45vmsettings.ee1b23f4'), image: t('js.45vmsettings.94eb151b'), kernel: t('js.45vmsettings.8f190c51'), initrd: 'initrd' }[p.kind] || p.kind || '';
   }
 
   async function refreshVmForwards() {
@@ -139,9 +139,9 @@
     try {
       const r = await window.api.vm.listForwards();
       const list = (r && r.forwards) || [];
-      if (!list.length) { el.textContent = '未映射端口'; return; }
+      if (!list.length) { el.textContent = t('html.index.29a3ebf4'); return; }
       el.innerHTML = list
-        .map((f) => `VM :${f.guestPort} → <a href="#" data-host-port="${f.hostPort}" class="vm-fwd-link">http://127.0.0.1:${f.hostPort}</a> <a href="#" data-remove-port="${f.hostPort}" style="color:var(--warning,#b7791f)">解除</a>`)
+        .map((f) => `VM :${f.guestPort} → <a href="#" data-host-port="${f.hostPort}" class="vm-fwd-link">http://127.0.0.1:${f.hostPort}</a> <a href="#" data-remove-port="${f.hostPort}" style="color:var(--warning,#b7791f)">${t('js.45vmsettings.ec7ae06b')}</a>`)
         .join('<br>');
       el.querySelectorAll('[data-remove-port]').forEach((a) => a.addEventListener('click', async (ev) => {
         ev.preventDefault();
@@ -173,7 +173,7 @@
       for (const m of r.mirrors) {
         const opt = document.createElement('option');
         opt.value = m.id;
-        opt.textContent = m.prefix ? `${m.id}（${m.prefix}）` : 'official（直连）';
+        opt.textContent = m.prefix ? `${m.id}（${m.prefix}）` : t('js.45vmsettings.e06a3031');
         sel.appendChild(opt);
       }
       sel.value = r.current || 'official';
@@ -201,7 +201,7 @@
           VM_VARIANT_INFO[v.id] = v;
           const opt = document.createElement('option');
           opt.value = v.id;
-          opt.textContent = `${v.label}（≤${v.limitMB}MB${v.installed ? ' · 已安装' : ''}）`;
+          opt.textContent = `${v.label}（≤${v.limitMB}MB${v.installed ? t('js.45vmsettings.f7b11922') : ''}）`;
           sel.appendChild(opt);
         }
         // 变体持久化：优先用后端当前值（否则首次渲染会落到第一项 base）
@@ -211,7 +211,7 @@
       await Promise.all([refreshVmAssetsStatus(), refreshVmRuntimeStatus(), refreshVmSyncStatus(), refreshVmForwards(), refreshVmDownloadUi()]);
       _vmRefreshWhpxButton(null);
     } catch (e) {
-      _vmSetText('vm-assets-status', '初始化失败：' + (e.message || e), true);
+      _vmSetText('vm-assets-status', t('js.45vmsettings.a7173d6c') + (e.message || e), true);
     }
   }
 
@@ -226,7 +226,7 @@
   function _vmMarkRestartRequired(text) {
     const row = document.getElementById('runtime-restart-row');
     const hint = document.getElementById('runtime-restart-hint');
-    if (hint) hint.textContent = text || '运行位置已变更，需要重启应用后生效。';
+    if (hint) hint.textContent = text || t('js.45vmsettings.30f6edf1');
     if (row) row.hidden = false;
   }
 
@@ -235,11 +235,11 @@
     window.api.runtime.setLocation(target).then((r) => {
       if (r && r.ok) {
         _vmMarkRestartRequired(target === 'vm'
-          ? '已切换到「虚拟机」：重启后终端与命令将在 CIBYP-VM-OS 隔离环境中运行。'
-          : '已切换到「本机」：重启后所有命令回到当前系统执行。');
-        window.showToast?.('运行位置已保存，重启后生效', 'success', 2500);
+          ? t('js.45vmsettings.4a1a7e66')
+          : t('js.45vmsettings.cf1e7d23'));
+        window.showToast?.(t('js.45vmsettings.b3801f1d'), 'success', 2500);
       }
-    }).catch((err) => window.showToast?.('保存失败：' + (err.message || err), 'error', 3000));
+    }).catch((err) => window.showToast?.(t('js.02onboardingwizard.b1216300') + (err.message || err), 'error', 3000));
   });
 
   document.getElementById('setting-runtime-workspace-mode')?.addEventListener('change', async (e) => {
@@ -247,11 +247,11 @@
     window.api.runtime.setWorkspaceMode(target).then((r) => {
       if (r && r.ok) {
         _vmMarkRestartRequired(target === 'isolated'
-          ? '已切换到「独立工作区」：重启后工作区只存在于虚拟机内（导出才回本机），建议先导出/备份。'
-          : '已切换到「共享工作区」：重启后工作区以本机为准并与虚拟机双向同步。');
-        window.showToast?.('工作区模式已保存，重启后生效', 'success', 2500);
+          ? t('js.45vmsettings.03f69389')
+          : t('js.45vmsettings.9f2d138d'));
+        window.showToast?.(t('js.45vmsettings.79d95d19'), 'success', 2500);
       }
-    }).catch((err) => window.showToast?.('保存失败：' + (err.message || err), 'error', 3000));
+    }).catch((err) => window.showToast?.(t('js.02onboardingwizard.b1216300') + (err.message || err), 'error', 3000));
   });
 
   document.getElementById('btn-runtime-relaunch')?.addEventListener('click', () => {
@@ -271,7 +271,7 @@
     _vmUpdateVariantDesc();
     const r = await window.api.vm.setVariant(e.target.value);
     if (r && r.ok) {
-      window.showToast?.('镜像变体已切换，重启虚拟机后生效', 'success', 2500);
+      window.showToast?.(t('js.45vmsettings.8bf59b22'), 'success', 2500);
       refreshVmAssetsStatus();
     }
   });
@@ -285,18 +285,18 @@
     if (wrap) wrap.hidden = false;
     const cancelBtn = document.getElementById('btn-vm-cancel-download');
     if (cancelBtn) cancelBtn.hidden = false;
-    _vmSetText('vm-assets-status', '正在解析清单…', false);
+    _vmSetText('vm-assets-status', t('js.45vmsettings.87d062b6'), false);
     try {
       const r = await window.api.vm.download({ variant });
       if (r && r.ok) {
-        window.showToast?.(`系统镜像 ${r.version} 已安装，重启虚拟机后使用`, 'success', 4000);
-        _vmMarkRestartRequired('系统镜像已安装。停止再启动虚拟机即可使用；新版本使用独立磁盘，旧版本数据保留，共享工作区会继续同步。');
-        _vmSetText('vm-assets-status', `✅ 已安装：${r.variant} ${r.version}`, false);
+        window.showToast?.(t('js.45vmsettings.46abcd29', { p0: r.version }), 'success', 4000);
+        _vmMarkRestartRequired(t('js.45vmsettings.184e5130'));
+        _vmSetText('vm-assets-status', t('js.45vmsettings.e511a571', { p0: r.variant, p1: r.version }), false);
       } else {
-        _vmSetText('vm-assets-status', '下载失败：' + ((r && r.error) || '未知错误'), true);
+        _vmSetText('vm-assets-status', t('js.45vmsettings.b0578cac') + ((r && r.error) || t('ui.tui.unknownError')), true);
       }
     } catch (e) {
-      _vmSetText('vm-assets-status', '下载失败：' + (e.message || e), true);
+      _vmSetText('vm-assets-status', t('js.45vmsettings.b0578cac') + (e.message || e), true);
     } finally {
       if (cancelBtn) cancelBtn.hidden = true;
       if (bar) bar.style.width = '0%';
@@ -308,22 +308,22 @@
 
   document.getElementById('btn-vm-cancel-download')?.addEventListener('click', async () => {
     await window.api.vm.cancelDownload().catch(() => {});
-    window.showToast?.('已请求取消下载', 'info', 2000);
+    window.showToast?.(t('js.45vmsettings.c957ba92'), 'info', 2000);
   });
 
   document.getElementById('btn-vm-reset')?.addEventListener('click', async () => {
     const ok = await (typeof window.confirmDialog === 'function'
       ? window.confirmDialog(
-        '将把虚拟机恢复到出厂状态（删除实例磁盘）。\n\n共享工作区模式：本机文件不受影响。\n独立工作区模式：虚拟机内的改动会丢失，建议先导出。',
-        '重置虚拟机')
-      : Promise.resolve(window.confirm('确定重置虚拟机到出厂状态？')));
+        t('js.45vmsettings.94af16f4'),
+        t('html.index.b5bddf9a'))
+      : Promise.resolve(window.confirm(t('js.45vmsettings.b1fb0fc4'))));
     if (!ok) return;
     try {
       const r = await window.api.vm.reset();
-      if (r && r.ok) window.showToast?.('虚拟机已重置为出厂状态', 'success', 2500);
-      else window.showToast?.('重置失败：' + ((r && r.error) || ''), 'error', 3000);
+      if (r && r.ok) window.showToast?.(t('js.45vmsettings.7e3cc9b5'), 'success', 2500);
+      else window.showToast?.(t('js.45vmsettings.90356c5e') + ((r && r.error) || ''), 'error', 3000);
     } catch (e) {
-      window.showToast?.('重置失败：' + (e.message || e), 'error', 3000);
+      window.showToast?.(t('js.45vmsettings.90356c5e') + (e.message || e), 'error', 3000);
     }
     refreshVmRuntimeStatus();
   });
@@ -335,40 +335,40 @@
   document.getElementById('btn-vm-choose-dir')?.addEventListener('click', async () => {
     const r = await window.api.vm.chooseAssetsDir();
     if (r && r.ok) {
-      window.showToast?.('资源目录已更改：' + r.dir, 'success', 3000);
+      window.showToast?.(t('js.45vmsettings.5b903643') + r.dir, 'success', 3000);
       refreshVmAssetsStatus();
     }
   });
 
   document.getElementById('btn-vm-probe')?.addEventListener('click', async () => {
-    _vmSetText('vm-probe-status', '自检中…（首次会做真实启动探测，约 5~10 秒）', false);
+    _vmSetText('vm-probe-status', t('js.45vmsettings.9c6ce158'), false);
     try {
       const r = await window.api.vm.probe();
       if (!r || !r.ok) {
-        _vmSetText('vm-probe-status', '自检失败：' + ((r && r.error) || '未知错误'), true);
+        _vmSetText('vm-probe-status', t('js.15sandboxsettings.c1b5948a') + ((r && r.error) || t('ui.tui.unknownError')), true);
         return;
       }
       const lines = [];
-      lines.push(r.qemuVersion ? `QEMU：${r.qemuVersion}` : 'QEMU：未安装（请先下载运行时）');
+      lines.push(r.qemuVersion ? `QEMU：${r.qemuVersion}` : t('js.45vmsettings.28c5a42a'));
       if (r.accel) {
         lines.push(r.accel.available
-          ? `加速：${r.accel.backend}（${r.accel.detail}）`
-          : `加速：不可用 —— ${r.accel.detail}`);
+          ? t('js.45vmsettings.e27da195', { p0: r.accel.backend, p1: r.accel.detail })
+          : t('js.45vmsettings.fb79db57', { p0: r.accel.detail }));
       }
       const installed = (r.variants || []).filter(v => v.status && v.status.installed).map(v => v.id);
-      lines.push(`镜像：${installed.length ? installed.join(', ') : '未安装'}`);
-      lines.push(`资源目录：${r.assetsDir}`);
+      lines.push(`${t('js.45vmsettings.7881e887')}${installed.length ? installed.join(', ') : t('v3.bridge.6f7dc945')}`);
+      lines.push(t('js.45vmsettings.850b4701', { p0: r.assetsDir }));
       _vmSetText('vm-probe-status', lines.join('　|　'), !(r.accel && r.accel.available));
       _vmRefreshWhpxButton(r.accel);
     } catch (e) {
-      _vmSetText('vm-probe-status', '自检失败：' + (e.message || e), true);
+      _vmSetText('vm-probe-status', t('js.15sandboxsettings.c1b5948a') + (e.message || e), true);
     }
   });
 
   document.getElementById('btn-vm-start')?.addEventListener('click', async () => {
-    _vmSetText('vm-runtime-status', '正在启动虚拟机…', false);
+    _vmSetText('vm-runtime-status', t('ui.tui.vmBooting'), false);
     const r = await window.api.vm.start().catch((e) => ({ ok: false, error: e.message }));
-    if (!r || !r.ok) window.showToast?.('启动失败：' + ((r && r.error) || ''), 'error', 4000);
+    if (!r || !r.ok) window.showToast?.(t('js.45vmsettings.0acdb072') + ((r && r.error) || ''), 'error', 4000);
     setTimeout(refreshVmRuntimeStatus, 800);
   });
 
@@ -379,16 +379,16 @@
 
   document.getElementById('btn-vm-enable-whpx')?.addEventListener('click', async () => {
     const ok = typeof window.confirmDialog === 'function'
-      ? await window.confirmDialog('将调用 DISM 开启 Windows Hypervisor Platform（需要管理员权限，会弹 UAC）。\n\n若此前未开启，需要重启一次系统才能生效。是否继续？', '开启硬件加速')
-      : window.confirm('开启 Windows Hypervisor Platform？需要管理员权限，可能需重启。');
+      ? await window.confirmDialog(t('js.45vmsettings.b66ddd64'), t('js.45vmsettings.dd60a6e2'))
+      : window.confirm(t('js.45vmsettings.573e961a'));
     if (!ok) return;
-    _vmSetText('vm-probe-status', '正在申请开启（请在 UAC 弹窗中确认）…', false);
+    _vmSetText('vm-probe-status', t('js.45vmsettings.9aece805'), false);
     const r = await window.api.vm.enableWhpx();
     if (r && r.ok) {
-      window.showToast?.(r.note || '已申请开启', 'success', 5000);
-      _vmSetText('vm-probe-status', '✅ 已申请开启，若刚开启请重启系统后重新自检', false);
+      window.showToast?.(r.note || t('js.45vmsettings.4f1b80a7'), 'success', 5000);
+      _vmSetText('vm-probe-status', t('js.45vmsettings.10b4a422'), false);
     } else {
-      _vmSetText('vm-probe-status', '开启失败：' + ((r && r.error) || '未知错误'), true);
+      _vmSetText('vm-probe-status', t('js.45vmsettings.aee6bd7e') + ((r && r.error) || t('ui.tui.unknownError')), true);
     }
   });
 
@@ -396,7 +396,7 @@
     // 桌面来自已安装的 OS 镜像，窗口内部连接 Wayland / VNC。
     const st = await window.api.vm.status().catch(() => null);
     if (!st || !st.inst || st.inst.state !== 'ready') {
-      window.showToast?.('请先启动虚拟机，再打开 VM 桌面', 'warning', 3500);
+      window.showToast?.(t('js.45vmsettings.27c71986'), 'warning', 3500);
       return;
     }
     await window.api.vm.openDesktop();
@@ -410,20 +410,20 @@
     const bar = document.getElementById('vm-dl-bar');
     const txt = document.getElementById('vm-dl-progress-text');
     const cancelBtn = document.getElementById('btn-vm-dl-cancel');
-    if (!/^https?:\/\//i.test(String(url).trim())) { window.showToast?.('请填写 http(s) 链接', 'warning', 3000); return; }
+    if (!/^https?:\/\//i.test(String(url).trim())) { window.showToast?.(t('js.45vmsettings.fc242d21'), 'warning', 3000); return; }
     if (wrap) wrap.hidden = false;
     if (cancelBtn) cancelBtn.hidden = false;
-    _vmSetText('vm-dl-status', '下载中（宿主 aria2 → 推入虚拟机）…', false);
+    _vmSetText('vm-dl-status', t('js.45vmsettings.d430fb92'), false);
     try {
       const r = await window.api.vm.downloadFile({ url: String(url).trim(), dir, mirror });
       if (r && r.ok) {
-        _vmSetText('vm-dl-status', `✅ 已下载到虚拟机：${r.path}（${_fmtBytes(r.size)}）`, false);
-        window.showToast?.(`已下载到虚拟机：${r.path}`, 'success', 4000);
+        _vmSetText('vm-dl-status', t('js.45vmsettings.67d0d503', { p0: r.path, p1: _fmtBytes(r.size) }), false);
+        window.showToast?.(t('js.45vmsettings.6a174b14', { p0: r.path }), 'success', 4000);
       } else {
-        _vmSetText('vm-dl-status', '下载失败：' + ((r && r.error) || '未知错误'), true);
+        _vmSetText('vm-dl-status', t('js.45vmsettings.b0578cac') + ((r && r.error) || t('ui.tui.unknownError')), true);
       }
     } catch (e) {
-      _vmSetText('vm-dl-status', '下载失败：' + (e.message || e), true);
+      _vmSetText('vm-dl-status', t('js.45vmsettings.b0578cac') + (e.message || e), true);
     } finally {
       if (cancelBtn) cancelBtn.hidden = true;
       if (bar) bar.style.width = '0%';
@@ -433,18 +433,18 @@
   });
   document.getElementById('btn-vm-dl-cancel')?.addEventListener('click', async () => {
     await window.api.vm.cancelDownload().catch(() => {});
-    window.showToast?.('已请求取消下载', 'info', 2000);
+    window.showToast?.(t('js.45vmsettings.c957ba92'), 'info', 2000);
   });
 
   document.getElementById('btn-vm-forward')?.addEventListener('click', async () => {    const input = document.getElementById('vm-forward-port');
     const port = parseInt((input && input.value) || '', 10);
-    if (!port || port < 1 || port > 65535) { window.showToast?.('请填写 1-65535 的端口', 'warning', 3000); return; }
+    if (!port || port < 1 || port > 65535) { window.showToast?.(t('js.45vmsettings.3a0e5b17'), 'warning', 3000); return; }
     const r = await window.api.vm.forwardPort(port);
     if (r && r.ok) {
-      window.showToast?.(`已映射：VM :${port} → ${r.url}`, 'success', 4000);
+      window.showToast?.(t('js.45vmsettings.80c04687', { p0: port, p1: r.url }), 'success', 4000);
       if (input) input.value = '';
     } else {
-      window.showToast?.('映射失败：' + ((r && r.error) || '未知错误'), 'error', 4000);
+      window.showToast?.(t('js.45vmsettings.5b48b259') + ((r && r.error) || t('ui.tui.unknownError')), 'error', 4000);
     }
     refreshVmForwards();
   });

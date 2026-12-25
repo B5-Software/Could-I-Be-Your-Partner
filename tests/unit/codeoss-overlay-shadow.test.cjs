@@ -28,13 +28,14 @@ test('CodeOSS hover overlay expands bounds for full drop shadow without exceedin
   assert.match(overlaySrc, /adjustedSnapshot/);
 });
 
-test('Entropy Observatory localization labels have complete zh/en/de key parity', () => {
-  const labels = require('../../src/shared/entropy-observatory-labels.json');
-  const zhKeys = Object.keys(labels.zh).sort();
+test('Entropy Observatory localization labels have complete zh-CN/en/de key parity', () => {
+  const { getPrefixSlice } = require('../../src/shared/i18n.cjs');
+  const labels = getPrefixSlice('panel.entropyObservatory');
+  const zhKeys = Object.keys(labels['zh-CN']).sort();
   assert.ok(zhKeys.length >= 25);
   assert.deepEqual(Object.keys(labels.en).sort(), zhKeys);
   assert.deepEqual(Object.keys(labels.de).sort(), zhKeys);
-  for (const lang of ['zh', 'en', 'de']) {
+  for (const lang of ['zh-CN', 'en', 'de']) {
     for (const key of zhKeys) {
       assert.equal(typeof labels[lang][key], 'string');
       assert.ok(labels[lang][key].trim().length > 0, `Empty label: ${lang}.${key}`);

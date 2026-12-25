@@ -301,8 +301,9 @@ class DecisionService {
 
     const provider = cfg.provider;
     const { model, url } = connection;
-    const cacheKey = this._cacheKey({ ...cfg, model, url }, state, questions, assets);
-    const cached = this._cacheGet(cacheKey, cfg);
+    const review = opts.usage === 'approvalReview';
+    const cacheKey = review ? null : this._cacheKey({ ...cfg, model, url }, state, questions, assets);
+    const cached = review ? null : this._cacheGet(cacheKey, cfg);
     if (cached) {
       console.log(`[System One ${ts()}] ← cache hit model=${model} answers=[${summarizeAnswers(cached)}]`);
       return { ok: true, answers: cached, usage: null, cached: true };
@@ -331,7 +332,7 @@ class DecisionService {
     this._bumpUsage();
 
     const fetchFn = this.fetchImpl || fetch;
-    const maxAttempts = 1 + cfg.maxRetries;
+    const maxAttempts = review ? 1 : 1 + cfg.maxRetries;
     let resp = null;
     let lastErr = null;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -341,7 +342,7 @@ class DecisionService {
           headers: finalHeaders,
           body: JSON.stringify(payload),
           redirect: 'error',
-          signal: AbortSignal.timeout(cfg.timeoutMs),
+          signal: AbortSignal.timeout(review ? Math.min(15000, cfg.timeoutMs) : cfg.timeoutMs),
         });
         if (resp.ok || (resp.status < 500 && resp.status !== 429) || attempt >= maxAttempts) {
           break;
@@ -380,7 +381,7 @@ class DecisionService {
       answers = validateAnswers(data.answers, questions);
     } catch (e) { return { ok: false, error: this._redact(e.message, cfg) }; }
     console.log(`[System One ${ts()}] ✓ ${resp.status} (${dur}ms) model=${model} answers=[${summarizeAnswers(answers)}] in:${data.usage?.input_tokens ?? '-'} out:${data.usage?.output_tokens ?? '-'}`);
-    this._cacheSet(cacheKey, answers, cfg);
+    if (!review) this._cacheSet(cacheKey, answers, cfg);
     return { ok: true, answers, usage: data.usage || null };
   }
 

@@ -1,106 +1,17 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 import { tablerIcon } from './interface-icon';
+import { panelText } from './i18n';
 
 export type WizardLocale = 'zh' | 'en' | 'de';
 
-const WIZARD_TEXT = {
-  zh: {
-    stepOf: '步骤 {current} / {total}',
-    prev: '上一步',
-    next: '下一步',
-    cancel: '取消',
-    done: '完成',
-    close: '关闭',
-    copy: '复制',
-    copied: '已复制',
-    reveal: '显示助记词',
-    hide: '隐藏助记词',
-    showPassword: '显示密码',
-    hidePassword: '隐藏密码',
-    strengthLabel: '密码强度',
-    strengthWeak: '较弱',
-    strengthFair: '一般',
-    strengthGood: '良好',
-    strengthStrong: '强',
-    ruleLength: '至少 12 个字符',
-    ruleCase: '包含大小写字母',
-    ruleDigit: '包含数字',
-    ruleSymbol: '包含符号',
-    confirmPassword: '确认本地钱包密码',
-    confirmMismatch: '两次输入的密码不一致',
-    backupSavedCheck: '我已将全部助记词离线抄写并妥善保管',
-    backupCreatedBadge: '钱包已创建并加密存储',
-    walletAddress: '钱包地址',
-    reviewTitle: '核对配置摘要',
-  },
-  en: {
-    stepOf: 'Step {current} of {total}',
-    prev: 'Back',
-    next: 'Next',
-    cancel: 'Cancel',
-    done: 'Done',
-    close: 'Close',
-    copy: 'Copy',
-    copied: 'Copied',
-    reveal: 'Reveal phrase',
-    hide: 'Hide phrase',
-    showPassword: 'Show password',
-    hidePassword: 'Hide password',
-    strengthLabel: 'Password strength',
-    strengthWeak: 'Weak',
-    strengthFair: 'Fair',
-    strengthGood: 'Good',
-    strengthStrong: 'Strong',
-    ruleLength: '12+ characters',
-    ruleCase: 'Upper & lowercase',
-    ruleDigit: 'Includes a number',
-    ruleSymbol: 'Includes a symbol',
-    confirmPassword: 'Confirm local wallet password',
-    confirmMismatch: 'Passwords do not match',
-    backupSavedCheck: 'I have written down and stored this recovery phrase offline',
-    backupCreatedBadge: 'Wallet created and encrypted locally',
-    walletAddress: 'Wallet address',
-    reviewTitle: 'Review summary',
-  },
-  de: {
-    stepOf: 'Schritt {current} / {total}',
-    prev: 'Zurück',
-    next: 'Weiter',
-    cancel: 'Abbrechen',
-    done: 'Fertig',
-    close: 'Schließen',
-    copy: 'Kopieren',
-    copied: 'Kopiert',
-    reveal: 'Phrase anzeigen',
-    hide: 'Phrase verbergen',
-    showPassword: 'Passwort anzeigen',
-    hidePassword: 'Passwort verbergen',
-    strengthLabel: 'Passwortstärke',
-    strengthWeak: 'Schwach',
-    strengthFair: 'Mittel',
-    strengthGood: 'Gut',
-    strengthStrong: 'Stark',
-    ruleLength: 'Mindestens 12 Zeichen',
-    ruleCase: 'Groß- & Kleinbuchstaben',
-    ruleDigit: 'Enthält eine Zahl',
-    ruleSymbol: 'Enthält ein Sonderzeichen',
-    confirmPassword: 'Lokales Wallet-Passwort bestätigen',
-    confirmMismatch: 'Passwörter stimmen nicht überein',
-    backupSavedCheck: 'Ich habe diese Wiederherstellungsphrase offline gesichert',
-    backupCreatedBadge: 'Wallet erstellt und lokal verschlüsselt',
-    walletAddress: 'Wallet-Adresse',
-    reviewTitle: 'Zusammenfassung prüfen',
-  },
-} as const;
-
-export type WizardTextKey = keyof typeof WIZARD_TEXT.zh;
+export type WizardTextKey = string;
 
 export function wizardLocale(language: string): WizardLocale {
   return language.startsWith('de') ? 'de' : language.startsWith('en') ? 'en' : 'zh';
 }
 
 export function wizardText(language: string, key: WizardTextKey): string {
-  return WIZARD_TEXT[wizardLocale(language)][key];
+  return panelText('wizard', key, language);
 }
 
 export const closeIconSvg = tablerIcon('close');

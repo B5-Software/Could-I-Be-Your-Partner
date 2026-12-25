@@ -1,0 +1,7 @@
+{
+  "ext.codeoss.pkg.explain": "CIBYP: Explain Selected Code",
+  "ext.codeoss.pkg.focus": "CIBYP: Open Agent",
+  "ext.codeoss.pkg.refactor": "CIBYP: Refactor Selected Code",
+  "ext.codeoss.pkg.review": "CIBYP: Review Workspace Changes",
+  "ext.codeoss.pkg.settings": "CIBYP: Model & Budget Settings"
+}

@@ -1,11 +1,11 @@
   // ---- Message Modal ----
-  window.showMessageModal = function(message, title = '提示', type = 'info') {
+  window.showMessageModal = function(message, title = t('ui.language.notice'), type = 'info') {
     const modal = document.getElementById('message-modal');
     const modalBody = document.querySelector('.message-modal-body');
     const modalHeader = modal?.querySelector('.modal-header h3');
 
     if (!modal || !modalBody) {
-      console.error('消息对话框未找到');
+      console.error(t('js.16messagemodal.72295d2c'));
       return;
     }
 

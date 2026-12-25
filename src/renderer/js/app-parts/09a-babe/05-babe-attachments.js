@@ -14,7 +14,7 @@
       <div class="attachment-item">
         <i class="fa-solid ${att.isImage ? 'fa-image' : 'fa-file'}"></i>
         ${attachmentPreviewCopy(att)}
-        <button type="button" class="btn-icon attachment-remove" data-index="${i}" aria-label="${escapeHtml(t('ui.attachments.remove', '移除附件'))}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+        <button type="button" class="btn-icon attachment-remove" data-index="${i}" aria-label="${escapeHtml(t('ui.attachments.remove'))}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
       </div>
     `).join('');
     babeAttachmentsPreview.querySelectorAll('.attachment-remove').forEach(btn => {
@@ -98,7 +98,7 @@
       if (!ok) return;
     }
     if (babeAgent.running) {
-      window.showMessageModal('TA 还在回复中，请稍等...', '提示', 'warning');
+      window.showMessageModal(t('js.05babeattachments.ca8200e0'), t('ui.language.notice'), 'warning');
       return;
     }
     const babeSession = sessionManager?.getByAgent(babeAgent);
@@ -115,7 +115,7 @@
       babeAttachments = [];
       renderBabeAttachments();
       sessionManager.queue(babeSession, { text, attachments: queued, quote });
-      addBabeMessage('system', '当前并发会话较多，本消息已排队，有空闲槽位后会自动开始。');
+      addBabeMessage('system', t('js.15sendmessage.21612f6c'));
       return;
     }
     // 复制附件到工作区并处理（OCR/文本提取）
@@ -157,8 +157,8 @@
       await owner.sendMessage(text, cleanAttachments, { quote });
     } catch (e) {
       console.error('[babe-send] failed:', e);
-      if (owner === babeAgent) addBabeMessage('system', '发送失败: ' + (e?.message || String(e)));
-      if (typeof showToast === 'function') showToast(e?.message || '发送失败', 'error');
+      if (owner === babeAgent) addBabeMessage('system', t('js.05babeattachments.06f4db54') + (e?.message || String(e)));
+      if (typeof showToast === 'function') showToast(e?.message || t('js.05babeattachments.e767d34c'), 'error');
     }
   }
 

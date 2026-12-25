@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-import translations from '../../shared/firmware-labels.json';
+import { hasPanelKey, panelText } from './i18n';
 type Ticket = {
   token: string;
   port: string;
@@ -76,10 +76,7 @@ export class FirmwarePanel {
     }
   }
   private text(key: string): string {
-    const lang = this.actions.language();
-    const labels =
-      translations[lang.startsWith('de') ? 'de' : lang.startsWith('en') ? 'en' : 'zh-CN'];
-    return (labels as Record<string, string>)[key] || key;
+    return panelText('firmware', key, this.actions.language());
   }
   private async refresh(): Promise<void> {
     try {
@@ -119,7 +116,7 @@ export class FirmwarePanel {
   private showError(error: unknown): void {
     const code =
       error instanceof Error ? error.message.match(/\bFIRMWARE_[A-Z_]+\b/)?.[0] || '' : '';
-    this.errorCode = Object.hasOwn(translations.en, code) ? code : 'genericError';
+    this.errorCode = hasPanelKey('firmware', code, 'en') ? code : 'genericError';
     this.render();
   }
   private render(): void {

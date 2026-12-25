@@ -15,7 +15,8 @@ const os = require('node:os');
 const path = require('node:path');
 
 const root = path.resolve(__dirname, '../..');
-const { t, setLanguage, setGlobalTranslator, DICT } = require(path.join(root, 'src/tui/text.js'));
+const { t, setLanguage, setGlobalTranslator } = require(path.join(root, 'src/tui/text.js'));
+const { LOCALES } = require(path.join(root, 'src/shared/i18n.cjs'));
 const { createAppPaths } = require(path.join(root, 'src/tui/electron-shim.js'));
 const { loadI18n } = require(path.join(root, 'src/agent/i18n-loader.js'));
 const { COMMANDS } = require(path.join(root, 'src/tui/commands.js'));
@@ -24,7 +25,7 @@ const { COMMANDS } = require(path.join(root, 'src/tui/commands.js'));
 
 function collectKeys() {
   const keys = new Set();
-  for (const file of ['app.js', 'views.js', 'commands.js', 'text.js']) {
+  for (const file of ['app.js', 'views.js', 'commands.js', 'config.js', 'questionnaire.js', 'transcript-search.js']) {
     const src = fs.readFileSync(path.join(root, 'src/tui', file), 'utf8');
     for (const m of src.matchAll(/\bt\(\s*'(ui\.tui\.[A-Za-z0-9_.]+)'/g)) keys.add(m[1]);
     // 派生键：t('ui.tui.cmd.' + cmd.name) 等
@@ -34,14 +35,14 @@ function collectKeys() {
   return keys;
 }
 
-test('i18n 覆盖率：TUI 文案键在 en/de 都有译文', () => {
+test('i18n 覆盖率：TUI 文案键在 zh-CN/en/de 都有译文', () => {
   const keys = collectKeys();
   assert.ok(keys.size > 30, '应扫描到足够多的文案键，实际 ' + keys.size);
   const missing = [];
   for (const key of keys) {
     if (key.endsWith('.*') || key.endsWith('.')) continue; // 派生键按下表单独断言
-    for (const lang of ['en', 'de']) {
-      if (typeof DICT[lang][key] !== 'string') missing.push(lang + ' 缺 ' + key);
+    for (const lang of ['zh-CN', 'en', 'de']) {
+      if (typeof LOCALES[lang][key] !== 'string') missing.push(lang + ' 缺 ' + key);
     }
   }
   assert.deepEqual(missing, [], '存在漏译的文案键');
@@ -50,18 +51,18 @@ test('i18n 覆盖率：TUI 文案键在 en/de 都有译文', () => {
 test('i18n 覆盖率：命令表的描述/参数/分组键齐全', () => {
   const missing = [];
   for (const cmd of COMMANDS) {
-    for (const lang of ['en', 'de']) {
-      if (typeof DICT[lang]['ui.tui.cmd.' + cmd.name] !== 'string') {
+    for (const lang of ['zh-CN', 'en', 'de']) {
+      if (typeof LOCALES[lang]['ui.tui.cmd.' + cmd.name] !== 'string') {
         missing.push(lang + ' 缺 ui.tui.cmd.' + cmd.name);
       }
-      if (cmd.args && typeof DICT[lang]['ui.tui.args.' + cmd.name] !== 'string') {
+      if (cmd.args && typeof LOCALES[lang]['ui.tui.args.' + cmd.name] !== 'string') {
         missing.push(lang + ' 缺 ui.tui.args.' + cmd.name);
       }
     }
   }
   for (const group of ['general', 'session', 'message', 'info', 'custom']) {
-    for (const lang of ['en', 'de']) {
-      if (typeof DICT[lang]['ui.tui.group.' + group] !== 'string') {
+    for (const lang of ['zh-CN', 'en', 'de']) {
+      if (typeof LOCALES[lang]['ui.tui.group.' + group] !== 'string') {
         missing.push(lang + ' 缺 ui.tui.group.' + group);
       }
     }
@@ -71,28 +72,28 @@ test('i18n 覆盖率：命令表的描述/参数/分组键齐全', () => {
 
 // ---------------- t() 行为 ----------------
 
-test('t()：中文源文回退，en/de 取词，缺译回落中文', () => {
+test('t()：纯 KV 查词（zh-CN/en/de），缺键返回 key，支持全局词典兜底', () => {
   setLanguage('zh-CN');
-  assert.equal(t('ui.tui.helpTitle', '命令表'), '命令表');
+  assert.equal(t('ui.tui.helpTitle'), '命令表');
 
   setLanguage('en');
-  assert.equal(t('ui.tui.helpTitle', '命令表'), 'Commands');
-  assert.equal(t('ui.tui.unknownKey', '中文回退'), '中文回退', '缺译应回落中文源文');
+  assert.equal(t('ui.tui.helpTitle'), 'Commands');
+  assert.equal(t('ui.tui.unknownKey'), 'ui.tui.unknownKey', '缺键应返回 key');
 
   setLanguage('de');
-  assert.equal(t('ui.tui.helpTitle', '命令表'), 'Befehle');
+  assert.equal(t('ui.tui.helpTitle'), 'Befehle');
 
   // 占位符填充
   setLanguage('en');
   assert.equal(
-    t('ui.tui.switchedToSession', '已切换到会话 {title}', { title: 'X' }),
+    t('ui.tui.switchedToSession', { title: 'X' }),
     'switched to session X',
   );
 
   // 全局词典兜底（GUI 共用键）
-  setGlobalTranslator((key, fallback) => (key === 'ui.shared.x' ? 'GLOBAL' : fallback));
+  setGlobalTranslator((key) => (key === 'ui.shared.x' ? 'GLOBAL' : key));
   setLanguage('en');
-  assert.equal(t('ui.shared.x', '本地没有'), 'GLOBAL');
+  assert.equal(t('ui.shared.x'), 'GLOBAL');
   setGlobalTranslator(null);
   setLanguage('zh-CN');
 });

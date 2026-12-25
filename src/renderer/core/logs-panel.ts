@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-import rawLabels from '../../shared/logs-labels.json';
+import { panelText, t } from './i18n';
 import { closeIconSvg } from './wizard-dialog';
 
-type Labels = typeof rawLabels.zh;
-type Key = keyof Labels;
+type Key = string;
 
 type LogFileInfo = {
   name: string;
@@ -83,19 +82,7 @@ export class LogsPanel {
   }
 
   private t(key: Key, params?: Record<string, string | number>): string {
-    const lang = this.options.language();
-    const dict = lang.startsWith('de')
-      ? rawLabels.de
-      : lang.startsWith('en')
-        ? rawLabels.en
-        : rawLabels.zh;
-    let out = dict[key] || rawLabels.zh[key];
-    if (params) {
-      for (const [k, v] of Object.entries(params)) {
-        out = out.replaceAll(`{${k}}`, String(v));
-      }
-    }
-    return out;
+    return panelText('logs', key, this.options.language(), params);
   }
 
   private call<T = Record<string, unknown>>(
@@ -434,7 +421,7 @@ export class LogsPanel {
     return new Promise((resolve) => {
       const d = document.createElement('dialog');
       d.className = 'quant-dialog wallet-dialog';
-      d.innerHTML = `<header><h2>${esc(title)}</h2><button type="button" class="quant-close-btn" data-close aria-label="Close">${closeIconSvg}</button></header><p>${esc(message)}</p><footer><button type="button" data-cancel>${esc(this.options.language().startsWith('en') ? 'Cancel' : this.options.language().startsWith('de') ? 'Abbrechen' : '取消')}</button><button type="button" class="quant-danger" data-ok>${esc(title)}</button></footer>`;
+      d.innerHTML = `<header><h2>${esc(title)}</h2><button type="button" class="quant-close-btn" data-close aria-label="Close">${closeIconSvg}</button></header><p>${esc(message)}</p><footer><button type="button" data-cancel>${esc(this.options.language().startsWith('en') ? 'Cancel' : this.options.language().startsWith('de') ? 'Abbrechen' : t('ui.camera.cancel'))}</button><button type="button" class="quant-danger" data-ok>${esc(title)}</button></footer>`;
       let settled = false;
       const done = (val: boolean) => {
         if (settled) return;

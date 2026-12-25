@@ -9,12 +9,12 @@
   function renderHistoryTopicPillsHtml(topics) {
     if (!Array.isArray(topics) || !topics.length) return '';
     return `<div class="history-topic-tags">${topics.slice(0, 8).map(tp =>
-      `<button type="button" class="history-topic-pill" data-action="filter-topic" data-topic="${escapeHtml(tp)}" title="在话题集中查看 #${escapeHtml(tp)}">#${escapeHtml(tp)}</button>`
+      `<button type="button" class="history-topic-pill" data-action="filter-topic" data-topic="${escapeHtml(tp)}" title="${t('js.02historyvirtualscroll.6ae25bb2')} #${escapeHtml(tp)}">#${escapeHtml(tp)}</button>`
     ).join('')}</div>`;
   }
 
   function formatHistoryTime(h) {
-    let timeStr = '未知时间';
+    let timeStr = t('js.01historypage.53695a85');
     const ts = h.timestamp ? (typeof h.timestamp === 'number' ? h.timestamp : Date.parse(h.timestamp))
       : (h.updatedAt ? (typeof h.updatedAt === 'number' ? h.updatedAt : Date.parse(h.updatedAt)) : null)
       || (h.createdAt ? (typeof h.createdAt === 'number' ? h.createdAt : Date.parse(h.createdAt)) : null);
@@ -32,7 +32,7 @@
       HistoryList.attach(list, {
         renderItem: renderHistoryItem,
         onAction: handleHistoryAction,
-        renderEmpty: () => '<div class="empty-state"><i class="fa-solid fa-clock-rotate-left"></i><p>暂无对话历史</p></div>',
+        renderEmpty: () => t('js.01historypage.2c922458'),
         stride: 78,
         overscan: 8
       });
@@ -61,8 +61,8 @@
 
   function renderHistoryItem(h) {
     const timeStr = formatHistoryTime(h);
-    const countText = h.messageCount ? ` · ${h.messageCount} 条消息` : '';
-    const workText = h.workingMs > 0 ? ` · 用时 ${formatWorkDuration(h.workingMs)}` : '';
+    const countText = h.messageCount ? t('js.02historyvirtualscroll.74a7e9bb', { p0: h.messageCount }) : '';
+    const workText = h.workingMs > 0 ? t('js.02historyvirtualscroll.7dfa629f', { p0: formatWorkDuration(h.workingMs) }) : '';
     const live = (typeof getSessionLiveState === 'function') ? getSessionLiveState('chat', h) : null;
     const status = live ? live.status : h.status;
     const attention = live ? live.attention : null;
@@ -72,71 +72,71 @@
       <div class="history-item" data-id="${escapeHtml(h.id)}">
         <div class="history-info">
           <div class="history-title-row">
-            <div class="history-title">${escapeHtml(h.title || '未命名对话')} ${sessionStatusBadge(status, lastError, attention)}</div>
+            <div class="history-title">${escapeHtml(h.title || t('ui.archive.unknown'))} ${sessionStatusBadge(status, lastError, attention)}</div>
             ${topicsHtml}
           </div>
           <div class="history-time">${timeStr}${countText}${workText}</div>
         </div>
         <div class="history-actions">
-          <button class="btn-icon" data-action="continue" title="继续对话"><i class="fa-solid fa-play"></i></button>
-          <button class="btn-icon" data-action="edit-topics" title="管理话题标签"><i class="fa-solid fa-hashtag"></i></button>
-          <button class="btn-icon" data-action="open-workspace" title="打开工作目录"><i class="fa-solid fa-folder-open"></i></button>
-          <button class="btn-icon" data-action="export-json" title="导出为JSON"><i class="fa-solid fa-file-code"></i></button>
-          <button class="btn-icon" data-action="export-md" title="导出为Markdown"><i class="fa-solid fa-file-lines"></i></button>
-          <button class="btn-icon" data-action="delete" title="删除"><i class="fa-solid fa-trash-can"></i></button>
+          <button class="btn-icon" data-action="continue" title="${t('js.01historypage.88af8083')}"><i class="fa-solid fa-play"></i></button>
+          <button class="btn-icon" data-action="edit-topics" title="${t('js.02historyvirtualscroll.30afa373')}"><i class="fa-solid fa-hashtag"></i></button>
+          <button class="btn-icon" data-action="open-workspace" title="${t('ui.chat.openWorkspace')}"><i class="fa-solid fa-folder-open"></i></button>
+          <button class="btn-icon" data-action="export-json" title="${t('js.01historypage.87f22f91')} JSON"><i class="fa-solid fa-file-code"></i></button>
+          <button class="btn-icon" data-action="export-md" title="${t('js.01historypage.87f22f91')} Markdown"><i class="fa-solid fa-file-lines"></i></button>
+          <button class="btn-icon" data-action="delete" title="${t('ui.mcp.remove')}"><i class="fa-solid fa-trash-can"></i></button>
         </div>
       </div>`;
   }
 
   function renderHistoryContentItem(h) {
     const timeStr = formatHistoryTime(h);
-    const countText = h.messageCount ? ` · ${h.messageCount} 条消息` : '';
-    const workText = h.workingMs > 0 ? ` · 用时 ${formatWorkDuration(h.workingMs)}` : '';
+    const countText = h.messageCount ? t('js.02historyvirtualscroll.74a7e9bb', { p0: h.messageCount }) : '';
+    const workText = h.workingMs > 0 ? t('js.02historyvirtualscroll.7dfa629f', { p0: formatWorkDuration(h.workingMs) }) : '';
     const live = (typeof getSessionLiveState === 'function') ? getSessionLiveState('chat', h) : null;
     const snippets = Array.isArray(h.snippets) ? h.snippets.slice(0, 10) : [];
     const snippetsHtml = snippets.map(s => `<div class="history-snippet">${(typeof buildSearchSnippetHtml === 'function') ? buildSearchSnippetHtml(s) : escapeHtml(s.hit || '')}</div>`).join('');
     const moreHtml = (h.snippetTotal && h.snippetTotal > 10)
-      ? `<div class="history-snippet-more">还有 ${h.snippetTotal - 10} 处命中</div>`
+      ? `<div class="history-snippet-more">${t('js.02historyvirtualscroll.1cb39e38')} ${h.snippetTotal - 10} ${t('js.02historyvirtualscroll.57ca481c')}</div>`
       : '';
     const topicsHtml = renderHistoryTopicPillsHtml(h.topics);
     return `
       <div class="history-item history-item-content" data-id="${escapeHtml(h.id)}">
         <div class="history-info">
-          <div class="history-title">${escapeHtml(h.title || '未命名对话')} ${sessionStatusBadge(live ? live.status : h.status, live ? live.lastError : h.lastError, live ? live.attention : null)}</div>
+          <div class="history-title">${escapeHtml(h.title || t('ui.archive.unknown'))} ${sessionStatusBadge(live ? live.status : h.status, live ? live.lastError : h.lastError, live ? live.attention : null)}</div>
           <div class="history-time">${timeStr}${countText}${workText}</div>
           ${topicsHtml}
           <div class="history-snippets">${snippetsHtml}${moreHtml}</div>
         </div>
         <div class="history-actions">
-          <button class="btn-icon" data-action="continue" title="继续对话"><i class="fa-solid fa-play"></i></button>
-          <button class="btn-icon" data-action="edit-topics" title="管理话题标签"><i class="fa-solid fa-hashtag"></i></button>
-          <button class="btn-icon" data-action="open-workspace" title="打开工作目录"><i class="fa-solid fa-folder-open"></i></button>
-          <button class="btn-icon" data-action="export-json" title="导出为JSON"><i class="fa-solid fa-file-code"></i></button>
-          <button class="btn-icon" data-action="export-md" title="导出为Markdown"><i class="fa-solid fa-file-lines"></i></button>
-          <button class="btn-icon" data-action="delete" title="删除"><i class="fa-solid fa-trash-can"></i></button>
+          <button class="btn-icon" data-action="continue" title="${t('js.01historypage.88af8083')}"><i class="fa-solid fa-play"></i></button>
+          <button class="btn-icon" data-action="edit-topics" title="${t('js.02historyvirtualscroll.30afa373')}"><i class="fa-solid fa-hashtag"></i></button>
+          <button class="btn-icon" data-action="open-workspace" title="${t('ui.chat.openWorkspace')}"><i class="fa-solid fa-folder-open"></i></button>
+          <button class="btn-icon" data-action="export-json" title="${t('js.01historypage.87f22f91')} JSON"><i class="fa-solid fa-file-code"></i></button>
+          <button class="btn-icon" data-action="export-md" title="${t('js.01historypage.87f22f91')} Markdown"><i class="fa-solid fa-file-lines"></i></button>
+          <button class="btn-icon" data-action="delete" title="${t('ui.mcp.remove')}"><i class="fa-solid fa-trash-can"></i></button>
         </div>
       </div>`;
   }
 
   function sanitizeHistoryFileName(name) {
-    return (name || '对话记录').replace(/[\\/:*?"<>|]/g, '_');
+    return (name || t('v3.bridge.8d104761')).replace(/[\\/:*?"<>|]/g, '_');
   }
 
   function buildHistoryMarkdown(conv) {
-    const title = conv.title || '未命名对话';
+    const title = conv.title || t('ui.archive.unknown');
     const createdAt = conv.createdAt ? new Date(conv.createdAt).toLocaleString('zh-CN') : '';
     const updatedAt = conv.updatedAt ? new Date(conv.updatedAt).toLocaleString('zh-CN') : '';
     const lines = [];
     lines.push(`# ${title}`);
     lines.push('');
-    if (createdAt) lines.push(`- 创建时间：${createdAt}`);
-    if (updatedAt) lines.push(`- 更新时间：${updatedAt}`);
-    if (conv.workspacePath) lines.push(`- 工作目录：${conv.workspacePath}`);
+    if (createdAt) lines.push(t('js.01historypage.0c7bac5d', { p0: createdAt }));
+    if (updatedAt) lines.push(t('js.01historypage.44184359', { p0: updatedAt }));
+    if (conv.workspacePath) lines.push(t('js.01historypage.cdeb01ab', { p0: conv.workspacePath }));
     lines.push('');
     (conv.messages || []).forEach(msg => {
       if (msg.metadata?.kind === 'context-update') return;
       const role = msg.role || 'assistant';
-      const roleName = role === 'user' ? '用户' : role === 'assistant' ? 'AI' : role === 'system' ? '系统' : '工具';
+      const roleName = role === 'user' ? t('js.03onboardingfreenotice.9ba763ea') : role === 'assistant' ? 'AI' : role === 'system' ? t('v3.cat.system') : t('ui.sidebar.tools');
       lines.push(`## ${roleName}`);
       if (role === 'assistant') lines.push(ReasoningData.markdown(msg));
       if (role === 'tool') {
@@ -163,9 +163,9 @@
     const settings = await readSettings();
     conv = ReasoningData.retention(conv, settings.llm?.preserveEncryptedReasoning === true);
     const isJson = format === 'json';
-    const filename = `${sanitizeHistoryFileName(conv.title || '对话记录')}.${isJson ? 'json' : 'md'}`;
+    const filename = `${sanitizeHistoryFileName(conv.title || t('v3.bridge.8d104761'))}.${isJson ? 'json' : 'md'}`;
     const result = await window.api.saveFileDialog({
-      title: isJson ? '导出对话记录(JSON)' : '导出对话记录(Markdown)',
+      title: isJson ? t('js.01historypage.4b1971f1') : t('js.01historypage.bf7d9467'),
       defaultPath: filename,
       filters: isJson ? [{ name: 'JSON', extensions: ['json'] }] : [{ name: 'Markdown', extensions: ['md'] }]
     });
@@ -174,12 +174,12 @@
     const saveResult = await window.api.writeFile(result.path, content);
     if (saveResult.ok) {
       if (typeof window.showMessageModal === 'function') {
-        window.showMessageModal(`已导出：${result.path}`, '导出成功', 'success');
+        window.showMessageModal(t('js.01historypage.18623f90', { p0: result.path }), t('js.01historypage.c893536c'), 'success');
       }
       return result.path;
     }
     if (typeof window.showMessageModal === 'function') {
-      window.showMessageModal(`导出失败：${saveResult.error || '未知错误'}`, '导出失败', 'error');
+      window.showMessageModal(`${t('js.01historypage.38ab5838')}${saveResult.error || t('ui.tui.unknownError')}`, t('js.01historypage.67533812'), 'error');
     }
     return null;
   }
@@ -195,18 +195,18 @@
     card.style.cssText = 'width:min(460px,92vw);padding:20px;border-radius:14px;background:var(--bg-elevated,var(--bg-secondary));border:1px solid var(--border);box-shadow:var(--shadow-lg);';
     card.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
-        <h3 style="margin:0;font-size:15px;"><i class="fa-solid fa-hashtag" style="color:var(--accent);margin-right:6px;"></i>管理对话话题</h3>
-        <button type="button" class="btn-icon" data-close aria-label="关闭"><i class="fa-solid fa-xmark"></i></button>
+        <h3 style="margin:0;font-size:15px;"><i class="fa-solid fa-hashtag" style="color:var(--accent);margin-right:6px;"></i>${t('js.02historyvirtualscroll.4d6e63cd')}</h3>
+        <button type="button" class="btn-icon" data-close aria-label="${t('ui.common.close')}"><i class="fa-solid fa-xmark"></i></button>
       </div>
-      <div style="font-size:12px;color:var(--text-secondary);margin-bottom:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(item.title || '未命名对话')}</div>
+      <div style="font-size:12px;color:var(--text-secondary);margin-bottom:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(item.title || t('ui.archive.unknown'))}</div>
       <div class="history-topic-tags" data-chips style="min-height:28px;margin-bottom:12px;"></div>
       <div style="display:flex;gap:8px;margin-bottom:14px;">
-        <input type="text" data-input placeholder="输入话题名（可用空格或逗号分隔多个），回车添加" style="flex:1;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-primary);color:var(--text-primary);font-size:13px;" autocomplete="off">
-        <button type="button" class="btn-secondary" data-add>添加</button>
+        <input type="text" data-input placeholder="${t('js.02historyvirtualscroll.6222fff4')}" style="flex:1;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-primary);color:var(--text-primary);font-size:13px;" autocomplete="off">
+        <button type="button" class="btn-secondary" data-add>${t('v3.bridge.94191ce2')}</button>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
-        <button type="button" class="btn-secondary" data-close>取消</button>
-        <button type="button" class="btn-primary" data-save>保存话题</button>
+        <button type="button" class="btn-secondary" data-close>${t('ui.camera.cancel')}</button>
+        <button type="button" class="btn-primary" data-save>${t('js.02historyvirtualscroll.154dacdb')}</button>
       </div>`;
     overlay.appendChild(card);
     document.body.appendChild(overlay);
@@ -215,11 +215,11 @@
     const inputEl = card.querySelector('[data-input]');
     const renderChips = () => {
       if (!draft.length) {
-        chipsEl.innerHTML = '<span style="font-size:12px;color:var(--text-tertiary);">暂无话题标签</span>';
+        chipsEl.innerHTML = t('js.02historyvirtualscroll.6fea63d5');
         return;
       }
       chipsEl.innerHTML = draft.map((tp, idx) =>
-        `<span class="history-topic-pill">#${escapeHtml(tp)} <button type="button" data-rm="${idx}" style="border:none;background:none;color:inherit;cursor:pointer;padding:0 0 0 4px;" aria-label="移除">×</button></span>`
+        `<span class="history-topic-pill">#${escapeHtml(tp)} <button type="button" data-rm="${idx}" style="border:none;background:none;color:inherit;cursor:pointer;padding:0 0 0 4px;" aria-label="${t('js.02historyvirtualscroll.cbf083ce')}</button></span>`
       ).join('');
       chipsEl.querySelectorAll('[data-rm]').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -251,7 +251,7 @@
       addFromInput();
       const res = await window.api.historySetTopics(item.id, draft).catch(err => ({ ok: false, error: err.message }));
       if (!res?.ok) {
-        showToast(res?.error || '保存话题失败', 'error');
+        showToast(res?.error || t('js.02historyvirtualscroll.30ea8ae8'), 'error');
         return;
       }
       item.topics = res.topics || draft;
@@ -260,7 +260,7 @@
       window.CibypComposerMentions?.invalidateTopicCache?.();
       closeModal();
       refreshHistoryViews();
-      showToast('话题标签已更新', 'success', 2000);
+      showToast(t('js.02historyvirtualscroll.51ac30b4'), 'success', 2000);
     });
   }
 
@@ -294,7 +294,7 @@
       await ag.init();
       await ag.loadFromHistory(conv);
       wireChatAgent(ag);
-      const target = sessionManager.registerAgent('chat', ag, { id: conv.id, title: conv.title || '未命名对话' });
+      const target = sessionManager.registerAgent('chat', ag, { id: conv.id, title: conv.title || t('ui.archive.unknown') });
       agent = ag;
       await activateSession('chat', target.key, { force: true });
       navigatePage('chat');
@@ -303,7 +303,7 @@
       if (conv?.workspacePath) {
         window.api.workspaceOpenInExplorer(conv.workspacePath);
       } else {
-        alert('该对话没有记录工作目录');
+        alert(t('js.01historypage.45afa838'));
       }
     } else if (action === 'export-json' || action === 'export-md') {
       const conv = await window.api.historyGet(id);
@@ -311,14 +311,14 @@
       await exportConversationToFile(conv, action === 'export-json' ? 'json' : 'md');
     } else if (action === 'delete') {
       const conv = await window.api.historyGet(id).catch(() => null);
-      const titleForConfirm = conv?.title || '此对话';
-      const confirmed = await window.confirmDialog(`确定删除"${String(titleForConfirm).slice(0, 40)}"吗？此操作不可恢复。`, '删除确认');
+      const titleForConfirm = conv?.title || t('js.01historypage.26a0f32c');
+      const confirmed = await window.confirmDialog(t('js.01historypage.73b6b4d4', { p0: String(titleForConfirm).slice(0, 40) }), t('js.01historypage.726b6ec5'));
       if (!confirmed) return;
       await (window.CibypBackendViews?.request('deleteHistory', 'chat', id) || window.api.historyDelete(id));
         if (!window.CibypBackendViews && agent.conversationId === id) {
         agent.newConversation();
         clearChatMessagesUI();
-        setTitlebarTitle('未命名对话');
+        setTitlebarTitle(t('ui.archive.unknown'));
       }
       loadHistoryPage();
     }
@@ -368,11 +368,11 @@
     const rows = [];
     rows.push(`
       <button type="button" class="history-topic-nav-item${selectedHistoryTopic === null ? ' active' : ''}" data-topic-nav="">
-        <span class="history-topic-nav-name"><i class="fa-solid fa-layer-group" style="margin-right:6px;"></i>全部有话题对话</span>
+        <span class="history-topic-nav-name"><i class="fa-solid fa-layer-group" style="margin-right:6px;"></i>${t('js.02historyvirtualscroll.079ebe1b')}</span>
         <span class="history-topic-nav-count">${index.taggedCount}</span>
       </button>`);
     if (!visibleTopics.length) {
-      rows.push(`<div class="composer-mention-empty">${index.topics.length ? '未找到匹配的话题' : '还没有话题标签。在对话中输入 #话题名 即可自动归类，或点击历史项的 # 按钮添加。'}</div>`);
+      rows.push(`<div class="composer-mention-empty">${index.topics.length ? t('js.02historyvirtualscroll.ffcdf177') : t('js.02historyvirtualscroll.ea5188e3')}</div>`);
     } else {
       for (const bucket of visibleTopics) {
         const active = selectedHistoryTopic && selectedHistoryTopic.toLowerCase() === bucket.topic.toLowerCase();
@@ -407,11 +407,11 @@
     const searchMode = document.getElementById('history-topics-search-mode')?.value || 'title';
 
     if (titleEl) {
-      titleEl.textContent = selectedHistoryTopic ? selectedHistoryTopic : '全部话题';
+      titleEl.textContent = selectedHistoryTopic ? selectedHistoryTopic : t('v3.ui.454672c5');
     }
 
     if (searchQuery && searchMode === 'content' && typeof window.api.historySearch === 'function') {
-      if (!offset) itemsEl.innerHTML = '<div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i><p>正在搜索话题内消息正文…</p></div>';
+      if (!offset) itemsEl.innerHTML = t('js.02historyvirtualscroll.d815d2c3');
       const res = await window.api.historySearch({
         mode: 'chat',
         field: 'content',
@@ -423,16 +423,16 @@
       }).catch(err => ({ ok: false, error: err.message }));
       if (seq !== topicsSearchSeq) return;
       if (!res?.ok) {
-        itemsEl.innerHTML = `<div class="empty-state"><i class="fa-solid fa-triangle-exclamation"></i><p>${escapeHtml(res?.error || '搜索失败')}</p></div>`;
+        itemsEl.innerHTML = `<div class="empty-state"><i class="fa-solid fa-triangle-exclamation"></i><p>${escapeHtml(res?.error || t('core.liteeditor.b9786d51'))}</p></div>`;
         return;
       }
       const list = filterHistoriesByTopic(
         (Array.isArray(res.results) ? res.results : []).filter(h => h.topics?.length),
         selectedHistoryTopic,
       );
-      if (countEl) countEl.textContent = `${res.total ?? list.length} 条命中`;
+      if (countEl) countEl.textContent = t('js.02historyvirtualscroll.77f73339', { p0: res.total ?? list.length });
       if (!list.length) {
-        itemsEl.innerHTML = '<div class="empty-state"><i class="fa-solid fa-magnifying-glass"></i><p>该话题内没有匹配的消息正文</p></div>';
+        itemsEl.innerHTML = t('js.02historyvirtualscroll.c88decfe');
         return;
       }
       if (!offset) itemsEl.replaceChildren();
@@ -442,7 +442,7 @@
         const more = document.createElement('button');
         more.className = 'btn btn-sm history-topics-more';
         more.type = 'button';
-        more.textContent = '加载更多';
+        more.textContent = t('v3.ui.3a0fab49');
         more.addEventListener('click', () => {
           if (seq !== topicsSearchSeq) return;
           more.disabled = true;
@@ -454,12 +454,12 @@
     }
 
     const basePool = filterHistoriesByTopic(historyRawItems, selectedHistoryTopic, searchQuery, true);
-    if (countEl) countEl.textContent = `${basePool.length} 条对话`;
+    if (countEl) countEl.textContent = t('js.02historyvirtualscroll.30d0b3f7', { p0: basePool.length });
     if (!basePool.length) {
       itemsEl.innerHTML = `<div class="empty-state"><i class="fa-solid fa-hashtag"></i><p>${
         searchQuery
-          ? '没有匹配的对话，尝试切换为「消息正文」搜索'
-          : '暂无归入该话题的对话。在聊天中输入 #话题名 即可自动归类。'
+          ? t('js.02historyvirtualscroll.25f92743')
+          : t('js.02historyvirtualscroll.af297367')
       }</p></div>`;
       return;
     }
@@ -535,12 +535,12 @@
     if (!list) return;
     ensureHistoryListAttached();
     ensureHistoryTopicsControlsWired();
-    HistoryList.showMessage(list, '<div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i><p>加载历史…</p></div>');
+    HistoryList.showMessage(list, t('js.02historyvirtualscroll.62851a0c'));
     try {
       const histories = await window.api.historyList();
       historyRawItems = Array.isArray(histories) ? histories : [];
       refreshHistoryViews();
     } catch (e) {
-      HistoryList.showMessage(list, `<div class="empty-state"><i class="fa-solid fa-triangle-exclamation"></i><p>加载历史失败: ${escapeHtml(e.message || '')}</p></div>`);
+      HistoryList.showMessage(list, `<div class="empty-state"><i class="fa-solid fa-triangle-exclamation"></i><p>${t('js.02historyvirtualscroll.f1d6e341')}: ${escapeHtml(e.message || '')}</p></div>`);
     }
   }

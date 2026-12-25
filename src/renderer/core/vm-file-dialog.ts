@@ -42,6 +42,9 @@ export function installVmFileDialog(api: PickerAPI): void {
     const template = document.getElementById('vm-file-dialog-template') as HTMLTemplateElement;
     dialog.append(template.content.cloneNode(true));
     const content = dialog.querySelector<HTMLElement>('.vm-file-dialog-content')!;
+    const i18nApply = (window as unknown as { i18nApplyToDOM?: (root: ParentNode) => void })
+      .i18nApplyToDOM;
+    i18nApply?.(content);
     current = {
       id,
       dialog,

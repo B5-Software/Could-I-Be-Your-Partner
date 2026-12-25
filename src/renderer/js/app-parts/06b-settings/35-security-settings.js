@@ -1,15 +1,47 @@
-  document.getElementById('setting-auto-approve').addEventListener('change', async (e) => {
-    if (e.target.checked) {
-      const confirmed = await window.api.confirmSensitive('开启自动批准敏感操作后，AI Agent将无需确认即可执行文件删除、终端命令等危险操作。\n\n确定要开启吗？');
-      if (!confirmed) {
-        e.target.checked = false;
-        return;
-      }
+  const approvalDefault = document.getElementById('setting-approval-default');
+  const approvalReviewer = document.getElementById('setting-approval-reviewer');
+  const approvalChoices = approvalDefault.parentElement.querySelector('.approval-choices');
+  const approvalRows = [...approvalChoices.querySelectorAll('[data-policy]')];
+
+  function loadApprovalSettings(settings) {
+    const value = ApprovalPolicy.effective(settings);
+    approvalDefault.value = value;
+    approvalReviewer.value = ApprovalPolicy.reviewer(settings);
+    for (const row of approvalRows) {
+      const selected = row.dataset.policy === value;
+      row.setAttribute('aria-checked', String(selected));
+      row.tabIndex = selected ? 0 : -1;
     }
-    const s = await readSettings();
-    s.autoApproveSensitive = e.target.checked;
-    await saveSettings(s);
-  });
+    approvalDefault.hidden = true;
+    approvalChoices.hidden = false;
+    document.getElementById('approval-reviewer-disabled').hidden =
+      approvalReviewer.value !== 'system-one' || !!settings.decision?.enabled;
+  }
+
+  async function saveApprovalOption(key, value) {
+    const before = await readSettings();
+    try {
+      if (key === 'defaultPolicy' && value === 'full' && ApprovalPolicy.effective(before) !== value &&
+          !await window.api.confirmSensitive(t('ui.approval.confirmDefault'))) return;
+      await saveSettings({ approval: { [key]: value } });
+    } finally {
+      loadApprovalSettings(await readSettings());
+      window.CibypFrontendShell?.refresh();
+    }
+  }
+  for (const [index, row] of approvalRows.entries()) {
+    row.addEventListener('click', () => saveApprovalOption('defaultPolicy', row.dataset.policy));
+    row.addEventListener('keydown', e => {
+      const delta = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key];
+      if (!delta) return;
+      e.preventDefault();
+      const next = approvalRows[(index + delta + approvalRows.length) % approvalRows.length];
+      next.focus();
+      next.click();
+    });
+  }
+  approvalDefault.addEventListener('change', () => saveApprovalOption('defaultPolicy', approvalDefault.value));
+  approvalReviewer.addEventListener('change', () => saveApprovalOption('reviewer', approvalReviewer.value));
 
   // 隐私信息保护：总开关与过滤触发器
   function updatePrivacyTriggerState(enabled) {
@@ -73,7 +105,7 @@
 
   // Usage reset button
   document.getElementById('btn-reset-usage')?.addEventListener('click', async () => {
-    const confirmed = await window.api.confirmSensitive('确定要重置每日使用量统计吗？\n\n这将清零今日的 Token 和图片生成数，费用历史及美元预算计数仍保留。');
+    const confirmed = await window.api.confirmSensitive(t('js.35securitysettings.a3d1b652'));
     if (!confirmed) return;
 
     const s = await readSettings();
@@ -84,8 +116,8 @@
     await saveSettings(s);
 
     // Refresh display
-    document.getElementById('setting-llm-usage').textContent = '今日已用: 0';
-    document.getElementById('setting-img-usage').textContent = '今日已用: 0';
-    window.showToast('今日用量计数已清零，费用历史仍保留', 'success');
+    document.getElementById('setting-llm-usage').textContent = t('html.index.1058d261');
+    document.getElementById('setting-img-usage').textContent = t('html.index.1058d261');
+    window.showToast(t('js.35securitysettings.1118b6df'), 'success');
     await refreshBudgetStatus();
   });

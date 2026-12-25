@@ -6,6 +6,7 @@
 (function (global) {
   'use strict';
 
+const _pcbFootprintsT = (k, p) => (typeof window !== "undefined" && typeof window.t === "function" ? window.t(k, p) : typeof globalThis !== "undefined" && typeof globalThis.t === "function" ? globalThis.t(k, p) : typeof require === "function" ? require("../../../shared/i18n.cjs").t(k, p) : k);
   function line(x1, y1, x2, y2) { return { kind: 'line', pts: [{ x: x1, y: y1 }, { x: x2, y: y2 }] }; }
   function rect(x, y, w, h) { return { kind: 'rect', x, y, w, h }; }
   function circle(x, y, r) { return { kind: 'circle', x, y, r }; }
@@ -434,35 +435,35 @@
   // ---------------------------------------------------------------------------
   const LIB = {
     // chip passives
-    'R_0201': { desc: '贴片电阻 0201', gen: p => chip(Object.assign({ size: '0201', color: '#8a5a2a' }, p)), params: [] },
-    'R_0402': { desc: '贴片电阻 0402', gen: p => chip(Object.assign({ size: '0402', color: '#8a5a2a' }, p)), params: [] },
-    'R_0603': { desc: '贴片电阻 0603', gen: p => chip(Object.assign({ size: '0603', color: '#8a5a2a' }, p)), params: [] },
-    'R_0805': { desc: '贴片电阻 0805', gen: p => chip(Object.assign({ size: '0805', color: '#8a5a2a' }, p)), params: [] },
-    'R_1206': { desc: '贴片电阻 1206', gen: p => chip(Object.assign({ size: '1206', color: '#8a5a2a' }, p)), params: [] },
-    'R_2512': { desc: '贴片电阻 2512', gen: p => chip(Object.assign({ size: '2512', color: '#8a5a2a' }, p)), params: [] },
-    'C_0402': { desc: '贴片电容 0402', gen: p => chip(Object.assign({ size: '0402', color: '#c09040' }, p)), params: [] },
-    'C_0603': { desc: '贴片电容 0603', gen: p => chip(Object.assign({ size: '0603', color: '#c09040' }, p)), params: [] },
-    'C_0805': { desc: '贴片电容 0805', gen: p => chip(Object.assign({ size: '0805', color: '#c09040' }, p)), params: [] },
-    'C_1206': { desc: '贴片电容 1206', gen: p => chip(Object.assign({ size: '1206', color: '#c09040' }, p)), params: [] },
-    'L_0603': { desc: '贴片电感 0603', gen: p => chip(Object.assign({ size: '0603', color: '#404850' }, p)), params: [] },
-    'L_0805': { desc: '贴片电感 0805', gen: p => chip(Object.assign({ size: '0805', color: '#404850' }, p)), params: [] },
-    'LED_0603': { desc: '贴片LED 0603', gen: p => chip(Object.assign({ size: '0603', color: '#e03030' }, p)), params: [{ key: 'color', label: '颜色', def: '#e03030' }] },
-    'LED_0805': { desc: '贴片LED 0805', gen: p => chip(Object.assign({ size: '0805', color: '#e03030' }, p)), params: [{ key: 'color', label: '颜色', def: '#e03030' }] },
-    'D_SOD123': { desc: '二极管 SOD-123', gen: p => chip(Object.assign({ size: '0805', color: '#30343c' }, p)), params: [] },
+    'R_0201': { desc: _pcbFootprintsT('js.pcbfootprints.68d11522'), gen: p => chip(Object.assign({ size: '0201', color: '#8a5a2a' }, p)), params: [] },
+    'R_0402': { desc: _pcbFootprintsT('js.pcbfootprints.d0a0cb21'), gen: p => chip(Object.assign({ size: '0402', color: '#8a5a2a' }, p)), params: [] },
+    'R_0603': { desc: _pcbFootprintsT('js.pcbfootprints.e5b19e5e'), gen: p => chip(Object.assign({ size: '0603', color: '#8a5a2a' }, p)), params: [] },
+    'R_0805': { desc: _pcbFootprintsT('js.pcbfootprints.126237f0'), gen: p => chip(Object.assign({ size: '0805', color: '#8a5a2a' }, p)), params: [] },
+    'R_1206': { desc: _pcbFootprintsT('js.pcbfootprints.f25ef29c'), gen: p => chip(Object.assign({ size: '1206', color: '#8a5a2a' }, p)), params: [] },
+    'R_2512': { desc: _pcbFootprintsT('js.pcbfootprints.9d56f9ba'), gen: p => chip(Object.assign({ size: '2512', color: '#8a5a2a' }, p)), params: [] },
+    'C_0402': { desc: _pcbFootprintsT('js.pcbfootprints.7f122793'), gen: p => chip(Object.assign({ size: '0402', color: '#c09040' }, p)), params: [] },
+    'C_0603': { desc: _pcbFootprintsT('js.pcbfootprints.55dc27bb'), gen: p => chip(Object.assign({ size: '0603', color: '#c09040' }, p)), params: [] },
+    'C_0805': { desc: _pcbFootprintsT('js.pcbfootprints.429b06ff'), gen: p => chip(Object.assign({ size: '0805', color: '#c09040' }, p)), params: [] },
+    'C_1206': { desc: _pcbFootprintsT('js.pcbfootprints.bda1ceed'), gen: p => chip(Object.assign({ size: '1206', color: '#c09040' }, p)), params: [] },
+    'L_0603': { desc: _pcbFootprintsT('js.pcbfootprints.a87a173c'), gen: p => chip(Object.assign({ size: '0603', color: '#404850' }, p)), params: [] },
+    'L_0805': { desc: _pcbFootprintsT('js.pcbfootprints.ce0f14ec'), gen: p => chip(Object.assign({ size: '0805', color: '#404850' }, p)), params: [] },
+    'LED_0603': { desc: _pcbFootprintsT('js.pcbfootprints.5ae59771'), gen: p => chip(Object.assign({ size: '0603', color: '#e03030' }, p)), params: [{ key: 'color', label: _pcbFootprintsT('js.pcbfootprints.8ef48860'), def: '#e03030' }] },
+    'LED_0805': { desc: _pcbFootprintsT('js.pcbfootprints.0a3af088'), gen: p => chip(Object.assign({ size: '0805', color: '#e03030' }, p)), params: [{ key: 'color', label: _pcbFootprintsT('js.pcbfootprints.8ef48860'), def: '#e03030' }] },
+    'D_SOD123': { desc: _pcbFootprintsT('js.pcbfootprints.ed7610d8'), gen: p => chip(Object.assign({ size: '0805', color: '#30343c' }, p)), params: [] },
     'CHIP_CUSTOM': {
-      desc: '自定义片式元件(全参数)', gen: p => chip(Object.assign({ size: '0805' }, p)),
+      desc: _pcbFootprintsT('js.pcbfootprints.9aa68ef0'), gen: p => chip(Object.assign({ size: '0805' }, p)),
       params: [
-        { key: 'size', label: '尺寸代码(0201~2512)', def: '0805' },
-        { key: 'padW', label: '焊盘宽(mm)', def: 0 },
-        { key: 'padH', label: '焊盘高(mm)', def: 0 },
-        { key: 'gap', label: '焊盘间距(mm)', def: -1 }
+        { key: 'size', label: _pcbFootprintsT('js.pcbfootprints.782e9af3'), def: '0805' },
+        { key: 'padW', label: _pcbFootprintsT('js.pcbfootprints.26a89b5a'), def: 0 },
+        { key: 'padH', label: _pcbFootprintsT('js.pcbfootprints.5f29cfc3'), def: 0 },
+        { key: 'gap', label: _pcbFootprintsT('js.pcbfootprints.55a29a3c'), def: -1 }
       ]
     },
     // SOT
-    'SOT23-3': { desc: 'SOT-23 三脚', gen: p => sot23(Object.assign({ pins: 3 }, p)), params: [] },
+    'SOT23-3': { desc: _pcbFootprintsT('js.pcbfootprints.cb3d20f1'), gen: p => sot23(Object.assign({ pins: 3 }, p)), params: [] },
     'SOT23-5': { desc: 'SOT-23-5', gen: p => sot23(Object.assign({ pins: 5 }, p)), params: [] },
     'SOT23-6': { desc: 'SOT-23-6', gen: p => sot23(Object.assign({ pins: 6 }, p)), params: [] },
-    'SOT223': { desc: 'SOT-223(带散热片)', gen: p => sot223(p), params: [] },
+    'SOT223': { desc: _pcbFootprintsT('js.pcbfootprints.5ed74953'), gen: p => sot223(p), params: [] },
     // SOIC family
     'SOIC-8': { desc: 'SOIC-8 (1.27mm)', gen: p => soic(Object.assign({ pins: 8 }, p)), params: [] },
     'SOIC-14': { desc: 'SOIC-14 (1.27mm)', gen: p => soic(Object.assign({ pins: 14 }, p)), params: [] },
@@ -471,13 +472,13 @@
     'TSSOP-16': { desc: 'TSSOP-16 (0.65mm)', gen: p => soic(Object.assign({ pins: 16, pitch: 0.65, padW: 0.35, padL: 1.5, rowDist: 4.4 }, p)), params: [] },
     'TSSOP-20': { desc: 'TSSOP-20 (0.65mm)', gen: p => soic(Object.assign({ pins: 20, pitch: 0.65, padW: 0.35, padL: 1.5, rowDist: 4.4 }, p)), params: [] },
     'SOIC_CUSTOM': {
-      desc: '自定义SOIC/SOP(全参数)', gen: p => soic(p),
+      desc: _pcbFootprintsT('js.pcbfootprints.2769159b'), gen: p => soic(p),
       params: [
-        { key: 'pins', label: '引脚数(偶数)', def: 8 },
-        { key: 'pitch', label: '引脚间距(mm)', def: 1.27 },
-        { key: 'padW', label: '焊盘宽(mm)', def: 0 },
-        { key: 'padL', label: '焊盘长(mm)', def: 2.0 },
-        { key: 'rowDist', label: '两侧焊盘中心距(mm)', def: 5.4 }
+        { key: 'pins', label: _pcbFootprintsT('js.pcbfootprints.1866fff0'), def: 8 },
+        { key: 'pitch', label: _pcbFootprintsT('js.pcbfootprints.f73dc3ce'), def: 1.27 },
+        { key: 'padW', label: _pcbFootprintsT('js.pcbfootprints.26a89b5a'), def: 0 },
+        { key: 'padL', label: _pcbFootprintsT('js.pcbfootprints.62af9e68'), def: 2.0 },
+        { key: 'rowDist', label: _pcbFootprintsT('js.pcbfootprints.ac7ad94f'), def: 5.4 }
       ]
     },
     // QFP/QFN
@@ -490,23 +491,23 @@
     'QFN-32': { desc: 'QFN-32 (0.5mm)', gen: p => qfn(Object.assign({ pins: 32, pitch: 0.5, body: 5 }, p)), params: [] },
     'QFN-48': { desc: 'QFN-48 (0.5mm)', gen: p => qfn(Object.assign({ pins: 48, pitch: 0.5, body: 7 }, p)), params: [] },
     'QFP_CUSTOM': {
-      desc: '自定义QFP(全参数)', gen: p => qfp(p),
+      desc: _pcbFootprintsT('js.pcbfootprints.d34379ff'), gen: p => qfp(p),
       params: [
-        { key: 'pins', label: '引脚数(4的倍数)', def: 44 },
-        { key: 'pitch', label: '引脚间距(mm)', def: 0.8 },
-        { key: 'body', label: '本体边长(mm)', def: 0 },
-        { key: 'padW', label: '焊盘宽(mm)', def: 0 },
-        { key: 'padL', label: '焊盘长(mm)', def: 1.6 }
+        { key: 'pins', label: _pcbFootprintsT('js.pcbfootprints.783dc392'), def: 44 },
+        { key: 'pitch', label: _pcbFootprintsT('js.pcbfootprints.f73dc3ce'), def: 0.8 },
+        { key: 'body', label: _pcbFootprintsT('js.pcbfootprints.b88daa62'), def: 0 },
+        { key: 'padW', label: _pcbFootprintsT('js.pcbfootprints.26a89b5a'), def: 0 },
+        { key: 'padL', label: _pcbFootprintsT('js.pcbfootprints.62af9e68'), def: 1.6 }
       ]
     },
     'QFN_CUSTOM': {
-      desc: '自定义QFN(全参数)', gen: p => qfn(p),
+      desc: _pcbFootprintsT('js.pcbfootprints.bd9d4f19'), gen: p => qfn(p),
       params: [
-        { key: 'pins', label: '引脚数(4的倍数)', def: 16 },
-        { key: 'pitch', label: '引脚间距(mm)', def: 0.5 },
-        { key: 'body', label: '本体边长(mm)', def: 0 },
-        { key: 'epad', label: '散热焊盘(true/false)', def: true },
-        { key: 'epadSize', label: '散热焊盘边长(mm)', def: 0 }
+        { key: 'pins', label: _pcbFootprintsT('js.pcbfootprints.783dc392'), def: 16 },
+        { key: 'pitch', label: _pcbFootprintsT('js.pcbfootprints.f73dc3ce'), def: 0.5 },
+        { key: 'body', label: _pcbFootprintsT('js.pcbfootprints.b88daa62'), def: 0 },
+        { key: 'epad', label: _pcbFootprintsT('js.pcbfootprints.a6639672'), def: true },
+        { key: 'epadSize', label: _pcbFootprintsT('js.pcbfootprints.41cc2fac'), def: 0 }
       ]
     },
     // DIP
@@ -514,80 +515,80 @@
     'DIP-14': { desc: 'DIP-14 (2.54mm)', gen: p => dip(Object.assign({ pins: 14 }, p)), params: [] },
     'DIP-16': { desc: 'DIP-16 (2.54mm)', gen: p => dip(Object.assign({ pins: 16 }, p)), params: [] },
     'DIP-20': { desc: 'DIP-20 (2.54mm)', gen: p => dip(Object.assign({ pins: 20 }, p)), params: [] },
-    'DIP-28': { desc: 'DIP-28 宽体', gen: p => dip(Object.assign({ pins: 28, rowPitch: 15.24 }, p)), params: [] },
-    'DIP-40': { desc: 'DIP-40 宽体', gen: p => dip(Object.assign({ pins: 40, rowPitch: 15.24 }, p)), params: [] },
+    'DIP-28': { desc: _pcbFootprintsT('js.pcbfootprints.342d4134'), gen: p => dip(Object.assign({ pins: 28, rowPitch: 15.24 }, p)), params: [] },
+    'DIP-40': { desc: _pcbFootprintsT('js.pcbfootprints.b1983a2f'), gen: p => dip(Object.assign({ pins: 40, rowPitch: 15.24 }, p)), params: [] },
     'DIP_CUSTOM': {
-      desc: '自定义DIP(全参数)', gen: p => dip(p),
+      desc: _pcbFootprintsT('js.pcbfootprints.79d456da'), gen: p => dip(p),
       params: [
-        { key: 'pins', label: '引脚数(偶数)', def: 8 },
-        { key: 'pitch', label: '引脚间距(mm)', def: 2.54 },
-        { key: 'rowPitch', label: '排距(mm)', def: 7.62 },
-        { key: 'holeD', label: '孔径(mm)', def: 0.9 },
-        { key: 'padD', label: '焊盘直径(mm)', def: 1.8 }
+        { key: 'pins', label: _pcbFootprintsT('js.pcbfootprints.1866fff0'), def: 8 },
+        { key: 'pitch', label: _pcbFootprintsT('js.pcbfootprints.f73dc3ce'), def: 2.54 },
+        { key: 'rowPitch', label: _pcbFootprintsT('js.pcbfootprints.0bee353a'), def: 7.62 },
+        { key: 'holeD', label: _pcbFootprintsT('js.pcbfootprints.87dbfafc'), def: 0.9 },
+        { key: 'padD', label: _pcbFootprintsT('js.pcbfootprints.13140879'), def: 1.8 }
       ]
     },
     // headers/connectors
-    'HDR-1x4': { desc: '单排针 1x4 (2.54mm)', gen: p => header(Object.assign({ pins: 4, rows: 1 }, p)), params: [] },
-    'HDR-1x6': { desc: '单排针 1x6 (2.54mm)', gen: p => header(Object.assign({ pins: 6, rows: 1 }, p)), params: [] },
-    'HDR-1x8': { desc: '单排针 1x8 (2.54mm)', gen: p => header(Object.assign({ pins: 8, rows: 1 }, p)), params: [] },
-    'HDR-1x10': { desc: '单排针 1x10 (2.54mm)', gen: p => header(Object.assign({ pins: 10, rows: 1 }, p)), params: [] },
-    'HDR-2x3': { desc: '双排针 2x3 (2.54mm)', gen: p => header(Object.assign({ pins: 6, rows: 2 }, p)), params: [] },
-    'HDR-2x5': { desc: '双排针 2x5 (2.54mm)', gen: p => header(Object.assign({ pins: 10, rows: 2 }, p)), params: [] },
-    'HDR-2x10': { desc: '双排针 2x10 (2.54mm)', gen: p => header(Object.assign({ pins: 20, rows: 2 }, p)), params: [] },
+    'HDR-1x4': { desc: _pcbFootprintsT('js.pcbfootprints.4728b4f6'), gen: p => header(Object.assign({ pins: 4, rows: 1 }, p)), params: [] },
+    'HDR-1x6': { desc: _pcbFootprintsT('js.pcbfootprints.e06c8cf9'), gen: p => header(Object.assign({ pins: 6, rows: 1 }, p)), params: [] },
+    'HDR-1x8': { desc: _pcbFootprintsT('js.pcbfootprints.e4a9d542'), gen: p => header(Object.assign({ pins: 8, rows: 1 }, p)), params: [] },
+    'HDR-1x10': { desc: _pcbFootprintsT('js.pcbfootprints.14ef324d'), gen: p => header(Object.assign({ pins: 10, rows: 1 }, p)), params: [] },
+    'HDR-2x3': { desc: _pcbFootprintsT('js.pcbfootprints.a1982092'), gen: p => header(Object.assign({ pins: 6, rows: 2 }, p)), params: [] },
+    'HDR-2x5': { desc: _pcbFootprintsT('js.pcbfootprints.15004ef7'), gen: p => header(Object.assign({ pins: 10, rows: 2 }, p)), params: [] },
+    'HDR-2x10': { desc: _pcbFootprintsT('js.pcbfootprints.7044fcb1'), gen: p => header(Object.assign({ pins: 20, rows: 2 }, p)), params: [] },
     'HDR_CUSTOM': {
-      desc: '自定义排针/排母(全参数)', gen: p => header(p),
+      desc: _pcbFootprintsT('js.pcbfootprints.b9fd63cf'), gen: p => header(p),
       params: [
-        { key: 'pins', label: '总针数', def: 4 },
-        { key: 'rows', label: '排数(1/2)', def: 1 },
-        { key: 'pitch', label: '间距(mm,2.54/2.0/1.27)', def: 2.54 },
-        { key: 'holeD', label: '孔径(mm)', def: 1.0 },
-        { key: 'padD', label: '焊盘直径(mm)', def: 1.9 }
+        { key: 'pins', label: _pcbFootprintsT('js.pcbfootprints.36277e3a'), def: 4 },
+        { key: 'rows', label: _pcbFootprintsT('js.pcbfootprints.34d8d96b'), def: 1 },
+        { key: 'pitch', label: _pcbFootprintsT('js.pcbfootprints.a35b542a'), def: 2.54 },
+        { key: 'holeD', label: _pcbFootprintsT('js.pcbfootprints.87dbfafc'), def: 1.0 },
+        { key: 'padD', label: _pcbFootprintsT('js.pcbfootprints.13140879'), def: 1.9 }
       ]
     },
-    'TBLOCK-2': { desc: '接线端子 2P (5.08mm)', gen: p => terminalBlock(Object.assign({ pins: 2 }, p)), params: [] },
-    'TBLOCK-3': { desc: '接线端子 3P (5.08mm)', gen: p => terminalBlock(Object.assign({ pins: 3 }, p)), params: [] },
-    'TBLOCK-4': { desc: '接线端子 4P (5.08mm)', gen: p => terminalBlock(Object.assign({ pins: 4 }, p)), params: [] },
+    'TBLOCK-2': { desc: _pcbFootprintsT('js.pcbfootprints.4a473b5b'), gen: p => terminalBlock(Object.assign({ pins: 2 }, p)), params: [] },
+    'TBLOCK-3': { desc: _pcbFootprintsT('js.pcbfootprints.b3134825'), gen: p => terminalBlock(Object.assign({ pins: 3 }, p)), params: [] },
+    'TBLOCK-4': { desc: _pcbFootprintsT('js.pcbfootprints.5038d8f3'), gen: p => terminalBlock(Object.assign({ pins: 4 }, p)), params: [] },
     'TBLOCK_CUSTOM': {
-      desc: '自定义接线端子(全参数)', gen: p => terminalBlock(p),
+      desc: _pcbFootprintsT('js.pcbfootprints.dc89def9'), gen: p => terminalBlock(p),
       params: [
-        { key: 'pins', label: '位数', def: 2 },
-        { key: 'pitch', label: '间距(mm,5.08/3.81)', def: 5.08 },
-        { key: 'holeD', label: '孔径(mm)', def: 1.3 },
-        { key: 'padD', label: '焊盘直径(mm)', def: 2.4 }
+        { key: 'pins', label: _pcbFootprintsT('js.pcbfootprints.bded7acb'), def: 2 },
+        { key: 'pitch', label: _pcbFootprintsT('js.pcbfootprints.9e55eb2c'), def: 5.08 },
+        { key: 'holeD', label: _pcbFootprintsT('js.pcbfootprints.87dbfafc'), def: 1.3 },
+        { key: 'padD', label: _pcbFootprintsT('js.pcbfootprints.13140879'), def: 2.4 }
       ]
     },
-    'USB-C-16': { desc: 'USB Type-C 16P 母座', gen: p => usbC(p), params: [] },
+    'USB-C-16': { desc: _pcbFootprintsT('js.pcbfootprints.370a1bdd'), gen: p => usbC(p), params: [] },
     // electromechanical / misc
-    'CAP-RADIAL-5': { desc: '直插电解电容 Φ5', gen: p => radialCap(Object.assign({ bodyD: 5.0 }, p)), params: [] },
-    'CAP-RADIAL-6.3': { desc: '直插电解电容 Φ6.3', gen: p => radialCap(Object.assign({ bodyD: 6.3 }, p)), params: [] },
-    'CAP-RADIAL-8': { desc: '直插电解电容 Φ8', gen: p => radialCap(Object.assign({ bodyD: 8.0 }, p)), params: [] },
-    'CAP-RADIAL-10': { desc: '直插电解电容 Φ10', gen: p => radialCap(Object.assign({ bodyD: 10.0 }, p)), params: [] },
+    'CAP-RADIAL-5': { desc: _pcbFootprintsT('js.pcbfootprints.db3b498d'), gen: p => radialCap(Object.assign({ bodyD: 5.0 }, p)), params: [] },
+    'CAP-RADIAL-6.3': { desc: _pcbFootprintsT('js.pcbfootprints.7e616476'), gen: p => radialCap(Object.assign({ bodyD: 6.3 }, p)), params: [] },
+    'CAP-RADIAL-8': { desc: _pcbFootprintsT('js.pcbfootprints.50d64117'), gen: p => radialCap(Object.assign({ bodyD: 8.0 }, p)), params: [] },
+    'CAP-RADIAL-10': { desc: _pcbFootprintsT('js.pcbfootprints.3be11e0d'), gen: p => radialCap(Object.assign({ bodyD: 10.0 }, p)), params: [] },
     'CAP_CUSTOM': {
-      desc: '自定义直插电容器(全参数)', gen: p => radialCap(p),
+      desc: _pcbFootprintsT('js.pcbfootprints.02ca79d1'), gen: p => radialCap(p),
       params: [
-        { key: 'bodyD', label: '本体直径(mm)', def: 5.0 },
-        { key: 'pitch', label: '脚距(mm)', def: 0 },
-        { key: 'holeD', label: '孔径(mm)', def: 0.8 },
-        { key: 'padD', label: '焊盘直径(mm)', def: 1.7 }
+        { key: 'bodyD', label: _pcbFootprintsT('js.pcbfootprints.dc1add92'), def: 5.0 },
+        { key: 'pitch', label: _pcbFootprintsT('js.pcbfootprints.3959ce87'), def: 0 },
+        { key: 'holeD', label: _pcbFootprintsT('js.pcbfootprints.87dbfafc'), def: 0.8 },
+        { key: 'padD', label: _pcbFootprintsT('js.pcbfootprints.13140879'), def: 1.7 }
       ]
     },
-    'AXIAL-10.16': { desc: '轴向元件 10.16mm(电阻/二极管)', gen: p => axial(Object.assign({ span: 10.16 }, p)), params: [] },
-    'AXIAL-7.62': { desc: '轴向元件 7.62mm', gen: p => axial(Object.assign({ span: 7.62 }, p)), params: [] },
-    'AXIAL-15.24': { desc: '轴向元件 15.24mm', gen: p => axial(Object.assign({ span: 15.24, bodyL: 9.0 }, p)), params: [] },
-    'XTAL-HC49': { desc: '晶振 HC-49S 直插', gen: p => xtalHC49(p), params: [] },
-    'XTAL-3225': { desc: '晶振 3225 贴片', gen: p => xtal3225(p), params: [] },
-    'LED-3mm': { desc: '直插LED 3mm', gen: p => ledTH(Object.assign({ bodyD: 3.0 }, p)), params: [] },
-    'LED-5mm': { desc: '直插LED 5mm', gen: p => ledTH(Object.assign({ bodyD: 5.0 }, p)), params: [] },
-    'BUTTON-6x6': { desc: '轻触按键 6x6mm', gen: p => button6x6(p), params: [] },
-    'POT-3296': { desc: '可调电位器 3296', gen: p => pot3296(p), params: [] },
-    'BUZZER-12': { desc: '蜂鸣器 Φ12', gen: p => buzzer(p), params: [] },
-    'BAT-CR2032': { desc: 'CR2032 电池座', gen: p => cr2032(p), params: [] },
-    'MOUNT-M2': { desc: '安装孔 M2', gen: p => mountingHole(Object.assign({ holeD: 2.2 }, p)), params: [] },
-    'MOUNT-M3': { desc: '安装孔 M3', gen: p => mountingHole(Object.assign({ holeD: 3.2 }, p)), params: [] },
-    'MOUNT-M4': { desc: '安装孔 M4', gen: p => mountingHole(Object.assign({ holeD: 4.2 }, p)), params: [] },
-    'MOUNT-NPTH-M3': { desc: '安装孔 M3 非金属化', gen: p => mountingHole(Object.assign({ holeD: 3.2, plated: false, padD: 3.2 }, p)), params: [] },
-    'TP-SMD': { desc: '测试点 贴片', gen: p => testPad(Object.assign({ padD: 1.5 }, p)), params: [] },
-    'TP-TH': { desc: '测试点 直插', gen: p => testPad(Object.assign({ th: true, padD: 1.8, holeD: 0.9 }, p)), params: [] }
+    'AXIAL-10.16': { desc: _pcbFootprintsT('js.pcbfootprints.27c67ceb'), gen: p => axial(Object.assign({ span: 10.16 }, p)), params: [] },
+    'AXIAL-7.62': { desc: _pcbFootprintsT('js.pcbfootprints.fbc3ffe2'), gen: p => axial(Object.assign({ span: 7.62 }, p)), params: [] },
+    'AXIAL-15.24': { desc: _pcbFootprintsT('js.pcbfootprints.e3ba4ea8'), gen: p => axial(Object.assign({ span: 15.24, bodyL: 9.0 }, p)), params: [] },
+    'XTAL-HC49': { desc: _pcbFootprintsT('js.pcbfootprints.c52f4f38'), gen: p => xtalHC49(p), params: [] },
+    'XTAL-3225': { desc: _pcbFootprintsT('js.pcbfootprints.1f13bd40'), gen: p => xtal3225(p), params: [] },
+    'LED-3mm': { desc: _pcbFootprintsT('js.pcbfootprints.bea25826'), gen: p => ledTH(Object.assign({ bodyD: 3.0 }, p)), params: [] },
+    'LED-5mm': { desc: _pcbFootprintsT('js.pcbfootprints.06b1953e'), gen: p => ledTH(Object.assign({ bodyD: 5.0 }, p)), params: [] },
+    'BUTTON-6x6': { desc: _pcbFootprintsT('js.pcbfootprints.c5274892'), gen: p => button6x6(p), params: [] },
+    'POT-3296': { desc: _pcbFootprintsT('js.pcbfootprints.3e5341d7'), gen: p => pot3296(p), params: [] },
+    'BUZZER-12': { desc: _pcbFootprintsT('js.pcbfootprints.fcaf716f'), gen: p => buzzer(p), params: [] },
+    'BAT-CR2032': { desc: _pcbFootprintsT('js.pcbfootprints.7eee9387'), gen: p => cr2032(p), params: [] },
+    'MOUNT-M2': { desc: _pcbFootprintsT('js.pcbfootprints.b4cad1b3'), gen: p => mountingHole(Object.assign({ holeD: 2.2 }, p)), params: [] },
+    'MOUNT-M3': { desc: _pcbFootprintsT('js.pcbfootprints.617df1df'), gen: p => mountingHole(Object.assign({ holeD: 3.2 }, p)), params: [] },
+    'MOUNT-M4': { desc: _pcbFootprintsT('js.pcbfootprints.949a2c47'), gen: p => mountingHole(Object.assign({ holeD: 4.2 }, p)), params: [] },
+    'MOUNT-NPTH-M3': { desc: _pcbFootprintsT('js.pcbfootprints.addb8d74'), gen: p => mountingHole(Object.assign({ holeD: 3.2, plated: false, padD: 3.2 }, p)), params: [] },
+    'TP-SMD': { desc: _pcbFootprintsT('js.pcbfootprints.cc603a89'), gen: p => testPad(Object.assign({ padD: 1.5 }, p)), params: [] },
+    'TP-TH': { desc: _pcbFootprintsT('js.pcbfootprints.8a11541d'), gen: p => testPad(Object.assign({ th: true, padD: 1.8, holeD: 0.9 }, p)), params: [] }
   };
 
   const PCBFootprints = {

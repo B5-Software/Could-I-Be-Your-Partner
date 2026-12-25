@@ -45,7 +45,7 @@ impl Link {
         let destination = hwnd as usize;
         let exe = std::env::current_exe()?;
         let exe_dir = exe.parent().unwrap();
-        let node = assets::find_node();
+        let node = assets::find_node(root);
         let log = match test_dir {
             Some(profile) => Stdio::from(
                 OpenOptions::new()
@@ -58,6 +58,8 @@ impl Link {
         let mut process = Command::new(node);
         process
             .current_dir(root)
+            .arg("--optimize-for-size")
+            .arg("--no-sparkplug")
             .arg("src/gui-v3/desktop.cjs")
             .arg("--surface")
             .arg(page)

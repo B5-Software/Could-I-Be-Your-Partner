@@ -5,7 +5,7 @@
     const title = document.getElementById('plugin-config-title');
     const ta = document.getElementById('plugin-config-textarea');
     const err = document.getElementById('plugin-config-error');
-    if (title) title.textContent = `插件配置 · ${plugin.name}`;
+    if (title) title.textContent = t('js.18pluginconfigmodal.0e5a87fc', { p0: plugin.name });
     if (ta) ta.value = JSON.stringify(plugin.config || {}, null, 2);
     if (err) err.style.display = 'none';
     document.getElementById('plugin-config-modal')?.classList.remove('hidden');
@@ -24,18 +24,18 @@
     let patch;
     try {
       patch = JSON.parse(ta.value || '{}');
-      if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('配置必须是 JSON 对象');
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error(t('js.18pluginconfigmodal.498679ba'));
     } catch (e) {
-      if (err) { err.textContent = '配置 JSON 无效：' + e.message; err.style.display = ''; }
+      if (err) { err.textContent = t('js.18pluginconfigmodal.c71afa9c') + e.message; err.style.display = ''; }
       return;
     }
     const r = await window.api.dsSetPluginConfig(plugin.id, patch);
     if (!r.ok) {
-      if (err) { err.textContent = r.error || '保存失败'; err.style.display = ''; }
+      if (err) { err.textContent = r.error || t('ui.mcp.saveFailed'); err.style.display = ''; }
       return;
     }
     closePluginConfigModal();
-    window.showToast?.(`插件 ${plugin.name} 配置已保存`, 'success', 2500);
+    window.showToast?.(t('js.18pluginconfigmodal.5ae8adf5', { p0: plugin.name }), 'success', 2500);
     await renderPluginsList();
     await refreshDsPluginTools();
   });

@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-import rawLabels from '../../shared/app-data-labels.json';
+import { panelText } from './i18n';
 import { attachFormWizard, closeIconSvg, wizardText } from './wizard-dialog';
 
-type Labels = typeof rawLabels.zh;
-type Key = keyof Labels;
+type Key = string;
 
 type StorageCategory = {
   id: string;
@@ -98,19 +97,7 @@ export class AppDataPanel {
   }
 
   private t(key: Key, params?: Record<string, string | number>): string {
-    const lang = this.options.language();
-    const dict = lang.startsWith('de')
-      ? rawLabels.de
-      : lang.startsWith('en')
-        ? rawLabels.en
-        : rawLabels.zh;
-    let out = dict[key] || rawLabels.zh[key];
-    if (params) {
-      for (const [k, v] of Object.entries(params)) {
-        out = out.replaceAll(`{${k}}`, String(v));
-      }
-    }
-    return out;
+    return panelText('appData', key, this.options.language(), params);
   }
 
   private catName(id: string): string {

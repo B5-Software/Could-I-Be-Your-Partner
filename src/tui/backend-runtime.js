@@ -149,6 +149,7 @@ async function createBackendRuntime(client) {
     'getSessionModels',
     'selectSessionModel',
     'setSessionReasoning',
+    'setSessionApproval',
     'listHistory',
     'getHistory',
     'deleteHistory',

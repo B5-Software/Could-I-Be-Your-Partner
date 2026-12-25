@@ -1,13 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 import { chainLabel } from '../../shared/wallet-chain';
-import labels from '../../shared/wallet-portfolio-labels.json';
-import allowanceLabels from '../../shared/wallet-allowance-labels.json';
-import assetLabels from '../../shared/wallet-assets-labels.json';
-import periodLabels from '../../shared/wallet-period-labels.json';
+import { panelLabels } from './i18n';
 import { periodNote, openPeriodHistory } from './wallet-periods';
 import type { WalletPeriodSnapshot } from '../../shared/wallet-budget';
-import policyLabels from '../../shared/wallet-policy-labels.json';
-import tokenLabels from '../../shared/wallet-token-labels.json';
 import { walletBudget, walletScopeValues } from '../../shared/wallet-budget';
 import { tokenAmount } from '../../shared/wallet-token-format';
 import { executionPercent } from '../../shared/quant-execution-format';
@@ -243,20 +238,16 @@ export class WalletPortfolioPanel {
   private running = new WeakSet<HTMLDialogElement>();
   constructor(private options: Options) {}
   private t = (key: string): string => {
-    const lang = this.options.language().startsWith('en')
-      ? 'en'
-      : this.options.language().startsWith('de')
-        ? 'de'
-        : 'zh-CN';
+    const lang = this.options.language();
     return (
       (
         {
-          ...policyLabels[lang],
-          ...tokenLabels[lang],
-          ...labels[lang],
-          ...assetLabels[lang],
-          ...allowanceLabels[lang],
-          ...periodLabels[lang],
+          ...panelLabels('walletPolicy', lang),
+          ...panelLabels('walletToken', lang),
+          ...panelLabels('walletPortfolio', lang),
+          ...panelLabels('walletAssets', lang),
+          ...panelLabels('walletAllowance', lang),
+          ...panelLabels('walletPeriod', lang),
         } as Record<string, string>
       )[key] ?? key
     );

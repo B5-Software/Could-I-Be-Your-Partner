@@ -1,7 +1,7 @@
   // ---- Code 模式文件选择按钮 ----
   document.getElementById('btn-code-attach-file')?.addEventListener('click', async () => {
     try {
-      const result = await chooseAttachmentFiles(document.getElementById('btn-code-attach-file'), { multiple: true, title: '添加文件到上下文' });
+      const result = await chooseAttachmentFiles(document.getElementById('btn-code-attach-file'), { multiple: true, title: t('ui.code.addFileToContext') });
       if (result.ok && result.paths) {
         for (const p of result.paths) {
           const name = result.files?.find(file => file.path === p)?.name || p.split(/[\\/]/).pop();

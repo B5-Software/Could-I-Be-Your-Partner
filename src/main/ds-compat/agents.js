@@ -575,13 +575,10 @@ class CibypAgentsService extends AgentRegistry {
         const signal = options.signal || AbortSignal.timeout(30000);
         const queued = inbox.splice('next-step', 0, pending['next-step'].length, [], true);
         if (!pending['next-turn'].length && !pending['next-step'].length) wakeRequested = false;
-        const incoming =
-          requested === 0
-            ? messages
-                .filter((message) => message.role === 'user')
-                .slice(-1)
-                .map(normalize)
-            : [];
+        const human = requested === 0 ? messages.findLastIndex((message) =>
+          message.role === 'user' && !['context-update', 'compaction-checkpoint', 'agent-message'].includes(message.metadata?.kind),
+        ) : -1;
+        const incoming = human < 0 ? [] : [normalize(messages[human])];
         const proposed = [...incoming, ...queued];
         const decision = await bounded(
           dispatch.waterfall(
@@ -622,23 +619,13 @@ class CibypAgentsService extends AgentRegistry {
         );
         signal.throwIfAborted();
         const out = messages.map((message) => ({ ...message }));
-        if (incoming.length) {
-          const at = out.findLastIndex((message) => message.role === 'user');
-          out.splice(
-            at,
-            1,
-            ...decision.messages.map((message) => ({
-              role: 'user',
-              content: modelMessageText(message),
-            })),
-          );
-        } else
-          out.push(
-            ...decision.messages.map((message) => ({
-              role: 'user',
-              content: modelMessageText(message),
-            })),
-          );
+        // A pass-through hook must preserve native content blocks and the original
+        // message ID. Otherwise even a no-op hook drops images on the first step.
+        const accepted = decision.messages.map((message) =>
+          message === incoming[0] ? out[human] : { role: 'user', content: modelMessageText(message) },
+        );
+        if (human >= 0) out.splice(human, 1, ...accepted);
+        else out.push(...accepted);
         const projected = decision.messages.filter(
           (message) => !incoming.some((old) => old.id === message.id),
         );

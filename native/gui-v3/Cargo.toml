@@ -8,7 +8,7 @@ publish = false
 [dependencies]
 webview2-com = "0.39.1"
 windows-core = "0.62.2"
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_Graphics_Gdi", "Win32_UI_Controls_RichEdit", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 url = "2"
 percent-encoding = "2"
 mime_guess = "2"
@@ -18,6 +18,8 @@ png = "0.17"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+base64 = "0.22"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 windows-sys = { version = "0.61", features = [
  "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm",
  "Win32_System_LibraryLoader", "Win32_System_DataExchange", "Win32_System_Memory",
@@ -26,6 +28,13 @@ windows-sys = { version = "0.61", features = [
  "Win32_UI_Controls", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse",
  "Win32_UI_HiDpi", "Win32_UI_Input_Ime", "Win32_UI_Shell", "Win32_UI_Controls_Dialogs",
 ] }
+unicode-segmentation = "1.12"
+pulldown-cmark = { version = "0.13", default-features = false }
+ratex-parser = "0.1.16"
+ratex-layout = "0.1.16"
+ratex-types = "0.1.16"
+ratex-render = { version = "0.1.16", features = ["embed-fonts"] }
+syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 
 [profile.release]
 opt-level = 3

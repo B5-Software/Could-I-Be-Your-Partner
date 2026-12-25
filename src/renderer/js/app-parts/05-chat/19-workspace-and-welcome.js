@@ -8,7 +8,7 @@
       } else {
         const base = await window.api.workspaceGetBase();
         const directory = typeof base === 'string' ? base : base?.path;
-        if (!directory) throw new Error(base?.error || t('ui.workspace.unavailable', '工作目录不可用'));
+        if (!directory) throw new Error(base?.error || t('ui.workspace.unavailable'));
         result = await window.api.openFileExplorer(directory);
       }
       if (result?.ok === false) throw new Error(result.error);
@@ -17,22 +17,22 @@
   }
 
   const chooseChatWorkspace = document.getElementById('btn-choose-chat-workspace');
-  async function selectChatWorkspace() {
+  async function selectChatWorkspace(mode = 'chat') {
     if (chooseChatWorkspace?.disabled) return;
-    const target = sessionManager?.getActive('chat')?.agent || agent;
+    const target = sessionManager?.getActive(mode)?.agent || (mode === 'babe' ? babeAgent : agent);
     if (chooseChatWorkspace) chooseChatWorkspace.disabled = true;
     try {
       await target._ensureBackend();
       const { request, hydrate } = window.CibypBackendViews;
       const key = target.backendKey;
       const view = await request('getView', key);
-      if (view.session.busy) throw new Error(t('ui.workspace.chatBusy', '请先停止当前任务，再更换工作目录'));
+      if (view.session.busy) throw new Error(t('ui.workspace.chatBusy'));
       const picked = await window.api.openFileDialog({
         directory: true,
         hostDirectory: true,
         defaultPath: view.session.hostWorkspacePath ||
           (target.settings?.runtime?.location !== 'vm' ? view.session.workspacePath : undefined),
-        title: t('ui.workspace.chooseChat', '选择 Chat 工作目录'),
+        title: t('ui.workspace.chooseChat'),
       });
       if (!picked?.ok || !picked.paths?.[0]) {
         if (picked?.error) throw new Error(picked.error);
@@ -43,7 +43,7 @@
       const updated = await request('getView', key);
       if (updated?.session && !target._backendClosed) hydrate(target, updated);
       window.CibypFrontendShell?.refresh();
-      showToast(t('ui.workspace.chatSelected', '当前 Chat 工作目录已设为 {path}', {
+      showToast(t('ui.workspace.chatSelected', {
         path: result.hostPath || result.workspacePath,
       }), 'success');
     } finally {
@@ -60,36 +60,36 @@
     const isTemp = activeAg?.ephemeral === true;
     const imgConfigured = !!(activeAg?.settings?.imageGen?.apiUrl && activeAg?.settings?.imageGen?.model);
     const imgBtn = imgConfigured
-      ? `<button class="quick-action-btn" data-prompt="帮我生成一张风景图片"><i class="fa-solid fa-image"></i> 生成图片</button>`
+      ? `<button class="quick-action-btn" data-prompt-key="ui.quickPrompt.generateImage"><i class="fa-solid fa-image"></i> ${escapeHtml(t('ui.chat.generateImage'))}</button>`
       : '';
     if (isTemp) {
       chatMessages.innerHTML = `
         <div class="welcome-message welcome-message-temporary">
           <div class="welcome-icon welcome-icon-temporary"><i class="fa-solid fa-user-secret"></i></div>
-          <h2>临时对话模式</h2>
-          <p>本次对话不会保存到历史记录，也不会读取或写入你的长期记忆。关闭会话标签页或退出应用后自动清除。</p>
+          <h2>${escapeHtml(t('ui.chat.tempWelcomeTitle'))}</h2>
+          <p>${escapeHtml(t('ui.chat.tempWelcomeDesc'))}</p>
           <div class="quick-actions">
-            <button class="quick-action-btn" data-prompt="帮我起草一封简短礼貌的邮件"><i class="fa-solid fa-envelope"></i> 起草邮件</button>
-            <button class="quick-action-btn" data-prompt="帮我润色一段文字"><i class="fa-solid fa-pen-nib"></i> 润色文本</button>
-            <button class="quick-action-btn" data-prompt="帮我快速头脑风暴 5 个点子"><i class="fa-solid fa-lightbulb"></i> 头脑风暴</button>
+            <button class="quick-action-btn" data-prompt-key="ui.quickPrompt.draftEmail"><i class="fa-solid fa-envelope"></i> ${escapeHtml(t('ui.quickAction.draftEmail'))}</button>
+            <button class="quick-action-btn" data-prompt-key="ui.quickPrompt.polishText"><i class="fa-solid fa-pen-nib"></i> ${escapeHtml(t('ui.quickAction.polishText'))}</button>
+            <button class="quick-action-btn" data-prompt-key="ui.quickPrompt.brainstorm"><i class="fa-solid fa-lightbulb"></i> ${escapeHtml(t('ui.quickAction.brainstorm'))}</button>
           </div>
         </div>`;
     } else {
       chatMessages.innerHTML = `
         <div class="welcome-message">
           <div class="welcome-icon"><i class="fa-solid fa-wand-magic-sparkles"></i></div>
-          <h2>你好，我是你的AI伙伴</h2>
-          <p>我可以帮你完成各种任务，包括文件操作、代码编写、信息搜索${imgConfigured ? '、图像生成' : ''}等。告诉我你需要什么帮助吧！</p>
+          <h2>${escapeHtml(t('ui.chat.welcomeTitle'))}</h2>
+          <p>${escapeHtml(t(imgConfigured ? 'ui.chat.welcomeDescWithImage' : 'ui.chat.welcomeDescNoImage'))}</p>
           <div class="quick-actions">
-            <button class="quick-action-btn" data-prompt="帮我搜索一下最新的科技新闻"><i class="fa-solid fa-magnifying-glass"></i> 搜索新闻</button>
+            <button class="quick-action-btn" data-prompt-key="ui.quickPrompt.searchNews"><i class="fa-solid fa-magnifying-glass"></i> ${escapeHtml(t('ui.chat.searchNews'))}</button>
             ${imgBtn}
-            <button class="quick-action-btn" data-prompt="帮我创建一个待办事项列表"><i class="fa-solid fa-list-check"></i> 待办事项</button>
-            <button class="quick-action-btn" data-prompt="帮我写一段JavaScript代码"><i class="fa-solid fa-code"></i> 编写代码</button>
+            <button class="quick-action-btn" data-prompt-key="ui.quickPrompt.todoList"><i class="fa-solid fa-list-check"></i> ${escapeHtml(t('ui.chat.todoList'))}</button>
+            <button class="quick-action-btn" data-prompt-key="ui.quickPrompt.writeCode"><i class="fa-solid fa-code"></i> ${escapeHtml(t('ui.chat.writeCode'))}</button>
           </div>
         </div>`;
     }
     document.querySelectorAll('.quick-action-btn').forEach(btn => {
-      btn.addEventListener('click', () => { chatInput.value = btn.dataset.prompt; sendMessage(); });
+      btn.addEventListener('click', () => { chatInput.value = btn.dataset.promptKey ? t(btn.dataset.promptKey) : (btn.dataset.prompt || ''); sendMessage(); });
     });
     // 增量推送：替换聊天容器内容为欢迎页
     WebUIMirror.pushDomEvent({ type: 'dom_replace', container: '#chat-messages', html: chatMessages.innerHTML });
@@ -112,20 +112,20 @@
       btnTempChat.classList.toggle('active', isTemp);
       btnTempChat.setAttribute('aria-pressed', String(isTemp));
       btnTempChat.title = isTemp
-        ? (hasMessages ? '新建临时对话（当前对话为临时模式）' : '关闭临时对话模式')
-        : (hasMessages ? '新建临时对话（不保存历史与记忆）' : '开启临时对话模式（不保存历史与记忆）');
+        ? (hasMessages ? t('js.19workspaceandwelcome.dfa02043') : t('js.19workspaceandwelcome.74dbdf0f'))
+        : (hasMessages ? t('js.19workspaceandwelcome.3efeef95') : t('js.19workspaceandwelcome.18ca0305'));
       btnTempChat.setAttribute('aria-label', btnTempChat.title);
     }
     if (chatInput) {
       chatInput.placeholder = isTemp
-        ? '临时对话中（不保存历史与记忆）… 输入 @ 提及上下文，# 添加话题'
-        : '输入消息… 输入 @ 提及文件/技能/工具，# 标记话题';
+        ? t('js.19workspaceandwelcome.5843d0c0')
+        : t('js.19workspaceandwelcome.b7ee57ff');
     }
   }
 
   async function toggleOrStartTemporaryChat() {
     if (isRemoteMode) {
-      showToast('远程镜像模式暂不支持切换临时对话', 'warn');
+      showToast(t('js.19workspaceandwelcome.90aef230'), 'warn');
       return;
     }
     const activeSession = sessionManager?.getActive('chat');
@@ -135,7 +135,7 @@
     if (ag.running || ag._preparingMessage || hasMessages) {
       stopVoicePlayback();
       await createNewSession('chat', { temporary: true });
-      showToast('已开启新的临时对话（不保存历史与记忆）', 'info', 3000);
+      showToast(t('js.19workspaceandwelcome.83d0155c'), 'info', 3000);
       return;
     }
     const next = !ag.ephemeral;
@@ -145,10 +145,10 @@
       return;
     }
     if (!res?.ok) {
-      showToast(res?.error || '无法切换临时对话模式', 'warn', 3500);
+      showToast(res?.error || t('js.19workspaceandwelcome.fc56cbcd'), 'warn', 3500);
       return;
     }
-    const nextTitle = next ? '临时对话' : '未命名会话';
+    const nextTitle = next ? t('js.06sessiontabs.37c08f73') : t('v3.ui.16abc199');
     ag.conversationTitle = nextTitle;
     if (activeSession) activeSession.title = nextTitle;
     if (activeSession === sessionManager?.getActive('chat')) {
@@ -158,7 +158,7 @@
     }
     renderAllSessionTabs();
     showToast(
-      next ? '已开启临时对话模式（不保存历史与记忆）' : '已切换回常规对话模式',
+      next ? t('js.19workspaceandwelcome.ff1c9efc') : t('js.19workspaceandwelcome.fa2d38a8'),
       'info',
       3000
     );
@@ -175,7 +175,7 @@
     }
     stopVoicePlayback();
     await createNewSession('chat', { temporary: false });
-    showToast('已切换至新的常规对话', 'info', 2500);
+    showToast(t('js.19workspaceandwelcome.c63e02dd'), 'info', 2500);
   }
 
   btnTempChat?.addEventListener('click', () => {
@@ -195,7 +195,7 @@
     stopVoicePlayback(); // 清空语音播放队列
     if (isRemoteMode && remoteWs && remoteWs.readyState === WebSocket.OPEN) {
       remoteWs.send(JSON.stringify({ type: 'newChat' }));
-      setTitlebarTitle('未命名对话');
+      setTitlebarTitle(t('ui.archive.unknown'));
       clearChatMessagesUI();
       renderChatWelcome();
       return;

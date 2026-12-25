@@ -16,7 +16,7 @@ pub struct ProcessRow {
     pub peak: Option<f64>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Monitor {
     previous: HashMap<u32, (u64, u64)>,
     last: Option<Instant>,

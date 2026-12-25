@@ -189,7 +189,7 @@
       const pane=hit.closest('.reasoning-content');
       if (pane) pane.scrollTop+=hit.getBoundingClientRect().top-pane.getBoundingClientRect().top-pane.clientHeight/2;
       scrollContainerToMark(hit);
-      countEl.textContent=(activeIdx+1)+' / '+totalHits+'（'+matchedCount+'条消息）';
+      countEl.textContent=(activeIdx+1)+' / '+totalHits+'（'+matchedCount+t('js.02chatsearch.e74a9513');
     }
 
     // 执行搜索
@@ -266,7 +266,7 @@
         } catch { /* ignore */ }
       }
       // 更新计数器：当前第几个 / 总数
-      countEl.textContent = `${idx + 1} / ${marks.length}（${matchedCount}条消息）`;
+      countEl.textContent = t('js.02chatsearch.ddcf16bc', { p0: idx + 1, p1: marks.length, p2: matchedCount });
     }
 
     function next(step = 1) {

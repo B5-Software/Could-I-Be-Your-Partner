@@ -31,7 +31,7 @@ pub fn render_into(
                     r(x + w - 96, y, 96, 26),
                     SettingsSectionLoad(owner_key.into()),
                     Some("refresh"),
-                    tr("刷新"),
+                    tr("ui.vmFiles.refresh"),
                     false,
                 );
             }
@@ -40,6 +40,7 @@ pub fn render_into(
     }
 
     // Sub-tabs
+    let mut tab_body_top: Option<i32> = None;
     if !section.tabs.is_empty() {
         let mut tx = x;
         let mut ty = y;
@@ -64,13 +65,14 @@ pub fn render_into(
             tx += tw + 5;
         }
         y = ty + 35;
+        tab_body_top = Some(y);
     }
 
     // Status or error banner
     let banner = if !section.error.is_empty() {
         (section.error.as_str(), c.danger)
     } else if section.loading {
-        (tr("正在加载…"), c.accent)
+        (tr("v3.ui.1d08846f"), c.accent)
     } else if !section.status.is_empty() {
         (section.status.as_str(), c.sub)
     } else {
@@ -98,9 +100,9 @@ pub fn render_into(
                 p.icon("search", r(sb.x + 8, sb.y + 7, 13, 13), c.muted);
                 ui::link(s, sb, InlineFocus(target, section.query.clone()));
                 if focused {
-                    s.inline_rect = r(sb.x + 26, sb.y + 6, sb.w - 32, 16);
+                    s.set_inline(r(sb.x + 26, sb.y + 6, sb.w - 32, 16), c.bg);
                 } else {
-                    let shown = if section.query.is_empty() { tr("搜索筛选…") } else { &section.query };
+                    let shown = if section.query.is_empty() { tr("v3.ui.9165656f") } else { &section.query };
                     p.text(r(sb.x + 26, sb.y, sb.w - 32, sb.h), shown, 11, NORMAL, if section.query.is_empty() { c.muted } else { c.ink }, LEFT);
                 }
             }
@@ -162,7 +164,7 @@ pub fn render_into(
 
     // Visual chart widget
     if let Some(chart) = &section.chart {
-        y = draw_chart(p, s, c, clip, x, y, w, chart, owner_key);
+        y = draw_chart(p, c, clip, x, y, w, chart);
     }
 
     // Markdown block (e.g., update changelog)
@@ -183,7 +185,7 @@ pub fn render_into(
     // Rows
     if section.rows.is_empty() && !section.loading && section.kpis.is_empty() && section.chart.is_none() && section.viewer.is_none() && section.markdown.is_empty() {
         if visible(y, 28) {
-            p.text(r(x + 2, y, w - 4, 28), tr("暂无记录"), 12, NORMAL, c.muted, LEFT);
+            p.text(r(x + 2, y, w - 4, 28), tr("panel.walletMessage.msgNone"), 12, NORMAL, c.muted, LEFT);
         }
         y += 32;
     }
@@ -208,7 +210,7 @@ pub fn render_into(
                 rx -= 44;
                 let sw = r(rx, b.y + (b.h - 22) / 2, 40, 22);
                 ui::link(s, sw, SettingsSectionAction(owner_key.into(), row.toggle_action.clone(), row.id.clone()));
-                p.toggle_switch(sw, on, c);
+                ui::toggle_switch(p, s, c, sw, crate::anim::anim_key_str("rich_sw", &row.id), on);
                 rx -= 6;
             }
             for btn in row.actions.iter().rev() {
@@ -259,26 +261,38 @@ pub fn render_into(
                 r(x + (w - 132) / 2, y + 2, 132, 28),
                 SettingsSectionAction(owner_key.into(), "load-more".into(), section.next_cursor.clone()),
                 None,
-                tr("加载更多"),
+                tr("v3.ui.3a0fab49"),
                 false,
             );
         }
         y += 38;
     }
+    if let Some(body_top) = tab_body_top {
+        let top = body_top.max(clip.y);
+        let bottom = clip.bottom();
+        if bottom > top {
+            ui::fade_veil(
+                p,
+                s,
+                r(x, top, w, bottom - top),
+                c.bg,
+                crate::anim::anim_key_str("rsec_fade", owner_key),
+                crate::anim::anim_key_str("rtab", &section.active_tab),
+                160.0,
+            );
+        }
+    }
     y + 6
 }
 
-#[allow(clippy::too_many_arguments)]
 fn draw_chart(
     p: &mut Canvas,
-    s: &mut State,
     c: Colors,
     clip: R,
     x: i32,
     y: i32,
     w: i32,
     chart: &RichChart,
-    owner_key: &str,
 ) -> i32 {
     let vis = |top: i32, h: i32| top + h > clip.y && top < clip.bottom();
     match chart.kind.as_str() {
@@ -342,28 +356,6 @@ fn draw_chart(
             }
             y + h + 6
         }
-        "avatar_grid" => {
-            let cols = (w / 92).max(3) as usize;
-            let cw = (w - (cols - 1) as i32 * 8) / cols as i32;
-            for (i, av) in chart.avatars.iter().enumerate() {
-                let col = (i % cols) as i32;
-                let row = (i / cols) as i32;
-                let cy = y + row * 72;
-                if vis(cy, 64) {
-                    let b = r(x + col * (cw + 8), cy, cw, 64);
-                    let hot = ui::link(s, b, SettingsSectionAction(owner_key.into(), "avatar-frame".into(), av.id.clone()));
-                    p.panel(b, 7, if av.active { c.accent } else { c.line_light }, if av.active { c.tint } else if hot { c.hover } else { c.surface });
-                    if !av.svg.is_empty() {
-                        p.draw_svg_doc(&av.id, &av.svg, r(b.x + (b.w - 30) / 2, b.y + 6, 30, 30));
-                    } else {
-                        p.icon("sparkles", r(b.x + (b.w - 22) / 2, b.y + 10, 22, 22), if av.active { c.accent } else { c.muted });
-                    }
-                    p.text(r(b.x + 4, b.y + 42, b.w - 8, 16), &av.label, 10, NORMAL, c.ink, CENTER);
-                }
-            }
-            let rows_n = chart.avatars.len().div_ceil(cols);
-            y + rows_n as i32 * 72 + 8
-        }
         _ => y,
     }
 }
@@ -385,7 +377,7 @@ fn draw_viewer(
     if !viewer.files.is_empty() {
         let mut fx = x;
         for f in &viewer.files {
-            let label = if f.is_empty() { tr("最近日志") } else { f };
+            let label = if f.is_empty() { tr("v3.ui.70f1aab1") } else { f };
             let fw = (p.width_of(label, 10, NORMAL) + 20).clamp(64, 180);
             if fx + fw > x + w { fx = x; yy += 29; }
             if yy + 24 > clip.y && yy < clip.bottom() {
@@ -397,7 +389,7 @@ fn draw_viewer(
     }
     // Level filters + search
     let mut lx = x;
-    for (lvl, label) in [("all", tr("全部")), ("debug", tr("调试")), ("info", tr("信息")), ("warn", tr("警告")), ("error", tr("错误"))] {
+    for (lvl, label) in [("all", tr("panel.superAgent.all")), ("debug", tr("v3.ui.f4c117af")), ("info", tr("v3.ui.2da40f40")), ("warn", tr("v3.ui.5521e368")), ("error", tr("ui.error"))] {
         let lw = (p.width_of(label, 12, MEDIUM) + 18).max(48);
         if lx + lw > x + w { lx = x; yy += 29; }
         if yy + 24 > clip.y && yy < clip.bottom() {
@@ -412,9 +404,9 @@ fn draw_viewer(
         p.panel(sb, 5, if focused { c.accent } else { c.line }, c.bg);
         ui::link(s, sb, InlineFocus(InlineTarget::ViewerSearch, viewer.search.clone()));
         if focused {
-            s.inline_rect = r(sb.x + 6, sb.y + 4, sb.w - 12, 16);
+            s.set_inline(r(sb.x + 6, sb.y + 4, sb.w - 12, 16), c.bg);
         } else {
-            p.text(sb.pad(6), if viewer.search.is_empty() { tr("关键词过滤") } else { &viewer.search }, 10, NORMAL, c.muted, LEFT);
+            p.text(sb.pad(6), if viewer.search.is_empty() { tr("v3.ui.6e9ad12d") } else { &viewer.search }, 10, NORMAL, c.muted, LEFT);
         }
     }
     yy += 30;
@@ -423,7 +415,7 @@ fn draw_viewer(
         let box_r = r(x, yy, w, vh);
         p.panel(box_r, 7, c.line, if c.dark { 0x0f1219 } else { 0xf8fafc });
         if viewer.lines.is_empty() {
-            p.text(box_r, tr("暂无匹配的日志行"), 11, NORMAL, c.muted, CENTER);
+            p.text(box_r, tr("v3.ui.59dcc418"), 11, NORMAL, c.muted, CENTER);
         } else {
             let mut ly = box_r.y + 6;
             for line in viewer.lines.iter().rev().take(12).rev() {

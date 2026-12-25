@@ -5,6 +5,7 @@
   "license": "GPL-3.0-or-later",
   "main": "src/main/main.js",
   "scripts": {
+    "build:node:win": "node scripts/build-node-windows.cjs",
     "gui:v3": "cargo run --release --manifest-path native/gui-v3/Cargo.toml --",
     "build:gui:v3": "cargo build --release --manifest-path native/gui-v3/Cargo.toml",
     "test:gui:v3": "cargo test --manifest-path native/gui-v3/Cargo.toml && node --test tests/unit/gui-v3.test.cjs",
@@ -21,7 +22,10 @@
     "build:quant-engine": "node scripts/lib/quant-engine-runtime.cjs --rebuild",
     "test:quant:native": "npm run build:quant-engine && node --test tests/integration/quant-native-engine.test.cjs tests/integration/quant-strategies.test.cjs tests/integration/quant-event-replay.test.cjs tests/integration/quant-native-safety.test.cjs tests/integration/quant-execution-outbox.test.cjs && node tests/integration/quant-native-backend.cjs",
     "test:quant:native:bundle": "npm run build:quant-engine && npm run build:node-core && node tests/integration/quant-native-backend.cjs --bundled && node tests/integration/quant-event-replay.test.cjs --bundled",
-    "start": "node scripts/build-macos-computer.js && node scripts/build-app-bundle.js && electron .",
+    "build:tray:mac": "node scripts/build-macos-tray.js",
+    "start:backend": "node bin/cibyp-app.js --backend-only",
+    "start:electron": "node scripts/build-macos-computer.js && node scripts/build-app-bundle.js && electron .",
+    "start": "node scripts/build-macos-computer.js && node scripts/build-macos-tray.js && node scripts/build-app-bundle.js && node bin/cibyp-app.js",
     "start:codeoss": "node scripts/prepare-codeoss.js && node scripts/build-macos-computer.js && node scripts/build-app-bundle.js && electron .",
     "prepare:codeoss": "node scripts/prepare-codeoss.js",
     "test:codeoss": "npm run prepare:codeoss && npm run build-app-bundle && electron tests/integration/codeoss-desktop.cjs",
@@ -38,8 +42,8 @@
     "build": "npm run build-app-bundle && npm run prepare-build-assets && npm run download-assets && node scripts/package.js",
     "build:win:x64": "npm run build-app-bundle && npm run prepare-build-assets && npm run download-assets && node scripts/package.js --win --x64",
     "build:win:arm64": "npm run build-app-bundle && npm run prepare-build-assets && npm run download-assets && node scripts/package.js --win --arm64",
-    "build:mac:x64": "npm run build-app-bundle && npm run prepare-build-assets && npm run download-assets && node scripts/package.js --mac --x64",
-    "build:mac:arm64": "npm run build-app-bundle && npm run prepare-build-assets && npm run download-assets && node scripts/package.js --mac --arm64",
+    "build:mac:x64": "npm run build-app-bundle && node scripts/build-macos-tray.js x64 && npm run prepare-build-assets && npm run download-assets && node scripts/package.js --mac --x64",
+    "build:mac:arm64": "npm run build-app-bundle && node scripts/build-macos-tray.js arm64 && npm run prepare-build-assets && npm run download-assets && node scripts/package.js --mac --arm64",
     "build:linux": "npm run build-app-bundle && npm run prepare-build-assets && npm run download-assets && node scripts/package.js --linux",
     "build:linux:x64": "npm run build-app-bundle && npm run prepare-build-assets && npm run download-assets && node scripts/package.js --linux --x64",
     "build:linux:arm64": "npm run build-app-bundle && npm run prepare-build-assets && npm run download-assets && node scripts/package.js --linux --arm64",
@@ -64,8 +68,8 @@
     "test:plugin-model": "npm run build-app-bundle && electron tests/integration/model-provider-plugin.cjs",
     "test:tui": "npm run build-app-bundle && electron tests/integration/tui-session.cjs",
     "test:tui:tty": "node --test --test-force-exit tests/integration/tui-tty.test.cjs",
-    "format": "prettier --write src/main/core src/main/ds-compat src/agent src/tui src/main/agent-runtime.js src/main/webui-agent-driver.js src/main/ipc src/main/services src/main/settings src/shared/pricing.ts src/renderer/core src/preload/channel-subscriptions.js scripts/build-app-bundle.js scripts/lib scripts/package.js scripts/eb-before-pack.js scripts/eb-after-pack.js tests/unit tests/integration eslint.config.cjs tsconfig.json src/main/vm/{guest-tool-worker,tool-files,tool-location,vm-download-manager,vm-file-dialog,vm-process,plugin-runtime-client,plugin-sdk-files,vm-tool-runtime,vm-tools,vm-theme}.js src/renderer/js/vm-file-dialog.js integrations/codeoss integrations/wallet-browser src/shared/wallet-browser-labels.json scripts/build-wallet-browser.cjs scripts/prepare-codeoss.js tests/fixtures/codeoss packages/npm scripts/prepare-npm.cjs scripts/publish-npm.cjs scripts/test-ds-thirdparty.cjs",
-    "format:check": "prettier --check src/main/core src/main/ds-compat src/agent src/tui src/main/agent-runtime.js src/main/webui-agent-driver.js src/main/ipc src/main/services src/main/settings src/shared/pricing.ts src/renderer/core src/preload/channel-subscriptions.js scripts/build-app-bundle.js scripts/lib scripts/package.js scripts/eb-before-pack.js scripts/eb-after-pack.js tests/unit tests/integration eslint.config.cjs tsconfig.json src/main/vm/{guest-tool-worker,tool-files,tool-location,vm-download-manager,vm-file-dialog,vm-process,plugin-runtime-client,plugin-sdk-files,vm-tool-runtime,vm-tools,vm-theme}.js src/renderer/js/vm-file-dialog.js integrations/codeoss integrations/wallet-browser src/shared/wallet-browser-labels.json scripts/build-wallet-browser.cjs scripts/prepare-codeoss.js tests/fixtures/codeoss packages/npm scripts/prepare-npm.cjs scripts/publish-npm.cjs scripts/test-ds-thirdparty.cjs",
+    "format": "prettier --write src/main/core src/main/ds-compat src/agent src/tui src/main/agent-runtime.js src/main/webui-agent-driver.js src/main/ipc src/main/services src/main/settings src/shared/pricing.ts src/renderer/core src/preload/channel-subscriptions.js scripts/build-app-bundle.js scripts/lib scripts/package.js scripts/eb-before-pack.js scripts/eb-after-pack.js tests/unit tests/integration eslint.config.cjs tsconfig.json src/main/vm/{guest-tool-worker,tool-files,tool-location,vm-download-manager,vm-file-dialog,vm-process,plugin-runtime-client,plugin-sdk-files,vm-tool-runtime,vm-tools,vm-theme}.js src/renderer/js/vm-file-dialog.js integrations/codeoss integrations/wallet-browser scripts/build-wallet-browser.cjs scripts/prepare-codeoss.js tests/fixtures/codeoss packages/npm scripts/prepare-npm.cjs scripts/publish-npm.cjs scripts/test-ds-thirdparty.cjs",
+    "format:check": "prettier --check src/main/core src/main/ds-compat src/agent src/tui src/main/agent-runtime.js src/main/webui-agent-driver.js src/main/ipc src/main/services src/main/settings src/shared/pricing.ts src/renderer/core src/preload/channel-subscriptions.js scripts/build-app-bundle.js scripts/lib scripts/package.js scripts/eb-before-pack.js scripts/eb-after-pack.js tests/unit tests/integration eslint.config.cjs tsconfig.json src/main/vm/{guest-tool-worker,tool-files,tool-location,vm-download-manager,vm-file-dialog,vm-process,plugin-runtime-client,plugin-sdk-files,vm-tool-runtime,vm-tools,vm-theme}.js src/renderer/js/vm-file-dialog.js integrations/codeoss integrations/wallet-browser scripts/build-wallet-browser.cjs scripts/prepare-codeoss.js tests/fixtures/codeoss packages/npm scripts/prepare-npm.cjs scripts/publish-npm.cjs scripts/test-ds-thirdparty.cjs",
     "test:vm-picker": "npm run build-app-bundle && electron tests/integration/vm-file-picker-smoke.cjs",
     "test:codeoss:vm": "npm run prepare:codeoss && electron tests/integration/codeoss-vm.cjs",
     "tui": "node bin/cibyp-tui.js",
@@ -117,9 +121,6 @@
       "!assets/ocr{,/**/*}",
       "!assets/ocr-paddle{,/**/*}",
       "!assets/ime/ime-dict-zh.js",
-      "!assets/ui-fonts/LXGWWenKai-Regular.ttf",
-      "!assets/ui-fonts/NotoSerifSC*.ttf",
-      "!assets/ui-fonts/NotoSansSC*.ttf",
       "integrations/codeoss/runtime-lock.json",
       "integrations/codeoss/theme.cjs",
       "integrations/codeoss/extension/**/*",
@@ -143,6 +144,7 @@
       "integrations/wallet/runtime-lock.json",
       "!assets/wallet-signer{,/**/*}",
       "!assets/gui-v3{,/**/*}",
+      "!assets/native-tray{,/**/*}",
       "!node_modules/@anthropic-ai/claude-agent-sdk-*/**",
       "!node_modules/onnxruntime-web/dist/**",
       "!node_modules/onnxruntime-web/lib/**",
@@ -256,6 +258,15 @@
     },
     "mac": {
       "icon": "assets/icons/icons/icon.icns",
+      "extraResources": [
+        {
+          "from": "assets/native-tray/${os}-${arch}",
+          "to": "native-tray",
+          "filter": [
+            "cibyp-tray"
+          ]
+        }
+      ],
       "extendInfo": {
         "NSLocalNetworkUsageDescription": "需要访问本地网络以连接 Remote 模式下的远端设备和 WebUI 控制服务。",
         "NSMicrophoneUsageDescription": "需要访问麦克风以提供语音输入与后台唤醒功能。音频仅在本机处理，不会上传或存储。",

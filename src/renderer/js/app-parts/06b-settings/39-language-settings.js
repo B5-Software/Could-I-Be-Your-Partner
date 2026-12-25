@@ -23,6 +23,6 @@
         babeAgent.settings.language = lang;
         babeAgent.contextManager?.setSystemPrompt(babeAgent.getSystemPrompt());
       }
-      window.showMessageModal?.(t('ui.language.saved', '语言设置已保存，部分文本将在下次启动后完全生效', {}), t('ui.language.notice', '提示', {}), 'info');
+      window.showMessageModal?.(t('ui.language.saved', {}), t('ui.language.notice', {}), 'info');
     });
   }

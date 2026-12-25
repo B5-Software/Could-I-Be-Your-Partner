@@ -1,3 +1,4 @@
+const _pcbEditorT = (k, p) => (typeof window !== 'undefined' && typeof window.t === 'function' ? window.t(k, p) : typeof globalThis !== 'undefined' && typeof globalThis.t === 'function' ? globalThis.t(k, p) : typeof require === 'function' ? require('../../../shared/i18n.cjs').t(k, p) : k);
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 B5-Software
 // CIBYP-PCB-EDA - interactive editor state machine (schematic + pcb)
@@ -68,24 +69,24 @@
       this.cancelTransient();
       this.tool = toolName;
       const names = {
-        select: t('eda.tool.status.select', '选择/拖动'),
-        trace: t('eda.tool.status.trace', '布线 (点击放点,V换层,Enter完成,Esc取消)'),
-        via: t('eda.tool.status.via', '放过孔'),
-        zone: t('eda.tool.status.zone', '铺铜 (点击多边形顶点,Enter闭合)'),
-        comp: t('eda.tool.status.comp', '放置元件 (R旋转,Esc退出)'),
-        silkline: t('eda.tool.status.silkline', '丝印线 (两点)'),
-        silktext: t('eda.tool.status.silktext', '丝印文字'),
-        measure: t('eda.tool.status.measure', '测量 (两点)'),
-        delete: t('eda.tool.status.delete', '删除 (点击对象)'),
-        symbol: t('eda.tool.status.symbol', '放置符号 (R旋转,M镜像,Esc退出)'),
-        wire: t('eda.tool.status.wire', '导线 (Enter完成)'),
-        label: t('eda.tool.status.label', '网络标签'),
-        power: t('eda.tool.status.power', '电源符号'),
-        junction: t('eda.tool.status.junction', '节点'),
-        noconnect: t('eda.tool.status.noconnect', '不连接标记'),
-        text: t('eda.tool.status.text', '文本')
+        select: _pcbEditorT('eda.tool.status.select'),
+        trace: _pcbEditorT('eda.tool.status.trace'),
+        via: _pcbEditorT('eda.tool.status.via'),
+        zone: _pcbEditorT('eda.tool.status.zone'),
+        comp: _pcbEditorT('eda.tool.status.comp'),
+        silkline: _pcbEditorT('eda.tool.status.silkline'),
+        silktext: _pcbEditorT('eda.tool.status.silktext'),
+        measure: _pcbEditorT('eda.tool.status.measure'),
+        delete: _pcbEditorT('eda.tool.status.delete'),
+        symbol: _pcbEditorT('eda.tool.status.symbol'),
+        wire: _pcbEditorT('eda.tool.status.wire'),
+        label: _pcbEditorT('eda.tool.status.label'),
+        power: _pcbEditorT('eda.tool.status.power'),
+        junction: _pcbEditorT('eda.tool.status.junction'),
+        noconnect: _pcbEditorT('eda.tool.status.noconnect'),
+        text: _pcbEditorT('eda.tool.status.text')
       };
-      this.status(t('eda.tool.statusPrefix', '工具: {name}', { name: (names[toolName] || toolName) }));
+      this.status(_pcbEditorT('eda.tool.statusPrefix', { name: (names[toolName] || toolName) }));
       this.refresh();
     },
 
@@ -100,7 +101,7 @@
     setView(side) {
       const r = global.PCBRender;
       const newSide = r.setView(side || 'toggle');
-      this.status(newSide === 'bottom' ? t('eda.status.viewBottom', '视图: 底层（从底向上看，X 已镜像）') : t('eda.status.viewTop', '视图: 顶层（默认）'));
+      this.status(newSide === 'bottom' ? _pcbEditorT('eda.status.viewBottom') : _pcbEditorT('eda.status.viewTop'));
       this.refresh();
       this.panel();
       return newSide;
@@ -121,7 +122,7 @@
       }
       if (flipped > 0) {
         this.modified();
-        this.status(t('eda.status.flipped', '已翻转 {count} 个元件到另一面', { count: flipped }));
+        this.status(_pcbEditorT('eda.status.flipped', { count: flipped }));
         this.refresh();
         this.panel();
       }
@@ -174,8 +175,8 @@
       const r = this.renderer();
       const w = r.s2w({ x: sx, y: sy });
       this.cursor = w;
-      this.status(t('eda.status.coords', 'X {x} mm, Y {y} mm', { x: w.x.toFixed(2), y: w.y.toFixed(2) }) +
-        (this.activeNet ? t('eda.status.netSuffix', '  |  网络: {net}', { net: this.activeNet }) : '') + '  |  ' + this.tool);
+      this.status(_pcbEditorT('eda.status.coords', { x: w.x.toFixed(2), y: w.y.toFixed(2) }) +
+        (this.activeNet ? _pcbEditorT('eda.status.netSuffix', { net: this.activeNet }) : '') + '  |  ' + this.tool);
       if (this.dragState && this.dragState.kind === 'pan') {
         r.view.panX += (e.clientX - this.dragState.x) / r.view.zoom;
         r.view.panY += (e.clientY - this.dragState.y) / r.view.zoom;
@@ -340,7 +341,7 @@
           this.measurePts.push(sp);
           if (this.measurePts.length === 2) {
             const d = Geo.dist(this.measurePts[0].x, this.measurePts[0].y, this.measurePts[1].x, this.measurePts[1].y);
-            this.status(t('eda.status.distance', '距离: {dist} mm', { dist: d.toFixed(3) }));
+            this.status(_pcbEditorT('eda.status.distance', { dist: d.toFixed(3) }));
             setTimeout(() => { this.measurePts = []; this.refresh(); }, 3000);
           }
           this.refresh();
@@ -372,7 +373,7 @@
       });
       this.modified();
       this.selection = new Set([comp.id]);
-      this.status(t('eda.status.placedComp', '已放置 {ref} ({fp}) @ {side} 面', { ref, fp: this.activeFootprint, side }));
+      this.status(_pcbEditorT('eda.status.placedComp', { ref, fp: this.activeFootprint, side }));
       this.refresh();
       this.panel();
     },
@@ -414,7 +415,7 @@
         let i = layers.indexOf(this.activeLayer);
         i = (i + 1) % layers.length;
         this.activeLayer = layers[i];
-        this.status(t('eda.status.currentLayer', '当前层: {layer}', { layer: this.activeLayer }));
+        this.status(_pcbEditorT('eda.status.currentLayer', { layer: this.activeLayer }));
         this.panel();
         return;
       }
@@ -523,7 +524,7 @@
           break;
         }
         case 'text': {
-          const text = (document.getElementById('pcb-tool-text') || {}).value || t('eda.status.defaultText', '文本');
+          const text = (document.getElementById('pcb-tool-text') || {}).value || _pcbEditorT('eda.status.defaultText');
           Doc.snapshot();
           sheet.texts.push({ id: Model.nextId('tx'), x: sp.x, y: sp.y, text, size: 1.8, rot: 0 });
           this.modified();
@@ -574,7 +575,7 @@
       sheet.symbols.push(sym);
       this.modified();
       this.selection = new Set([sym.id]);
-      this.status(t('eda.status.placedSym', '已放置 {ref} ({lib})', { ref, lib }));
+      this.status(_pcbEditorT('eda.status.placedSym', { ref, lib }));
       this.refresh();
       this.panel();
     },

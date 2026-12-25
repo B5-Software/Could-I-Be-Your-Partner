@@ -1,8 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
 const { BackendServer } = require('./core/backend-server');
-const bcrypt = require('bcryptjs');
-const { TOTP, Secret } = require('otpauth');
 
 class WebControlService {
   constructor() { this.running = false; this.port = 0; }
@@ -23,14 +21,16 @@ class WebControlService {
     this.configure(config);
     return changed ? this.start() : this.status();
   }
-  hashPassword(value) { return bcrypt.hash(value, 10); }
+  hashPassword(value) { return require('bcryptjs').hash(value, 10); }
   async generateTOTPSecret() {
+    const { TOTP, Secret } = require('otpauth');
     const secret = new Secret({ size: 20 });
     const uri = new TOTP({ issuer: 'CIBYP', label: 'WebUI', secret }).toString();
     return { secret: secret.base32, uri, qrDataUrl: await require('qrcode').toDataURL(uri) };
   }
   verifyTOTP(code) {
     if (!this.config?.totpSecret) return false;
+    const { TOTP, Secret } = require('otpauth');
     return new TOTP({ secret: Secret.fromBase32(this.config.totpSecret) }).validate({ token: String(code), window: 1 }) !== null;
   }
   async start() {

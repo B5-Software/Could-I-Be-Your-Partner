@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 
+import { t } from './i18n';
 /** Bound optional dependency waits; a failure should be visible and diagnosable. */
 export async function waitForDependency(ready: () => boolean, timeoutMs = 5000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
@@ -19,7 +20,7 @@ export function reportBootstrapFailure(error: unknown): void {
   notice.setAttribute('role', 'alert');
   notice.style.cssText =
     'position:fixed;bottom:16px;left:16px;right:16px;padding:16px;background:#8b2020;color:white;z-index:100000';
-  notice.textContent = '应用初始化失败，请重启应用或查看崩溃日志。';
+  notice.textContent = t('core.bootstrap.e8126491');
   document.body.appendChild(notice);
 }
 

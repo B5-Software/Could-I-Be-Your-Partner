@@ -21,10 +21,29 @@ window.initializeVMFilePicker = async (container, filePicker) => {
     container.style.setProperty('--accent', config.theme.accentColor);
   if (/^#[0-9a-f]{6}$/i.test(config.theme.backgroundColor || ''))
     container.style.setProperty('--bg', config.theme.backgroundColor);
+  const tr = (k) => {
+    const full = 'ui.vmFileDialog.' + k;
+    if (typeof window.t === 'function') {
+      const val = window.t(full);
+      if (val && val !== full) return val;
+    }
+    const injected =
+      typeof CIBYP_BROWSER_DIALOG_LABELS !== 'undefined' && CIBYP_BROWSER_DIALOG_LABELS;
+    if (injected) {
+      const l = document.documentElement.lang || navigator.language || 'zh-CN';
+      const norm = l.startsWith('de') ? 'de' : l.startsWith('en') ? 'en' : 'zh-CN';
+      if (injected[norm]?.[k]) return injected[norm][k];
+    }
+    return full;
+  };
   byId('title').textContent = config.title;
   byId('filename').value = config.filename;
   byId('filename').disabled = config.directory;
-  byId('choose').textContent = config.save ? '保存' : config.directory ? '选择文件夹' : '打开';
+  byId('choose').textContent = config.save
+    ? tr('save')
+    : config.directory
+      ? tr('selectDir')
+      : tr('open');
   byId('newFolder').hidden = config.hostDirectory === true;
   async function browse(directory) {
     const result = await filePicker.browse(directory);
@@ -73,8 +92,8 @@ window.initializeVMFilePicker = async (container, filePicker) => {
   }
   async function choose() {
     const name = byId('filename').value.trim();
-    if (!config.directory && !name) return error('请输入或选择文件名');
-    if (!config.directory && /[/\\]/.test(name)) return error('文件名不能包含目录分隔符');
+    if (!config.directory && !name) return error(tr('needFilename'));
+    if (!config.directory && /[/\\]/.test(name)) return error(tr('invalidFilename'));
     const target = config.directory
       ? selected?.isDirectory
         ? current.replace(/\/$/, '') + '/' + selected.name
@@ -109,7 +128,7 @@ window.initializeVMFilePicker = async (container, filePicker) => {
   byId('createFolder').onclick = async () => {
     const name = byId('folderName').value.trim();
     if (!name) return;
-    if (/[/\\]/.test(name) || name === '..') return error('请输入有效的文件夹名称');
+    if (/[/\\]/.test(name) || name === '..') return error(tr('invalidFolder'));
     const result = await filePicker.mkdir(current.replace(/\/$/, '') + '/' + name);
     if (!result.ok) return error(result.error);
     byId('folderForm').hidden = true;

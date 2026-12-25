@@ -194,7 +194,7 @@ function writeTextFileWithEncoding(filePath, content, options = {}) {
   const iconv = require('iconv-lite');
   const encName = iconv.encodingExists(encoding) ? encoding : 'utf-8';
   const buf = iconv.encode(text, encName, { addBOM: options?.bom === true });
-  fs.writeFileSync(filePath, buf);
+  fs.writeFileSync(filePath, buf, options?.exclusive ? {flag:'wx'} : undefined);
   return { encoding: encName, eol };
 }
 

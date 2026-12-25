@@ -7,6 +7,7 @@
 
 'use strict';
 
+const _appUtilsT = (k, p) => (typeof window !== "undefined" && typeof window.t === "function" ? window.t(k, p) : typeof globalThis !== "undefined" && typeof globalThis.t === "function" ? globalThis.t(k, p) : typeof require === "function" ? require("../../shared/i18n.cjs").t(k, p) : k);
 function escapeHtml(text) {
   const div = document.createElement('div');
   div.textContent = text;
@@ -253,30 +254,30 @@ function renderMarkdown(text) {
 
 function sessionStatusLabel(status) {
   const map = {
-    running: '运行中',
-    waiting_approval: '等待审批',
-    waiting_tool_auth: '等待授权',
-    queued: '排队中',
-    done: '已完成',
-    error: '失败',
-    interrupted: '已中断',
-    stopped: '已停止',
-    crashed: '异常退出',
-    idle: '空闲'
+    running: _appUtilsT('ui.tui.running'),
+    waiting_approval: _appUtilsT('v3.bridge.db942675'),
+    waiting_tool_auth: _appUtilsT('panel.walletStatus.approval-required'),
+    queued: _appUtilsT('panel.superAgent.queued'),
+    done: _appUtilsT('panel.quantEvent.qeComplete'),
+    error: _appUtilsT('ui.tools.failed'),
+    interrupted: _appUtilsT('panel.quantEvent.qeInterrupted'),
+    stopped: _appUtilsT('panel.quantStrategy.nsStopped'),
+    crashed: _appUtilsT('v3.bridge.eab388d1'),
+    idle: _appUtilsT('v3.bridge.837e7a10')
   };
-  return map[status] || status || '空闲';
+  return map[status] || status || _appUtilsT('v3.bridge.837e7a10');
 }
 
 function sessionAttentionMeta(attention) {
   if (!attention || !attention.kind) return null;
   const map = {
-    approval: { label: '等待审批', cls: 'attention-approval', icon: 'fa-hand' },
-    'tool-auth': { label: '等待授权', cls: 'attention-tool-auth', icon: 'fa-shield-halved' },
-    questionnaire: { label: '等待问卷回答', cls: 'attention-questionnaire', icon: 'fa-clipboard-question' },
-    game: { label: '等待游戏回应', cls: 'attention-game', icon: 'fa-gamepad' }
+    approval: { label: _appUtilsT('v3.bridge.db942675'), cls: 'attention-approval', icon: 'fa-hand' },
+    'tool-auth': { label: _appUtilsT('panel.walletStatus.approval-required'), cls: 'attention-tool-auth', icon: 'fa-shield-halved' },
+    questionnaire: { label: _appUtilsT('js.14askquestions.a92a3db3'), cls: 'attention-questionnaire', icon: 'fa-clipboard-question' },
+    game: { label: _appUtilsT('js.14gameinvitecard.bdfbb0c0'), cls: 'attention-game', icon: 'fa-gamepad' }
   };
   return map[attention.kind] || {
-    label: attention.label || '等待处理',
+    label: attention.label || _appUtilsT('js.08sessioncards.e6f4cc75'),
     cls: 'attention-other',
     icon: 'fa-hourglass-half'
   };
@@ -305,8 +306,8 @@ function getSessionLiveState(mode, item) {
   const live = sm.list(mode).find(s => String(s.id) === String(item.id));
   if (!live) return fallback;
   let attention = live.attention || null;
-  if (!attention && live.status === 'waiting_approval') attention = { kind: 'approval', label: '等待审批' };
-  if (!attention && live.status === 'waiting_tool_auth') attention = { kind: 'tool-auth', label: '等待授权' };
+  if (!attention && live.status === 'waiting_approval') attention = { kind: 'approval', label: _appUtilsT('v3.bridge.db942675') };
+  if (!attention && live.status === 'waiting_tool_auth') attention = { kind: 'tool-auth', label: _appUtilsT('panel.walletStatus.approval-required') };
   return { status: live.status, attention, lastError: live.lastError || fallback.lastError };
 }
 

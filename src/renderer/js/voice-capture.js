@@ -66,7 +66,7 @@
         };
         workletOk = true;
       } catch (e) {
-        if (global.console) console.warn('[VoiceMic] AudioWorklet 不可用，回退 ScriptProcessor:', e && e.message);
+        if (global.console) console.warn(t('js.voicecapture.d10eddfb'), e && e.message);
       }
       const source = this.ctx.createMediaStreamSource(this.stream);
       // 静音增益挂到 destination，保证处理器被持续拉流且不产生回授

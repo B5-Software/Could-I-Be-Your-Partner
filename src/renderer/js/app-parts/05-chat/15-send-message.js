@@ -27,7 +27,7 @@
                 const saveResult = await window.api.writeFile(textFilePath, importResult.content);
                 if (saveResult.ok) {
                   att.convertedPath = textFilePath;
-                  att.extractedText = `已转换为文本文件：${textFilePath}`;
+                  att.extractedText = t('js.15sendmessage.1139a506', { p0: textFilePath });
                 } else {
                   att.extractedText = importResult.content;
                 }
@@ -65,7 +65,7 @@
       if (att && 'pendingSave' in att) delete att.pendingSave;
     }
     if (pendingAttachments.some(att => att.error)) {
-      showToast(t('ui.attachments.failed', '附件导入失败，请移除后重新选择。'), 'error');
+      showToast(t('ui.attachments.failed'), 'error');
       return;
     }
 
@@ -85,8 +85,8 @@
         const uploadedPaths = [];
         for (const att of attachments) {
           const up = await uploadAttachmentRemote(att);
-          if (up) uploadedPaths.push(`附件: ${up.path} (${up.name})`);
-          else fullMsg += `\n[附件上传失败: ${att.name}]`;
+          if (up) uploadedPaths.push(t('js.15sendmessage.6db98c66', { p0: up.path, p1: up.name }));
+          else fullMsg += t('js.15sendmessage.7c95f93c', { p0: att.name });
         }
         if (uploadedPaths.length > 0) {
           fullMsg = (text ? text + '\n' : '') + uploadedPaths.join('\n');
@@ -126,7 +126,7 @@
         }
         if (targetAgent.running) {
           const hotAttachments = mentionRes?.contextText
-            ? [...cleanAttachments, { name: '@显式提及上下文', type: 'text/plain', extractedText: mentionRes.contextText }]
+            ? [...cleanAttachments, { name: t('js.15sendmessage.6c94e6fe'), type: 'text/plain', extractedText: mentionRes.contextText }]
             : cleanAttachments;
           targetAgent._pendingExplicitMentionsContext = '';
           await targetAgent.injectHotMessage(text, hotAttachments, { quote, excludedTopics });
@@ -137,8 +137,8 @@
         }
       } catch (err) {
         console.error('[chat-send] hot message injection failed:', err);
-        showToast(err?.message || t('ui.chat.sendFailed', '消息发送失败'), 'error');
-        if (isTargetActive()) addSystemMessage(`消息发送失败：${err?.message || String(err)}`, { persist: false });
+        showToast(err?.message || t('ui.chat.sendFailed'), 'error');
+        if (isTargetActive()) addSystemMessage(t('js.15sendmessage.b289a91f', { p0: err?.message || String(err) }), { persist: false });
       } finally {
         if (isTargetActive() && !targetAgent.running) {
           removeThinkingIndicator();
@@ -147,7 +147,7 @@
           } else {
             setSendButtons(false);
             if (agentStatus) {
-              agentStatus.innerHTML = `<i class="fa-solid fa-circle"></i> ${escapeHtml(t('ui.chat.standby', '待命中'))}`;
+              agentStatus.innerHTML = `<i class="fa-solid fa-circle"></i> ${escapeHtml(t('ui.chat.standby'))}`;
               agentStatus.className = 'agent-status';
             }
           }
@@ -167,7 +167,7 @@
       chatInput.style.height = 'auto';
       if (isTargetActive()) addMessageToChat('user', text, queuedAttachments, quote, excludedTopics);
       sessionManager.queue(chatSession, { text, attachments: queuedAttachments, quote, excludedTopics });
-      if (isTargetActive()) addSystemMessage('当前并发会话较多，本消息已排队，有空闲槽位后会自动开始。', { persist: false });
+      if (isTargetActive()) addSystemMessage(t('js.15sendmessage.21612f6c'), { persist: false });
       return;
     }
 
@@ -179,7 +179,7 @@
       } else {
         setSendButtons(true);
         if (agentStatus) {
-          agentStatus.innerHTML = `<i class="fa-solid fa-circle"></i> ${escapeHtml(t('ui.chat.preparing', '准备附件中...'))}`;
+          agentStatus.innerHTML = `<i class="fa-solid fa-circle"></i> ${escapeHtml(t('ui.chat.preparing'))}`;
           agentStatus.className = 'agent-status working';
         }
       }
@@ -190,7 +190,7 @@
       if (!isTargetActive() || agent !== targetAgent || quote !== chatSession?.draftQuote) return;
       if (limitCheck.exceeded && limitCheck.action !== 'warn') {
         if (isTargetActive()) {
-          addSystemMessage(limitCheck.kind === 'tokens' ? '今日 Token 用量已达上限；请到设置 → 消费与用量上限调整。' : 'LLM 消费已达预算上限；请到设置 → 消费与用量上限调整。');
+          addSystemMessage(limitCheck.kind === 'tokens' ? t('js.15sendmessage.2a2067a8') : t('js.15sendmessage.a2f29513'));
         }
         return;
       }
@@ -216,7 +216,7 @@
       const mentionRes = await window.CibypComposerMentions?.consumeMentionsContext?.(chatInput, text, targetAgent);
       if (mentionRes?.contextText) {
         targetAgent._pendingExplicitMentionsContext = mentionRes.contextText;
-        targetAgent.contextManager?.setTransientContextSource?.('显式提及上下文', mentionRes.contextText);
+        targetAgent.contextManager?.setTransientContextSource?.(t('js.15sendmessage.a5b4f6f5'), mentionRes.contextText);
       } else {
         targetAgent._pendingExplicitMentionsContext = '';
       }
@@ -225,9 +225,9 @@
     } catch (err) {
       console.error('[chat-send] sendMessage failed:', err);
       const msg = err?.message || String(err);
-      showToast(msg || t('ui.chat.sendFailed', '消息发送失败'), 'error');
+      showToast(msg || t('ui.chat.sendFailed'), 'error');
       if (isTargetActive()) {
-        addSystemMessage(`消息发送失败：${msg}`, { persist: false });
+        addSystemMessage(t('js.15sendmessage.b289a91f', { p0: msg }), { persist: false });
       }
     } finally {
       targetAgent._preparingMessage = false;
@@ -239,7 +239,7 @@
           } else {
             setSendButtons(false);
             if (agentStatus) {
-              agentStatus.innerHTML = `<i class="fa-solid fa-circle"></i> ${escapeHtml(t('ui.chat.standby', '待命中'))}`;
+              agentStatus.innerHTML = `<i class="fa-solid fa-circle"></i> ${escapeHtml(t('ui.chat.standby'))}`;
               agentStatus.className = 'agent-status';
             }
           }

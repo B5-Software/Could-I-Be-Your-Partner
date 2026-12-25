@@ -1,12 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const iconv = require('iconv-lite');
-const chardet = require('chardet');
-const { normalizeEncodingName } = require('../file-encoding');
 
 const DEFAULT_IGNORED_DIRS = new Set([
   'node_modules',
@@ -209,8 +207,8 @@ function isBinaryBuffer(buf) {
 
 function decodeBuffer(buf, explicitEncoding) {
   if (explicitEncoding) {
-    const enc = normalizeEncodingName(explicitEncoding);
-    if (iconv.encodingExists(enc)) return iconv.decode(buf, enc);
+    const enc = require('../file-encoding').normalizeEncodingName(explicitEncoding);
+    if (require('iconv-lite').encodingExists(enc)) return require('iconv-lite').decode(buf, enc);
     return buf.toString('utf-8');
   }
   // BOM checks first
@@ -218,10 +216,10 @@ function decodeBuffer(buf, explicitEncoding) {
     return buf.subarray(3).toString('utf-8');
   }
   if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
-    return iconv.decode(buf.subarray(2), 'utf-16le');
+    return require('iconv-lite').decode(buf.subarray(2), 'utf-16le');
   }
   if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
-    return iconv.decode(buf.subarray(2), 'utf-16be');
+    return require('iconv-lite').decode(buf.subarray(2), 'utf-16be');
   }
   // Fast UTF-8 validity check on head slice before calling chardet
   const sample = buf.length > 8192 ? buf.subarray(0, 8192) : buf;
@@ -235,11 +233,11 @@ function decodeBuffer(buf, explicitEncoding) {
   if (allAscii) return buf.toString('utf-8');
 
   try {
-    const detected = chardet.analyse(sample);
+    const detected = require('chardet').analyse(sample);
     const best = detected && detected[0];
     if (best && best.name && best.confidence >= 60) {
-      const enc = normalizeEncodingName(best.name);
-      if (iconv.encodingExists(enc)) return iconv.decode(buf, enc);
+      const enc = require('../file-encoding').normalizeEncodingName(best.name);
+      if (require('iconv-lite').encodingExists(enc)) return require('iconv-lite').decode(buf, enc);
     }
   } catch {
     /* fallback to utf-8 */
@@ -251,8 +249,9 @@ function clipLine(line, max = 500) {
   return line.length > max ? line.slice(0, max) + '…' : line;
 }
 
-const RESTRICT_SCAN_ERROR =
-  '已开启「禁止全盘扫描」：不允许直接对磁盘根目录、用户主目录或系统目录执行递归搜索。请先用 listDirectory 查看目录结构，定位到具体项目或小范围子目录后再搜索。';
+function getRestrictScanError() {
+  return _t('main.service.search.noFullDisk');
+}
 
 function runLocalSearch(dirPath, pattern, options = {}) {
   const {
@@ -269,10 +268,10 @@ function runLocalSearch(dirPath, pattern, options = {}) {
   } = options;
 
   if (!dirPath || typeof dirPath !== 'string') {
-    return { ok: false, error: 'directory 参数必须是非空字符串' };
+    return { ok: false, error: _t('main.service.search.dirRequired') };
   }
   if (restrictDiskScan && isBroadScanTarget(dirPath)) {
-    return { ok: false, blocked: true, error: RESTRICT_SCAN_ERROR };
+    return { ok: false, blocked: true, error: getRestrictScanError() };
   }
 
   let searchRegex;
@@ -358,10 +357,10 @@ function runLocalSearch(dirPath, pattern, options = {}) {
 
 function runSearchInFiles(paths, pattern, options = {}) {
   if (!Array.isArray(paths) || paths.length === 0) {
-    return { ok: false, error: 'paths 参数必须是非空数组' };
+    return { ok: false, error: _t('main.service.search.pathsRequired') };
   }
   if (!pattern || typeof pattern !== 'string') {
-    return { ok: false, error: 'pattern 参数必须是非空字符串' };
+    return { ok: false, error: _t('main.service.search.patternRequired') };
   }
 
   const {
@@ -383,7 +382,7 @@ function runSearchInFiles(paths, pattern, options = {}) {
   if (restrictDiskScan) {
     for (const p of paths) {
       if (typeof p === 'string' && isBroadScanTarget(p)) {
-        return { ok: false, blocked: true, error: RESTRICT_SCAN_ERROR };
+        return { ok: false, blocked: true, error: getRestrictScanError() };
       }
     }
   }
@@ -592,11 +591,14 @@ function runSearchInFiles(paths, pattern, options = {}) {
     }
   }
 
-  const skippedNote = filesSkippedLarge > 0 ? `，跳过 ${filesSkippedLarge} 个超大文件` : '';
+  const skippedNote =
+    filesSkippedLarge > 0
+      ? _t('main.service.search.skippedLarge', { count: filesSkippedLarge })
+      : '';
   const truncNote = truncated
     ? stopReason === 'timeout'
-      ? '（已超时截断，请缩小搜索目录）'
-      : '（已截断）'
+      ? _t('main.service.search.truncTimeout')
+      : _t('main.service.search.trunc')
     : '';
   return {
     ok: true,
@@ -606,7 +608,13 @@ function runSearchInFiles(paths, pattern, options = {}) {
     filesWithMatches,
     truncated,
     ...(stopReason ? { stopReason } : {}),
-    message: `找到 ${totalMatches} 处匹配（${filesWithMatches} 个文件，扫描 ${filesScanned} 个文件${skippedNote}）${truncNote}`,
+    message: _t('main.service.search.summary', {
+      matches: totalMatches,
+      files: filesWithMatches,
+      scanned: filesScanned,
+      skipped: skippedNote,
+      trunc: truncNote,
+    }),
   };
 }
 
@@ -640,8 +648,14 @@ if (require.main === module) startWorker();
 module.exports = {
   startWorker,
   isBroadScanPath,
+  isBroadScanTarget,
+  globToRegex,
+  clipLine,
   runLocalSearch,
   runSearchInFiles,
   DEFAULT_IGNORED_DIRS,
-  RESTRICT_SCAN_ERROR,
+  BINARY_EXTS,
+  get RESTRICT_SCAN_ERROR() {
+    return getRestrictScanError();
+  },
 };

@@ -69,17 +69,17 @@
         const apiUrl = document.getElementById('setting-llm-external-vision-url')?.value?.trim();
         const apiKey = document.getElementById('setting-llm-external-vision-key')?.value?.trim();
         const status = document.getElementById('ev-model-status');
-        if (!apiUrl) { if (status) status.textContent = '请先填写 API URL'; return; }
-        if (status) status.textContent = '获取模型列表中…';
+        if (!apiUrl) { if (status) status.textContent = t('js.27llmbasichandlers.fc295681'); return; }
+        if (status) status.textContent = t('js.27llmbasichandlers.d97fdc28');
         try {
           const res = await window.api.llmFetchModels('openai-compat', apiUrl, apiKey);
           if (!res || !res.ok || !Array.isArray(res.models)) {
-            if (status) status.textContent = '获取失败：' + (res?.error || '未知错误');
+            if (status) status.textContent = t('js.27llmbasichandlers.5622cc38') + (res?.error || t('ui.tui.unknownError'));
             return;
           }
           const allModels = res.models.map(m => typeof m === 'string' ? m : (m.id || m.name || '')).filter(Boolean);
           if (modelSelect) {
-            modelSelect.innerHTML = '<option value="">-- 选择模型 --</option>'
+            modelSelect.innerHTML = t('js.27llmbasichandlers.4c9b11ca')
               + allModels.map(m => `<option value="${m}">${m}</option>`).join('');
             modelSelect.style.display = '';
             modelSelect.onchange = () => {
@@ -90,9 +90,9 @@
               }
             };
           }
-          if (status) status.textContent = `发现 ${allModels.length} 个模型`;
+          if (status) status.textContent = t('js.27llmbasichandlers.e8047343', { p0: allModels.length });
         } catch (e) {
-          if (status) status.textContent = '获取失败: ' + e.message;
+          if (status) status.textContent = t('js.27llmbasichandlers.2d659fe6') + e.message;
         }
       });
     }

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
+const { t: __i18nT } = require('../shared/i18n.cjs');
 
 // Pure-Node V3 Wallet suite covering all 9 wallet sub-tabs and write-only FormDialogs
 // verified against src/main/services/wallet/index.js and its sub-modules.
@@ -8,15 +9,15 @@
 const safeStr = (v, max = 200) => String(v ?? '').slice(0, max);
 
 const WALLET_TABS = [
-  { id: 'accounts', label: '账户与急停' },
-  { id: 'assets', label: '资产与授权' },
-  { id: 'tx', label: '转账与意图' },
-  { id: 'policy', label: '策略与周期' },
-  { id: 'portfolios', label: '组合与监控' },
-  { id: 'scopes', label: 'Agent 作用域' },
-  { id: 'networks', label: '网络' },
-  { id: 'dapps', label: 'dApp 与浏览器' },
-  { id: 'sign', label: '签名消息' },
+  { id: 'accounts', label: __i18nT("v3.bridge.56822687") },
+  { id: 'assets', label: __i18nT("v3.bridge.785d1c38") },
+  { id: 'tx', label: __i18nT("v3.bridge.021e08bd") },
+  { id: 'policy', label: __i18nT("v3.bridge.f4375090") },
+  { id: 'portfolios', label: __i18nT("v3.bridge.13fa80de") },
+  { id: 'scopes', label: __i18nT("v3.bridge.9325ecc5") },
+  { id: 'networks', label: __i18nT("v3.cat.network") },
+  { id: 'dapps', label: __i18nT("v3.bridge.a4b6ad94") },
+  { id: 'sign', label: __i18nT("v3.bridge.746210d2") },
 ];
 
 const btn = (label, action, target = '', opts = {}) => ({
@@ -36,7 +37,7 @@ async function walletSection(call, tab = 'accounts') {
   const active = WALLET_TABS.some((t) => t.id === tab) ? tab : 'accounts';
   const base = {
     category: 'wallet',
-    title: '加密钱包与签名管理',
+    title: __i18nT("v3.bridge.e9eda212"),
     tabs: WALLET_TABS,
     active_tab: active,
     status: '',
@@ -59,29 +60,29 @@ async function walletSection(call, tab = 'accounts') {
         const halted = !!halt?.halted;
         return {
           ...base,
-          status: halted ? '紧急急停已激活：所有签名已被阻断' : '钱包服务正常',
+          status: halted ? __i18nT("v3.bridge.e4179fba") : __i18nT("v3.bridge.5eb58a71"),
           kpis: [
-            { label: '钱包总数', value: String(wallets.length) },
-            { label: '已解锁', value: String(unlockedCount), tone: unlockedCount > 0 ? 'green' : '' },
-            { label: '急停状态', value: halted ? '已急停' : '正常', tone: halted ? 'danger' : 'green' },
+            { label: __i18nT("v3.bridge.97bad9e6"), value: String(wallets.length) },
+            { label: __i18nT("v3.bridge.59c3eda1"), value: String(unlockedCount), tone: unlockedCount > 0 ? 'green' : '' },
+            { label: __i18nT("v3.bridge.ac144b1b"), value: halted ? __i18nT("v3.bridge.9cbf1f64") : __i18nT("v3.bridge.f78d037a"), tone: halted ? 'danger' : 'green' },
           ],
           toolbar: [
-            btn('新建钱包', 'wallet-create', '', { primary: true }),
-            btn('导入私钥/助记词', 'wallet-import', ''),
-            btn('添加观察地址', 'wallet-watch', ''),
-            btn(halted ? '解除急停' : '紧急急停', halted ? 'wallet-halt-reset' : 'wallet-halt', '', { danger: !halted }),
+            btn(__i18nT("v3.bridge.0822bc43"), 'wallet-create', '', { primary: true }),
+            btn(__i18nT("v3.bridge.fb27003d"), 'wallet-import', ''),
+            btn(__i18nT("v3.bridge.867ce937"), 'wallet-watch', ''),
+            btn(halted ? __i18nT("v3.bridge.f3c53bed") : __i18nT("v3.bridge.0b49f798"), halted ? 'wallet-halt-reset' : 'wallet-halt', '', { danger: !halted }),
           ],
           rows: wallets.map((w) => ({
             id: safeStr(w.id),
             label: safeStr(w.name || w.label || w.id),
-            detail: `${safeStr(w.chain || 'evm')} · ${maskAddr(w.address)} · ${w.watchOnly ? '观察' : w.unlocked ? '已解锁' : '已锁定'}`,
-            badge: w.unlocked ? '已解锁' : '已锁定',
+            detail: `${safeStr(w.chain || 'evm')} · ${maskAddr(w.address)} · ${w.watchOnly ? __i18nT("v3.bridge.e3d8a56f") : w.unlocked ? __i18nT("v3.bridge.59c3eda1") : __i18nT("v3.bridge.3cc7a5af")}`,
+            badge: w.unlocked ? __i18nT("v3.bridge.59c3eda1") : __i18nT("v3.bridge.3cc7a5af"),
             tone: w.unlocked ? 'green' : '',
             actions: w.watchOnly
-              ? [btn('删除', 'wallet-watch-remove', w.id, { danger: true })]
+              ? [btn(__i18nT("ui.mcp.remove"), 'wallet-watch-remove', w.id, { danger: true })]
               : [
-                  btn(w.unlocked ? '锁定' : '解锁', w.unlocked ? 'wallet-lock' : 'wallet-unlock', w.id),
-                  btn('改密', 'wallet-password', w.id),
+                  btn(w.unlocked ? __i18nT("cad.layer.locked") : __i18nT("v3.bridge.eb7cf7b7"), w.unlocked ? 'wallet-lock' : 'wallet-unlock', w.id),
+                  btn(__i18nT("v3.bridge.bb974d30"), 'wallet-password', w.id),
                 ],
           })),
         };
@@ -92,13 +93,13 @@ async function walletSection(call, tab = 'accounts') {
         return {
           ...base,
           toolbar: [
-            btn('发现资产', 'wallet-discover-assets', '', { primary: true }),
-            btn('查询授权', 'wallet-allowances', ''),
+            btn(__i18nT("v3.bridge.22e94ff9"), 'wallet-discover-assets', '', { primary: true }),
+            btn(__i18nT("panel.walletAllowance.allowanceRead"), 'wallet-allowances', ''),
           ],
           rows: assets.map((a, i) => ({
             id: safeStr(a.id || a.symbol || i),
             label: `${safeStr(a.symbol || a.name)} (${safeStr(a.chain || '')})`,
-            detail: `余额: ${safeStr(a.balance ?? '0')}`,
+            detail: __i18nT("v3.bridgeFmt.de7c2ee8", { p0: safeStr(a.balance ?? '0') }),
           })),
         };
       }
@@ -107,15 +108,15 @@ async function walletSection(call, tab = 'accounts') {
         const list = Array.isArray(hist?.items) ? hist.items : Array.isArray(hist?.intents) ? hist.intents : Array.isArray(hist) ? hist : [];
         return {
           ...base,
-          toolbar: [btn('准备转账', 'wallet-tx-prepare', '', { primary: true })],
+          toolbar: [btn(__i18nT("v3.bridge.06091f4a"), 'wallet-tx-prepare', '', { primary: true })],
           rows: list.slice(0, 30).map((it) => ({
             id: safeStr(it.id || it.hash),
             label: `${safeStr(it.kind || 'tx')} · ${maskAddr(it.to || it.summary || '')}`,
             detail: `${safeStr(it.value || it.amount || '')} · ${safeStr(it.status || '')}`,
             badge: safeStr(it.status || ''),
             actions: it.status === 'pending' ? [
-              btn('批准', 'wallet-intent-approve', it.id, { primary: true }),
-              btn('拒绝', 'wallet-intent-deny', it.id, { danger: true }),
+              btn(__i18nT("v3.bridge.62e26d21"), 'wallet-intent-approve', it.id, { primary: true }),
+              btn(__i18nT("ui.tui.deny"), 'wallet-intent-deny', it.id, { danger: true }),
             ] : [],
           })),
         };
@@ -128,16 +129,16 @@ async function walletSection(call, tab = 'accounts') {
         const list = Array.isArray(periods?.items) ? periods.items : Array.isArray(periods) ? periods : [];
         return {
           ...base,
-          toolbar: [btn('撤销当前策略', 'wallet-policy-revoke', '', { danger: true })],
+          toolbar: [btn(__i18nT("v3.bridge.9ff89c77"), 'wallet-policy-revoke', '', { danger: true })],
           kpis: [
-            { label: '已用额度', value: safeStr(usage?.spent ?? usage?.total ?? '0') },
-            { label: '单笔上限', value: safeStr(usage?.perTxLimit ?? '—') },
-            { label: '周期上限', value: safeStr(usage?.periodLimit ?? '—') },
+            { label: __i18nT("v3.bridge.c5d7bd13"), value: safeStr(usage?.spent ?? usage?.total ?? '0') },
+            { label: __i18nT("v3.ui.9f365c36"), value: safeStr(usage?.perTxLimit ?? '—') },
+            { label: __i18nT("v3.bridge.7569e6c5"), value: safeStr(usage?.periodLimit ?? '—') },
           ],
           rows: list.slice(0, 20).map((p, i) => ({
             id: safeStr(p.id || i),
-            label: safeStr(p.period || p.label || `周期 ${i + 1}`),
-            detail: `消耗: ${safeStr(p.spent ?? p.total ?? 0)}`,
+            label: safeStr(p.period || p.label || __i18nT("v3.bridgeFmt.2156cd90", { p0: i + 1 })),
+            detail: __i18nT("v3.bridgeFmt.d924fe99", { p0: safeStr(p.spent ?? p.total ?? 0) }),
           })),
         };
       }
@@ -146,11 +147,11 @@ async function walletSection(call, tab = 'accounts') {
         const list = Array.isArray(res?.portfolios) ? res.portfolios : Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : [];
         return {
           ...base,
-          toolbar: [btn('刷新组合', 'refresh', '')],
+          toolbar: [btn(__i18nT("v3.bridge.98ac7915"), 'refresh', '')],
           rows: list.map((p) => ({
             id: safeStr(p.id),
             label: safeStr(p.name || p.id),
-            detail: `${(p.wallets || []).length} 个钱包 · ${safeStr(p.status || '')}`,
+            detail: __i18nT("v3.bridgeFmt.9b13d0a0", { p0: (p.wallets || []).length, p1: safeStr(p.status || '') }),
           })),
         };
       }
@@ -163,7 +164,7 @@ async function walletSection(call, tab = 'accounts') {
             id: safeStr(sc.id),
             label: safeStr(sc.name || sc.agent || sc.id),
             detail: safeStr(sc.summary || (sc.chains || []).join(', ')),
-            actions: [btn('暂停', 'wallet-scope-pause', sc.id, { danger: true })],
+            actions: [btn(__i18nT("v3.bridge.130448bc"), 'wallet-scope-pause', sc.id, { danger: true })],
           })),
         };
       }
@@ -176,8 +177,8 @@ async function walletSection(call, tab = 'accounts') {
             id: safeStr(n.id || n.chainId),
             label: safeStr(n.name || n.id),
             detail: `Chain ID ${safeStr(n.chainId)} · ${safeStr(n.rpcUrl || '')}`,
-            badge: n.enabled === false ? '停用' : '启用',
-            actions: [btn('探测', 'wallet-network-probe', n.id || n.chainId)],
+            badge: n.enabled === false ? __i18nT("v3.bridge.d989e551") : __i18nT("v3.bridge.d4e9ca3d"),
+            actions: [btn(__i18nT("v3.bridge.b5ef40a2"), 'wallet-network-probe', n.id || n.chainId)],
           })),
         };
       }
@@ -189,13 +190,13 @@ async function walletSection(call, tab = 'accounts') {
         const list = Array.isArray(apps?.apps) ? apps.apps : Array.isArray(apps?.items) ? apps.items : Array.isArray(apps) ? apps : [];
         return {
           ...base,
-          status: `浏览器连接器: ${br?.running ? '运行中' : '已停止'}`,
-          toolbar: [btn(br?.running ? '停止连接器' : '启动连接器', br?.running ? 'wallet-browser-stop' : 'wallet-browser-start', '', { primary: !br?.running })],
+          status: __i18nT("v3.bridgeFmt.938cca63", { p0: br?.running ? __i18nT("v3.bridge.running") : __i18nT("v3.bridge.stopped") }),
+          toolbar: [btn(br?.running ? __i18nT("v3.bridge.88bd2441") : __i18nT("v3.bridge.adb7042d"), br?.running ? 'wallet-browser-stop' : 'wallet-browser-start', '', { primary: !br?.running })],
           rows: list.map((d) => ({
             id: safeStr(d.origin || d.id),
             label: safeStr(d.name || d.origin || d.id),
             detail: safeStr(d.origin || ''),
-            actions: [btn('撤销授权', 'wallet-app-revoke', d.origin || d.id, { danger: true })],
+            actions: [btn(__i18nT("v3.ui.b31883bd"), 'wallet-app-revoke', d.origin || d.id, { danger: true })],
           })),
         };
       }
@@ -206,12 +207,12 @@ async function walletSection(call, tab = 'accounts') {
           ...base,
           rows: list.slice(0, 20).map((s, i) => ({
             id: safeStr(s.id || i),
-            label: safeStr(s.wallet || s.origin || '待签消息'),
+            label: safeStr(s.wallet || s.origin || __i18nT("v3.bridge.a3cd2668")),
             detail: safeStr(s.preview || s.ts || ''),
             badge: safeStr(s.status || ''),
             actions: s.status === 'pending' ? [
-              btn('批准', 'wallet-msg-approve', s.id, { primary: true }),
-              btn('拒绝', 'wallet-msg-deny', s.id, { danger: true }),
+              btn(__i18nT("v3.bridge.62e26d21"), 'wallet-msg-approve', s.id, { primary: true }),
+              btn(__i18nT("ui.tui.deny"), 'wallet-msg-deny', s.id, { danger: true }),
             ] : [],
           })),
         };
@@ -230,35 +231,35 @@ function walletForm(action, target = '') {
       return {
         category: 'wallet',
         action,
-        title: '新建加密钱包',
-        submit_label: '创建',
+        title: __i18nT("v3.bridge.40754f87"),
+        submit_label: __i18nT("ui.vmFiles.create"),
         fields: [
-          { name: 'name', label: '钱包名称', kind: 'text', required: true, placeholder: '主钱包' },
-          { name: 'chain', label: '链类型', kind: 'select', value: 'evm', options: [{ value: 'evm', label: 'EVM (ETH/Base)' }, { value: 'solana', label: 'Solana' }] },
-          { name: 'password', label: '加密密码', kind: 'password', required: true, secret: true },
+          { name: 'name', label: __i18nT("v3.bridge.00c46e02"), kind: 'text', required: true, placeholder: __i18nT("v3.bridge.9a0017f7") },
+          { name: 'chain', label: __i18nT("v3.bridge.9a768762"), kind: 'select', value: 'evm', options: [{ value: 'evm', label: 'EVM (ETH/Base)' }, { value: 'solana', label: 'Solana' }] },
+          { name: 'password', label: __i18nT("v3.bridge.da6ffbf4"), kind: 'password', required: true, secret: true },
         ],
       };
     case 'wallet-import':
       return {
         category: 'wallet',
         action,
-        title: '导入钱包',
-        submit_label: '导入',
+        title: __i18nT("v3.bridge.d6ae891b"),
+        submit_label: __i18nT("cad.imported"),
         fields: [
-          { name: 'name', label: '名称', kind: 'text', required: true },
-          { name: 'secret', label: '私钥或助记词', kind: 'password', required: true, secret: true },
-          { name: 'password', label: '加密密码', kind: 'password', required: true, secret: true },
+          { name: 'name', label: __i18nT("ui.entropy.name"), kind: 'text', required: true },
+          { name: 'secret', label: __i18nT("v3.bridge.d787437d"), kind: 'password', required: true, secret: true },
+          { name: 'password', label: __i18nT("v3.bridge.da6ffbf4"), kind: 'password', required: true, secret: true },
         ],
       };
     case 'wallet-watch':
       return {
         category: 'wallet',
         action,
-        title: '添加观察地址',
-        submit_label: '添加',
+        title: __i18nT("v3.bridge.867ce937"),
+        submit_label: __i18nT("v3.bridge.94191ce2"),
         fields: [
-          { name: 'name', label: '备注名称', kind: 'text', required: true },
-          { name: 'address', label: '钱包地址', kind: 'text', required: true },
+          { name: 'name', label: __i18nT("v3.bridge.90f8a65c"), kind: 'text', required: true },
+          { name: 'address', label: __i18nT("panel.walletAssets.walletAddress"), kind: 'text', required: true },
         ],
       };
     case 'wallet-unlock':
@@ -266,45 +267,45 @@ function walletForm(action, target = '') {
         category: 'wallet',
         action,
         target,
-        title: '解锁钱包',
-        submit_label: '解锁',
-        fields: [{ name: 'password', label: '钱包密码', kind: 'password', required: true, secret: true }],
+        title: __i18nT("v3.bridge.3f391b01"),
+        submit_label: __i18nT("v3.bridge.eb7cf7b7"),
+        fields: [{ name: 'password', label: __i18nT("v3.bridge.bbc0278f"), kind: 'password', required: true, secret: true }],
       };
     case 'wallet-password':
       return {
         category: 'wallet',
         action,
         target,
-        title: '修改钱包密码',
-        submit_label: '保存',
+        title: __i18nT("v3.bridge.93b5d097"),
+        submit_label: __i18nT("ui.modal.save"),
         fields: [
-          { name: 'oldPassword', label: '原密码', kind: 'password', required: true, secret: true },
-          { name: 'newPassword', label: '新密码', kind: 'password', required: true, secret: true },
+          { name: 'oldPassword', label: __i18nT("v3.bridge.2bd80322"), kind: 'password', required: true, secret: true },
+          { name: 'newPassword', label: __i18nT("v3.bridge.d22c9c00"), kind: 'password', required: true, secret: true },
         ],
       };
     case 'wallet-halt-reset':
       return {
         category: 'wallet',
         action,
-        title: '解除紧急急停',
+        title: __i18nT("v3.bridge.b0fd4996"),
         danger: true,
-        submit_label: '确认解除',
+        submit_label: __i18nT("v3.bridge.5213088e"),
         fields: [
-          { name: 'info', label: '', kind: 'info', value: '请输入 RESET LIVE 以确认恢复实盘签名能力。' },
-          { name: 'confirm', label: '确认短语', kind: 'text', required: true, placeholder: 'RESET LIVE' },
+          { name: 'info', label: '', kind: 'info', value: __i18nT("v3.bridge.e36fb59b") },
+          { name: 'confirm', label: __i18nT("v3.bridge.8c3afd3c"), kind: 'text', required: true, placeholder: 'RESET LIVE' },
         ],
       };
     case 'wallet-tx-prepare':
       return {
         category: 'wallet',
         action,
-        title: '准备转账交易',
-        submit_label: '生成交易意图',
+        title: __i18nT("v3.bridge.c919b8e3"),
+        submit_label: __i18nT("v3.bridge.62622410"),
         fields: [
-          { name: 'walletId', label: '源钱包 ID', kind: 'text', required: true },
-          { name: 'to', label: '目标地址', kind: 'text', required: true },
-          { name: 'amount', label: '金额', kind: 'text', required: true },
-          { name: 'asset', label: '资产符号', kind: 'text', value: 'ETH' },
+          { name: 'walletId', label: __i18nT("v3.bridge.b95663db"), kind: 'text', required: true },
+          { name: 'to', label: __i18nT("v3.bridge.a339fefd"), kind: 'text', required: true },
+          { name: 'amount', label: __i18nT("v3.bridge.34943c40"), kind: 'text', required: true },
+          { name: 'asset', label: __i18nT("v3.bridge.21266bd5"), kind: 'text', value: 'ETH' },
         ],
       };
     default:
@@ -345,12 +346,12 @@ async function handleWalletAction(call, action, target, values = null) {
     case 'wallet-password':
       return call('wallet:request', 'password.change', { id: target, oldPassword: values.oldPassword, newPassword: values.newPassword });
     case 'wallet-halt-reset':
-      if (values.confirm !== 'RESET LIVE') throw Error('请输入精确的 RESET LIVE');
+      if (values.confirm !== 'RESET LIVE') throw Error(__i18nT("v3.bridge.146d1fad"));
       return call('wallet:request', 'emergency.reset', { confirm: values.confirm });
     case 'wallet-tx-prepare':
       return call('wallet:request', 'transaction.prepare', { walletId: values.walletId, to: values.to, amount: values.amount, asset: values.asset });
     default:
-      throw Error(`不支持的钱包操作: ${action}`);
+      throw Error(__i18nT("v3.bridgeFmt.059aeb6d", { p0: action }));
   }
 }
 

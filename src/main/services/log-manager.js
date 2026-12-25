@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -32,7 +33,7 @@ function createLogManager({
         });
         if (nextConfig.dir) {
           if (!path.isAbsolute(nextConfig.dir)) {
-            throw new Error('日志目录必须是绝对路径');
+            throw new Error(_t('main.service.log.mustBeAbs'));
           }
           fs.mkdirSync(nextConfig.dir, { recursive: true });
         }
@@ -86,14 +87,14 @@ function createLogManager({
       case 'openDir': {
         const dir = appLog.getLogDir();
         if (!dir || typeof openPath !== 'function') {
-          return { ok: false, error: '当前环境不支持打开本地目录' };
+          return { ok: false, error: _t('main.service.log.noOpenDir') };
         }
         await openPath(dir);
         return { ok: true, dir };
       }
       case 'chooseDir': {
         if (typeof chooseDirectory !== 'function') {
-          return { ok: false, error: '当前环境不支持原生目录选择，请手动输入目录路径' };
+          return { ok: false, error: _t('main.service.log.noNativePicker') };
         }
         const picked = await chooseDirectory({ defaultPath: appLog.getLogDir() });
         if (!picked || picked.canceled || !picked.path) return { ok: true, canceled: true };

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 
 module.exports = function registerNetworkIpc({ ipcMain, path, fs, getVmService }) {
   // ---- IPC: Network Tools ----
@@ -8,7 +9,7 @@ module.exports = function registerNetworkIpc({ ipcMain, path, fs, getVmService }
     try {
       const { URL } = require('url');
       const url = String(opts.url || '').trim();
-      if (!url) return { ok: false, error: '缺少url' };
+      if (!url) return { ok: false, error: _t('main.ipc.net.missingUrl') };
       const method = (opts.method || 'GET').toUpperCase();
       const headers = opts.headers || {};
       const timeout = Number(opts.timeout) || 30000;
@@ -47,7 +48,7 @@ module.exports = function registerNetworkIpc({ ipcMain, path, fs, getVmService }
   ipcMain.handle('net:httpFormPost', async (_, opts) => {
     try {
       const url = String(opts.url || '').trim();
-      if (!url) return { ok: false, error: '缺少url' };
+      if (!url) return { ok: false, error: _t('main.ipc.net.missingUrl') };
       const fields = opts.fields || {};
       const files = opts.files || [];
       const extraHeaders = opts.headers || {};
@@ -204,7 +205,7 @@ module.exports = function registerNetworkIpc({ ipcMain, path, fs, getVmService }
           result = Buffer.from(input, 'base64').toString('utf8');
           break;
         default:
-          return { ok: false, error: `未知操作: ${operation}` };
+          return { ok: false, error: _t('main.ipc.net.unknownOp', { op: operation }) };
       }
       return { ok: true, operation, input, result };
     } catch (e) {
@@ -228,7 +229,7 @@ module.exports = function registerNetworkIpc({ ipcMain, path, fs, getVmService }
           () => {
             const cert = sock.getPeerCertificate(true);
             sock.destroy();
-            if (!cert || !cert.subject) return resolve({ ok: false, error: '无法获取证书' });
+            if (!cert || !cert.subject) return resolve({ ok: false, error: _t('main.ipc.net.certUnavailable') });
             resolve({
               ok: true,
               hostname,
@@ -252,7 +253,7 @@ module.exports = function registerNetworkIpc({ ipcMain, path, fs, getVmService }
         });
         sock.setTimeout(10000, () => {
           sock.destroy();
-          resolve({ ok: false, error: '连接超时' });
+          resolve({ ok: false, error: _t('main.ipc.net.connectTimeout') });
         });
       });
     } catch (e) {
@@ -305,8 +306,8 @@ module.exports = function registerNetworkIpc({ ipcMain, path, fs, getVmService }
           if (!isNaN(p) && p > 0 && p <= 65535) ports.push(p);
         }
       }
-      if (ports.length === 0) return { ok: false, error: '无效端口范围' };
-      if (ports.length > 1024) return { ok: false, error: '端口范围过大(最大1024个)' };
+      if (ports.length === 0) return { ok: false, error: _t('main.ipc.net.invalidPortRange') };
+      if (ports.length > 1024) return { ok: false, error: _t('main.ipc.net.portRangeTooLarge') };
       const scanPort = (p) =>
         new Promise((resolve) => {
           const sock = new net.Socket();

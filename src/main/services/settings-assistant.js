@@ -90,6 +90,7 @@ const FIELDS = [
     'Agent loop limit (0 = unlimited)',
     [0, Number.MAX_SAFE_INTEGER],
   ],
+  ['agent.toolCallStrategy', 'context', 'setting-agent-tool-strategy', 'Tool call strategy', ['balanced', 'parallel', 'sequential']],
   [
     'agent.restrictDiskScan',
     'context',
@@ -105,6 +106,10 @@ const FIELDS = [
     'Automatic compaction',
     'boolean',
   ],
+  ['contextCompaction.semanticSummary', 'context', 'setting-context-semantic', 'Semantic summaries', 'boolean'],
+  ['contextCompaction.pruneToolResults', 'context', 'setting-context-prune', 'Shorten old tool results', 'boolean'],
+  ['contextCompaction.decisionPruning', 'context', 'setting-context-decision', 'Let System One prune old results', 'boolean'],
+  ['contextCompaction.truncateOnOverflow', 'context', 'setting-context-truncate', 'Truncate on overflow', 'boolean'],
   [
     'contextCompaction.thresholdRatio',
     'context',
@@ -126,6 +131,7 @@ const FIELDS = [
     'Summary retries',
     [0, 5],
   ],
+  ['contextCompaction.limitSummaryTokens', 'context', 'setting-context-limit', 'Limit summary output', 'boolean'],
   [
     'contextCompaction.summarizeMaxTokens',
     'context',

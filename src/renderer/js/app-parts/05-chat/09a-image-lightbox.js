@@ -100,7 +100,7 @@
     const title = document.getElementById('image-preview-title');
     imagePreviewState.src = src;
     imagePreviewState.path = opts.path || localPathFromUrl(src) || '';
-    const preview = t('ui.image.preview', '图片预览');
+    const preview = t('ui.image.preview');
     if (img) { img.src = src; img.alt = preview; }
     if (title) {
       const name = imagePreviewState.path ? imagePreviewState.path.split(/[\\/]/).pop() : '';

@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 const TokenPolicy = require('../../shared/token-policy');
+const { lookupMetadata } = require('../services/model-catalog');
 const { providerFailure } = require('../services/provider-failure');
 
 const { guardToolOutputs } = require('../../shared/tool-output-safety');
@@ -155,8 +157,8 @@ module.exports = function registerLlmIpc({
     if (!check.exceeded || check.action === 'warn') return null;
     const error =
       check.kind === 'tokens'
-        ? `每日 Token 用量已达上限（${check.cost} / ${check.limit}）。可在「消费与用量上限」中调整；下一预算日恢复。`
-        : `预算超限（${check.period}周期已用 $${check.cost.toFixed(4)} / $${check.limit.toFixed(2)}），已停止接受新请求`;
+        ? _t('main.ipc.llm.dailyTokenLimit', { cost: check.cost, limit: check.limit })
+        : _t('main.ipc.llm.budgetExceeded', { period: check.period, cost: check.cost.toFixed(4), limit: check.limit.toFixed(2) });
     return { ok: false, code: 'usage_limit_exceeded', error, limit: check };
   }
   // ---- 模型能力/元数据缓存 + 变体解析（Anthropic /v1/models + models.dev） ----
@@ -183,30 +185,28 @@ module.exports = function registerLlmIpc({
       modelsDevPending = null;
     }
   }
+  function applyCatalog({ catalog, pricing, fetchedAt }) {
+    require('../services/model-pricing').install(pricing, fetchedAt);
+    require('../opencode-models').updateOpenCodeCatalog(catalog);
+    modelsDevCache.fetchedAt = fetchedAt;
+    modelsDevCache.data = catalog;
+  }
+
+  function loadCachedCatalog() {
+    const index = require('../services/model-index');
+    const file = modelsDevCacheFile();
+    const existing = index.open(fs, file);
+    if (existing) return applyCatalog(existing);
+    const cached = loadJSON(file, null);
+    if (cached?.data && cached.fetchedAt)
+      applyCatalog(index.build(fs, file, cached.data, cached.fetchedAt));
+  }
+
   async function loadModelsDevData(force = false) {
-    if (!force && modelsDevCache.data && Date.now() - modelsDevCache.fetchedAt < MODELS_DEV_TTL) {
-      return modelsDevCache.data;
-    }
     if (!force) {
-      const cached = loadJSON(modelsDevCacheFile(), null);
-      if (cached?.data && cached.fetchedAt) {
-        modelsDevCache.data = cached.data;
-        modelsDevCache.fetchedAt = cached.fetchedAt;
-        require('../services/model-pricing').update(cached.data, cached.fetchedAt);
-        require('../opencode-models').updateOpenCodeCatalog(cached.data);
-      }
-      if (
-        cached &&
-        cached.fetchedAt &&
-        cached.data &&
-        Date.now() - cached.fetchedAt < MODELS_DEV_TTL
-      ) {
-        modelsDevCache.data = cached.data;
-        require('../services/model-pricing').update(cached.data, cached.fetchedAt);
-        modelsDevCache.fetchedAt = cached.fetchedAt;
-        require('../opencode-models').updateOpenCodeCatalog(cached.data);
-        return cached.data;
-      }
+      if (!modelsDevCache.data) loadCachedCatalog();
+      if (modelsDevCache.data && Date.now() - modelsDevCache.fetchedAt < MODELS_DEV_TTL)
+        return modelsDevCache.data;
     }
     try {
       const resp = await fetch('https://models.dev/api.json', {
@@ -215,49 +215,11 @@ module.exports = function registerLlmIpc({
       });
       if (!resp.ok) return modelsDevCache.data || null;
       const data = await resp.json();
-      modelsDevCache.data = data;
-      require('../services/model-pricing').update(data);
-      modelsDevCache.fetchedAt = Date.now();
-      require('../opencode-models').updateOpenCodeCatalog(data);
-      try {
-        fs.writeFileSync(
-          modelsDevCacheFile(),
-          JSON.stringify({ fetchedAt: modelsDevCache.fetchedAt, data }),
-          'utf8',
-        );
-      } catch {
-        /* ignore */
-      }
-      return data;
+      applyCatalog(require('../services/model-index').build(fs, modelsDevCacheFile(), data, Date.now(), true));
+      return modelsDevCache.data;
     } catch {
       return modelsDevCache.data || null;
     }
-  }
-
-  function lookupModelsDevModel(data, modelId, provider) {
-    if (!data || typeof data !== 'object') return null;
-    const wanted = String(modelId || '').toLowerCase();
-    if (!wanted) return null;
-    if (provider === 'opencode-zen' || provider === 'opencode-go') {
-      const key = provider === 'opencode-go' ? 'opencode-go' : 'opencode';
-      return data[key]?.models?.[wanted]
-        ? { providerKey: key, model: data[key].models[wanted] }
-        : null;
-    }
-    const providerKeys =
-      provider === 'opencode-go' ? ['opencode-go', 'opencode'] : ['opencode', 'opencode-go'];
-    for (const pk of providerKeys) {
-      const prov = data[pk];
-      const models = prov && (prov.models || null);
-      if (!models || typeof models !== 'object') continue;
-      if (models[wanted]) return { providerKey: pk, model: models[wanted] };
-    }
-    for (const [pk, prov] of Object.entries(data)) {
-      const models = prov && prov.models;
-      if (!models || typeof models !== 'object') continue;
-      if (models[wanted]) return { providerKey: pk, model: models[wanted] };
-    }
-    return null;
   }
 
   function normalizeAnthropicThinkingCapability(raw) {
@@ -315,18 +277,7 @@ module.exports = function registerLlmIpc({
           new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
         ]);
       }
-      const entry = lookupModelsDevModel(dev, model, provider);
-      if (entry) {
-        const m = entry.model || {};
-        out.metadata = {
-          reasoning: m.reasoning,
-          reasoningOptions: m.reasoning_options || m.reasoningOptions || null,
-          contextLength:
-            (m.limit && (m.limit.context || m.limit.input)) || m.context_length || null,
-          maxOutput: (m.limit && m.limit.output) || null,
-          source: `models.dev:${entry.providerKey}`,
-        };
-      }
+      out.metadata = lookupMetadata(dev, model, provider);
     } catch {
       /* ignore */
     }
@@ -474,9 +425,9 @@ module.exports = function registerLlmIpc({
       if (!ev || !ev.apiUrl || !ev.model)
         return {
           ok: false,
-          error: '外置视觉未配置（需要在 LLM 设置中填写 API URL 和模型名）',
+          error: _t('main.ipc.llm.extVisionNotConfigured'),
         };
-      if (!dataUrl || typeof dataUrl !== 'string') return { ok: false, error: '缺少图片数据' };
+      if (!dataUrl || typeof dataUrl !== 'string') return { ok: false, error: _t('main.ipc.llm.missingImageData') };
       const userText =
         typeof prompt === 'string' && prompt.trim()
           ? prompt.trim()
@@ -589,7 +540,8 @@ module.exports = function registerLlmIpc({
 
   ipcMain.handle('llm:chat', async (event, messages, options = {}) => {
     try {
-      ({ messages, options } = await augmentRequest(messages, options));
+      const review = options.purpose === 'approval-review';
+      if (!review) ({ messages, options } = await augmentRequest(messages, options));
       if (getSettings().llm.provider === 'auto' || options.provider === 'auto') {
         const gate = budgetFailure();
         if (gate) return gate;
@@ -597,9 +549,9 @@ module.exports = function registerLlmIpc({
       const llm = await adaptConnection(applySessionModelOverrides(getSettings().llm, options));
       if (llm.provider === 'opencode-zen' || llm.provider === 'opencode-go') {
         if (!llm.model || (llm.provider === 'opencode-go' && !llm.zenApiKey))
-          return { ok: false, error: '请先在设置中配置OpenCode API Key和模型' };
+          return { ok: false, error: _t('main.ipc.llm.configureOpenCode') };
       } else if (!llm.apiUrl || !llm.model) {
-        return { ok: false, error: '请先在设置中配置LLM API' };
+        return { ok: false, error: _t('main.ipc.llm.configureLlmApi') };
       }
 
       const blocked = budgetFailure();
@@ -628,15 +580,16 @@ module.exports = function registerLlmIpc({
         messages: normalizeMessagesForThinking(
           guardToolOutputs(messages, options.cibypAgentStep === true),
         ),
-        tools: options.tools,
-        tool_choice: options.tool_choice,
+        isolatedReview: review,
+        tools: review ? undefined : options.tools,
+        tool_choice: review ? undefined : options.tool_choice,
         temperature: options.temperature ?? llm.temperature,
         max_tokens: options.max_tokens ?? llm.maxResponseTokens ?? 8192,
         response_format: options.response_format || null,
         reasoningEffort: variantCheck.resolved,
         stream: false,
         // OpenCode 官方头组（x-opencode-session/request）所需的会话与请求标识
-        sessionKey: options.sessionKey || null,
+        sessionKey: review ? options.requestId : options.sessionKey || null,
         requestId: options.requestId || null,
       });
 
@@ -714,7 +667,7 @@ module.exports = function registerLlmIpc({
           typeof content === 'string'
             ? content.slice(0, 120)
             : JSON.stringify(content || '').slice(0, 120);
-        const suffix = content.length > 120 ? `…[${content.length} 字符]` : '';
+        const suffix = content.length > 120 ? _t('main.ipc.llm.charsSuffix', { count: content.length }) : '';
         console.log(
           `[LLM:chat ${logTs()}] ✓ ${llmForRequest.model} finish=${data.choices?.[0]?.finish_reason || '-'} tokens:${usage.prompt_tokens}+${usage.completion_tokens}=${usage.total_tokens}${usage._estimated ? '(est)' : ''} reasoning=${reasoning.length}chars → "${preview}${suffix}"${toolCalls ? ` | tool_calls:${toolCalls.length}` : ''}`,
         );
@@ -778,9 +731,9 @@ module.exports = function registerLlmIpc({
       const llm = await adaptConnection(applySessionModelOverrides(getSettings().llm, options));
       if (llm.provider === 'opencode-zen' || llm.provider === 'opencode-go') {
         if (!llm.model || (llm.provider === 'opencode-go' && !llm.zenApiKey))
-          return { ok: false, error: '请先在设置中配置OpenCode API Key和模型' };
+          return { ok: false, error: _t('main.ipc.llm.configureOpenCode') };
       } else if (!llm.apiUrl || !llm.model) {
-        return { ok: false, error: '请先在设置中配置LLM API' };
+        return { ok: false, error: _t('main.ipc.llm.configureLlmApi') };
       }
 
       const blocked = budgetFailure();
@@ -966,9 +919,9 @@ module.exports = function registerLlmIpc({
       const llm = await adaptConnection(applySessionModelOverrides(getSettings().llm, options));
       if (llm.provider === 'opencode-zen' || llm.provider === 'opencode-go') {
         if (!llm.model || (llm.provider === 'opencode-go' && !llm.zenApiKey))
-          return { ok: false, error: '请先配置OpenCode' };
+          return { ok: false, error: _t('main.ipc.llm.configureOpenCodeShort') };
       } else if (!llm.apiUrl || !llm.model) {
-        return { ok: false, error: '请先在设置中配置LLM API' };
+        return { ok: false, error: _t('main.ipc.llm.configureLlmApi') };
       }
 
       // 会话级覆盖：压缩摘要与主请求同模型/同变体，复用暖前缀缓存
@@ -995,13 +948,12 @@ module.exports = function registerLlmIpc({
           guardToolOutputs(messages, options.purpose === 'compaction'),
         ),
         temperature: options.temperature ?? 0.3,
-        max_tokens: options.max_tokens ?? llm.maxResponseTokens ?? 8192,
+        max_tokens: options.max_tokens,
         stream: false,
         // 上下文压缩的"会话回放"：携带与主请求一致的 tools，复用暖前缀缓存
         // （DeepSeek 按输入前缀逐字节匹配；tools 位于前缀内）。
         tools: Array.isArray(options.tools) && options.tools.length > 0 ? options.tools : undefined,
-        // purpose 仅作归属标记（对应 dsh 的 x-deepseek-harness-compact 语义），
-        // 不改动模型可见内容，各 provider 忽略即可。
+        // The provider omits the optional output cap for compaction unless the user enabled it.
         purpose: options.purpose || undefined,
         reasoningEffort: variantCheck.resolved,
         // OpenCode 官方头组所需的会话与请求标识
@@ -1150,7 +1102,7 @@ module.exports = function registerLlmIpc({
 
   // ---- IPC: OpenCode models list（mode: 'zen'（默认）| 'go'）----
   async function probeModel(config = {}) {
-    if (!config.model || !config.provider) return { ok: false, error: '请选择模型' };
+    if (!config.model || !config.provider) return { ok: false, error: _t('main.ipc.llm.chooseModel') };
     const blocked = budgetFailure();
     if (blocked) return blocked;
     try {
@@ -1208,7 +1160,7 @@ module.exports = function registerLlmIpc({
           return providerFailure(result, {
             kind: result.kind,
             status: result.status,
-            error: '模型未返回有效响应',
+            error: _t('main.ipc.llm.noValidResponse'),
           });
         if (result.usage)
           recordTokenUsage(
@@ -1292,7 +1244,7 @@ module.exports = function registerLlmIpc({
       }
       return { ok: true, models };
     } catch (e) {
-      if (e.name === 'AbortError') return { ok: false, error: '请求超时（10s），请检查网络连接' };
+      if (e.name === 'AbortError') return { ok: false, error: _t('main.ipc.llm.timeoutNetwork') };
       return { ok: false, error: e.message };
     }
   });
@@ -1303,7 +1255,7 @@ module.exports = function registerLlmIpc({
       if (provider === 'chatgpt-codex') return chatGPTAccounts.models();
       if (provider === 'claude-subscription') return claudeAccounts.models();
       if (provider?.startsWith('dsh:')) return pluginModels.models(provider);
-      if (!provider || !apiUrl) return { ok: false, error: '缺少 provider 或 apiUrl' };
+      if (!provider || !apiUrl) return { ok: false, error: _t('main.ipc.llm.missingProviderOrUrl') };
       let modelsUrl = '';
       const headers = { 'Content-Type': 'application/json' };
       if (provider === 'anthropic-compat') {
@@ -1351,7 +1303,7 @@ module.exports = function registerLlmIpc({
       return { ok: true, models: data.data || data.models || data };
     } catch (e) {
       if (e.name === 'TimeoutError' || e.name === 'AbortError')
-        return { ok: false, error: '请求超时（10s），请检查网络或 API URL' };
+        return { ok: false, error: _t('main.ipc.llm.timeoutNetworkOrUrl') };
       return { ok: false, error: e.message };
     }
   });

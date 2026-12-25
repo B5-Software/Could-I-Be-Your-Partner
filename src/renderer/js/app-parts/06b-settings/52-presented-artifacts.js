@@ -10,7 +10,7 @@
     async function load(append = false) {
       const current = ++revision;
       if (!append) { results.replaceChildren(); next = null; }
-      status.textContent = label('loading', '正在读取产物…');
+      status.textContent = label('loading', t('js.52presentedartifacts.7b89a7d5'));
       more.hidden = true;
       try {
         const page = await window.api.backendRequest('artifacts:list', { query, before: append ? next : undefined });
@@ -23,7 +23,7 @@
           const meta = document.createElement('small');
           meta.textContent = [
             artifact.filename,
-            artifact.location === 'vm' ? 'VM' : label('host', '本机'),
+            artifact.location === 'vm' ? 'VM' : label('host', t('ui.frontend.host')),
             artifact.conversationTitle,
             new Date(artifact.createdAt).toLocaleString(),
           ].filter(Boolean).join(' · ');
@@ -37,11 +37,11 @@
           }
           results.append(item);
         }
-        status.textContent = results.childElementCount ? '' : label('none', '未找到已呈递的文件');
+        status.textContent = results.childElementCount ? '' : label('none', t('js.52presentedartifacts.69b2cedc'));
         more.hidden = !next;
       } catch {
         if (current === revision) {
-          status.textContent = label('failed', '无法读取产物');
+          status.textContent = label('failed', t('js.52presentedartifacts.67c5f9b7'));
           more.hidden = !next;
         }
       }

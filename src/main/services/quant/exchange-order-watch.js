@@ -4,7 +4,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { performance } = require('node:perf_hooks');
 const { id } = require('./coinbase-exchange');
-const { CoinbaseUserFeed } = require('./coinbase-user-feed');
 
 const environments = ['sandbox', 'live'];
 const accountBinding = (account) => account?.credentialId || account?.profileId;
@@ -18,7 +17,7 @@ class ExchangeOrderWatch {
   constructor(
     owner,
     {
-      feedFactory = (options) => new CoinbaseUserFeed(options),
+      feedFactory = (options) => new (require('./coinbase-user-feed').CoinbaseUserFeed)(options),
       pollMs = 30000,
       fallbackMs = 15000,
       minimumMs = 350,

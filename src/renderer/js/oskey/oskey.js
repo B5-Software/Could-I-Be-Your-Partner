@@ -23,10 +23,10 @@
 
   const SCHEMA_ORDER = ['quanpin', 'xiaohe', 'zrm', 'ms'];
   const SCHEMA_SHORT_LABELS = {
-    quanpin: '全拼',
-    xiaohe: '小鹤',
-    zrm: '自然码',
-    ms: '微软',
+    quanpin: window.t('v3.ui.8dbae6e6'),
+    xiaohe: window.t('v3.ui.308a2c62'),
+    zrm: window.t('v3.ui.b7a04b12'),
+    ms: window.t('v3.ui.4d2f8c7f'),
   };
 
   const LAYOUTS = {
@@ -131,14 +131,14 @@
   /* ---------- 字典加载（优先解压 assets/ime/ime-dict-zh.json.gz，回退 .js） ---------- */
 
   OskCore.prototype._ensureDict = function () {
-    if (this.dictLoaded) return Promise.resolve(true);
+    if (this.dictLoaded || (this.ime.mode !== 'zh' && this._latinLoaded)) return Promise.resolve(true);
     if (this._dictPromise) return this._dictPromise;
 
     const loadScript = (src) => new Promise((resolve, reject) => {
       const script = document.createElement('script');
       script.src = src;
-      script.onload = () => resolve(true);
-      script.onerror = () => reject(new Error('dict load failed: ' + src));
+      script.onload = () => { script.remove(); resolve(true); };
+      script.onerror = () => { script.remove(); reject(new Error('dict load failed: ' + src)); };
       document.head.appendChild(script);
     });
 
@@ -192,17 +192,21 @@
       ['../../../assets/ime/ime-dict-de.js', 'ImeDeWords', (d) => global.ImeEngineInstance.initDe(d)],
     ];
 
+    const chinese = this.ime.mode === 'zh';
     this._dictPromise = Promise.all([
-      loadZhDict(),
-      ...auxFiles.map((f) => loadScript(f[0]).then(() => {
+      chinese && loadZhDict(),
+      ...auxFiles.filter(f => !global[f[1]]).map((f) => loadScript(f[0]).then(() => {
         const data = global[f[1]];
         if (data) f[2](data);
       }).catch(() => false)),
     ])
       .then(() => {
         this.dictLoaded = !!global.ImeZhDict;
+        this._latinLoaded = !!global.ImeEnWords && !!global.ImeDeWords;
         this._dictPromise = null;
-        return this.dictLoaded;
+        if (!this.visible) this._releaseDict();
+        else if (!chinese && this.ime.mode === 'zh') return this._ensureDict();
+        return this.ime.mode === 'zh' ? this.dictLoaded : this._latinLoaded;
       })
       .catch((err) => { this._dictPromise = null; throw err; });
     return this._dictPromise;
@@ -225,21 +229,21 @@
     root.className = 'oskey hidden';
     root.innerHTML =
       '<div class="oskey-titlebar" id="oskey-titlebar">' +
-        '<span class="oskey-title">' + this._L('oskey.title', '屏幕软键盘') + '</span>' +
+        '<span class="oskey-title">' + this._L('oskey.title', window.t('v3.ui.6f29d85a')) + '</span>' +
         '<div class="oskey-func-group">' +
-          '<button type="button" class="oskey-func oskey-schema-btn" data-act="schema" id="oskey-schema" title="切换 RIME 输入方案（全拼/双拼）">全拼</button>' +
-          '<button type="button" class="oskey-func" data-act="mode" id="oskey-mode">中</button>' +
-          '<button type="button" class="oskey-func" data-act="backspace" id="oskey-backspace" title="' + this._L('oskey.backspace', '退格') + '"><i class="fa-solid fa-delete-left"></i></button>' +
-          '<button type="button" class="oskey-func" data-act="clear" title="' + this._L('oskey.clear', '清空') + '"><i class="fa-solid fa-eraser"></i></button>' +
-          '<button type="button" class="oskey-func" data-act="close" title="' + this._L('oskey.close', '关闭') + '"><i class="fa-solid fa-xmark"></i></button>' +
+          window.t('js.oskey.6e1463b8') +
+          window.t('js.oskey.5d75fd9f') +
+          '<button type="button" class="oskey-func" data-act="backspace" id="oskey-backspace" title="' + this._L('oskey.backspace', window.t('js.oskey.1d9911c0')) + '"><i class="fa-solid fa-delete-left"></i></button>' +
+          '<button type="button" class="oskey-func" data-act="clear" title="' + this._L('oskey.clear', window.t('cad.btn.clearConsole')) + '"><i class="fa-solid fa-eraser"></i></button>' +
+          '<button type="button" class="oskey-func" data-act="close" title="' + this._L('oskey.close', window.t('ui.common.close')) + '"><i class="fa-solid fa-xmark"></i></button>' +
         '</div>' +
       '</div>' +
       '<div class="oskey-candidate-bar" id="oskey-candidates">' +
         '<div class="oskey-buffer" id="oskey-buffer"></div>' +
         '<div class="oskey-cand-list" id="oskey-cand-list"></div>' +
         '<div class="oskey-page-nav" id="oskey-page-nav">' +
-          '<button type="button" class="oskey-page-btn" data-act="page-prev" id="oskey-page-prev" title="上一页" disabled>‹</button>' +
-          '<button type="button" class="oskey-page-btn" data-act="page-next" id="oskey-page-next" title="下一页" disabled>›</button>' +
+          window.t('js.oskey.a59b09be') +
+          window.t('js.oskey.ab2d667d') +
         '</div>' +
       '</div>' +
       '<div class="oskey-keyboard">' +
@@ -247,12 +251,12 @@
         '<div class="oskey-nav-row">' +
           '<button type="button" class="oskey-key oskey-key-pad" data-act="numpad" id="oskey-numpad">?123</button>' +
           '<button type="button" class="oskey-key oskey-key-shift" data-act="shift" id="oskey-shift"><i class="fa-solid fa-arrow-up"></i></button>' +
-          '<button type="button" class="oskey-key oskey-key-sep" data-act="letter" data-key="\'" id="oskey-sep" title="音节分隔符（如 xi\'an）">\'</button>' +
-          '<button type="button" class="oskey-key oskey-key-space" data-act="space" id="oskey-space">' + this._L('oskey.space', '空格') + '</button>' +
-          '<button type="button" class="oskey-key oskey-key-enter" data-act="enter" title="' + this._L('oskey.enter', '换行/发送') + '"><i class="fa-solid fa-arrow-turn-down"></i></button>' +
+          window.t('js.oskey.6ff7d25b') +
+          '<button type="button" class="oskey-key oskey-key-space" data-act="space" id="oskey-space">' + this._L('oskey.space', window.t('v3.ui.816bea70')) + '</button>' +
+          '<button type="button" class="oskey-key oskey-key-enter" data-act="enter" title="' + this._L('oskey.enter', window.t('js.oskey.9809a2ca')) + '"><i class="fa-solid fa-arrow-turn-down"></i></button>' +
         '</div>' +
       '</div>' +
-      '<div class="oskey-resize-handle" id="oskey-resize-handle" title="' + this._L('oskey.resize', '拖拽调整大小') + '"></div>';
+      '<div class="oskey-resize-handle" id="oskey-resize-handle" title="' + this._L('oskey.resize', window.t('js.oskey.3ec045e0')) + '"></div>';
     document.body.appendChild(root);
 
     this._root = root;
@@ -288,7 +292,7 @@
       e.preventDefault();
       const idx = parseInt(item.getAttribute('data-idx'), 10);
       if (this.ime.forgetCandidate && this.ime.forgetCandidate(idx)) {
-        global.showToast?.('已从自学习词库移除该词条', 'info', 1800);
+        global.showToast?.(window.t('js.oskey.1a0dc390'), 'info', 1800);
       }
     });
   };
@@ -304,19 +308,19 @@
   OskCore.prototype._refreshI18n = function () {
     if (!this._root) return;
     const title = this._root.querySelector('.oskey-title');
-    if (title) title.textContent = this._L('oskey.title', '屏幕软键盘');
+    if (title) title.textContent = this._L('oskey.title', window.t('v3.ui.6f29d85a'));
     const space = this._root.querySelector('#oskey-space');
-    if (space) space.textContent = this._L('oskey.space', '空格');
+    if (space) space.textContent = this._L('oskey.space', window.t('v3.ui.816bea70'));
     const bs = this._root.querySelector('[data-act="backspace"]');
-    if (bs) bs.setAttribute('title', this._L('oskey.backspace', '退格'));
+    if (bs) bs.setAttribute('title', this._L('oskey.backspace', window.t('js.oskey.1d9911c0')));
     const clear = this._root.querySelector('[data-act="clear"]');
-    if (clear) clear.setAttribute('title', this._L('oskey.clear', '清空'));
+    if (clear) clear.setAttribute('title', this._L('oskey.clear', window.t('cad.btn.clearConsole')));
     const close = this._root.querySelector('[data-act="close"]');
-    if (close) close.setAttribute('title', this._L('oskey.close', '关闭'));
+    if (close) close.setAttribute('title', this._L('oskey.close', window.t('ui.common.close')));
     const enter = this._root.querySelector('[data-act="enter"]');
-    if (enter) enter.setAttribute('title', this._L('oskey.enter', '换行/发送'));
+    if (enter) enter.setAttribute('title', this._L('oskey.enter', window.t('js.oskey.9809a2ca')));
     const handle = this._root.querySelector('#oskey-resize-handle');
-    if (handle) handle.setAttribute('title', this._L('oskey.resize', '拖拽调整大小'));
+    if (handle) handle.setAttribute('title', this._L('oskey.resize', window.t('js.oskey.3ec045e0')));
   };
 
   /* ---------- 拖拽移动 / 缩放 ---------- */
@@ -481,7 +485,7 @@
   OskCore.prototype._refreshModeBtn = function () {
     if (!this._modeBtn) return;
     const m = this.ime.mode;
-    this._modeBtn.textContent = m === 'zh' ? '中' : (m === 'en' ? 'EN' : 'DE');
+    this._modeBtn.textContent = m === 'zh' ? window.t('ui.models.effort.medium') : (m === 'en' ? 'EN' : 'DE');
     this._modeBtn.setAttribute('data-mode', m);
     this._refreshSchemaBtn();
     const sepBtn = this._root && this._root.querySelector('#oskey-sep');
@@ -494,7 +498,7 @@
     const isZh = this.ime.mode === 'zh';
     btn.style.display = isZh ? '' : 'none';
     const sc = this.settings.schema || 'quanpin';
-    btn.textContent = SCHEMA_SHORT_LABELS[sc] || '全拼';
+    btn.textContent = SCHEMA_SHORT_LABELS[sc] || window.t('v3.ui.8dbae6e6');
     btn.setAttribute('data-schema', sc);
   };
 
@@ -722,6 +726,7 @@
     this._symPad = false;
     this.ime.shift = false;
     this.ime.setMode(next);
+    if (this.visible) this._ensureDict().catch(() => {});
     this._buildLayout();
     this._refreshShiftBtn();
     this._renderIme();
@@ -839,7 +844,7 @@
       item.type = 'button';
       item.className = 'oskey-cand-item' + (i === state.selected ? ' selected' : '') + (c.isUser ? ' is-user' : '');
       item.setAttribute('data-idx', String(i));
-      if (c.isUser) item.title = '自学习词条（右键遗忘）';
+      if (c.isUser) item.title = window.t('js.oskey.9c3af18d');
       const idxSpan = document.createElement('span');
       idxSpan.className = 'oskey-cand-idx';
       idxSpan.textContent = String(i + 1);
@@ -862,10 +867,17 @@
 
   /* ---------- 显隐 ---------- */
 
+  OskCore.prototype._releaseDict = function () {
+    this.dictLoaded = this._latinLoaded = false;
+    global.ImeEngineInstance?.releaseDictionaries?.();
+    global.ImeZhDict = global.ImeEnWords = global.ImeDeWords = null;
+  };
+
   OskCore.prototype.show = function () {
     if (!this._root) return;
     this._root.classList.remove('hidden');
     this.visible = true;
+    this._ensureDict().catch(() => {});
     this._pushWebState();
   };
 
@@ -874,6 +886,7 @@
     this._root.classList.add('hidden');
     this.visible = false;
     this.ime.reset();
+    this._releaseDict();
     this._renderIme();
     this._pushWebState();
   };
@@ -900,6 +913,7 @@
     this.settings = Object.assign({}, DEFAULT_SETTINGS, imeSettings);
     this.ime.setMaxCandidates(this.settings.candidateCount);
     this.ime.setMode(this.settings.mode || 'zh');
+    if (this.visible) this._ensureDict().catch(() => {});
     this._syncEngineConfig();
     this._buildLayout();
     this._renderIme();

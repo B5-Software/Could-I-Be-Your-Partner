@@ -34,9 +34,8 @@ function needsRustBuild(dir, executable) {
 
 function resolveRustPaths(app) {
   const root = path.resolve(__dirname, '../../..');
-  const dir = app.isPackaged
-    ? path.join(process.resourcesPath, 'gui-v3')
-    : path.join(root, 'native/gui-v3');
+  const resDir = app.resourcesPath || process.resourcesPath;
+  const dir = app.isPackaged ? path.join(resDir, 'gui-v3') : path.join(root, 'native/gui-v3');
   const executable = path.join(dir, app.isPackaged ? '' : 'target/release', 'cibyp-gui.exe');
   return { root, dir, executable };
 }
@@ -45,15 +44,44 @@ function rustEnv(app, key) {
   const env = { ...process.env, CIBYP_USER_DATA: app.getPath('userData') };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.CIBYP_V3_SESSION;
-  if (app.isPackaged) env.CIBYP_PACKAGED_RESOURCES = process.resourcesPath;
+  if (app.isPackaged) env.CIBYP_PACKAGED_RESOURCES = app.resourcesPath || process.resourcesPath;
   if (typeof key === 'string' && /^[a-z0-9_:.-]{1,256}$/i.test(key)) env.CIBYP_V3_SESSION = key;
   return env;
 }
 
-async function prepareRustBinary(app) {
+function executableWritable(executable) {
+  try {
+    const fd = fs.openSync(executable, 'r+');
+    fs.closeSync(fd);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function waitForExecutableUnlocked(executable, { timeoutMs = 0, intervalMs = 120 } = {}) {
+  if (!fs.existsSync(executable)) return true;
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    if (executableWritable(executable)) return true;
+    if (Date.now() >= until) return false;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+}
+
+const LOCKED_EXE_MESSAGE =
+  'cibyp-gui.exe 正在被运行中的 CIBYP 占用，无法重新编译。请先退出 CIBYP（托盘右键 → 退出）后再重试。';
+
+async function prepareRustBinary(app, { beforeBuild } = {}) {
   if (process.platform !== 'win32') throw Error('V3 的独立窗口目前支持 Windows');
   const { root, dir, executable } = resolveRustPaths(app);
   if (!app.isPackaged && needsRustBuild(dir, executable)) {
+    if (typeof beforeBuild === 'function') await beforeBuild({ root, dir, executable });
+    // Windows 不允许覆盖正在运行的 exe；等旧托盘/窗口进程释放文件后再调用 cargo。
+    const unlocked = await waitForExecutableUnlocked(executable, {
+      timeoutMs: typeof beforeBuild === 'function' ? 15000 : 0,
+    });
+    if (!unlocked) throw Error(LOCKED_EXE_MESSAGE);
     // Only invoke cargo when Rust sources or manifests are newer than the release binary.
     await new Promise((resolve, reject) => {
       const build = spawn(
@@ -71,20 +99,25 @@ async function prepareRustBinary(app) {
         output = (output + data).slice(-1500);
       });
       build.once('error', reject);
-      build.once('exit', (code) =>
-        code === 0 ? resolve() : reject(Error(output || 'Rust 编译失败')),
-      );
+      build.once('exit', (code) => {
+        if (code === 0) return resolve();
+        const locked =
+          /failed to remove file|os error 5|拒绝访问/i.test(output) &&
+          !output.includes(LOCKED_EXE_MESSAGE);
+        reject(Error((output || 'Rust 编译失败') + (locked ? '\n' + LOCKED_EXE_MESSAGE : '')));
+      });
     });
   }
   if (!fs.existsSync(executable)) throw Error('缺少 V3 桌面程序，请安装包含 Rust 窗口的版本');
   return { root, dir, executable };
 }
 
-async function spawnRustWindow(app, key) {
+async function spawnRustWindow(app, key, lang) {
   const { root, dir, executable } = resolveRustPaths(app);
+  const args = typeof lang === 'string' && lang ? ['--lang', lang] : [];
   // windowsHide must stay false for GUI apps: otherwise Windows sets STARTF_USESHOWWINDOW=SW_HIDE
   // and ignores the process's first ShowWindow call.
-  const child = spawn(executable, [], {
+  const child = spawn(executable, args, {
     cwd: app.isPackaged ? dir : root,
     env: rustEnv(app, key),
     stdio: 'ignore',
@@ -116,4 +149,5 @@ module.exports = {
   spawnRustWindow,
   resolveRustPaths,
   needsRustBuild,
+  waitForExecutableUnlocked,
 };

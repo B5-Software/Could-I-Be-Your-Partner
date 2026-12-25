@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
+const { t: __i18nT } = require('../shared/i18n.cjs');
 
 // Pure-Node V3 bridge for the complete Quant Workbench:
 // Project detail, Candles/Volumes, Paper trading, Backtests/Walk-forward/AMM,
@@ -34,7 +35,7 @@ function buildQuantDetailFrame(id, current, risk, book, hist, docs, chatState) {
   }));
   const research = (Array.isArray(docs?.items) ? docs.items : Array.isArray(docs?.results) ? docs.results : Array.isArray(docs) ? docs : []).slice(0, 40).map((d) => ({
     id: safeStr(d.id || d.name || d.path),
-    title: safeStr(d.title || d.name || '研究报告'),
+    title: safeStr(d.title || d.name || __i18nT("v3.bridge.5e990c93")),
     detail: safeStr(d.summary || ''),
     ts: safeStr(d.updatedAt || d.createdAt || ''),
     status: '',
@@ -115,17 +116,17 @@ async function quantSubSection(call, sub, id) {
         call('quant:request', 'capabilities', {}).catch(() => ({})),
       ]);
       const r = ws?.risk || caps?.risk || {};
-      return sec('全局交易风控预算', {
+      return sec(__i18nT("v3.ui.5077c9b9"), {
         kpis: [
-          { label: '单笔限额 (USD)', value: String(r?.maxOrderUsd ?? r?.maxOrder ?? '—') },
-          { label: '总敞口限额 (USD)', value: String(r?.maxExposureUsd ?? r?.maxExposure ?? '—') },
-          { label: '最大持仓', value: String(r?.maxPosition ?? '—') },
-          { label: '可用场所', value: String((caps?.venues || []).length || '—'), tone: 'accent' },
+          { label: __i18nT("v3.bridge.ebd859eb"), value: String(r?.maxOrderUsd ?? r?.maxOrder ?? '—') },
+          { label: __i18nT("v3.bridge.10fdfa44"), value: String(r?.maxExposureUsd ?? r?.maxExposure ?? '—') },
+          { label: __i18nT("panel.quantNativePaper.npPositionLimit"), value: String(r?.maxPosition ?? '—') },
+          { label: __i18nT("v3.bridge.e97d9b21"), value: String((caps?.venues || []).length || '—'), tone: 'accent' },
         ],
-        toolbar: [btn('刷新状态', 'refresh', id)],
+        toolbar: [btn(__i18nT("v3.bridge.7cc7f07a"), 'refresh', id)],
         rows: (ws?.audit || []).slice(-20).reverse().map((item, i) => ({
           id: String(i),
-          label: safeStr(item.action || item.type || '风控记录'),
+          label: safeStr(item.action || item.type || __i18nT("v3.bridge.736d2d9b")),
           detail: safeStr(item.detail || item.message || ''),
           badge: safeStr(item.status || ''),
         })),
@@ -138,36 +139,36 @@ async function quantSubSection(call, sub, id) {
         call('quant:request', 'native.paper.orders', { id }).catch(() => ({})),
       ]);
       const running = !!(eng?.running || st?.running);
-      return sec('原生 Rust 模拟引擎', {
-        status: st?.halted ? '引擎处于急停状态' : running ? '引擎运行中' : '已停止',
+      return sec(__i18nT("v3.ui.85b2dc3a"), {
+        status: st?.halted ? __i18nT("v3.bridge.2d07ae5c") : running ? __i18nT("v3.bridge.4ec49ea2") : __i18nT("panel.superAgent.stopped"),
         toolbar: [
-          btn(running ? '停止引擎' : '启动引擎', running ? 'native-stop' : 'native-start', id, { primary: !running }),
-          btn('暂停模拟', 'native-paper-pause', id),
-          btn('启用模拟', 'native-paper-enable', id),
-          btn(st?.halted ? '解除急停' : '急停', st?.halted ? 'native-paper-reset-halt' : 'native-paper-halt', id, { danger: !st?.halted }),
-          btn('刷新', 'refresh', id),
+          btn(running ? __i18nT("v3.bridge.f83e27f9") : __i18nT("v3.bridge.193b25d8"), running ? 'native-stop' : 'native-start', id, { primary: !running }),
+          btn(__i18nT("v3.ui.510219ce"), 'native-paper-pause', id),
+          btn(__i18nT("v3.bridge.2585eda3"), 'native-paper-enable', id),
+          btn(st?.halted ? __i18nT("v3.bridge.f3c53bed") : __i18nT("v3.bridge.b642b32b"), st?.halted ? 'native-paper-reset-halt' : 'native-paper-halt', id, { danger: !st?.halted }),
+          btn(__i18nT("ui.vmFiles.refresh"), 'refresh', id),
         ],
         kpis: [
-          { label: '引擎状态', value: running ? '运行' : '停止', tone: running ? 'green' : '' },
-          { label: '挂单数', value: String((orders?.orders || orders?.items || []).length) },
-          { label: '当前持仓', value: String(st?.position ?? 0) },
-          { label: '延迟 (μs)', value: String(eng?.latencyUs ?? st?.latencyUs ?? '—') },
+          { label: __i18nT("v3.bridge.fbb8ddd5"), value: running ? __i18nT("v3.ui.0c3acd44") : __i18nT("ui.chat.stop"), tone: running ? 'green' : '' },
+          { label: __i18nT("v3.bridge.5528e21d"), value: String((orders?.orders || orders?.items || []).length) },
+          { label: __i18nT("v3.ui.724084b5"), value: String(st?.position ?? 0) },
+          { label: __i18nT("v3.bridge.ffd887a4"), value: String(eng?.latencyUs ?? st?.latencyUs ?? '—') },
         ],
       });
     }
     case 'strategies': {
       const res = await call('quant:request', 'native.strategy.list', { id }).catch(() => ({}));
       const list = Array.isArray(res?.strategies) ? res.strategies : Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : [];
-      return sec('原生 Rust 做市策略', {
-        toolbar: [btn('刷新', 'refresh', id)],
+      return sec(__i18nT("v3.ui.34a45885"), {
+        toolbar: [btn(__i18nT("ui.vmFiles.refresh"), 'refresh', id)],
         rows: list.map((s) => ({
           id: safeStr(s.id || s.name),
           label: safeStr(s.name || s.id),
           detail: safeStr(s.description || s.summary || ''),
-          badge: s.running || s.enabled ? '运行中' : '已停止',
+          badge: s.running || s.enabled ? __i18nT("ui.tui.running") : __i18nT("panel.superAgent.stopped"),
           tone: s.running || s.enabled ? 'green' : '',
           actions: [
-            btn(s.running || s.enabled ? '停止' : '启动', s.running || s.enabled ? 'strat-stop' : 'strat-start', s.id || s.name),
+            btn(s.running || s.enabled ? __i18nT("ui.chat.stop") : __i18nT("ui.settings.labels.start"), s.running || s.enabled ? 'strat-stop' : 'strat-start', s.id || s.name),
           ],
         })),
       });
@@ -179,22 +180,22 @@ async function quantSubSection(call, sub, id) {
       ]);
       const recList = Array.isArray(recs?.recordings) ? recs.recordings : Array.isArray(recs?.items) ? recs.items : [];
       const repList = Array.isArray(reps?.replays) ? reps.replays : Array.isArray(reps?.items) ? reps.items : [];
-      return sec('市场事件录制与确定性回放', {
+      return sec(__i18nT("v3.ui.9162bc21"), {
         toolbar: [
-          btn('开始录制', 'recording-start', id, { primary: true }),
-          btn('刷新', 'refresh', id),
+          btn(__i18nT("panel.quantEvent.qeRecord"), 'recording-start', id, { primary: true }),
+          btn(__i18nT("ui.vmFiles.refresh"), 'refresh', id),
         ],
         rows: [
           ...recList.map((ev) => ({
             id: safeStr(ev.id),
-            label: `[录制] ${safeStr(ev.name || ev.id)}`,
-            detail: `${Number(ev.count || ev.eventCount || 0)} 条事件 · ${safeStr(ev.createdAt || '')}`,
-            actions: [btn('规划回放', 'replay-plan', ev.id)],
+            label: __i18nT("v3.bridgeFmt.78988e98", { p0: safeStr(ev.name || ev.id) }),
+            detail: __i18nT("v3.bridgeFmt.37c88e63", { p0: Number(ev.count || ev.eventCount || 0), p1: safeStr(ev.createdAt || '') }),
+            actions: [btn(__i18nT("v3.bridge.05d3dfd1"), 'replay-plan', ev.id)],
           })),
           ...repList.map((rp) => ({
             id: safeStr(rp.id),
-            label: `[回放] ${safeStr(rp.name || rp.id)}`,
-            detail: `状态: ${safeStr(rp.status || '')}`,
+            label: __i18nT("v3.bridgeFmt.16c15f86", { p0: safeStr(rp.name || rp.id) }),
+            detail: __i18nT("v3.bridgeFmt.0a5d8479", { p0: safeStr(rp.status || '') }),
           })),
         ],
       });
@@ -206,17 +207,17 @@ async function quantSubSection(call, sub, id) {
         call('quant:request', 'exchange.performance', { id }).catch(() => ({})),
       ]);
       const list = Array.isArray(orders?.orders) ? orders.orders : Array.isArray(orders?.items) ? orders.items : [];
-      return sec('Coinbase 实盘 / 沙盒执行', {
-        status: orders?.connected ? `已连接 (${orders.mode || 'sandbox'})` : '未连接或未配置密钥',
+      return sec(__i18nT("v3.ui.f2266cf3"), {
+        status: orders?.connected ? __i18nT("v3.bridgeFmt.88881395", { p0: orders.mode || 'sandbox' }) : __i18nT("v3.bridge.1d6f5353"),
         kpis: [
-          { label: '挂单数', value: String(list.length) },
-          { label: '成交笔数', value: String((fills?.fills || fills?.items || []).length) },
-          { label: '收益', value: safeStr(perf?.returnPct ?? perf?.pnl ?? '—') },
+          { label: __i18nT("v3.bridge.5528e21d"), value: String(list.length) },
+          { label: __i18nT("v3.bridge.8235c8e8"), value: String((fills?.fills || fills?.items || []).length) },
+          { label: __i18nT("v3.bridge.e00136ae"), value: safeStr(perf?.returnPct ?? perf?.pnl ?? '—') },
         ],
         toolbar: [
-          btn('连接交易所', 'exchange-connect', id, { primary: true }),
-          btn('断开连接', 'exchange-disconnect', id),
-          btn('刷新账户', 'refresh', id),
+          btn(__i18nT("v3.bridge.79fad859"), 'exchange-connect', id, { primary: true }),
+          btn(__i18nT("panel.walletApp.appsRevoke"), 'exchange-disconnect', id),
+          btn(__i18nT("v3.bridge.f450e27e"), 'refresh', id),
         ],
         rows: list.slice(0, 20).map((o) => ({
           id: safeStr(o.id),
@@ -229,21 +230,21 @@ async function quantSubSection(call, sub, id) {
     case 'execution': {
       const st = await call('quant:request', 'execution.list', { id }).catch(() => ({}));
       const list = Array.isArray(st?.plans) ? st.plans : Array.isArray(st?.items) ? st.items : [];
-      return sec('Base DEX 实盘执行计划', {
-        toolbar: [btn('对账', 'execution-reconcile', id), btn('刷新计划', 'refresh', id)],
+      return sec(__i18nT("v3.ui.1398d8d9"), {
+        toolbar: [btn(__i18nT("v3.bridge.f806d461"), 'execution-reconcile', id), btn(__i18nT("v3.bridge.7270d08c"), 'refresh', id)],
         rows: list.map((pl) => ({
           id: safeStr(pl.id),
           label: safeStr(pl.summary || pl.id),
-          detail: `状态: ${safeStr(pl.status || 'draft')}`,
+          detail: __i18nT("v3.bridgeFmt.0a5d8479", { p0: safeStr(pl.status || 'draft') }),
           badge: safeStr(pl.status || ''),
           actions: [
-            btn(pl.status === 'running' ? '停止' : '启动', pl.status === 'running' ? 'execution-stop' : 'execution-start', pl.id),
+            btn(pl.status === 'running' ? __i18nT("ui.chat.stop") : __i18nT("ui.settings.labels.start"), pl.status === 'running' ? 'execution-stop' : 'execution-start', pl.id),
           ],
         })),
       });
     }
     default:
-      return sec('量化子工作台', { error: `未知子工作台: ${sub}` });
+      return sec(__i18nT("v3.ui.9c2d807f"), { error: __i18nT("v3.bridgeFmt.210319d4", { p0: sub }) });
   }
 }
 
@@ -312,14 +313,14 @@ async function handleQuantOp(op, msg, ctx) {
         feeBps: Number(msg.feeBps || 10),
         slippageBps: Number(msg.slippageBps || 5),
       }).catch((e) => ({ ok: false, error: e.message }));
-      if (res?.ok === false) write({ type: 'error', text: safeStr(res.error || '回测失败') });
-      else write({ type: 'note', text: '回测已完成' });
+      if (res?.ok === false) write({ type: 'error', text: safeStr(res.error || __i18nT("v3.bridge.a8133660")) });
+      else write({ type: 'note', text: __i18nT("v3.bridge.5a7b0613") });
       await emitDetail(id);
       return true;
     }
     case 'quant_export_run': {
       const res = await call('quant:request', 'run.get', { id, runId: msg.runId }).catch(() => null);
-      if (res) write({ type: 'note', text: `已读取实验 ${msg.runId}` });
+      if (res) write({ type: 'note', text: __i18nT("v3.bridgeFmt.c3540cb9", { p0: msg.runId }) });
       return true;
     }
     case 'quant_order': {
@@ -330,8 +331,8 @@ async function handleQuantOp(op, msg, ctx) {
         qty: Number(msg.qty || 0),
         ...(msg.orderType === 'limit' ? { price: Number(msg.price || 0) } : {}),
       }).catch((e) => ({ ok: false, error: e.message }));
-      if (res?.ok === false) write({ type: 'error', text: safeStr(res.error || '下单失败') });
-      else write({ type: 'note', text: '模拟订单已提交' });
+      if (res?.ok === false) write({ type: 'error', text: safeStr(res.error || __i18nT("v3.bridge.c9aacbda")) });
+      else write({ type: 'note', text: __i18nT("v3.bridge.06627d1b") });
       await emitDetail(id);
       return true;
     }
@@ -354,7 +355,7 @@ async function handleQuantOp(op, msg, ctx) {
           slippageBps: Number(msg.slippageBps || 5),
         },
       }).catch((e) => write({ type: 'error', text: safeStr(e.message) }));
-      write({ type: 'note', text: '风控参数已保存' });
+      write({ type: 'note', text: __i18nT("v3.bridge.6a7786b1") });
       await emitDetail(id);
       return true;
     case 'quant_import_dataset':
@@ -371,9 +372,9 @@ async function handleQuantOp(op, msg, ctx) {
           form: {
             category: 'quant',
             action: 'noop',
-            title: safeStr(doc.title || '研究文档'),
-            submit_label: '关闭',
-            fields: [{ name: 'content', label: '内容', kind: 'info', value: safeStr(doc.content || doc.text || '', 20_000) }],
+            title: safeStr(doc.title || __i18nT("v3.ui.27e295f3")),
+            submit_label: __i18nT("v3.effort.off"),
+            fields: [{ name: 'content', label: __i18nT("ui.modal.content"), kind: 'info', value: safeStr(doc.content || doc.text || '', 20_000) }],
           },
         });
       }

@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
-const { z } = require('zod');
-function setupProjections(ctx) {
+async function setupProjections(ctx) {
+  // Reuse the SDK's ESM copy, including its validators and locale tables.
+  const { z } = await import('zod');
   ctx.sessionProjections.register({
     key: 'turnBoundary',
     stateVersion: 2,

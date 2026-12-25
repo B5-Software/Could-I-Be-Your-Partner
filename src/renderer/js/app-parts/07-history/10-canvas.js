@@ -6,7 +6,7 @@
 
   window.initCanvas = function(attrs = {}) {
     if (!canvasPanel || !canvasSvg) {
-      return { ok: false, error: '画布元素未找到' };
+      return { ok: false, error: t('js.10canvas.b34e4a52') };
     }
 
     // Close GeoGebra if open (only one split-screen at a time)
@@ -22,12 +22,12 @@
     canvasSvg.setAttribute('viewBox', dimensions.length === 4 && dimensions.every(Number.isFinite) && dimensions[2] > 0 && dimensions[3] > 0
       ? dimensions.join(' ') : `0 0 ${width} ${height}`);
 
-    return { ok: true, message: '画布已初始化并清空' };
+    return { ok: true, message: t('js.10canvas.13446796') };
   };
 
   window.clearCanvas = function() {
     if (!canvasSvg) {
-      return { ok: false, error: '画布未初始化' };
+      return { ok: false, error: t('js.10canvas.8a869189') };
     }
 
     // Remove all child elements
@@ -36,7 +36,7 @@
     }
     canvasObjects.clear();
 
-    return { ok: true, message: '画布已清空' };
+    return { ok: true, message: t('js.10canvas.334b6271') };
   };
 
   function setDrawingAttributes(element, attributes) {
@@ -48,15 +48,15 @@
   }
   window.addCanvasObject = function(type, id, attributes) {
     if (!canvasSvg) {
-      return { ok: false, error: '画布未初始化' };
+      return { ok: false, error: t('js.10canvas.8a869189') };
     }
 
     if (canvasObjects.has(id)) {
-      return { ok: false, error: `对象ID ${id} 已存在` };
+      return { ok: false, error: t('js.10canvas.5262585d', { p0: id }) };
     }
 
     try {
-      if (!['rect','circle','ellipse','line','polygon','polyline','path','text','g'].includes(type)) throw Error('不支持的图形类型');
+      if (!['rect','circle','ellipse','line','polygon','polyline','path','text','g'].includes(type)) throw Error(t('js.10canvas.ac7b2a86'));
       const element = document.createElementNS('http://www.w3.org/2000/svg', type);
       element.setAttribute('id', 'drawing-' + id);
 
@@ -66,7 +66,7 @@
       canvasSvg.appendChild(element);
       canvasObjects.set(id, element);
 
-      return { ok: true, message: `对象 ${id} 已添加` };
+      return { ok: true, message: t('js.10canvas.0a5188f1', { p0: id }) };
     } catch (e) {
       return { ok: false, error: e.message };
     }
@@ -74,14 +74,14 @@
 
   window.updateCanvasObject = function(id, attributes) {
     if (!canvasObjects.has(id)) {
-      return { ok: false, error: `对象ID ${id} 不存在` };
+      return { ok: false, error: t('js.10canvas.be73cef5', { p0: id }) };
     }
 
     try {
       const element = canvasObjects.get(id);
       setDrawingAttributes(element, attributes);
 
-      return { ok: true, message: `对象 ${id} 已更新` };
+      return { ok: true, message: t('js.10canvas.b2c7808c', { p0: id }) };
     } catch (e) {
       return { ok: false, error: e.message };
     }
@@ -89,7 +89,7 @@
 
   window.deleteCanvasObject = function(id) {
     if (!canvasObjects.has(id)) {
-      return { ok: false, error: `对象ID ${id} 不存在` };
+      return { ok: false, error: t('js.10canvas.be73cef5', { p0: id }) };
     }
 
     try {
@@ -97,7 +97,7 @@
       element.remove();
       canvasObjects.delete(id);
 
-      return { ok: true, message: `对象 ${id} 已删除` };
+      return { ok: true, message: t('js.10canvas.39ed92ed', { p0: id }) };
     } catch (e) {
       return { ok: false, error: e.message };
     }
@@ -105,7 +105,7 @@
 
   window.exportCanvasSVG = async function(filename, workspacePath) {
     if (!canvasSvg || !workspacePath) {
-      return { ok: false, error: '画布或工作区路径未设置' };
+      return { ok: false, error: t('js.10canvas.3a2e8a20') };
     }
 
     try {
@@ -120,7 +120,7 @@
       );
 
       if (result.ok) {
-        return { ok: true, path: `${workspacePath}/${filename}`, message: 'SVG已导出' };
+        return { ok: true, path: `${workspacePath}/${filename}`, message: t('js.10canvas.a3a0e306') };
       } else {
         return result;
       }

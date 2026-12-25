@@ -71,12 +71,12 @@ pub fn render(p: &mut Canvas, s: &mut State, c: Colors, w: i32, h: i32, lift: i3
     let msg = if !s.form.error.is_empty() {
         (s.form.error.clone(), c.danger)
     } else if s.form.busy {
-        (tr("正在处理…").to_owned(), c.accent)
+        (tr("v3.ui.ce9fd54c").to_owned(), c.accent)
     } else {
         (s.form.status.clone(), c.muted)
     };
     let mut rx = card.right() - 18;
-    let submit_lbl = if s.form.submit_label.is_empty() { tr("确定").to_owned() } else { s.form.submit_label.clone() };
+    let submit_lbl = if s.form.submit_label.is_empty() { tr("v3.ui.f526c899").to_owned() } else { s.form.submit_label.clone() };
     let sw = (p.width_of(&submit_lbl, 12, MEDIUM) + 28).clamp(76, 160);
     rx -= sw;
     if !s.form.busy {
@@ -90,7 +90,7 @@ pub fn render(p: &mut Canvas, s: &mut State, c: Colors, w: i32, h: i32, lift: i3
         }
     }
     rx -= 80;
-    ui::pill_btn(p, s, c, r(rx, fy + 12, 72, 32), CloseModal, None, tr("取消"), false);
+    ui::pill_btn(p, s, c, r(rx, fy + 12, 72, 32), CloseModal, None, tr("ui.tui.cancel"), false);
     if !s.form.secondary_label.is_empty() && !s.form.secondary_action.is_empty() {
         let sec_w = (p.width_of(&s.form.secondary_label, 12, MEDIUM) + 24).clamp(72, 160);
         rx -= sec_w + 8;
@@ -151,7 +151,7 @@ fn draw_field(
             p.text(r(b.x, b.y + 4, b.w - 52, 24), &f.label, 12, MEDIUM, c.ink, LEFT);
             let sw = r(b.right() - 42, b.y + 6, 40, 22);
             ui::link(s, r(b.x, b.y, b.w, 32), FormToggle(idx));
-            p.toggle_switch(sw, on, c);
+            ui::toggle_switch(p, s, c, sw, crate::anim::anim_key_str_i("form_sw", &f.name, idx as i64), on);
             if !f.help.is_empty() {
                 p.text(r(b.x, b.y + 34, b.w, 18), &f.help, 10, NORMAL, c.muted, LEFT);
             }
@@ -166,12 +166,12 @@ fn draw_field(
         "qr" => {
             p.qr_matrix(r(b.x, ctrl_y, 136, 136), &f.qr_rows, c);
             let side = r(b.x + 150, ctrl_y + 12, (b.w - 150).max(80), 112);
-            p.text(r(side.x, side.y, side.w, 20), tr("使用验证器扫描二维码或手动输入密钥："), 11, NORMAL, c.sub, LEFT);
+            p.text(r(side.x, side.y, side.w, 20), tr("v3.ui.22541ecf"), 11, NORMAL, c.sub, LEFT);
             let sec = r(side.x, side.y + 26, side.w, 32);
             p.panel(sec, 6, c.line, c.surface);
             p.mono_text(sec.pad(8), &f.value, 11, NORMAL, c.ink, LEFT);
             if !f.value.is_empty() {
-                ui::pill_btn(p, s, c, r(side.x, side.y + 68, 96, 28), FormCopy(idx), Some("copy"), tr("复制密钥"), false);
+                ui::pill_btn(p, s, c, r(side.x, side.y + 68, 96, 28), FormCopy(idx), Some("copy"), tr("v3.ui.c00294f6"), false);
             }
         }
         "select" => {
@@ -200,7 +200,7 @@ fn draw_field(
             let box_r = r(b.x, ctrl_y, (b.w - 86).max(60), 32);
             p.panel(box_r, 6, c.line_light, c.surface);
             p.mono_text(box_r.pad(8), &f.value, 11, NORMAL, c.ink, LEFT);
-            ui::pill_btn(p, s, c, r(box_r.right() + 6, ctrl_y, 80, 32), FormCopy(idx), Some("copy"), tr("复制"), false);
+            ui::pill_btn(p, s, c, r(box_r.right() + 6, ctrl_y, 80, 32), FormCopy(idx), Some("copy"), tr("v3.ui.4edd1d00"), false);
         }
         "file" | "dir" => {
             let box_r = r(b.x, ctrl_y, (b.w - 94).max(60), 32);
@@ -209,14 +209,14 @@ fn draw_field(
             p.panel(box_r, 6, if focused { c.accent } else { c.line }, c.surface);
             ui::link(s, box_r, InlineFocus(target, f.value.clone()));
             if focused {
-                s.inline_rect = r(box_r.x + 8, box_r.y + 7, box_r.w - 16, 18);
+                s.set_inline(r(box_r.x + 8, box_r.y + 7, box_r.w - 16, 18), c.surface);
                 *shown_inline = true;
             } else {
                 let shown = if f.value.is_empty() { &f.placeholder } else { &f.value };
                 p.text(box_r.pad(8), shown, 12, NORMAL, if f.value.is_empty() { c.muted } else { c.ink }, LEFT);
             }
             let dir = f.kind == "dir";
-            ui::pill_btn(p, s, c, r(box_r.right() + 6, ctrl_y, 88, 32), FormBrowse(idx, dir), Some(if dir { "folder-open" } else { "file-text" }), if dir { tr("选目录") } else { tr("选文件") }, false);
+            ui::pill_btn(p, s, c, r(box_r.right() + 6, ctrl_y, 88, 32), FormBrowse(idx, dir), Some(if dir { "folder-open" } else { "file-text" }), if dir { tr("v3.ui.d7776cca") } else { tr("v3.ui.5153c2d3") }, false);
         }
         "textarea" | "json" => {
             let box_r = r(b.x, ctrl_y, b.w, 84);
@@ -225,7 +225,7 @@ fn draw_field(
             p.panel(box_r, 6, if focused { c.accent } else { c.line }, c.surface);
             ui::link(s, box_r, InlineFocus(target, f.value.clone()));
             if focused {
-                s.inline_rect = box_r.pad(7);
+                s.set_inline(box_r.pad(7), c.surface);
                 *shown_inline = true;
             } else if f.value.is_empty() {
                 p.text(box_r.pad(8), &f.placeholder, 11, NORMAL, c.muted, WRAP);
@@ -242,7 +242,7 @@ fn draw_field(
             p.panel(box_r, 6, if focused { c.accent } else { c.line }, c.surface);
             ui::link(s, box_r, InlineFocus(target, f.value.clone()));
             if focused {
-                s.inline_rect = r(box_r.x + 8, box_r.y + 7, box_r.w - 16, 18);
+                s.set_inline(r(box_r.x + 8, box_r.y + 7, box_r.w - 16, 18), c.surface);
                 *shown_inline = true;
             } else {
                 let shown = if f.value.is_empty() {

@@ -108,11 +108,7 @@ class TranscriptSearch {
       this.app.state.scrollLineCount = lines.length;
     }
     search.locate = false;
-    search.hint = t(
-      'ui.tui.searchHint',
-      '搜索 {index}/{count} · Enter/F3 下一处 · Shift+Enter/F3 上一处 · Esc 返回',
-      { index: search.matches.length ? search.selected + 1 : 0, count: search.matches.length },
-    );
+    search.hint = t('ui.tui.searchHint', { index: search.matches.length ? search.selected + 1 : 0, count: search.matches.length });
   }
 }
 module.exports = { TranscriptSearch, findMatches, highlightSearch };

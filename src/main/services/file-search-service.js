@@ -1,28 +1,82 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 
 const { fork } = require('node:child_process');
 const path = require('node:path');
-const { isBroadScanPath, RESTRICT_SCAN_ERROR } = require('./file-search-worker');
+const { isBroadScanPath, isBroadScanTarget, RESTRICT_SCAN_ERROR } = require('./file-search-worker');
 
 const WORKER_SCRIPT = path.join(__dirname, 'file-search-worker.js');
 
 /**
- * Isolated child-process runner for fs:localSearch and fs:searchInFiles so heavy
- * directory traversals and content scans never stall Electron's main process or renderer.
+ * Isolated runner for fs:localSearch and fs:searchInFiles so heavy directory
+ * traversals and content scans never stall Electron's main process or renderer.
+ * Prefers ripgrep (rg) when available (avoiding Node worker fork overhead and
+ * gaining SIMD multi-core scanning), transparently falling back to the Node
+ * child worker for unsupported options (legacy encodings, JS-only regexes,
+ * directory-inclusive localSearch, or environments without rg).
  */
 class FileSearchService {
   constructor(workerEntry = WORKER_SCRIPT) {
     this.workerEntry = workerEntry;
     this.pending = new Map();
+    this.activeChildren = new Set();
     this.seq = 0;
     this.disposed = false;
   }
 
+  _registerChild(child) {
+    this.activeChildren.add(child);
+    return () => this.activeChildren.delete(child);
+  }
+
+  async _tryRipgrep(action, args, options) {
+    if (this.disposed) return { ok: false, error: _t('main.service.search.closed') };
+    if (options?.engine === 'node') return null;
+    const rg = require('./ripgrep-search');
+    const bin = rg.findRipgrepBinary();
+    if (!bin) return null;
+    if (this.pending.size >= 4) {
+      return { ok: false, code: 'FILE_SEARCH_BUSY', error: _t('main.service.search.busy') };
+    }
+    const id = ++this.seq;
+    let cancelled = false;
+    let activeChild = null;
+    this.pending.set(id, () => {
+      cancelled = true;
+      if (activeChild && activeChild.exitCode === null && activeChild.signalCode === null) {
+        try {
+          activeChild.kill('SIGKILL');
+        } catch {
+          /* ignore */
+        }
+      }
+    });
+    const registerChild = (child) => {
+      activeChild = child;
+      return this._registerChild(child);
+    };
+    try {
+      const result =
+        action === 'localSearch'
+          ? await rg.runLocalSearchRg(bin, args.dirPath, args.pattern, args.options, registerChild)
+          : await rg.runSearchInFilesRg(bin, args.paths, args.pattern, args.options, registerChild);
+      if (cancelled) return { ok: false, error: _t('main.service.search.closed') };
+      return result;
+    } finally {
+      this.pending.delete(id);
+    }
+  }
+
   _runInWorker(action, args, timeoutMs) {
-    if (this.disposed) return Promise.resolve({ ok: false, error: '文件搜索服务已关闭' });
+    if (this.disposed)
+      return Promise.resolve({ ok: false, error: _t('main.service.search.closed') });
     if (this.pending.size >= 4)
-      return Promise.resolve({ ok: false, code: 'FILE_SEARCH_BUSY', error: '文件搜索并发已满' });
+      return Promise.resolve({
+        ok: false,
+        code: 'FILE_SEARCH_BUSY',
+        error: _t('main.service.search.busy'),
+      });
     return new Promise((resolve) => {
       const worker = fork(this.workerEntry, ['--cibyp-file-search-worker'], {
         execArgv: [],
@@ -46,17 +100,18 @@ class FileSearchService {
           finish({
             ok: false,
             code: 'FILE_SEARCH_TIMEOUT',
-            error:
-              '文件搜索超时，请缩小目标目录（先用 listDirectory 定位子目录）或使用更精确的模式。',
+            error: _t('main.service.search.timeout'),
           }),
         hardTimeout,
       );
       timer.unref?.();
       this.pending.set(id, finish);
       worker.once('exit', (code, signal) =>
-        fail(`文件搜索工作进程退出 (${signal || code || 'closed'})`),
+        fail(_t('main.service.search.workerExit', { code: signal || code || 'closed' })),
       );
-      worker.on('error', (error) => fail(`文件搜索工作进程错误: ${error.message}`));
+      worker.on('error', (error) =>
+        fail(_t('main.service.search.workerError', { error: error.message })),
+      );
       worker.on('message', (msg) => {
         if (msg?.id === id) finish(msg.result);
       });
@@ -70,37 +125,54 @@ class FileSearchService {
     });
   }
 
-  localSearch(dirPath, pattern, options = {}) {
+  async localSearch(dirPath, pattern, options = {}) {
     const restrictDiskScan = options.restrictDiskScan !== false;
-    if (restrictDiskScan && isBroadScanPath(dirPath)) {
-      return Promise.resolve({ ok: false, blocked: true, error: RESTRICT_SCAN_ERROR });
+    if (restrictDiskScan && isBroadScanTarget(dirPath)) {
+      return { ok: false, blocked: true, error: RESTRICT_SCAN_ERROR };
     }
+    const opts = { ...options, restrictDiskScan };
+    const fast = await this._tryRipgrep('localSearch', { dirPath, pattern, options: opts }, opts);
+    if (fast) return fast;
     return this._runInWorker(
       'localSearch',
-      { dirPath, pattern, options: { ...options, restrictDiskScan } },
+      { dirPath, pattern, options: opts },
       options.timeoutMs || 15000,
     );
   }
 
-  searchInFiles(paths, pattern, options = {}) {
+  async searchInFiles(paths, pattern, options = {}) {
     const restrictDiskScan = options.restrictDiskScan !== false;
     if (restrictDiskScan && Array.isArray(paths)) {
       for (const p of paths) {
-        if (typeof p === 'string' && isBroadScanPath(p)) {
-          return Promise.resolve({ ok: false, blocked: true, error: RESTRICT_SCAN_ERROR });
+        if (typeof p === 'string' && isBroadScanTarget(p)) {
+          return { ok: false, blocked: true, error: RESTRICT_SCAN_ERROR };
         }
       }
     }
+    const opts = { ...options, restrictDiskScan };
+    const fast = await this._tryRipgrep('searchInFiles', { paths, pattern, options: opts }, opts);
+    if (fast) return fast;
     return this._runInWorker(
       'searchInFiles',
-      { paths, pattern, options: { ...options, restrictDiskScan } },
+      { paths, pattern, options: opts },
       options.timeoutMs || 25000,
     );
   }
 
   dispose() {
     this.disposed = true;
-    for (const finish of this.pending.values()) finish({ ok: false, error: '文件搜索服务已关闭' });
+    for (const finish of [...this.pending.values()]) {
+      finish({ ok: false, error: _t('main.service.search.closed') });
+    }
+    this.pending.clear();
+    for (const child of [...this.activeChildren]) {
+      try {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      } catch {
+        /* ignore */
+      }
+    }
+    this.activeChildren.clear();
   }
 }
 

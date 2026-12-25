@@ -1,3 +1,4 @@
+const _pcbGerberT = (k, p) => (typeof window !== 'undefined' && typeof window.t === 'function' ? window.t(k, p) : typeof globalThis !== 'undefined' && typeof globalThis.t === 'function' ? globalThis.t(k, p) : typeof require === 'function' ? require('../../../shared/i18n.cjs').t(k, p) : k);
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 B5-Software
 // CIBYP-PCB-EDA - Gerber RS-274X / Excellon / IPC-D-356 / Pick&Place / BOM exporters
@@ -615,8 +616,8 @@
     // readme
     files.push({
       name: base + '-README.txt',
-      content: 'CIBYP-PCB-EDA Gerber 导出清单\n' +
-        '层叠: ' + board.stackup.copperLayers + ' 层铜, 板厚 ' + board.stackup.boardThickness + 'mm, ' + board.stackup.material + '\n' +
+      content: _pcbGerberT('js.pcbgerber.db9a8324') +
+        _pcbGerberT('js.pcbgerber.ce12d8ae') + board.stackup.copperLayers + _pcbGerberT('js.pcbgerber.b28abf86') + board.stackup.boardThickness + 'mm, ' + board.stackup.material + '\n' +
         files.filter(f => !f.name.endsWith('README.txt')).map(f => f.name).join('\n') + '\n'
     });
     return files;

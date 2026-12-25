@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 
 const { dataPath } = require('../core/data-path');
 const { extractConversationTopics, mergeTopics, normalizeTopic } = require('../../shared/topics');
@@ -172,7 +173,8 @@ module.exports = function createHistoryService({
     return snapshot;
   }
 
-  function _rehydrateHistoryImages(conversation) {
+  function _rehydrateHistoryImages(conversation, file) {
+    if (file) conversation = require('./history-context').load(fs, file, conversation);
     if (!conversation || !Array.isArray(conversation.messages)) return conversation;
     const { fileURLToPath } = require('url');
     const dir = dataPath(historyImagesDir, String(conversation.id || 'unknown'));
@@ -282,77 +284,57 @@ module.exports = function createHistoryService({
     }
   }
 
-  const pendingHistorySaves = new Map(); // key -> { timer, filePath, data }
+  const pendingHistorySaves = new Map(); // filePath -> { timer, data }
   const HISTORY_SAVE_DEBOUNCE_MS = 1200;
 
-  function queueHistorySave(key, filePath, data, options = {}) {
-    const existing = pendingHistorySaves.get(key);
+  function commitHistory(filePath, data) {
+    require('./history-context').commit(
+      fs,
+      filePath,
+      data,
+      getSettings().llm?.preserveEncryptedReasoning === true,
+    );
+  }
+
+  function queueHistorySave(_key, filePath, data, options = {}) {
+    // File identity includes the Code workspace. Two projects may reuse an ID.
+    const existing = pendingHistorySaves.get(filePath);
     if (options.immediate === true) {
-      // Destructive edits must be acknowledged after an atomic write, not a
-      // debounce timer. Keep the old pending snapshot if this write fails.
-      const temporary = filePath + '.' + require('node:crypto').randomUUID() + '.tmp';
-      try {
-        const retained = require('../../shared/reasoning').retention(
-          data,
-          getSettings().llm?.preserveEncryptedReasoning === true,
-        );
-        fs.writeFileSync(temporary, JSON.stringify(retained, null, 2));
-        fs.renameSync(temporary, filePath);
-      } catch (error) {
-        try {
-          fs.unlinkSync(temporary);
-        } catch {
-          /* absent */
-        }
-        throw error;
-      }
+      // A failed strict write must leave the previous pending save intact.
+      commitHistory(filePath, data);
       if (existing) clearTimeout(existing.timer);
-      pendingHistorySaves.delete(key);
+      pendingHistorySaves.delete(filePath);
       return;
     }
     if (existing) clearTimeout(existing.timer);
     const timer = setTimeout(() => {
-      pendingHistorySaves.delete(key);
       try {
-        saveJSON(
-          filePath,
-          require('../../shared/reasoning').retention(
-            data,
-            getSettings().llm?.preserveEncryptedReasoning === true,
-          ),
-          false,
-        );
+        commitHistory(filePath, data);
+        pendingHistorySaves.delete(filePath);
       } catch (e) {
+        // Keep the last pending pair for the next flush.
         console.error('queueHistorySave write failed:', e);
       }
     }, HISTORY_SAVE_DEBOUNCE_MS);
-    pendingHistorySaves.set(key, { timer, filePath, data });
+    pendingHistorySaves.set(filePath, { timer, data });
   }
 
   function flushPendingHistorySaves() {
-    if (pendingHistorySaves.size === 0) return;
-    for (const [key, { timer, filePath, data }] of pendingHistorySaves) {
+    for (const [filePath, { timer, data }] of pendingHistorySaves) {
       clearTimeout(timer);
       try {
-        saveJSON(
-          filePath,
-          require('../../shared/reasoning').retention(
-            data,
-            getSettings().llm?.preserveEncryptedReasoning === true,
-          ),
-          false,
-        );
+        commitHistory(filePath, data);
+        pendingHistorySaves.delete(filePath);
       } catch (e) {
         console.error('flushPendingHistorySaves write failed:', e);
       }
-      pendingHistorySaves.delete(key);
     }
   }
 
   function _chatHistoryMeta(id, data) {
     return {
       id: data.id || id,
-      title: data.title || '未命名对话',
+      title: data.title || _t('main.service.history.untitledConv'),
       createdAt: data.createdAt,
       updatedAt: data.updatedAt,
       messageCount: Array.isArray(data.messages) ? data.messages.length : 0,
@@ -421,7 +403,7 @@ module.exports = function createHistoryService({
     let dir;
     if (mode === 'code') {
       dir = getCodeHistoryDir(opts.workspacePath || getSettings().codeMode?.lastWorkspace || null);
-      if (!dir) return { ok: false, error: '未打开 Code 工作区' };
+      if (!dir) return { ok: false, error: _t('main.service.history.noCodeWs') };
     } else if (mode === 'babe') {
       dir = babeHistoryDir;
     } else {
@@ -430,8 +412,47 @@ module.exports = function createHistoryService({
 
     try {
       flushPendingHistorySaves();
-      const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
       const matches = [];
+      // Chat title/topic searches can serve directly from the persisted metadata index
+      // instead of reading and parsing every full conversation transcript from disk.
+      if (mode === 'chat' && (field === 'title' || !query)) {
+        const indexFile = _historyIndexFile('chat', historyDir);
+        const entries = _getHistoryIndex(historyDir, indexFile, _chatHistoryMeta);
+        const topicQuery = query ? query.replace(/^[#＃]+\s*/, '') : '';
+        for (const entry of Object.values(entries)) {
+          if (!entry) continue;
+          const topics = Array.isArray(entry.topics) ? entry.topics : [];
+          if (opts.taggedOnly === true && !topics.length) continue;
+          if (topicFilter && !topics.some((t) => t.toLowerCase() === topicFilter)) continue;
+          const title = entry.title || _t('main.service.history.untitled');
+          if (query) {
+            const titleMatch = String(title).toLowerCase().includes(query);
+            const topicMatch = topics.some((t) => t.toLowerCase().includes(topicQuery));
+            if (!titleMatch && !topicMatch) continue;
+          }
+          matches.push({
+            id: entry.id,
+            title,
+            updatedAt: entry.updatedAt || null,
+            messageCount: Number(entry.messageCount) || 0,
+            workspacePath: null,
+            affection: 0,
+            topics,
+            snippets: [],
+            snippetTotal: 0,
+          });
+        }
+        matches.sort((a, b) => {
+          const ta = typeof a.updatedAt === 'number' ? a.updatedAt : Date.parse(a.updatedAt) || 0;
+          const tb = typeof b.updatedAt === 'number' ? b.updatedAt : Date.parse(b.updatedAt) || 0;
+          return tb - ta;
+        });
+        const total = matches.length;
+        const results = matches.slice(offset, offset + limit);
+        return { ok: true, total, hasMore: offset + limit < total, results };
+      }
+      const files = _historyJsonFiles(dir, mode === 'code' ? _historyIndexFile('code', dir) : null);
+      const canRawPrefilter = field === 'content' && !!query && !/[\s"\\\r\n\t]/.test(query);
       const SNIPPET_CAP = 30;
       const MSG_SCAN_CAP = 800;
       const MSG_LEN_CAP = 30000;
@@ -440,9 +461,13 @@ module.exports = function createHistoryService({
         if (fi % 8 === 0) await new Promise((r) => setImmediate(r));
         try {
           const filePath = path.join(dir, files[fi]);
-          const data = JSON.parse(await fs.promises.readFile(filePath, 'utf-8'));
+          const raw = await fs.promises.readFile(filePath, 'utf-8');
+          if (canRawPrefilter && !raw.toLowerCase().includes(query) && !raw.includes('\\u')) {
+            continue;
+          }
+          const data = JSON.parse(raw);
           const id = files[fi].replace(/\.json$/, '');
-          const title = data.title || '未命名';
+          const title = data.title || _t('main.service.history.untitled');
           const updatedAt = data.updatedAt || data.ts || null;
           const messages = Array.isArray(data.messages) ? data.messages : [];
           const topics = extractConversationTopics(data);
@@ -526,7 +551,7 @@ module.exports = function createHistoryService({
   ipcMain.handle('history:get', (_, id) => {
     flushPendingHistorySaves();
     const p = dataPath(historyDir, id, '.json');
-    return _rehydrateHistoryImages(loadJSON(p, null));
+    return _rehydrateHistoryImages(loadJSON(p, null), p);
   });
 
   ipcMain.handle('history:save', (_, conversation, options) => {
@@ -561,7 +586,7 @@ module.exports = function createHistoryService({
   ipcMain.handle('history:delete', (_, id) => {
     try {
       flushPendingHistorySaves();
-      fs.unlinkSync(dataPath(historyDir, id, '.json'));
+      require('./history-context').remove(fs, dataPath(historyDir, id, '.json'));
       _removeHistoryIndexEntry(_historyIndexFile('chat', historyDir), id);
       _deleteHistoryImages(id);
       return { ok: true };
@@ -588,7 +613,7 @@ module.exports = function createHistoryService({
     flushPendingHistorySaves();
     const p = dataPath(historyDir, id, '.json');
     const data = loadJSON(p, null);
-    if (!data) return { ok: false, error: '对话不存在' };
+    if (!data) return { ok: false, error: _t('main.service.history.notFound') };
     const normalized = mergeTopics(Array.isArray(topics) ? topics : []);
     data.topics = normalized;
     data.topicsManual = true;

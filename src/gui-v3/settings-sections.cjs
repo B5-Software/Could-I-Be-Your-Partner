@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
+const { t: __i18nT } = require('../shared/i18n.cjs');
 
 // Pure-Node V3 rich sections and FormDialogs for all 45 Settings tabs.
 // Delegates `wallet` to wallet-bridge.cjs; NEVER leaks secrets (apiKey, password,
@@ -11,6 +12,7 @@ const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { walletSection, handleWalletAction } = require('./wallet-bridge.cjs');
+const TokenPolicy = require('../shared/token-policy');
 const { formatTriggerSummary, clearAutoMemories } = require('./panels-bridge.cjs');
 
 const safeStr = (v, max = 240) => String(v ?? '').slice(0, max);
@@ -62,9 +64,9 @@ function maskSecrets(obj) {
 // explicitly checked rows that still exist in the filtered listing.
 const historyRef = row => JSON.stringify([row.mode, row.workspacePath || '', row.id]);
 async function resolveHistoryRefs(call, selectedIds, query) {
-  if (!Array.isArray(selectedIds) || !selectedIds.length) throw Error('请先选择会话');
+  if (!Array.isArray(selectedIds) || !selectedIds.length) throw Error(__i18nT("v3.ui.059c9424"));
   const wanted = new Set(selectedIds);
-  if (wanted.size > 200) throw Error('一次最多选择 200 条会话');
+  if (wanted.size > 200) throw Error(__i18nT("v3.bridge.de2d24f9"));
   const picked = [];
   let offset = 0;
   do {
@@ -75,7 +77,7 @@ async function resolveHistoryRefs(call, selectedIds, query) {
     if (!Number.isInteger(page.next) || page.next <= offset) break;
     offset = page.next;
   } while (wanted.size);
-  if (wanted.size) throw Error('所选会话已变化，请刷新后重新选择');
+  if (wanted.size) throw Error(__i18nT("v3.bridge.fdffed43"));
   return picked;
 }
 
@@ -87,38 +89,9 @@ async function writeDownloadFile(prefix, ext, text) {
   return outFile;
 }
 
-async function avatarSection(call, desktop, category, title) {
-  const presets = desktop?.request ? await desktop.request('window:avatarPresets', category).catch(() => []) : [];
-  const frames = await call('ipc:invoke', 'avatar-frames:list').catch(() => []);
-  const settings = await call('getSettings').catch(() => ({}));
-  const currentFrame =
-    category === 'babe' ? settings?.babe?.avatarFrame : category === 'user' ? settings?.userProfile?.avatarFrame : settings?.aiPersona?.avatarFrame;
-  const avatars = (Array.isArray(frames?.frames) ? frames.frames : Array.isArray(frames) ? frames : []).slice(0, 12).map((f) => ({
-    id: safeStr(f.id || f.name),
-    label: safeStr(f.label || f.name || f.id),
-    group: safeStr(f.group || ''),
-    active: String(f.id || f.name) === String(currentFrame || ''),
-    svg: safeStr(f.svg || '', 8000),
-  }));
-  return {
-    category,
-    title,
-    toolbar: [
-      btn('生成头像', 'avatar-generate', category, { primary: true }),
-      btn('重置头像框', 'avatar-frame', '', {}),
-    ],
-    chart: avatars.length ? { kind: 'avatar_grid', title: '头像框', avatars } : undefined,
-    rows: (Array.isArray(presets?.presets) ? presets.presets : Array.isArray(presets) ? presets : []).slice(0, 10).map((pr) => ({
-      id: safeStr(pr.id || pr.name),
-      label: safeStr(pr.label || pr.name || pr.id),
-      detail: '预设形象',
-    })),
-  };
-}
 
 async function sectionData(call, category, opts = {}, extra = {}) {
   const ipc = (channel, ...args) => call('ipc:invoke', channel, ...args);
-  const desktop = extra.desktop;
   const tab = String(opts.tab || '');
   const query = String(opts.query || '');
   const sec = (title, body = {}) => ({
@@ -141,12 +114,6 @@ async function sectionData(call, category, opts = {}, extra = {}) {
   if (category === 'wallet') return walletSection(call, tab || 'accounts');
 
   switch (category) {
-    case 'ai':
-      return avatarSection(call, desktop, 'ai', 'AI 形象与头像');
-    case 'babe':
-      return avatarSection(call, desktop, 'babe', 'Babe 形象与头像');
-    case 'user':
-      return avatarSection(call, desktop, 'user', '个人头像与资料');
 
     case 'llm': {
       const [settings, claude, chatgpt] = await Promise.all([
@@ -158,47 +125,47 @@ async function sectionData(call, category, opts = {}, extra = {}) {
       const activeId = settings?.llm?.activeEntryId;
       const curTab = tab || 'pool';
       if (curTab === 'oauth') {
-        return sec('OAuth 账号连接', {
+        return sec(__i18nT("v3.bridge.4939c097"), {
           active_tab: 'oauth',
-          tabs: [{ id: 'pool', label: '模型池' }, { id: 'oauth', label: 'Claude / ChatGPT OAuth' }],
+          tabs: [{ id: 'pool', label: __i18nT("v3.ui.a756aef0") }, { id: 'oauth', label: 'Claude / ChatGPT OAuth' }],
           rows: [
             {
               id: 'claude',
-              label: 'Claude 账号',
-              detail: claude?.loggedIn ? `已登录 · ${safeStr(claude.account || '')}` : '未登录',
-              badge: claude?.loggedIn ? '已连接' : '未连接',
+              label: __i18nT("v3.bridge.27fdd28f"),
+              detail: claude?.loggedIn ? __i18nT("v3.bridgeFmt.c43f25b2", { p0: safeStr(claude.account || '') }) : __i18nT("v3.bridge.e8041a8c"),
+              badge: claude?.loggedIn ? __i18nT("ui.mcp.connected") : __i18nT("ui.mcp.disconnected"),
               tone: claude?.loggedIn ? 'green' : '',
-              actions: [btn(claude?.loggedIn ? '退出登录' : '登录 Claude', claude?.loggedIn ? 'claude-logout' : 'claude-login', '')],
+              actions: [btn(claude?.loggedIn ? __i18nT("v3.bridge.094774b4") : __i18nT("v3.bridge.1bea7d0c"), claude?.loggedIn ? 'claude-logout' : 'claude-login', '')],
             },
             {
               id: 'chatgpt',
-              label: 'ChatGPT / Codex 账号',
-              detail: chatgpt?.loggedIn ? `已登录 · ${safeStr(chatgpt.account || '')}` : '未登录',
-              badge: chatgpt?.loggedIn ? '已连接' : '未连接',
+              label: __i18nT("v3.bridge.090aa03a"),
+              detail: chatgpt?.loggedIn ? __i18nT("v3.bridgeFmt.c43f25b2", { p0: safeStr(chatgpt.account || '') }) : __i18nT("v3.bridge.e8041a8c"),
+              badge: chatgpt?.loggedIn ? __i18nT("ui.mcp.connected") : __i18nT("ui.mcp.disconnected"),
               tone: chatgpt?.loggedIn ? 'green' : '',
-              actions: [btn(chatgpt?.loggedIn ? '退出登录' : '登录 ChatGPT', chatgpt?.loggedIn ? 'chatgpt-logout' : 'chatgpt-login', '')],
+              actions: [btn(chatgpt?.loggedIn ? __i18nT("v3.bridge.094774b4") : __i18nT("v3.bridge.027cbd99"), chatgpt?.loggedIn ? 'chatgpt-logout' : 'chatgpt-login', '')],
             },
           ],
         });
       }
-      return sec('模型池管理', {
+      return sec(__i18nT("v3.bridge.79b59956"), {
         active_tab: 'pool',
-        tabs: [{ id: 'pool', label: '模型池' }, { id: 'oauth', label: 'Claude / ChatGPT OAuth' }],
+        tabs: [{ id: 'pool', label: __i18nT("v3.ui.a756aef0") }, { id: 'oauth', label: 'Claude / ChatGPT OAuth' }],
         toolbar: [
-          btn('添加模型', 'llm-add', '', { primary: true }),
-          btn('测试当前连接', 'llm-test', activeId || ''),
-          btn('拉取 Zen 模型', 'zen-fetch', ''),
+          btn(__i18nT("v3.bridge.532a64e1"), 'llm-add', '', { primary: true }),
+          btn(__i18nT("v3.bridge.0ef80c42"), 'llm-test', activeId || ''),
+          btn(__i18nT("v3.bridge.5f3625f1"), 'zen-fetch', ''),
         ],
         rows: pool.map((m) => ({
           id: safeStr(m.id),
           label: safeStr(m.label || m.model),
-          detail: `${safeStr(m.provider || 'openai-compat')} · ${safeStr(m.model || '')} · 上下文 ${m.contextLength || '默认'}`,
-          badge: m.id === activeId ? '默认模型' : m.enabled === false ? '已停用' : '已启用',
+          detail: __i18nT("v3.bridgeFmt.8bb12c8b", { p0: safeStr(m.provider || 'openai-compat'), p1: safeStr(m.model || ''), p2: m.contextLength || __i18nT("v3.bridge.defaultWord") }),
+          badge: m.id === activeId ? __i18nT("v3.ui.b5bff31c") : m.enabled === false ? __i18nT("panel.walletNetwork.networkStopped") : __i18nT("v3.bridge.25d28431"),
           tone: m.id === activeId ? 'accent' : m.enabled === false ? '' : 'green',
           actions: [
-            ...(m.id !== activeId && m.enabled !== false ? [btn('设为默认', 'model-default', m.id, { primary: true })] : []),
-            btn('编辑', 'llm-edit', m.id),
-            btn('删除', 'llm-delete', m.id, { danger: true }),
+            ...(m.id !== activeId && m.enabled !== false ? [btn(__i18nT("v3.bridge.536a009a"), 'model-default', m.id, { primary: true })] : []),
+            btn(__i18nT("v3.bridge.a7f814c0"), 'llm-edit', m.id),
+            btn(__i18nT("ui.mcp.remove"), 'llm-delete', m.id, { danger: true }),
           ],
         })),
       });
@@ -206,11 +173,10 @@ async function sectionData(call, category, opts = {}, extra = {}) {
 
     case 'decision': {
       const d = await ipc('decision:status').catch(() => null);
-      return sec('System One 决策模型状态', {
+      return sec(__i18nT("v3.bridge.3e60882e"), {
         kpis: [
-          { label: '今日调用', value: String(d?.usage?.calls ?? 0) },
-          { label: '日期', value: safeStr(d?.usage?.date || '—') },
-          { label: '状态', value: d?.enabled ? '启用' : '未启用', tone: d?.enabled ? 'green' : '' },
+          { label: __i18nT("v3.bridge.e1e216f9"), value: String(d?.callsToday ?? d?.usage?.calls ?? '—') },
+          { label: __i18nT("panel.quantExecution.leStage"), value: d?.enabled ? __i18nT("v3.bridge.d4e9ca3d") : __i18nT("v3.bridge.8bb38ef0"), tone: d?.enabled ? 'green' : '' },
         ],
       });
     }
@@ -218,39 +184,39 @@ async function sectionData(call, category, opts = {}, extra = {}) {
     case 'automatic-memory': {
       const res = await ipc('automatic-memory:list', query).catch(() => ({ items: [] }));
       const items = Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : [];
-      return sec('自动记忆库', {
+      return sec(__i18nT("v3.bridge.76aa2c6c"), {
         searchable: true,
-        status: `共 ${items.length} 条自动记忆 · 版本 ${res?.revision ?? 0}`,
-        toolbar: [btn('清空自动记忆', 'auto-mem-clear', '', { danger: true })],
+        status: __i18nT("v3.bridgeFmt.50aa61b3", { p0: items.length, p1: res?.revision ?? 0 }),
+        toolbar: [btn(__i18nT("v3.ui.7c55fdc6"), 'auto-mem-clear', '', { danger: true })],
         rows: items.slice(0, 40).map((m) => ({
           id: safeStr(m.id),
-          label: safeStr(m.category || m.kind || '记忆'),
+          label: safeStr(m.category || m.kind || __i18nT("v3.cat.memory")),
           detail: safeStr(m.content || m.text || '', 160),
-          actions: [btn('删除', 'auto-mem-delete', m.id, { danger: true })],
+          actions: [btn(__i18nT("ui.mcp.remove"), 'auto-mem-delete', m.id, { danger: true })],
         })),
       });
     }
 
     case 'context': {
-      const settings = await call('getSettings').catch(() => ({}));
-      const maxCtx = Number(settings?.llm?.maxContextLength || 128000);
-      const maxOut = Number(settings?.llm?.maxResponseTokens ?? 8192);
-      const toolReserve = Number(settings?.toolExposure?.budgetTokens ?? 0);
-      return sec('上下文分配概览', {
-        chart: {
-          kind: 'stacked',
-          segments: [
-            { label: `输出预留 (${maxOut})`, value: maxOut, color: '#4f8cff' },
-            { label: `工具 Schema (${toolReserve})`, value: toolReserve, color: '#f59e0b' },
-            { label: '对话与历史', value: Math.max(0, maxCtx - maxOut - toolReserve), color: '#10b981' },
-          ],
-        },
+      const settings = await call('getSettings');
+      const limits = TokenPolicy.resolve(settings, extra.override);
+      const fmt = new Intl.NumberFormat(['de', 'en'].includes(settings.language) ? settings.language : 'zh-CN');
+      const source = {pool: __i18nT("v3.bridge.c17e45c4"), session: __i18nT("v3.bridge.7cfec783"), default: __i18nT("v3.bridge.7002cbcf")};
+      return sec(__i18nT("v3.bridge.a978d96c"), {
+        status: source[limits.source],
+        kpis: [
+          { label: __i18nT("v3.bridge.956e8e2c"), value: fmt.format(limits.contextTokens) },
+          { label: __i18nT("v3.bridge.39d0c325"), value: fmt.format(limits.outputTokens),
+            sub: limits.outputTokens < limits.requestedOutput ? __i18nT("v3.bridge.c695a0ad") : '' },
+          { label: __i18nT("v3.bridge.060e0d66"), value: fmt.format(limits.inputTokens) },
+          { label: __i18nT("v3.bridge.0c5ced2a"), value: settings.toolExposure?.mode === 'all' ? __i18nT("v3.bridge.e6bc5b93") : fmt.format(limits.toolTokens) },
+        ],
       });
     }
 
     case 'artifacts': {
       const res = await call('artifacts:list', { limit: 100, query }).catch(() => ({ items: [] }));
-      return sec('对话产物', {
+      return sec(__i18nT("v3.bridge.a036b566"), {
         searchable: true,
         rows: (res?.items || []).map((a) => ({
           id: safeStr(a.id || a.path),
@@ -263,21 +229,21 @@ async function sectionData(call, category, opts = {}, extra = {}) {
     case 'history-management': {
       const offset = opts.offset || 0;
       const res = await call('history:manage', 'list', { query, offset });
-      return sec('历史记录批量管理与备份', {
+      return sec(__i18nT("v3.bridge.d8174f0e"), {
         searchable: true,
         multi_select: true,
         status: `${offset + (res.rows.length ? 1 : 0)}–${offset + res.rows.length} / ${res.total}`,
         toolbar: [
-          btn('导出 JSON', 'hist-export-json', ''),
-          btn('导出 Markdown', 'hist-export-md', ''),
-          btn('备份归档', 'hist-backup', '', { primary: true }),
-          btn('删除所选', 'hist-delete-selected', '', { danger: true }),
-          ...(offset ? [btn('上一页', 'history-page', Math.max(0, offset - 100))] : []),
-          ...(res.next != null ? [btn('下一页', 'history-page', res.next)] : []),
+          btn(__i18nT("v3.bridge.3b9ec1c4"), 'hist-export-json', ''),
+          btn(__i18nT("v3.bridge.2ece443b"), 'hist-export-md', ''),
+          btn(__i18nT("v3.bridge.8e3124f5"), 'hist-backup', '', { primary: true }),
+          btn(__i18nT("v3.bridge.5d071a7a"), 'hist-delete-selected', '', { danger: true }),
+          ...(offset ? [btn(__i18nT("panel.quantRisk.previous"), 'history-page', Math.max(0, offset - 100))] : []),
+          ...(res.next != null ? [btn(__i18nT("panel.quantRisk.next"), 'history-page', res.next)] : []),
         ],
         rows: res.rows.map((h) => ({
           id: historyRef(h),
-          label: safeStr(h.title || '未命名会话'),
+          label: safeStr(h.title || __i18nT("v3.ui.16abc199")),
           detail: `${safeStr(h.mode || 'chat')} · ${h.ts ? new Date(h.ts).toLocaleString() : ''}`,
         })),
       });
@@ -286,50 +252,65 @@ async function sectionData(call, category, opts = {}, extra = {}) {
     case 'image': {
       const [res, settings] = await Promise.all([ipc('image:providers'), call('getSettings')]);
       const selected = res?.providers?.find(p => p.id === settings?.imageGen?.provider);
-      return sec('生图模型提供方', {
-        status: safeStr(selected?.label || settings?.imageGen?.provider || '未选择'),
+      return sec(__i18nT("v3.bridge.0148c4e9"), {
+        status: safeStr(selected?.label || settings?.imageGen?.provider || __i18nT("v3.ui.53e2db70")),
         markdown: safeStr(selected?.hint || selected?.description || ''),
       });
     }
 
     case 'usage': {
-      const [daily, weekly, monthly] = await Promise.all([
-        ipc('usage:getRange', 'daily').catch(() => ({})),
-        ipc('usage:getRange', 'weekly').catch(() => ({})),
-        ipc('usage:getRange', 'monthly').catch(() => ({})),
-      ]);
-      return sec('Token 与费用统计', {
-        kpis: [
-          { label: '今日 Token', value: String(daily?.totalTokens ?? 0), sub: `$${Number(daily?.costUSD ?? 0).toFixed(4)}` },
-          { label: '本周 Token', value: String(weekly?.totalTokens ?? 0), sub: `$${Number(weekly?.costUSD ?? 0).toFixed(4)}` },
-          { label: '本月 Token', value: String(monthly?.totalTokens ?? 0), sub: `$${Number(monthly?.costUSD ?? 0).toFixed(4)}` },
-        ],
+      const period = ['weekly', 'monthly'].includes(tab) ? tab : 'daily';
+      const data = await ipc('usage:getRange', period);
+      if (!data || data.ok === false) throw Error(data?.error || __i18nT("v3.bridge.f6b7a41e"));
+      const fmt = value => Number(value || 0).toLocaleString(extra.language || 'zh-CN');
+      const usd = value => '$' + Number(value || 0).toFixed(4);
+      const points = (data.isHourly ? data.hours : data.days) || [];
+      const kpis = [
+        { label: __i18nT("v3.bridge.2d5ae336"), value: fmt(data.totalTokens), tone: 'accent' },
+        { label: __i18nT("v3.bridge.3ba12c2b"), value: fmt(data.promptTokens) },
+        { label: __i18nT("v3.bridge.7e037d43"), value: fmt(data.completionTokens) },
+        { label: __i18nT("v3.bridge.8e71b474"), value: fmt(data.requestCount) },
+      ];
+      if (data.costUSD > 0 || data.inputCost > 0 || data.outputCost > 0) {
+        kpis.push({ label: __i18nT("v3.bridge.c442dd32"), value: usd(data.costUSD), tone: 'green' },
+          { label: __i18nT("v3.bridge.73ee33ae"), value: usd(data.inputCost), tone: 'cost' },
+          { label: __i18nT("v3.bridge.bf3dec58"), value: usd(data.outputCost), tone: 'cost' });
+        if (data.cacheReadCost > 0) kpis.push({ label: __i18nT("v3.bridge.4e35ee62"), value: usd(data.cacheReadCost), tone: 'cost' });
+        if (data.cacheWriteCost > 0) kpis.push({ label: __i18nT("v3.bridge.8112b4b6"), value: usd(data.cacheWriteCost), tone: 'cost' });
+      }
+      return sec(__i18nT("v3.settings.tab.usage"), {
+        active_tab: period, kpis,
+        tabs: [{ id: 'daily', label: __i18nT("v3.bridge.574cd4fb") }, { id: 'weekly', label: __i18nT("v3.bridge.29d0f104") }, { id: 'monthly', label: __i18nT("v3.bridge.ac118513") }],
         chart: {
           kind: 'bars',
-          unit: 'tok',
-          labels: ['今日', '本周', '本月'],
-          values: [Number(daily?.totalTokens || 0), Number(weekly?.totalTokens || 0), Number(monthly?.totalTokens || 0)],
+          title: data.isHourly ? __i18nT("v3.bridge.b476dbec") : __i18nT("v3.bridge.ffb8802b"),
+          labels: points.map(d => data.isHourly ? d.hour + 'h' : String(d.date).slice(5)),
+          values: points.map(d => Number(d.total || 0)),
+          hints: points.map(d => (data.isHourly ? d.hour + ':00' : d.date) + ' · ' + fmt(d.total) + ' tokens'
+            + (d.costUSD > 0 ? ' · ' + usd(d.costUSD) : '')),
         },
-        rows: Object.entries(monthly?.models || {}).map(([name, m]) => ({
-          id: safeStr(name),
-          label: safeStr(name),
-          detail: `${m.total || 0} Token · ${m.count || 0} 次 · $${Number(m.costUSD || 0).toFixed(4)}`,
+        rows: Object.entries(data.models || {}).sort((a, b) => b[1].total - a[1].total).map(([name, m]) => ({
+          id: safeStr(name), label: safeStr(name), value: fmt(m.total), detail: fmt(m.count),
+          badge: m.costUSD > 0 ? usd(m.costUSD) : '',
         })),
       });
     }
 
     case 'budget': {
-      const st = await ipc('budget:getStatus').catch(() => ({}));
+      const [st, decision] = await Promise.all([
+        ipc('budget:getStatus'), ipc('decision:status').catch(() => null),
+      ]);
       const daily = st?.daily || {};
+      const usage = (used, limit) => used == null ? '—' : String(used) + (limit > 0 ? ' / ' + limit : '');
       const pct = (u, l) => (l > 0 ? Math.min(1, Number(u || 0) / Number(l)) : 0);
-      return sec('预算与用量上限', {
-        toolbar: [btn('刷新预算', 'budget-refresh', '', { primary: true })],
+      return sec(__i18nT("v3.bridge.7df6964b"), {
         chart: {
           kind: 'rings',
           rings: [
-            { title: '费用 (USD)', sub: `$${Number(daily.costUSD || 0).toFixed(2)}`, pct: pct(daily.costUSD, daily.limitUSD), tone: 'accent' },
-            { title: 'Token', sub: String(daily.tokensUsed || 0), pct: pct(daily.tokensUsed, daily.tokenLimit), tone: 'green' },
-            { title: '生图', sub: String(daily.imagesUsed || 0), pct: pct(daily.imagesUsed, daily.imageLimit), tone: 'warn' },
+            { title: __i18nT("v3.bridge.515f0bac"), sub: `$${Number(daily.costUSD || 0).toFixed(2)}`, pct: pct(daily.costUSD, daily.limitUSD), tone: 'accent' },
+            { title: 'Token', sub: usage(daily.tokensUsed, daily.tokenLimit), pct: pct(daily.tokensUsed, daily.tokenLimit), tone: 'green' },
+            { title: __i18nT("v3.settings.tab.image"), sub: usage(daily.imagesUsed, daily.imageLimit), pct: pct(daily.imagesUsed, daily.imageLimit), tone: 'warn' },
+            { title: 'System One', sub: usage(decision?.callsToday, decision?.dailyMaxCalls), pct: pct(decision?.callsToday, decision?.dailyMaxCalls), tone: 'accent' },
           ],
         },
       });
@@ -337,13 +318,13 @@ async function sectionData(call, category, opts = {}, extra = {}) {
 
     case 'voice': {
       const st = await ipc('resources:voiceModels:status').catch(() => ({ models: [] }));
-      return sec('语音模型与测试', {
-        toolbar: [btn('测试 TTS 播报', 'voice-tts-test', '', { primary: true })],
+      return sec(__i18nT("v3.bridge.91f935cf"), {
+        toolbar: [btn(__i18nT("v3.bridge.b46f7d3f"), 'voice-tts-test', '', { primary: true })],
         rows: (st?.models || []).map((m) => ({
           id: safeStr(m.id),
           label: safeStr(m.label || m.name || m.id),
-          detail: m.installed ? '已安装' : m.downloading ? '下载中…' : '未安装',
-          badge: m.installed ? '就绪' : '',
+          detail: m.installed ? __i18nT("panel.environment.installed") : m.downloading ? __i18nT("v3.bridge.65188d08") : __i18nT("v3.bridge.6f7dc945"),
+          badge: m.installed ? __i18nT("v3.splash.vmReady") : '',
           tone: m.installed ? 'green' : '',
         })),
       });
@@ -351,17 +332,17 @@ async function sectionData(call, category, opts = {}, extra = {}) {
 
     case 'mcp': {
       const list = await ipc('mcp:listServers').catch(() => []);
-      return sec('MCP 服务器管理', {
-        toolbar: [btn('新增 MCP 服务器', 'mcp-add', '', { primary: true })],
+      return sec(__i18nT("v3.bridge.7aa65b3b"), {
+        toolbar: [btn(__i18nT("v3.bridge.0daa275f"), 'mcp-add', '', { primary: true })],
         rows: (Array.isArray(list) ? list : []).map((m) => ({
           id: safeStr(m.name),
           label: safeStr(m.name),
-          detail: `${safeStr(m.status || 'disconnected')} · ${m.toolCount || 0} 个工具`,
-          badge: m.status === 'connected' ? '已连接' : '未连接',
+          detail: __i18nT("v3.bridgeFmt.237ebec2", { p0: safeStr(m.status || 'disconnected'), p1: m.toolCount || 0 }),
+          badge: m.status === 'connected' ? __i18nT("ui.mcp.connected") : __i18nT("ui.mcp.disconnected"),
           tone: m.status === 'connected' ? 'green' : '',
           actions: [
-            btn(m.status === 'connected' ? '断开' : '连接', m.status === 'connected' ? 'mcp-disconnect' : 'mcp-connect', m.name),
-            btn('删除', 'mcp-delete', m.name, { danger: true }),
+            btn(m.status === 'connected' ? __i18nT("ui.mcp.disconnect") : __i18nT("ui.mcp.connect"), m.status === 'connected' ? 'mcp-disconnect' : 'mcp-connect', m.name),
+            btn(__i18nT("ui.mcp.remove"), 'mcp-delete', m.name, { danger: true }),
           ],
         })),
       });
@@ -370,10 +351,10 @@ async function sectionData(call, category, opts = {}, extra = {}) {
     case 'email': {
       const settings = await call('getSettings').catch(() => ({}));
       const em = settings?.email || {};
-      return sec('邮箱集成与 2FA', {
-        status: em.enabled ? safeStr(em.emailUser || em.imapHost || '已启用') : '未启用',
-        toolbar: [btn('测试邮箱连接', 'email-test', '', { primary: true }), btn('立即拉取新邮件', 'email-poll', ''),
-          btn(em.totpSecret ? '更换验证器' : '设置验证器', 'totp-setup', '')],
+      return sec(__i18nT("v3.bridge.5cee4ac0"), {
+        status: em.enabled ? safeStr(em.emailUser || em.imapHost || __i18nT("v3.bridge.25d28431")) : __i18nT("v3.bridge.8bb38ef0"),
+        toolbar: [btn(__i18nT("v3.bridge.40a06e78"), 'email-test', '', { primary: true }), btn(__i18nT("v3.bridge.7a096b35"), 'email-poll', ''),
+          btn(em.totpSecret ? __i18nT("v3.bridge.13b9889b") : __i18nT("v3.bridge.f5a8f871"), 'totp-setup', '')],
       });
     }
 
@@ -382,9 +363,9 @@ async function sectionData(call, category, opts = {}, extra = {}) {
       const st = await ipc(category === 'fedikitten' ? 'fedikitten:getState' : 'cibypIm:getState');
       if (st?.ok === false) throw Error(st.error);
       const connected = st?.connected || st?.loggedIn;
-      return sec(category === 'fedikitten' ? 'FediKitten 社交连接' : 'CIBYP-IM 连接', {
-        status: connected ? safeStr(st.displayName || st.username || '已连接') : '未连接',
-        toolbar: [connected ? btn('退出登录', 'account-logout', '') : btn('登录', 'account-login', '', { primary: true })],
+      return sec(category === 'fedikitten' ? __i18nT("v3.bridge.0877d26f") : __i18nT("v3.bridge.48417479"), {
+        status: connected ? safeStr(st.displayName || st.username || __i18nT("ui.mcp.connected")) : __i18nT("ui.mcp.disconnected"),
+        toolbar: [connected ? btn(__i18nT("v3.bridge.094774b4"), 'account-logout', '') : btn(__i18nT("v3.bridge.21f1e882"), 'account-login', '', { primary: true })],
       });
     }
 
@@ -394,35 +375,35 @@ async function sectionData(call, category, opts = {}, extra = {}) {
         ipc('remoteTor:status').catch(() => ({})),
         call('getSettings'),
       ]);
-      return sec('Web 控制与 Tor 远程入口', {
-        status: `WebUI: ${st?.running ? st.url || '运行中' : '已停止'} · Tor: ${tor?.phase || '未启动'}`,
+      return sec(__i18nT("v3.bridge.7d9daa69"), {
+        status: `WebUI: ${st?.running ? st.url || __i18nT("ui.tui.running") : __i18nT("panel.superAgent.stopped")} · Tor: ${tor?.phase || __i18nT("panel.quantBaseHistory.ammRecordIdle")}`,
         toolbar: [
-          btn(st?.running ? '停止 WebUI' : '启动 WebUI', st?.running ? 'web-stop' : 'web-start', ''),
-          btn(settings?.webControl?.totpSecret ? '更换验证器' : '设置验证器', 'totp-setup', ''),
-          btn(tor?.phase === 'ready' ? '停止 Tor' : '启动 Tor', tor?.phase === 'ready' ? 'remote-tor-stop' : 'remote-tor-start', ''),
+          btn(st?.running ? __i18nT("ui.webui.stop") : __i18nT("ui.webui.start"), st?.running ? 'web-stop' : 'web-start', ''),
+          btn(settings?.webControl?.totpSecret ? __i18nT("v3.bridge.13b9889b") : __i18nT("v3.bridge.f5a8f871"), 'totp-setup', ''),
+          btn(tor?.phase === 'ready' ? __i18nT("ui.tor.stop") : __i18nT("v3.bridge.eb095b7c"), tor?.phase === 'ready' ? 'remote-tor-stop' : 'remote-tor-start', ''),
         ],
       });
     }
 
     case 'devices': {
       const res = await ipc('remote:invoke', 'device.page', { offset: 0, limit: 32 }).catch(() => null);
-      return sec('Remote 配对设备', {
-        toolbar: [btn('创建配对码', 'device-pair', '', { primary: true })],
+      return sec(__i18nT("v3.bridge.7432002d"), {
+        toolbar: [btn(__i18nT("v3.bridge.d31d74f4"), 'device-pair', '', { primary: true })],
         rows: (res?.result?.items || []).map((d) => ({
           id: safeStr(d.id),
           label: safeStr(d.label || d.id),
-          detail: d.online ? '在线' : '离线',
-          badge: d.online ? '在线' : '离线',
+          detail: d.online ? __i18nT("ui.remoteDevices.online") : __i18nT("ui.remoteDevices.offline"),
+          badge: d.online ? __i18nT("ui.remoteDevices.online") : __i18nT("ui.remoteDevices.offline"),
           tone: d.online ? 'green' : '',
-          actions: [btn('吊销', 'device-revoke', d.id, { danger: true })],
+          actions: [btn(__i18nT("v3.bridge.8e3a7bd9"), 'device-revoke', d.id, { danger: true })],
         })),
       });
     }
 
     case 'playwright': {
       const res = await ipc('pw:searchBrowsers').catch(() => ({ browsers: [] }));
-      return sec('Playwright 浏览器检测', {
-        toolbar: [btn('测试启动浏览器', 'playwright-test', '', { primary: true })],
+      return sec(__i18nT("v3.bridge.4bc73e85"), {
+        toolbar: [btn(__i18nT("v3.bridge.44083b64"), 'playwright-test', '', { primary: true })],
         rows: (res?.browsers || []).map((b, i) => ({
           id: String(i),
           label: safeStr(b.name),
@@ -438,14 +419,14 @@ async function sectionData(call, category, opts = {}, extra = {}) {
       ]);
       const srv = settings?.automation || {};
       const tasks = Array.isArray(list?.tasks) ? list.tasks : Array.isArray(list) ? list : [];
-      return sec('自动化令牌与任务概览', {
-        status: `HTTP 服务端口 ${srv?.serverPort || '未配置'} · 令牌数 ${(srv?.tokens || []).length}`,
-        toolbar: [btn('新增 HTTP 令牌', 'auto-token-add', '', { primary: true })],
+      return sec(__i18nT("v3.bridge.3305094e"), {
+        status: __i18nT("v3.bridgeFmt.d2fca459", { p0: srv?.serverPort || __i18nT("v3.bridge.unconfigured"), p1: (srv?.tokens || []).length }),
+        toolbar: [btn(__i18nT("v3.bridge.82c0c606"), 'auto-token-add', '', { primary: true })],
         rows: tasks.slice(0, 20).map((t) => ({
           id: safeStr(t.id),
           label: safeStr(t.name || t.id),
           detail: formatTriggerSummary(t.trigger),
-          badge: t.enabled === false ? '停用' : '启用',
+          badge: t.enabled === false ? __i18nT("v3.bridge.d989e551") : __i18nT("v3.bridge.d4e9ca3d"),
           tone: t.enabled === false ? '' : 'green',
         })),
       });
@@ -453,17 +434,17 @@ async function sectionData(call, category, opts = {}, extra = {}) {
 
     case 'plugins': {
       const res = await ipc('plugins:list').catch(() => ({ plugins: [] }));
-      return sec('插件管理', {
-        toolbar: [btn('安装插件', 'plugin-install', '', { primary: true })],
+      return sec(__i18nT("v3.bridge.44c33a7a"), {
+        toolbar: [btn(__i18nT("v3.bridge.76a38f0a"), 'plugin-install', '', { primary: true })],
         rows: (res?.plugins || []).map((p) => ({
           id: safeStr(p.id),
           label: safeStr(p.name || p.id),
           detail: `v${safeStr(p.version || '')} · ${safeStr(p.description || '')}`,
-          badge: p.enabled ? '已启用' : '已停用',
+          badge: p.enabled ? __i18nT("v3.bridge.25d28431") : __i18nT("panel.walletNetwork.networkStopped"),
           tone: p.enabled ? 'green' : '',
           actions: [
-            btn(p.enabled ? '停用' : '启用', p.enabled ? 'plugin-disable' : 'plugin-enable', p.id),
-            btn('卸载', 'plugin-uninstall', p.id, { danger: true }),
+            btn(p.enabled ? __i18nT("v3.bridge.d989e551") : __i18nT("v3.bridge.d4e9ca3d"), p.enabled ? 'plugin-disable' : 'plugin-enable', p.id),
+            btn(__i18nT("v3.bridge.200cf155"), 'plugin-uninstall', p.id, { danger: true }),
           ],
         })),
       });
@@ -471,38 +452,38 @@ async function sectionData(call, category, opts = {}, extra = {}) {
 
     case 'runtime': {
       const data = await ipc('runtime:getLocation').catch(() => ({}));
-      return sec('本机与虚拟机运行环境', {
+      return sec(__i18nT("v3.bridge.b1292b07"), {
         kpis: [
-          { label: '当前执行位置', value: data?.location === 'vm' ? '虚拟机' : '本机', tone: 'accent' },
-          { label: 'VM 状态', value: safeStr(data?.vmState || '未知'), tone: data?.vmReady ? 'green' : '' },
+          { label: __i18nT("v3.bridge.6ff6d74a"), value: data?.location === 'vm' ? __i18nT("ui.frontend.vm") : __i18nT("ui.frontend.host"), tone: 'accent' },
+          { label: __i18nT("v3.bridge.3d3bdaeb"), value: safeStr(data?.vmState || __i18nT("v3.perms.unknown")), tone: data?.vmReady ? 'green' : '' },
         ],
         toolbar: [
-          btn(data?.vmReady ? '停止 VM' : '启动 VM', data?.vmReady ? 'vm-stop' : 'vm-start', '', { primary: !data?.vmReady }),
-          btn('切换到本机', 'runtime-host', ''),
-          btn('切换到 VM', 'runtime-vm', ''),
+          btn(data?.vmReady ? __i18nT("v3.bridge.ac9e2bf0") : __i18nT("v3.bridge.76c09624"), data?.vmReady ? 'vm-stop' : 'vm-start', '', { primary: !data?.vmReady }),
+          btn(__i18nT("v3.bridge.c9c2c187"), 'runtime-host', ''),
+          btn(__i18nT("v3.bridge.6be59915"), 'runtime-vm', ''),
         ],
       });
     }
 
     case 'sandbox': {
       const data = await ipc('sandbox:getStatus').catch(() => ({}));
-      return sec('沙箱探针与执行隔离', {
-        status: safeStr(data?.status || data?.mode || (data?.available ? '可用' : '已检查')),
-        toolbar: [btn('运行沙箱检测', 'sandbox-probe', '', { primary: true })],
+      return sec(__i18nT("v3.bridge.9b673caf"), {
+        status: safeStr(data?.status || data?.mode || (data?.available ? __i18nT("panel.quantNativePaper.npAvailable") : __i18nT("v3.bridge.87b66da6"))),
+        toolbar: [btn(__i18nT("v3.bridge.588dc2d2"), 'sandbox-probe', '', { primary: true })],
       });
     }
 
     case 'network-privacy': {
       const data = await ipc('privacyTor:status').catch(() => ({}));
-      return sec('隐私 Tor 代理', {
-        status: `状态: ${safeStr(data?.phase || data?.status || '未启动')}`,
-        toolbar: [btn(data?.phase === 'ready' ? '停止 Tor' : '启动 Tor', data?.phase === 'ready' ? 'tor-stop' : 'tor-start', '', { primary: data?.phase !== 'ready' })],
+      return sec(__i18nT("v3.bridge.9c34d243"), {
+        status: __i18nT("v3.bridgeFmt.0a5d8479", { p0: safeStr(data?.phase || data?.status || __i18nT("v3.bridge.notStarted")) }),
+        toolbar: [btn(data?.phase === 'ready' ? __i18nT("ui.tor.stop") : __i18nT("v3.bridge.eb095b7c"), data?.phase === 'ready' ? 'tor-stop' : 'tor-start', '', { primary: data?.phase !== 'ready' })],
       });
     }
 
     case 'entropy': {
       const st = await call('entropy:request', 'status', {}).catch(() => ({}));
-      return sec('硬件 / 软件熵源观测台', {
+      return sec(__i18nT("v3.bridge.562566f3"), {
         chart: {
           kind: 'observatory',
           source: safeStr(st?.activeSource || 'CSPRNG'),
@@ -520,12 +501,12 @@ async function sectionData(call, category, opts = {}, extra = {}) {
 
     case 'firmware': {
       const data = await call('firmware:request', 'list', {}).catch(() => ({}));
-      return sec('Micro 固件与串口设备', {
-        status: `固件版本: ${safeStr(data?.firmware?.version || '未知')}`,
+      return sec(__i18nT("v3.bridge.63f0142f"), {
+        status: __i18nT("v3.bridgeFmt.909ff628", { p0: safeStr(data?.firmware?.version || __i18nT("v3.perms.unknown")) }),
         rows: (data?.ports || []).map((p, i) => ({
           id: safeStr(p.path || p.port || i),
           label: safeStr(p.path || p.port || p),
-          detail: safeStr(p.manufacturer || '串口设备'),
+          detail: safeStr(p.manufacturer || __i18nT("v3.bridge.db93c217")),
         })),
       });
     }
@@ -539,37 +520,44 @@ async function sectionData(call, category, opts = {}, extra = {}) {
       const rows = [
         ...(vm?.models || []).map((m) => ({
           id: `v:${m.id}`,
-          label: `[语音] ${safeStr(m.label || m.name || m.id)}`,
-          detail: m.downloading ? '下载中…' : m.installed ? '已安装' : '未安装',
-          badge: m.installed ? '已安装' : '',
+          label: __i18nT("v3.bridgeFmt.d22b0721", { p0: safeStr(m.label || m.name || m.id) }),
+          detail: m.downloading ? __i18nT("v3.bridge.65188d08") : m.installed ? __i18nT("panel.environment.installed") : __i18nT("v3.bridge.6f7dc945"),
+          badge: m.installed ? __i18nT("panel.environment.installed") : '',
           tone: m.installed ? 'green' : '',
-          actions: [btn(m.downloading ? '取消' : m.installed ? '删除' : '下载', m.downloading ? 'voice-cancel' : m.installed ? 'voice-delete' : 'voice-download', m.id)],
+          actions: [btn(m.downloading ? __i18nT("ui.tui.cancel") : m.installed ? __i18nT("ui.mcp.remove") : __i18nT("v3.bridge.2b9d0131"), m.downloading ? 'voice-cancel' : m.installed ? 'voice-delete' : 'voice-download', m.id)],
         })),
         ...(comp?.components || []).map((c) => ({
           id: `c:${c.id}`,
-          label: `[组件] ${safeStr(c.label || c.name || c.id)}`,
-          detail: c.downloading ? '下载中…' : c.installed ? '已安装' : '未安装',
-          badge: c.installed ? '已安装' : '',
+          label: __i18nT("v3.bridgeFmt.bea8b8d0", { p0: safeStr(c.label || c.name || c.id) }),
+          detail: c.downloading ? __i18nT("v3.bridge.65188d08") : c.installed ? __i18nT("panel.environment.installed") : __i18nT("v3.bridge.6f7dc945"),
+          badge: c.installed ? __i18nT("panel.environment.installed") : '',
           tone: c.installed ? 'green' : '',
-          actions: [btn(c.downloading ? '取消' : c.installed ? '删除' : '下载', c.downloading ? 'component-cancel' : c.installed ? 'component-delete' : 'component-download', c.id)],
+          actions: [btn(c.downloading ? __i18nT("ui.tui.cancel") : c.installed ? __i18nT("ui.mcp.remove") : __i18nT("v3.bridge.2b9d0131"), c.downloading ? 'component-cancel' : c.installed ? 'component-delete' : 'component-download', c.id)],
         })),
       ];
       if (lean) {
-        rows.push({ id: 'lean4', label: '[Lean 4] 定理证明器', detail: lean.installed ? `已安装 ${safeStr(lean.version || '')}` : '未安装' });
+        rows.push({ id: 'lean4', label: __i18nT("v3.bridge.d5577601"), detail: lean.installed ? __i18nT("v3.bridgeFmt.a1a76712", { p0: safeStr(lean.version || '') }) : __i18nT("v3.bridge.6f7dc945") });
       }
-      return sec('模型与运行组件下载', { rows });
+      return sec(__i18nT("v3.bridge.a0582e2e"), { rows });
     }
 
     case 'environment': {
-      const data = await ipc('env:detect').catch(() => ({}));
-      const entries = Object.entries(data?.results || data || {}).filter(([, v]) => v && typeof v === 'object' && 'found' in v);
-      return sec('开发与运行环境检测', {
-        rows: entries.map(([k, v]) => ({
-          id: k,
-          label: k,
-          detail: v.found ? `${safeStr(v.version || '已安装')} · ${safeStr(v.path || v.command || '')}` : '未发现',
-          badge: v.found ? '就绪' : '缺失',
-          tone: v.found ? 'green' : 'warn',
+      const { buildEnvironmentRows } = require('../shared/environment-panel');
+      const data = await ipc('env:detect');
+      if (!data?.ok) throw Error(data?.error || __i18nT("v3.bridge.92d705e9"));
+      const items = buildEnvironmentRows(data.results || {});
+      const missing = items.filter(item => !item.found && !item.optional).map(item => item.kind);
+      const platform = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[data.platform] || data.platform;
+      return sec(__i18nT("v3.bridge.79dac426"), {
+        status: safeStr(platform),
+        toolbar: !extra.remote && missing.length ? [btn(__i18nT("v3.bridge.f506d03f"), 'env-install', missing.join(','))] : [],
+        rows: items.map(item => ({
+          id: item.kind, label: item.label, detail: item.hint, value: safeStr(item.path, 2048),
+          badge: item.found ? safeStr(item.text || __i18nT("panel.environment.installed")) : item.optional ? __i18nT("v3.bridge.ca168139") : __i18nT("v3.bridge.6b23a287"),
+          tone: item.found ? 'green' : 'warn',
+          actions: item.found ? [] : item.optional ? [btn(__i18nT("v3.bridge.ae132e79"), 'env-lean4')]
+            : (item.choices || [item.kind]).map(k => btn(k === 'node' ? __i18nT("v3.bridge.4dbe6edb")
+              : k === 'bun' ? __i18nT("v3.bridge.031baac4") : __i18nT("v3.bridge.3c769205"), 'env-install', k, { disabled: !!extra.remote })),
         })),
       });
     }
@@ -580,9 +568,9 @@ async function sectionData(call, category, opts = {}, extra = {}) {
         call('logs:request', 'tail', { file: opts.file, level: opts.level || 'all', search: query, lines: 80 }),
       ]);
       const files = (st?.files || []).map((f) => safeStr(f.name || f.file));
-      return sec('运行日志与实时查看器', {
-        status: `${safeStr(st?.effectiveDir || '')} · 总大小 ${mib(st?.totalBytes)}`,
-        toolbar: [btn('清空日志', 'logs-clear', '', { danger: true })],
+      return sec(__i18nT("v3.bridge.6d05c5de"), {
+        status: __i18nT("v3.bridgeFmt.bc7599f9", { p0: safeStr(st?.effectiveDir || ''), p1: mib(st?.totalBytes) }),
+        toolbar: [btn(__i18nT("v3.bridge.1ef9339d"), 'logs-clear', '', { danger: true })],
         viewer: {
           files: ['', ...files],
           selected_file: safeStr(opts.file || ''),
@@ -596,43 +584,110 @@ async function sectionData(call, category, opts = {}, extra = {}) {
       });
     }
 
-    case 'app-data': {
-      const data = await call('appdata:request', 'inspect', {}).catch(() => ({}));
-      const cats = Array.isArray(data?.categories) ? data.categories : [];
-      const colors = ['#4f8cff', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4'];
-      return sec('应用数据与磁盘空间', {
-        kpis: [
-          { label: '数据总占用', value: mib(data?.totalAgentBytes) },
-          { label: '磁盘剩余', value: mib(data?.diskFreeBytes), tone: 'green' },
-        ],
-        chart: cats.length
-          ? {
-              kind: 'stacked',
-              segments: cats.slice(0, 6).map((c, i) => ({
-                label: `${c.id} (${mib(c.bytes)})`,
-                value: Math.max(1, Number(c.bytes || 0)),
-                color: colors[i % colors.length],
-              })),
-            }
-          : undefined,
-        rows: cats.map((c) => ({
-          id: safeStr(c.id),
-          label: safeStr(c.id),
-          detail: mib(c.bytes),
-        })),
-      });
-    }
+    case 'app-data':
+      return require('./system-settings.cjs').storage(call, extra, extra.snapshot);
 
     case 'updates': {
-      const data = await ipc('updates:status').catch(() => ({}));
-      return sec('软件更新', {
-        status: `当前状态: ${safeStr(data?.phase || data?.state || data?.status || '未知')} ${data?.version ? `· 新版本 ${safeStr(data.version)}` : ''}`,
-        toolbar: [
-          btn('检查更新', 'updates-check', '', { primary: true }),
-          btn('下载更新', 'updates-download', ''),
-          ...(data?.phase === 'ready' ? [btn('立即重启安装', 'updates-install', '', { primary: true })] : []),
+      const [data, settings] = await Promise.all([
+        ipc('updates:status').catch(() => ({})),
+        call('getSettings').catch(() => ({})),
+      ]);
+      const upd = settings?.updates || {};
+      const last = upd.lastResult || null;
+      const check = extra.checkResult || null;
+      const phase = safeStr(data?.phase || data?.state || data?.status || 'idle');
+      const source = safeStr(data?.installation?.source || '');
+      const phaseLabels = {
+        idle: __i18nT("v3.bridge.0399892b"),
+        checking: __i18nT("ui.update.checking"),
+        downloading: __i18nT("ui.update.downloading"),
+        ready: __i18nT("ui.update.newReady"),
+        installing: __i18nT("ui.update.installing"),
+        current: __i18nT("ui.update.current"),
+        error: __i18nT("v3.bridge.8f8818f0"),
+      };
+      const sourceLabels = {
+        launcher: __i18nT("ui.update.sourceLauncher"),
+        release: __i18nT("ui.update.sourceRelease"),
+        development: __i18nT("ui.update.sourceDev"),
+      };
+      const rawErr = safeStr(
+        check?.error || (phase === 'error' ? data?.error : '') || '',
+      ).trim();
+      const noReleases = /^no releases found$/i.test(rawErr);
+      const latestObj = check?.ok ? check.latest : last;
+      const updateAvailable = check?.ok
+        ? !!check.updateAvailable
+        : last?.updateAvailable === true;
+      const curVersion = safeStr(check?.current || data?.currentVersion || '').replace(/^v/i, '');
+      const latestVersion = safeStr(latestObj?.version || data?.version || '').replace(/^v/i, '');
+      const checkedDate = upd.lastCheckedAt ? new Date(upd.lastCheckedAt) : null;
+      const checkedText =
+        checkedDate && !Number.isNaN(checkedDate.getTime())
+          ? checkedDate.toLocaleString()
+          : __i18nT("v3.bridge.0399892b");
+      const channelLabel = upd.channel === 'all' ? __i18nT("v3.bridge.bd5994b6") : __i18nT("v3.bridge.66a09c3a");
+      const statusText = noReleases
+        ? __i18nT("v3.bridge.36d3c7d1")
+        : check?.ok
+          ? updateAvailable
+            ? __i18nT("ui.update.available")
+            : __i18nT("ui.update.current")
+          : phase === 'current' && updateAvailable
+            ? __i18nT("ui.update.available")
+            : phaseLabels[phase] || phase || __i18nT("v3.bridge.0399892b");
+      const hint =
+        source === 'launcher'
+          ? __i18nT("ui.update.managedHint")
+          : source === 'development'
+            ? __i18nT("ui.update.devHint")
+            : __i18nT("ui.update.directHint");
+      const markdown = safeStr(
+        latestObj?.body || data?.releaseNotes || data?.changelog || '',
+        8000,
+      );
+      return sec(__i18nT("v3.bridge.7e5ce811"), {
+        status: statusText,
+        error: rawErr && !noReleases ? __i18nT("v3.bridgeFmt.3fe01fe5", { p0: rawErr }) : '',
+        kpis: [
+          {
+            label: __i18nT("v3.bridge.46e66f63"),
+            value: curVersion ? `v${curVersion}` : '—',
+            sub: sourceLabels[source] || '',
+          },
+          {
+            label: __i18nT("v3.bridge.be6ba1bd"),
+            value: latestVersion ? `v${latestVersion}` : '—',
+            sub: statusText,
+            tone: updateAvailable ? 'accent' : '',
+          },
+          {
+            label: __i18nT("v3.bridge.6e85a940"),
+            value: checkedText,
+            sub: channelLabel,
+          },
         ],
-        markdown: safeStr(data?.releaseNotes || data?.changelog || '', 8000),
+        toolbar: [
+          btn(__i18nT("v3.bridge.72523c64"), 'updates-check', '', { primary: true }),
+          ...(source !== 'development' && phase !== 'ready'
+            ? [btn(__i18nT("v3.bridge.c1f18f4e"), 'updates-download', '')]
+            : []),
+          ...(phase === 'ready'
+            ? [btn(__i18nT("ui.update.install"), 'updates-install', '', { primary: true })]
+            : []),
+          btn(__i18nT("v3.bridge.95e2264f"), 'updates-open-release', ''),
+        ],
+        rows: markdown
+          ? []
+          : [
+              {
+                id: 'updates-info',
+                label: sourceLabels[source] || __i18nT("v3.bridge.85e7ced5"),
+                detail: noReleases ? __i18nT("v3.bridge.36d3c7d1") : hint,
+                badge: channelLabel,
+              },
+            ],
+        markdown,
       });
     }
 
@@ -645,12 +700,12 @@ function sectionForm(category, action, target = '', current = {}) {
   if (['fedikitten', 'cibypim'].includes(category) && action === 'account-login') {
     const im = category === 'cibypim';
     return {
-      category, action, title: im ? 'CIBYP-IM' : 'FediKitten', submit_label: '登录',
+      category, action, title: im ? 'CIBYP-IM' : 'FediKitten', submit_label: __i18nT("v3.bridge.21f1e882"),
       fields: [
-        { name: 'url', label: '服务器地址', kind: 'text', placeholder: 'https://', required: true },
-        { name: 'username', label: '用户名', kind: 'text', required: true },
-        { name: 'password', label: '密码', kind: 'password', secret: true, required: true },
-        ...(im ? [{ name: 'takeover', label: '接管其他设备上的会话', kind: 'bool', value: 'false' }] : []),
+        { name: 'url', label: __i18nT("v3.bridge.2eb291f6"), kind: 'text', placeholder: 'https://', required: true },
+        { name: 'username', label: __i18nT("v3.bridge.a1aaf352"), kind: 'text', required: true },
+        { name: 'password', label: __i18nT("v3.bridge.c839a8ff"), kind: 'password', secret: true, required: true },
+        ...(im ? [{ name: 'takeover', label: __i18nT("v3.bridge.c4559579"), kind: 'bool', value: 'false' }] : []),
       ],
     };
   }
@@ -658,11 +713,11 @@ function sectionForm(category, action, target = '', current = {}) {
     return {
       category,
       action,
-      title: '自定义 CSS',
-      submit_label: '保存',
+      title: __i18nT("v3.bridge.e2574efd"),
+      submit_label: __i18nT("ui.modal.save"),
       fields: [
-        { name: 'customCssEnabled', label: '启用自定义 CSS', kind: 'bool', value: String(!!current.customCssEnabled) },
-        { name: 'customCss', label: 'CSS 代码', kind: 'textarea', value: safeStr(current.customCss || '', 20_000) },
+        { name: 'customCssEnabled', label: __i18nT("v3.bridge.39577fef"), kind: 'bool', value: String(!!current.customCssEnabled) },
+        { name: 'customCss', label: __i18nT("v3.bridge.ad907cfa"), kind: 'textarea', value: safeStr(current.customCss || '', 20_000) },
       ],
     };
   }
@@ -671,22 +726,22 @@ function sectionForm(category, action, target = '', current = {}) {
       category,
       action,
       target,
-      title: action === 'new' ? '新建知识笔记' : '编辑知识笔记',
-      submit_label: '保存',
+      title: action === 'new' ? __i18nT("v3.bridge.29585b49") : __i18nT("v3.bridge.c46045b4"),
+      submit_label: __i18nT("ui.modal.save"),
       fields: [
-        { name: 'title', label: '标题', kind: 'text', required: true, value: safeStr(current.title || '') },
-        { name: 'content', label: '内容', kind: 'textarea', required: true, value: safeStr(current.content || '', 20_000) },
+        { name: 'title', label: __i18nT("v3.ui.748d7dc7"), kind: 'text', required: true, value: safeStr(current.title || '') },
+        { name: 'content', label: __i18nT("ui.modal.content"), kind: 'textarea', required: true, value: safeStr(current.content || '', 20_000) },
       ],
     };
   }
-  if (category === 'code' && (action === 'new-file' || action === 'new-folder')) {
+  if (category === 'code' && ['new-file','new-folder','rename'].includes(action)) {
     return {
       category,
       action,
       target,
-      title: action === 'new-file' ? '新建文件' : '新建文件夹',
-      submit_label: '创建',
-      fields: [{ name: 'name', label: '名称', kind: 'text', required: true, placeholder: action === 'new-file' ? 'index.js' : 'src' }],
+      title: action === 'rename' ? __i18nT('v3.code.rename') : action === 'new-file' ? __i18nT("v3.bridge.d4526eb9") : __i18nT("ui.vmFiles.newFolder"),
+      submit_label: __i18nT(action === "rename" ? "v3.code.rename" : "ui.vmFiles.create"),
+      fields: [{ name: 'name', label: __i18nT("ui.entropy.name"), kind: 'text', required: true, value: action === "rename" ? require("./code-panel.cjs").pathFor(target).basename(target) : "", placeholder: action === 'new-file' ? 'index.js' : 'src' }],
     };
   }
   if (category === 'llm' && (action === 'llm-add' || action === 'llm-edit')) {
@@ -694,23 +749,23 @@ function sectionForm(category, action, target = '', current = {}) {
       category,
       action,
       target,
-      title: action === 'llm-add' ? '添加模型配置' : '编辑模型配置',
-      submit_label: '保存',
+      title: action === 'llm-add' ? __i18nT("v3.bridge.2e0da094") : __i18nT("v3.bridge.157f6dc1"),
+      submit_label: __i18nT("ui.modal.save"),
       fields: [
-        { name: 'label', label: '显示名称', kind: 'text', required: true, value: safeStr(current.label || '') },
+        { name: 'label', label: __i18nT("v3.bridge.75ae6a8a"), kind: 'text', required: true, value: safeStr(current.label || '') },
         {
           name: 'provider',
-          label: '协议类型',
+          label: __i18nT("v3.bridge.993df7d0"),
           kind: 'select',
           value: safeStr(current.provider || 'openai-compat'),
-          options: require('../shared/generated/settings-catalog.json').fields
+          options: require('../main/core/settings-catalog').readSettingsCatalog().fields
             .find(f => f.id === 'setting-llm-provider').options.map(({ value, label }) => ({ value, label })),
         },
-        { name: 'apiUrl', label: 'API 地址', kind: 'text', value: safeStr(current.apiUrl || '') },
-        { name: 'apiKey', label: 'API 密钥（留空保留原密钥）', kind: 'password', secret: true },
-        { name: 'model', label: '模型 ID', kind: 'text', required: true, value: safeStr(current.model || '') },
-        { name: 'contextLength', label: '上下文长度', kind: 'number', value: String(current.contextLength || 128000) },
-        { name: 'enabled', label: '启用模型', kind: 'bool', value: String(current.enabled !== false) },
+        { name: 'apiUrl', label: __i18nT("v3.ui.acd8a504"), kind: 'text', value: safeStr(current.apiUrl || '') },
+        { name: 'apiKey', label: __i18nT("v3.bridge.3e0fd321"), kind: 'password', secret: true },
+        { name: 'model', label: __i18nT("v3.ui.2b7c96b2"), kind: 'text', required: true, value: safeStr(current.model || '') },
+        { name: 'contextLength', label: __i18nT("v3.bridge.f163cfa1"), kind: 'number', value: String(current.contextLength || 128000) },
+        { name: 'enabled', label: __i18nT("v3.bridge.2f38fc90"), kind: 'bool', value: String(current.enabled !== false) },
       ],
     };
   }
@@ -718,20 +773,20 @@ function sectionForm(category, action, target = '', current = {}) {
     return {
       category,
       action,
-      title: '新增 MCP 服务器',
-      submit_label: '添加',
+      title: __i18nT("v3.bridge.0daa275f"),
+      submit_label: __i18nT("v3.bridge.94191ce2"),
       fields: [
-        { name: 'name', label: '名称', kind: 'text', required: true },
-        { name: 'type', label: '连接方式', kind: 'select', value: 'stdio',
-          options: [{ value: 'stdio', label: '本地进程' }, { value: 'http', label: 'HTTP' }] },
+        { name: 'name', label: __i18nT("ui.entropy.name"), kind: 'text', required: true },
+        { name: 'type', label: __i18nT("ui.mcp.transport"), kind: 'select', value: 'stdio',
+          options: [{ value: 'stdio', label: __i18nT("v3.bridge.42540fd5") }, { value: 'http', label: 'HTTP' }] },
         { name: 'url', label: 'HTTP URL', kind: 'text', placeholder: 'https://' },
-        { name: 'headers', label: 'HTTP 请求头（JSON）', kind: 'password', secret: true },
-        { name: 'command', label: '启动命令', kind: 'text', placeholder: 'npx' },
-        { name: 'args', label: '启动参数（每行一个）', kind: 'textarea' },
-        { name: 'cwd', label: '工作目录', kind: 'dir' },
-        { name: 'env', label: '环境变量（JSON）', kind: 'password', secret: true },
-        { name: 'inheritEnv', label: '继承本机环境变量', kind: 'bool', value: 'false' },
-        { name: 'autoConnect', label: '自动连接', kind: 'bool', value: 'false' },
+        { name: 'headers', label: __i18nT("v3.bridge.467c19b9"), kind: 'password', secret: true },
+        { name: 'command', label: __i18nT("v3.bridge.1ea645dd"), kind: 'text', placeholder: 'npx' },
+        { name: 'args', label: __i18nT("v3.bridge.ed4fd998"), kind: 'textarea' },
+        { name: 'cwd', label: __i18nT("ui.frontend.workspace"), kind: 'dir' },
+        { name: 'env', label: __i18nT("v3.bridge.c3c890ee"), kind: 'password', secret: true },
+        { name: 'inheritEnv', label: __i18nT("v3.bridge.5ace1589"), kind: 'bool', value: 'false' },
+        { name: 'autoConnect', label: __i18nT("v3.bridge.a034ebdf"), kind: 'bool', value: 'false' },
       ],
     };
   }
@@ -739,29 +794,30 @@ function sectionForm(category, action, target = '', current = {}) {
     return {
       category,
       action,
-      title: '安装插件',
-      submit_label: '安装',
-      fields: [{ name: 'spec', label: 'npm 包名、GitHub 仓库、.tgz 或本地目录', kind: 'text', required: true }],
+      title: __i18nT("v3.bridge.76a38f0a"),
+      submit_label: __i18nT("v3.bridge.087db63a"),
+      fields: [{ name: 'spec', label: __i18nT("v3.bridge.9b30d91e"), kind: 'text', required: true }],
     };
   }
   if (category === 'automation' && action === 'auto-token-add') {
     return {
       category,
       action,
-      title: '新增 HTTP 触发令牌',
-      submit_label: '创建',
-      fields: [{ name: 'label', label: '令牌备注', kind: 'text', required: true }],
+      title: __i18nT("v3.bridge.4f428e9e"),
+      submit_label: __i18nT("ui.vmFiles.create"),
+      fields: [{ name: 'label', label: __i18nT("v3.bridge.e1016751"), kind: 'text', required: true }],
     };
   }
   return null;
 }
 
-async function handleSectionFormSubmit(call, category, action, target, values = {}) {
+async function handleSectionFormSubmit(call, category, action, target, values = {}, extra = {}) {
+  if (category === 'app-data') return require('./system-settings.cjs').moveStorage(call, action, target, values, extra);
   const ipc = (channel, ...args) => call('ipc:invoke', channel, ...args);
   if (['fedikitten', 'cibypim'].includes(category) && action === 'account-login') {
     const url = String(values.url || '').trim();
     const name = String(values.username || '').trim();
-    if (!/^https?:\/\//i.test(url) || !name || !values.password) throw Error('请填写服务器地址、用户名和密码');
+    if (!/^https?:\/\//i.test(url) || !name || !values.password) throw Error(__i18nT("v3.bridge.9678ea86"));
     return category === 'fedikitten'
       ? ipc('fedikitten:login', url, name, values.password)
       : ipc('cibypIm:login', url, name, values.password, values.takeover === 'true');
@@ -776,24 +832,19 @@ async function handleSectionFormSubmit(call, category, action, target, values = 
     });
   }
   if (category === 'knowledge' && action === 'new') {
-    return ipc('knowledge:add', { title: String(values.title || '笔记'), content: String(values.content || '') });
+    return ipc('knowledge:add', { title: String(values.title || __i18nT("v3.note.defaultTitle")), content: String(values.content || '') });
   }
   if (category === 'knowledge' && action === 'edit') {
-    return ipc('knowledge:update', target, { title: String(values.title || '笔记'), content: String(values.content || '') });
+    return ipc('knowledge:update', target, { title: String(values.title || __i18nT("v3.note.defaultTitle")), content: String(values.content || '') });
   }
-  if (category === 'code' && action === 'new-file') {
-    const p = path.join(target, String(values.name || 'new.txt'));
-    return ipc('fs:createFile', p, '');
-  }
-  if (category === 'code' && action === 'new-folder') {
-    const p = path.join(target, String(values.name || 'folder'));
-    return ipc('fs:makeDirectory', p);
+  if (category === 'code' && ['new-file','new-folder','rename'].includes(action)) {
+    return require('./code-panel.cjs').changeFile(ipc,action,target,values.name);
   }
   if (category === 'llm' && (action === 'llm-add' || action === 'llm-edit')) {
     const settings = await call('getSettings');
     const pool = [...(settings.llm?.pool || [])];
     const contextLength = Number(values.contextLength || 128000);
-    if (!Number.isSafeInteger(contextLength) || contextLength < 1) throw Error('请输入有效的上下文长度');
+    if (!Number.isSafeInteger(contextLength) || contextLength < 1) throw Error(__i18nT("v3.bridge.b3681c39"));
     if (action === 'llm-add') {
       const id = 'm-' + Date.now().toString(36);
       pool.push({
@@ -807,7 +858,7 @@ async function handleSectionFormSubmit(call, category, action, target, values = 
       });
     } else {
       const idx = pool.findIndex((m) => m.id === target);
-      if (idx < 0) throw Error('模型不存在');
+      if (idx < 0) throw Error(__i18nT("v3.bridge.1ffa987e"));
       pool[idx] = {
         ...pool[idx],
         label: String(values.label || pool[idx].label),
@@ -824,9 +875,9 @@ async function handleSectionFormSubmit(call, category, action, target, values = 
     function stringMap(data) {
       if (!data) return {};
       let obj;
-      try { obj = JSON.parse(data); } catch { throw Error('请填写有效的 JSON 对象'); }
+      try { obj = JSON.parse(data); } catch { throw Error(__i18nT("v3.bridge.6f002ef3")); }
       if (!obj || typeof obj !== 'object' || Array.isArray(obj) || Object.values(obj).some(v => typeof v !== 'string'))
-        throw Error('请填写字符串键值对');
+        throw Error(__i18nT("v3.bridge.a7191eed"));
       return obj;
     }
     const cfg = { name: String(values.name || '').trim(), autoConnect: values.autoConnect === 'true' };
@@ -842,7 +893,7 @@ async function handleSectionFormSubmit(call, category, action, target, values = 
   }
   if (category === 'plugins' && action === 'plugin-install') {
     const spec = String(values.spec || '').trim();
-    if (!spec) throw Error('请输入插件来源');
+    if (!spec) throw Error(__i18nT("v3.bridge.fb73b1b3"));
     if (/\.tgz$/i.test(spec)) return ipc('plugins:installTgz', spec);
     if (fs.existsSync(spec)) return ipc('plugins:installLocal', spec);
     if (/github\.com|^[^/]+\/[^/]+$/.test(spec)) return ipc('plugins:installGithub', spec);
@@ -855,10 +906,11 @@ async function handleSectionFormSubmit(call, category, action, target, values = 
     const tokens = [...(cur?.tokens || []), { id: 'tk-' + Date.now().toString(36), label: String(values.label || 'Token'), value: tokenVal }];
     return ipc('automation:updateSettings', { ...cur, tokens });
   }
-  throw Error(`不支持的表单提交: ${category}/${action}`);
+  throw Error(__i18nT("v3.bridgeFmt.a21aa133", { p0: category, p1: action }));
 }
 
 async function handleRichSectionAction(call, category, action, target, selectedIds = [], extra = {}) {
+  if (category === 'app-data') return require('./system-settings.cjs').storageAction(call, action, target, extra);
   const ipc = (channel, ...args) => call('ipc:invoke', channel, ...args);
   if (category === 'wallet') return handleWalletAction(call, action, target);
   if (['fedikitten', 'cibypim'].includes(category)) {
@@ -869,22 +921,14 @@ async function handleRichSectionAction(call, category, action, target, selectedI
   if (category === 'webcontrol' && action === 'web-stop') return ipc('webControl:stop');
   if (['email', 'webcontrol'].includes(category) && action === 'totp-setup') {
     const data = category === 'email' ? await ipc('email:generateTOTP') : await ipc('webControl:generateTOTP');
-    if (!data?.secret || !data.uri) throw Error(data?.error || '生成验证密钥失败');
+    if (!data?.secret || !data.uri) throw Error(data?.error || __i18nT("v3.bridge.b8aaa566"));
     return { __openForm: {
-      category, action, title: '设置验证器', submit_label: '验证并保存',
+      category, action, title: __i18nT("v3.bridge.f5a8f871"), submit_label: __i18nT("v3.bridge.ce11cd80"),
       fields: [
-        { name: 'secret', label: '验证器密钥', kind: 'qr', value: data.secret, qr_rows: qrMatrixRows(data.uri) },
-        { name: 'code', label: '六位验证码', kind: 'text', required: true },
+        { name: 'secret', label: __i18nT("v3.bridge.6bfb6995"), kind: 'qr', value: data.secret, qr_rows: qrMatrixRows(data.uri) },
+        { name: 'code', label: __i18nT("v3.bridge.1c5b5a4b"), kind: 'text', required: true },
       ],
     } };
-  }
-  if (action === 'avatar-generate') {
-    if (extra.desktop?.request) return extra.desktop.request('window:avatarGenerate', target || category);
-    return { ok: false, error: '桌面头像生成服务不可用' };
-  }
-  if (action === 'avatar-frame') {
-    const field = category === 'babe' ? { babe: { avatarFrame: target } } : category === 'user' ? { userProfile: { avatarFrame: target } } : { aiPersona: { avatarFrame: target } };
-    return ipc('settings:set', field);
   }
   if (action === 'llm-add' || action === 'mcp-add' || action === 'plugin-install' || action === 'auto-token-add' || action === 'custom-css') {
     return { __openForm: sectionForm(category, action, target) };
@@ -892,7 +936,7 @@ async function handleRichSectionAction(call, category, action, target, selectedI
   if (action === 'llm-edit') {
     const settings = await call('getSettings');
     const cur = (settings.llm?.pool || []).find((m) => m.id === target);
-    if (!cur) throw Error('模型不存在');
+    if (!cur) throw Error(__i18nT("v3.bridge.1ffa987e"));
     return { __openForm: sectionForm(category, action, target, cur) };
   }
   if (action === 'llm-delete') {
@@ -923,26 +967,26 @@ async function handleRichSectionAction(call, category, action, target, selectedI
   }
   if (action === 'hist-export-json' || action === 'hist-export-md' || action === 'hist-backup') {
     const rows = await resolveHistoryRefs(call, selectedIds, extra.query);
-    if (!rows.length) throw Error('没有可导出的会话');
+    if (!rows.length) throw Error(__i18nT("v3.bridge.646d15d8"));
     const format = action === 'hist-export-md' ? 'md' : 'json';
     const opName = action === 'hist-backup' ? 'backup' : 'export';
     const res = await call('history:manage', opName, { rows, ...(opName === 'export' ? { format } : {}) });
     if (res?.text) {
       const saved = await writeDownloadFile(`cibyp-${opName}`, opName === 'backup' ? 'json' : format, res.text);
-      return { ok: true, message: `已保存至 ${saved}` };
+      return { ok: true, message: __i18nT("v3.bridgeFmt.7405fbc8", { p0: saved }) };
     }
     return res;
   }
   if (action === 'hist-delete-selected') {
     const rows = await resolveHistoryRefs(call, selectedIds, extra.query);
-    if (!rows.length) throw Error('请先选择要删除的会话');
+    if (!rows.length) throw Error(__i18nT("v3.bridge.47c6756b"));
     const res = await call('history:manage', 'delete', { rows });
     const failure = res?.deleted?.find(r => !r.ok);
-    if (failure) throw Error(failure.error || '部分会话删除失败');
+    if (failure) throw Error(failure.error || __i18nT("v3.bridge.789ccb01"));
     return res;
   }
   if (action === 'budget-refresh') return ipc('budget:getStatus');
-  if (action === 'voice-tts-test') return ipc('voice:tts:speak', '你好，这是原生语音播报测试。');
+  if (action === 'voice-tts-test') return ipc('voice:tts:speak', __i18nT("v3.bridge.972a3d1b"));
   if (action === 'mcp-delete') return ipc('mcp:removeServer', target);
   if (action === 'email-test') return ipc('email:connect');
   if (action === 'email-poll') return ipc('email:fetchNew');
@@ -956,6 +1000,18 @@ async function handleRichSectionAction(call, category, action, target, selectedI
   if (action === 'voice-delete') return ipc('resources:voiceModels:delete', target);
   if (action === 'component-delete') return ipc('resources:components:delete', target);
   if (action === 'logs-clear') return call('logs:request', 'clear', {});
+  if (action === 'updates-check') {
+    const res = await ipc('updates:check');
+    return { ok: true, __checkResult: res };
+  }
+  if (action === 'updates-open-release') {
+    const settings = await call('getSettings').catch(() => ({}));
+    const url = settings?.updates?.lastResult?.htmlUrl;
+    return ipc(
+      'updates:openRelease',
+      url || 'https://github.com/B5-Software/Could-I-Be-Your-Partner/releases',
+    );
+  }
   if (action === 'updates-install') return ipc('updates:install');
   return null;
 }

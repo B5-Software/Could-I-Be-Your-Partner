@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
-require('../main/services/tls-trust').enforceNodeTrust();
+require('../main/services/tls-trust').enforceNodeTrustLazily();
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -299,30 +299,36 @@ async function createNodeRuntime({
       });
       return { ok: true };
     });
-    const frames =
-      typeof CIBYP_AVATAR_FRAMES === 'undefined'
-        ? Object.fromEntries(
-            fs
-              .readdirSync(path.join(__dirname, '../renderer/assets/avatar-frames'))
-              .filter((name) => name.endsWith('.svg'))
-              .map((name) => [
-                path.basename(name, '.svg'),
-                fs.readFileSync(
-                  path.join(__dirname, '../renderer/assets/avatar-frames', name),
-                  'utf8',
-                ),
-              ]),
-          )
-        : CIBYP_AVATAR_FRAMES;
+    let _frames = null;
+    const getFrames = () => {
+      if (_frames) return _frames;
+      _frames =
+        typeof CIBYP_AVATAR_FRAMES === 'undefined'
+          ? Object.fromEntries(
+              fs
+                .readdirSync(path.join(__dirname, '../renderer/assets/avatar-frames'))
+                .filter((name) => name.endsWith('.svg'))
+                .map((name) => [
+                  path.basename(name, '.svg'),
+                  fs.readFileSync(
+                    path.join(__dirname, '../renderer/assets/avatar-frames', name),
+                    'utf8',
+                  ),
+                ]),
+            )
+          : CIBYP_AVATAR_FRAMES;
+      return _frames;
+    };
     bind('avatar-frames:list', () => ({
       ok: true,
-      frames: Object.keys(frames).map((id) => ({ id, file: id + '.svg' })),
+      frames: Object.keys(getFrames()).map((id) => ({ id, file: id + '.svg' })),
     }));
-    bind('avatar-frames:get', (id) =>
-      typeof id === 'string' && Object.hasOwn(frames, id)
+    bind('avatar-frames:get', (id) => {
+      const frames = getFrames();
+      return typeof id === 'string' && Object.hasOwn(frames, id)
         ? { ok: true, content: frames[id] }
-        : { ok: false },
-    );
+        : { ok: false };
+    });
     bind('avatar:encodeFile', (source) => {
       try {
         if (typeof source !== 'string') return { ok: false };
@@ -398,12 +404,14 @@ async function createNodeRuntime({
     bind('skills:create', (value) => skills.create(value));
     bind('skills:update', (id, value) => skills.update(id, value));
     bind('skills:delete', (id) => skills.remove(id));
-    const tarot = require('../main/tarot-tools');
+    let _tarot = null;
+    const getTarot = () => (_tarot ||= require('../main/tarot-tools'));
     const entropyPools = new (require('../main/services/entropy-pool').EntropyPools)({
       getSettings,
-      hardware: tarot.getTrngDraw,
+      hardware: (...args) => getTarot().getTrngDraw(...args),
     });
     bind('tarot:draw', async (options) => {
+      const tarot = getTarot();
       const spread =
         tarot.tarotSpreads.find((value) => value.id === options?.spread) || tarot.tarotSpreads[0];
       let cards;
@@ -745,19 +753,39 @@ async function createNodeRuntime({
         };
       },
     });
-    const lean4 = require('../main/ipc/lean4')({
-      ipcMain: registry,
-      getSettings,
-      updateSettings: async (patch) => {
-        Object.assign(settings, patch);
-        persistSettings();
-      },
-      getUserDataPath: () => dataDir,
-      getVmService: () => null,
-      sandboxRunner: require('../main/sandbox-runner'),
-      publishEvent: publish,
-      ensureWorkspaceDir: (dirPath) => ensureWorkspaceMaterializedSync?.(dirPath),
-    });
+    let lean4Inst = null;
+    let lean4Handlers = null;
+    const getLean4 = () => {
+      if (!lean4Inst) {
+        lean4Handlers = new Map();
+        lean4Inst = require('../main/ipc/lean4')({
+          ipcMain: { handle: (channel, fn) => lean4Handlers.set(channel, fn) },
+          getSettings,
+          updateSettings: async (patch) => {
+            Object.assign(settings, patch);
+            persistSettings();
+          },
+          getUserDataPath: () => dataDir,
+          getVmService: () => null,
+          sandboxRunner: require('../main/sandbox-runner'),
+          publishEvent: publish,
+          ensureWorkspaceDir: (dirPath) => ensureWorkspaceMaterializedSync?.(dirPath),
+        });
+      }
+      return lean4Inst;
+    };
+    for (const ch of [
+      'lean4:request',
+      'lean4:status',
+      'lean4:check',
+      'lean4:project',
+      'lean4:install',
+    ]) {
+      registry.handle(ch, (event, ...args) => {
+        getLean4();
+        return lean4Handlers.get(ch)(event, ...args);
+      });
+    }
     runtime.entropyPools = entropyPools;
     dispatch = createBackendDispatch({
       runtime,
@@ -798,7 +826,7 @@ async function createNodeRuntime({
           }
         }
       },
-      lean4Handler: lean4.handleRequest,
+      lean4Handler: (...args) => getLean4().handleRequest(...args),
       shutdown: () => {
         setTimeout(() => publish('host:shutdown', {}), 100);
         return { ok: true };
@@ -857,7 +885,7 @@ async function createNodeRuntime({
         await runtime.dispose();
         await runtime.persistInterruptedSessions();
         files.dispose();
-        lean4.service.dispose();
+        lean4Inst?.service.dispose();
         await extensions.close();
         clearTimeout(decision._persistTimer);
         persistSettings();
@@ -894,7 +922,7 @@ async function createNodeRuntime({
           throw new Error('Bind to loopback; use an authenticated TLS or Tor reverse proxy');
         await extensions.start();
         server = new BackendServer({ dispatch, eventBus, token, config, ui: false });
-        const address = await server.start({ host, port });
+        const address = await server.start({ host, port, deferRoutes: host === '127.0.0.1' });
         unpublish = require('../main/core/backend-discovery').publishBackend(
           dataDir,
           address,

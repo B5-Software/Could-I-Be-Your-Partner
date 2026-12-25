@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -116,7 +117,7 @@ function extractPptx(filePath) {
 function extractOdfDocument(filePath, isSpreadsheet = false) {
   const zip = new AdmZip(filePath);
   const contentEntry = zip.getEntry('content.xml');
-  if (!contentEntry) throw new Error('ODF 文件缺少 content.xml');
+  if (!contentEntry) throw new Error(_t('main.service.office.missingContentXml'));
   const xmlText = contentEntry.getData().toString('utf8');
   const parsed = orderedXmlParser.parse(xmlText);
 

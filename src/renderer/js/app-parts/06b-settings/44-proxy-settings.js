@@ -3,7 +3,7 @@
     const progress = document.getElementById('privacy-tor-progress');
     const status = document.getElementById('privacy-tor-status');
     if (progress) progress.value = state.progress || 0;
-    const labels = { stopped: t('ui.networkPrivacy.stopped', '未连接'), preparing: t('ui.networkPrivacy.preparing', '正在准备 Tor…'), connecting: t('ui.networkPrivacy.connecting', '正在连接 Tor…'), ready: t('ui.networkPrivacy.ready', 'Tor 已连接'), error: t('ui.networkPrivacy.error', 'Tor 连接失败') };
+    const labels = { stopped: t('ui.networkPrivacy.stopped'), preparing: t('ui.networkPrivacy.preparing'), connecting: t('ui.networkPrivacy.connecting'), ready: t('ui.networkPrivacy.ready'), error: t('ui.networkPrivacy.error') };
     if (status) status.textContent = (labels[state.phase] || state.phase || '') + (state.phase === 'connecting' ? ' ' + (state.progress || 0) + '%' : '') + (state.error ? ' · ' + state.error : '');
   }
   function loadNetworkPrivacySettings(settings) {

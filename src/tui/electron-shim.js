@@ -177,6 +177,8 @@ function createElectronShim() {
 
   const appEmitter = new EventEmitter();
   const appName = path.basename(paths.userData);
+  let quitting = false;
+  let quitFallback = null;
   const app = Object.assign(appEmitter, {
     name: appName,
     version: (() => {
@@ -198,7 +200,29 @@ function createElectronShim() {
     getAppPath: () => path.resolve(__dirname, '../..'),
     getLocale: () => 'zh-CN',
     getSystemLocale: () => 'zh-CN',
-    quit: () => process.exit(0),
+    quit: () => {
+      if (quitting) {
+        clearTimeout(quitFallback);
+        appEmitter.emit('will-quit');
+        process.exit(0);
+      }
+      quitting = true;
+      let prevented = false;
+      appEmitter.emit('before-quit', {
+        preventDefault() {
+          prevented = true;
+        },
+      });
+      if (!prevented) {
+        appEmitter.emit('will-quit');
+        process.exit(0);
+      }
+      quitFallback = setTimeout(() => {
+        appEmitter.emit('will-quit');
+        process.exit(0);
+      }, 6000);
+      quitFallback.unref?.();
+    },
     exit: (code) => process.exit(code || 0),
     relaunch: () => {},
     releaseSingleInstanceLock: () => true,

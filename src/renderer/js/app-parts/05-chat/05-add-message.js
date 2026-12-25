@@ -52,7 +52,7 @@
       if (contextExcluded) {
         const badge = document.createElement('small');
         badge.className = 'message-context-excluded';
-        badge.textContent = t('ui.messageEdit.excluded','已移出上下文');
+        badge.textContent = t('ui.messageEdit.excluded');
         body.append(badge);
       }
       if (assistant) renderMessageReasoning(body, reasoningDisplay);
@@ -101,7 +101,7 @@
         card.disabled = true;
         try {
           const result = await window.api.readFileBase64(file.path);
-          if (!result?.ok || !result.data) throw new Error(result?.error || t('ui.attachment.unavailable', '附件已移动或无法读取'));
+          if (!result?.ok || !result.data) throw new Error(result?.error || t('ui.attachment.unavailable'));
           if (file.isImage) openImageModal(result.data, { path: file.path });
           else { const anchor = document.createElement('a'); anchor.href = result.data; anchor.download = file.name; anchor.click(); }
         } catch (error) { showToast(error.message, 'error'); }

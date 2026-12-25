@@ -5,28 +5,28 @@
 
     // Remote 模式：通过 WS 拉取远端历史，继续/删除均转发到远端
     if (isRemoteMode && remoteWs && remoteWs.readyState === WebSocket.OPEN) {
-      list.innerHTML = '<div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i><p>加载远程历史…</p></div>';
+      list.innerHTML = t('js.01historypage.bc36c39d');
       try {
         const resp = await remoteWsRequest({ type: 'getHistory' }, 'history', 8000);
         const histories = resp.history || [];
         if (!histories || histories.length === 0) {
-          list.innerHTML = '<div class="empty-state"><i class="fa-solid fa-clock-rotate-left"></i><p>远端暂无对话历史</p></div>';
+          list.innerHTML = t('js.01historypage.4cece280');
           return;
         }
         list.innerHTML = histories.map(h => {
-          let timeStr = '未知时间';
+          let timeStr = t('js.01historypage.53695a85');
           const ts = h.timestamp ? (typeof h.timestamp === 'number' ? h.timestamp : Date.parse(h.timestamp))
             : (h.createdAt ? (typeof h.createdAt === 'number' ? h.createdAt : Date.parse(h.createdAt)) : null);
           if (ts && !isNaN(ts)) timeStr = new Date(ts).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
           return `
           <div class="history-item" data-id="${escapeHtml(h.id)}">
             <div class="history-info">
-            <div class="history-title">${escapeHtml(h.title || '未命名对话')} ${sessionStatusBadge(h.status || 'idle', null)}</div>
+            <div class="history-title">${escapeHtml(h.title || t('ui.archive.unknown'))} ${sessionStatusBadge(h.status || 'idle', null)}</div>
               <div class="history-time">${timeStr}</div>
             </div>
             <div class="history-actions">
-              <button class="btn-icon history-continue" data-id="${escapeHtml(h.id)}" title="继续对话"><i class="fa-solid fa-play"></i></button>
-              <button class="btn-icon history-delete" data-id="${escapeHtml(h.id)}" title="删除"><i class="fa-solid fa-trash-can"></i></button>
+              <button class="btn-icon history-continue" data-id="${escapeHtml(h.id)}" title="${t('js.01historypage.88af8083')}"><i class="fa-solid fa-play"></i></button>
+              <button class="btn-icon history-delete" data-id="${escapeHtml(h.id)}" title="${t('ui.mcp.remove')}"><i class="fa-solid fa-trash-can"></i></button>
             </div>
           </div>`;
         }).join('');
@@ -44,7 +44,7 @@
         });
         list.querySelectorAll('.history-delete').forEach(btn => {
           btn.addEventListener('click', async () => {
-            if (!confirm('确认删除此远端对话？')) return;
+            if (!confirm(t('js.01historypage.d7a368d9'))) return;
             try {
               await remoteWsRequest({ type: 'deleteConversation', id: btn.dataset.id }, 'conversationDeleted', 8000);
             } catch (e) { /* 忽略，仍刷新列表 */ }
@@ -52,7 +52,7 @@
           });
         });
       } catch (e) {
-        list.innerHTML = `<div class="empty-state"><i class="fa-solid fa-triangle-exclamation"></i><p>加载远程历史失败: ${escapeHtml(e.message || '')}</p></div>`;
+        list.innerHTML = `<div class="empty-state"><i class="fa-solid fa-triangle-exclamation"></i><p>${t('js.01historypage.472eb5d3')}: ${escapeHtml(e.message || '')}</p></div>`;
       }
       return;
     }
@@ -65,11 +65,11 @@
 
     const histories = await window.api.historyList();
     if (!histories || histories.length === 0) {
-      list.innerHTML = '<div class="empty-state"><i class="fa-solid fa-clock-rotate-left"></i><p>暂无对话历史</p></div>';
+      list.innerHTML = t('js.01historypage.2c922458');
       return;
     }
     list.innerHTML = histories.map(h => {
-      let timeStr = '未知时间';
+      let timeStr = t('js.01historypage.53695a85');
       if (h.timestamp) {
         const ts = typeof h.timestamp === 'number' ? h.timestamp : Date.parse(h.timestamp);
         if (!isNaN(ts)) {
@@ -85,37 +85,37 @@
       return `
       <div class="history-item" data-id="${h.id}">
         <div class="history-info">
-          <div class="history-title">${escapeHtml(h.title || '未命名对话')} ${sessionStatusBadge(live ? live.status : h.status, live ? live.lastError : h.lastError, live ? live.attention : null)}</div>
+          <div class="history-title">${escapeHtml(h.title || t('ui.archive.unknown'))} ${sessionStatusBadge(live ? live.status : h.status, live ? live.lastError : h.lastError, live ? live.attention : null)}</div>
           <div class="history-time">${timeStr}</div>
         </div>
         <div class="history-actions">
-          <button class="btn-icon history-continue" data-id="${h.id}" title="继续对话"><i class="fa-solid fa-play"></i></button>
-          <button class="btn-icon history-open-workspace" data-id="${h.id}" title="打开工作目录"><i class="fa-solid fa-folder-open"></i></button>
-          <button class="btn-icon history-export-json" data-id="${h.id}" title="导出为JSON"><i class="fa-solid fa-file-code"></i></button>
-          <button class="btn-icon history-export-md" data-id="${h.id}" title="导出为Markdown"><i class="fa-solid fa-file-lines"></i></button>
-          <button class="btn-icon history-delete" data-id="${h.id}" title="删除"><i class="fa-solid fa-trash-can"></i></button>
+          <button class="btn-icon history-continue" data-id="${h.id}" title="${t('js.01historypage.88af8083')}"><i class="fa-solid fa-play"></i></button>
+          <button class="btn-icon history-open-workspace" data-id="${h.id}" title="${t('ui.chat.openWorkspace')}"><i class="fa-solid fa-folder-open"></i></button>
+          <button class="btn-icon history-export-json" data-id="${h.id}" title="${t('js.01historypage.87f22f91')} JSON"><i class="fa-solid fa-file-code"></i></button>
+          <button class="btn-icon history-export-md" data-id="${h.id}" title="${t('js.01historypage.87f22f91')} Markdown"><i class="fa-solid fa-file-lines"></i></button>
+          <button class="btn-icon history-delete" data-id="${h.id}" title="${t('ui.mcp.remove')}"><i class="fa-solid fa-trash-can"></i></button>
         </div>
       </div>
       `;
     }).join('');
 
-    const sanitizeFileName = (name) => (name || '对话记录').replace(/[\\/:*?"<>|]/g, '_');
+    const sanitizeFileName = (name) => (name || t('v3.bridge.8d104761')).replace(/[\\/:*?"<>|]/g, '_');
     const buildMarkdown = (conv) => {
-      const title = conv.title || '未命名对话';
+      const title = conv.title || t('ui.archive.unknown');
       const createdAt = conv.createdAt ? new Date(conv.createdAt).toLocaleString('zh-CN') : '';
       const updatedAt = conv.updatedAt ? new Date(conv.updatedAt).toLocaleString('zh-CN') : '';
       const lines = [];
       lines.push(`# ${title}`);
       lines.push('');
-      if (createdAt) lines.push(`- 创建时间：${createdAt}`);
-      if (updatedAt) lines.push(`- 更新时间：${updatedAt}`);
-      if (conv.workspacePath) lines.push(`- 工作目录：${conv.workspacePath}`);
+      if (createdAt) lines.push(t('js.01historypage.0c7bac5d', { p0: createdAt }));
+      if (updatedAt) lines.push(t('js.01historypage.44184359', { p0: updatedAt }));
+      if (conv.workspacePath) lines.push(t('js.01historypage.cdeb01ab', { p0: conv.workspacePath }));
       lines.push('');
 
       (conv.messages || []).forEach(msg => {
       if (msg.metadata?.kind === 'context-update') return;
         const role = msg.role || 'assistant';
-        const roleName = role === 'user' ? '用户' : role === 'assistant' ? 'AI' : role === 'system' ? '系统' : '工具';
+        const roleName = role === 'user' ? t('js.03onboardingfreenotice.9ba763ea') : role === 'assistant' ? 'AI' : role === 'system' ? t('v3.cat.system') : t('ui.sidebar.tools');
         lines.push(`## ${roleName}`);
         if (role === 'tool') {
           let toolContent = msg.content;
@@ -147,7 +147,7 @@
           await ag.init();
           await ag.loadFromHistory(conv);
           wireChatAgent(ag);
-          const target = sessionManager.registerAgent('chat', ag, { id: conv.id, title: conv.title || '未命名对话' });
+          const target = sessionManager.registerAgent('chat', ag, { id: conv.id, title: conv.title || t('ui.archive.unknown') });
           agent = ag;
           await activateSession('chat', target.key, { force: true });
           navigatePage('chat');
@@ -161,7 +161,7 @@
         if (conv?.workspacePath) {
           window.api.workspaceOpenInExplorer(conv.workspacePath);
         } else {
-          alert('该对话没有记录工作目录');
+          alert(t('js.01historypage.45afa838'));
         }
       });
     });
@@ -170,9 +170,9 @@
       btn.addEventListener('click', async () => {
         const conv = await window.api.historyGet(btn.dataset.id);
         if (!conv) return;
-        const filename = `${sanitizeFileName(conv.title || '对话记录')}.json`;
+        const filename = `${sanitizeFileName(conv.title || t('v3.bridge.8d104761'))}.json`;
         const result = await window.api.saveFileDialog({
-          title: '导出对话记录(JSON)',
+          title: t('js.01historypage.4b1971f1'),
           defaultPath: filename,
           filters: [{ name: 'JSON', extensions: ['json'] }]
         });
@@ -180,9 +180,9 @@
         const content = JSON.stringify(ReasoningData.retention(conv, (await readSettings()).llm?.preserveEncryptedReasoning === true), null, 2);
         const saveResult = await window.api.writeFile(result.path, content);
         if (saveResult.ok) {
-          showMessageModal(`已导出：${result.path}`, '导出成功', 'success');
+          showMessageModal(t('js.01historypage.18623f90', { p0: result.path }), t('js.01historypage.c893536c'), 'success');
         } else {
-          showMessageModal(`导出失败：${saveResult.error || '未知错误'}`, '导出失败', 'error');
+          showMessageModal(`${t('js.01historypage.38ab5838')}${saveResult.error || t('ui.tui.unknownError')}`, t('js.01historypage.67533812'), 'error');
         }
       });
     });
@@ -191,9 +191,9 @@
       btn.addEventListener('click', async () => {
         const conv = await window.api.historyGet(btn.dataset.id);
         if (!conv) return;
-        const filename = `${sanitizeFileName(conv.title || '对话记录')}.md`;
+        const filename = `${sanitizeFileName(conv.title || t('v3.bridge.8d104761'))}.md`;
         const result = await window.api.saveFileDialog({
-          title: '导出对话记录(Markdown)',
+          title: t('js.01historypage.bf7d9467'),
           defaultPath: filename,
           filters: [{ name: 'Markdown', extensions: ['md'] }]
         });
@@ -201,9 +201,9 @@
         const content = buildHistoryMarkdown(ReasoningData.retention(conv, (await readSettings()).llm?.preserveEncryptedReasoning === true));
         const saveResult = await window.api.writeFile(result.path, content);
         if (saveResult.ok) {
-          showMessageModal(`已导出：${result.path}`, '导出成功', 'success');
+          showMessageModal(t('js.01historypage.18623f90', { p0: result.path }), t('js.01historypage.c893536c'), 'success');
         } else {
-          showMessageModal(`导出失败：${saveResult.error || '未知错误'}`, '导出失败', 'error');
+          showMessageModal(`${t('js.01historypage.38ab5838')}${saveResult.error || t('ui.tui.unknownError')}`, t('js.01historypage.67533812'), 'error');
         }
       });
     });
@@ -212,14 +212,14 @@
       btn.addEventListener('click', async () => {
         // 对齐 Babe 模式：删除历史记录前二次确认，防止误删
         const conv = await window.api.historyGet(btn.dataset.id).catch(() => null);
-        const titleForConfirm = conv?.title || '此对话';
-        const confirmed = await window.confirmDialog(`确定删除"${String(titleForConfirm).slice(0, 40)}"吗？此操作不可恢复。`, '删除确认');
+        const titleForConfirm = conv?.title || t('js.01historypage.26a0f32c');
+        const confirmed = await window.confirmDialog(t('js.01historypage.73b6b4d4', { p0: String(titleForConfirm).slice(0, 40) }), t('js.01historypage.726b6ec5'));
         if (!confirmed) return;
         await (window.CibypBackendViews?.request('deleteHistory', 'chat', btn.dataset.id) || window.api.historyDelete(btn.dataset.id));
         if (!window.CibypBackendViews && agent.conversationId === btn.dataset.id) {
           agent.newConversation();
           clearChatMessagesUI();
-          setTitlebarTitle('未命名对话');
+          setTitlebarTitle(t('ui.archive.unknown'));
         }
         loadHistoryPage();
       });

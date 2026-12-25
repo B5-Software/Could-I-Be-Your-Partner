@@ -11,7 +11,7 @@
   });
   document.getElementById('btn-babe-proactive')?.addEventListener('click', () => {
     if (!babeAgent) {
-      window.showMessageModal('请先初始化 Babe 模式', '提示', 'warning');
+      window.showMessageModal(t('js.09babeevents.f9f5a28f'), t('ui.language.notice'), 'warning');
       return;
     }
     babeProactiveMessage();

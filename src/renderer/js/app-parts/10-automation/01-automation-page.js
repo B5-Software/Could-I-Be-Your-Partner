@@ -1,12 +1,12 @@
   // ============ 自动化任务页（触发：定时/通知/HTTP → 新 Chat 会话） ============
   function triggerSummary(trigger) {
     if (!trigger) return '—';
-    if (trigger.type === 'schedule') return `定时 ${trigger.config?.cron || '?'}`;
+    if (trigger.type === 'schedule') return window.t('v3.bridgeFmt.175e30ac', { p0: trigger.config?.cron || '?' });
     if (trigger.type === 'notification') {
       const parts = [trigger.config?.kind || 'any'];
-      if (trigger.config?.titleRegex) parts.push(`标题/${trigger.config.titleRegex}/`);
-      if (trigger.config?.bodyRegex) parts.push(`正文/${trigger.config.bodyRegex}/`);
-      return `通知 ${parts.join(' ')}`;
+      if (trigger.config?.titleRegex) parts.push(window.t('js.01automationpage.8f4282ed', { p0: trigger.config.titleRegex }));
+      if (trigger.config?.bodyRegex) parts.push(window.t('js.01automationpage.fe66f8c6', { p0: trigger.config.bodyRegex }));
+      return window.t('js.01automationpage.20c40aa1', { p0: parts.join(' ') });
     }
     if (trigger.type === 'http') return `HTTP POST /trigger/${trigger.config?.path || '{id}'}`;
     return trigger.type;
@@ -29,18 +29,18 @@
     if (serverEl) {
       if (server.running) {
         serverEl.textContent = server.insecure
-          ? `⚠️ 信号服务器运行中（无 Token 鉴权）：${server.url}/trigger/:id（任何本机程序可触发）`
-          : `信号服务器运行中：${server.url}/trigger/:id（POST，Authorization: Bearer <任意已配置 Token>）`;
+          ? window.t('js.01automationpage.296c0c42', { p0: server.url })
+          : `${window.t('js.01automationpage.26cc32a4')}${server.url}/trigger/:id（POST，Authorization: Bearer <${window.t('js.01automationpage.0b6fd94e')} Token>）`;
       } else if (server.state === 'missing-token') {
-        serverEl.textContent = '⚠️ 信号服务器未启动：设置 → 自动化 中没有任何 Token（添加 Token 或开启「允许无 Token 启动」）';
+        serverEl.textContent = window.t('js.01automationpage.ecdc6c1f');
       } else if (server.state === 'disabled') {
-        serverEl.textContent = '⏸ 信号服务器未启动：设置 → 自动化 中开关未开启';
+        serverEl.textContent = window.t('js.01automationpage.dfc61ad4');
       } else {
-        serverEl.textContent = '信号服务器未运行（无启用中的 HTTP 触发任务）';
+        serverEl.textContent = window.t('js.01automationpage.dfb1f735');
       }
     }
     if (!tasks.length) {
-      listEl.innerHTML = '<div class="empty-state"><i class="fa-solid fa-bolt"></i><p>暂无自动化任务</p></div>';
+      listEl.innerHTML = window.t('js.01automationpage.16099926');
       return;
     }
     listEl.innerHTML = tasks.map(t => `
@@ -50,13 +50,13 @@
             <i class="fa-solid fa-bolt" style="color:var(--accent)"></i>
             <strong>${escapeHtml(t.name)}</strong>
             <span style="font-size:11px;color:var(--text-tertiary)">${escapeHtml(triggerSummary(t.trigger))}</span>
-            <span style="font-size:10.5px;padding:1px 8px;border-radius:99px;border:1px solid var(--border);color:var(--text-tertiary)" title="投递模式">${(t.delivery && t.delivery.mode === 'continue') ? '↩︎ 继续当前 Chat' : '✦ 新建 Chat'}</span>
+            <span style="font-size:10.5px;padding:1px 8px;border-radius:99px;border:1px solid var(--border);color:var(--text-tertiary)" title="${window.t('js.01automationpage.99d709a7')}">${(t.delivery && t.delivery.mode === 'continue') ? window.t('js.01automationpage.c8022a13') : window.t('js.01automationpage.12d6fdf4')}</span>
           </div>
-          <div style="font-size:11px;color:var(--text-tertiary);margin-top:2px">已运行 ${t.runCount || 0} 次${t.lastRunAt ? ` · 上次 ${new Date(t.lastRunAt).toLocaleString()}` : ''}${t.lastError ? ` · <span style="color:var(--danger)">${escapeHtml(t.lastError)}</span>` : ''}</div>
+          <div style="font-size:11px;color:var(--text-tertiary);margin-top:2px">${window.t('js.01automationpage.274338eb')} ${t.runCount || 0} ${window.t('game.guesschar.timesUnit')}${t.lastRunAt ? window.t('js.01automationpage.710e894e', { p0: new Date(t.lastRunAt).toLocaleString() }) : ''}${t.lastError ? ` · <span style="color:var(--danger)">${escapeHtml(t.lastError)}</span>` : ''}</div>
         </div>
         <div style="display:flex;align-items:center;gap:8px">
           <div class="toggle-switch"><input type="checkbox" ${t.enabled ? 'checked' : ''} data-auto-toggle="${escapeHtml(t.id)}"><span class="toggle-slider"></span></div>
-          <button class="btn-secondary btn-sm" data-auto-copy="${escapeHtml(t.id)}" title="复制任务ID"><i class="fa-regular fa-copy"></i></button>
+          <button class="btn-secondary btn-sm" data-auto-copy="${escapeHtml(t.id)}" title="${window.t('js.01automationpage.ecdc5d69')}ID"><i class="fa-regular fa-copy"></i></button>
           <button class="btn-secondary btn-sm" data-auto-run="${escapeHtml(t.id)}"><i class="fa-solid fa-play"></i></button>
           <button class="btn-secondary btn-sm" data-auto-edit="${escapeHtml(t.id)}"><i class="fa-solid fa-pen"></i></button>
           <button class="btn-secondary btn-sm" data-auto-delete="${escapeHtml(t.id)}"><i class="fa-solid fa-trash-can"></i></button>
@@ -75,16 +75,16 @@
         if (!id) return;
         try {
           await navigator.clipboard.writeText(id);
-          window.showToast?.(`已复制任务ID：${id}`, 'success', 2500);
+          window.showToast?.(window.t('js.01automationpage.74576b1d', { p0: id }), 'success', 2500);
         } catch {
-          window.showToast?.('复制失败，请在任务编辑器中复制', 'error', 3000);
+          window.showToast?.(window.t('js.01automationpage.bd1a36d4'), 'error', 3000);
         }
       });
     });
     listEl.querySelectorAll('[data-auto-run]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const r = await window.api.automationRun(btn.dataset.autoRun, {});
-        window.showToast?.(r.ok ? '已触发，正在新建 Chat 会话…' : (r.error || '执行失败'), r.ok ? 'success' : 'error', 3000);
+        window.showToast?.(r.ok ? window.t('js.01automationpage.e66efaa5') : (r.error || window.t('js.01automationpage.9746cfc7')), r.ok ? 'success' : 'error', 3000);
         loadAutomationPage();
       });
     });
@@ -93,7 +93,7 @@
     });
     listEl.querySelectorAll('[data-auto-delete]').forEach(btn => {
       btn.addEventListener('click', async () => {
-        if (!await window.confirmDialog('删除此自动化任务？此操作不可恢复。', '删除任务')) return;
+        if (!await window.confirmDialog(window.t('js.01automationpage.2b1a1641'), window.t('v3.ui.0705816c'))) return;
         await window.api.automationDelete(btn.dataset.autoDelete);
         loadAutomationPage();
       });
@@ -112,7 +112,7 @@
   // 自动化分发：按任务投递模式（delivery.mode）新建或继续 Chat 会话并发送渲染后的提示词
   if (typeof window.api.onAutomationDispatch === 'function') {
     window.api.onAutomationDispatch(async (payload) => {
-      if (typeof createNewSession !== 'function') throw new Error('会话模块未就绪');
+      if (typeof createNewSession !== 'function') throw new Error(window.t('js.05sessionevents.544a1c98'));
       const mode = payload && payload.delivery && payload.delivery.mode === 'continue' ? 'continue' : 'new';
       const sm = window.__sessionManager;
       let continued = false;
@@ -138,7 +138,7 @@
       document.querySelector('.nav-item[data-page="chat"]')?.click();
       const session = sm ? sm.getActive('chat') : null;
       const ag = (session && session.agent) || agent;
-      if (!ag) throw new Error('无法获取 Chat Agent');
+      if (!ag) throw new Error(window.t('js.22environmentpanel.dec5fb35'));
       const prompt = String(payload.prompt || '');
       if (typeof addMessageToChat === 'function') addMessageToChat('user', prompt);
       if (typeof addThinkingIndicator === 'function') addThinkingIndicator();

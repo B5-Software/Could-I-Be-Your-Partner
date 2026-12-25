@@ -15,7 +15,7 @@
   function selection(side) {
     const pane = panes[side];
     pane.element.querySelectorAll('.file').forEach((row, index) => row.setAttribute('aria-selected', String(pane.selected.has(pane.entries[index].path))));
-    pane.element.querySelector('.selection-count').textContent = t('ui.vmFiles.selected', '已选择 {count} 项', { count: pane.selected.size });
+    pane.element.querySelector('.selection-count').textContent = t('ui.vmFiles.selected', { count: pane.selected.size });
   }
   function draw(side) {
     const pane = panes[side], list = pane.element.querySelector('.files');
@@ -41,12 +41,12 @@
       row.onkeydown = event => { if (event.key === 'Enter' && entry.directory) { event.preventDefault(); load(side, entry.path); } };
       list.append(row);
     }
-    if (!pane.entries.length) { const empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = t('ui.vmFiles.empty', '此文件夹为空'); list.append(empty); }
-    pane.element.querySelector('.selection-count').textContent = t('ui.vmFiles.selected', '已选择 {count} 项', { count: pane.selected.size });
+    if (!pane.entries.length) { const empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = t('ui.vmFiles.empty'); list.append(empty); }
+    pane.element.querySelector('.selection-count').textContent = t('ui.vmFiles.selected', { count: pane.selected.size });
   }
   async function load(side, directory) {
     const pane = panes[side], sequence = ++pane.sequence;
-    status.textContent = t('ui.vmFiles.loading', '正在读取文件夹…');
+    status.textContent = t('ui.vmFiles.loading');
     const result = await api.list(side, directory);
     if (sequence !== pane.sequence) return;
     if (!result.ok) { status.textContent = result.error; return; }
@@ -70,20 +70,20 @@
   async function transfer(from) {
     if (busy) return;
     const source = panes[from], destination = panes[from === 'host' ? 'vm' : 'host'];
-    if (!source.selected.size) { status.textContent = t('ui.vmFiles.selectFirst', '请先选择文件或文件夹'); return; }
+    if (!source.selected.size) { status.textContent = t('ui.vmFiles.selectFirst'); return; }
     busy = true; document.getElementById('upload').disabled = document.getElementById('download').disabled = true; document.getElementById('cancel').hidden = false;
     try {
       const result = await api.transfer({ from, paths: [...source.selected], destination: destination.path, overwrite: document.getElementById('overwrite').checked });
       if (result.ok) {
         await load(from === 'host' ? 'vm' : 'host', destination.path);
-        status.textContent = t('ui.vmFiles.complete', '完成：{files} 个文件，{bytes}；跳过 {skipped} 个同名文件', { files: result.files, bytes: bytes(result.bytes), skipped: result.skipped.length });
+        status.textContent = t('ui.vmFiles.complete', { files: result.files, bytes: bytes(result.bytes), skipped: result.skipped.length });
       } else status.textContent = result.error;
     } finally { busy = false; document.getElementById('upload').disabled = document.getElementById('download').disabled = false; document.getElementById('cancel').hidden = true; }
   }
   document.getElementById('upload').onclick = () => transfer('host'); document.getElementById('download').onclick = () => transfer('vm');
   document.getElementById('cancel').onclick = () => api.cancel();
   document.querySelectorAll('.window-controls button').forEach(button => { button.onclick = () => api.window(button.dataset.action); });
-  api.onProgress(progress => { status.textContent = t('ui.vmFiles.progress', '{files} 个文件 · {bytes} · {path}', { files: progress.files, bytes: bytes(progress.bytes), path: progress.current }); });
+  api.onProgress(progress => { status.textContent = t('ui.vmFiles.progress', { files: progress.files, bytes: bytes(progress.bytes), path: progress.current }); });
   api.onTheme(theme);
   api.onSettings(settings => { if (settings.language) { i18nSetLanguage(settings.language); i18nApplyToDOM(); draw('host'); draw('vm'); } });
   const initial = await api.initial(); theme(initial); i18nInit(initial.language); i18nApplyToDOM();

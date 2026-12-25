@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
+const { t: _t } = require('../../shared/i18n.cjs');
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -14,7 +15,6 @@ const {
   session,
   ipcMain,
 } = require('electron');
-const { WebSocketServer, WebSocket } = require('ws');
 const lock = require('../../../integrations/codeoss/runtime-lock.json');
 const { workbenchColors } = require('../../../integrations/codeoss/theme.cjs');
 const { VmFs } = require('../vm/vm-fs');
@@ -104,7 +104,7 @@ class CodeOSSService {
     this.bootstrapReady = new Promise((resolve) => {
       this.resolveBootstrap = resolve;
     });
-    this.serverReady = this.startBridge();
+    this._serverReady = null;
     this.switchQueue = Promise.resolve();
     this.overlay = new CodeOSSOverlay(this.getMainWindow);
     this.interactionRevision = 0;
@@ -164,8 +164,12 @@ class CodeOSSService {
     this.resolveBootstrap();
   }
 
+  get serverReady() {
+    return (this._serverReady ||= this.startBridge());
+  }
+
   async startBridge() {
-    this.server = new WebSocketServer({
+    this.server = new (require('ws').WebSocketServer)({
       host: '127.0.0.1',
       port: 0,
       maxPayload: 16 * 1024 * 1024,
@@ -245,7 +249,7 @@ class CodeOSSService {
   }
 
   send(peer, data) {
-    if (peer?.readyState === WebSocket.OPEN) peer.send(JSON.stringify(data));
+    if (peer?.readyState === require('ws').WebSocket.OPEN) peer.send(JSON.stringify(data));
   }
   emitRenderer(channel, data) {
     if (this.publishEvent) {
@@ -525,9 +529,9 @@ class CodeOSSService {
     }
   }
   activePeer() {
+    if (!this.peers.size) return undefined;
     return [...this.peers].find(
-      (peer) =>
-        peer.readyState === WebSocket.OPEN && this.isEmbeddedPeer(peer) && this.matchesPeer(peer),
+      (peer) => peer.readyState === 1 && this.isEmbeddedPeer(peer) && this.matchesPeer(peer),
     );
   }
 
@@ -551,12 +555,9 @@ class CodeOSSService {
       await this.serverReady;
       this.runtime = this.resolveRuntimeDir();
       const markerFile = path.join(this.runtime, 'cibyp-runtime.json');
-      if (!fs.existsSync(markerFile))
-        throw new Error(
-          '尚未下载 Code-OSS 完整桌面 IDE，可在「设置 → 资源下载」一键高速安装，或继续使用内置轻量编辑器。',
-        );
+      if (!fs.existsSync(markerFile)) throw new Error(_t('main.service.codeoss.notDownloaded'));
       if (JSON.parse(fs.readFileSync(markerFile, 'utf8')).commit !== lock.commit)
-        throw new Error('Code-OSS 运行时版本不匹配，请在「设置 → 资源下载」重新安装。');
+        throw new Error(_t('main.service.codeoss.versionMismatch'));
       await import(pathToFileURL(path.join(this.runtime, 'out/main.js')).href);
       await Promise.race([
         this.bootstrapReady,
@@ -613,7 +614,7 @@ class CodeOSSService {
         return { ok: true, ...this.target };
       }
       if (this.started) {
-        if (!this.activePeer()) throw new Error('工作台尚未连接，请等待扩展宿主就绪');
+        if (!this.activePeer()) throw new Error(_t('main.service.codeoss.notConnected'));
         const accepted = await this.request('ide.openWorkspace', target);
         if (accepted?.cancelled) return { ok: false, cancelled: true };
         this.target = target;
@@ -736,7 +737,7 @@ class CodeOSSService {
       this.notifyState('closed');
     });
     view.webContents.on('render-process-gone', (_event, detail) =>
-      this.notifyState('error', `工作台进程退出：${detail.reason}`),
+      this.notifyState('error', _t('main.service.codeoss.exited', { reason: detail.reason })),
     );
     return owner;
   }
@@ -814,9 +815,7 @@ class CodeOSSService {
     }
     if (method === 'vm.unforward') return this.getVmService().unforwardPort(Number(params.port));
     if (method.startsWith('agent.') && !this.isEmbeddedPeer(peer))
-      throw new Error(
-        '请在 CIBYP 主窗口的 Code 工作台中使用 Agent。独立 IDE 窗口的文件与会话不会混入当前工作区。',
-      );
+      throw new Error(_t('main.service.codeoss.useMainWindow'));
     if (
       ![
         'agent.send',
@@ -900,16 +899,15 @@ class CodeOSSService {
     const token = crypto.randomBytes(32).toString('hex');
     const command = `cibyp-codeoss-server --cibyp-start ${shellQuote(lock.commit)} ${shellQuote(token)}`;
     const result = await vm.instance.exec(command, { timeoutMs: 60000 });
-    if (result.code !== 0)
-      throw new Error(result.stderr || 'VM 镜像缺少匹配的 Code-OSS 后端，请更新 CIBYP OS 镜像。');
+    if (result.code !== 0) throw new Error(result.stderr || _t('main.service.codeoss.vmMissing'));
     let data;
     try {
       data = JSON.parse(result.stdout.trim().split('\n').at(-1));
     } catch {
-      throw new Error('VM Code-OSS 后端启动结果无效');
+      throw new Error(_t('main.service.codeoss.vmInvalidResult'));
     }
     if (data.commit !== lock.commit || !Number.isInteger(data.port))
-      throw new Error('VM Code-OSS 后端版本不匹配');
+      throw new Error(_t('main.service.codeoss.vmVersionMismatch'));
     if (this.vmForward && this.vmForward.instance === vm.instance)
       vm.unforwardPort(this.vmForward.port);
     const forward = await vm.forwardPort(data.port);

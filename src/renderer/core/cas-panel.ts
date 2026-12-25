@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
+import { t as i18nT } from './i18n';
 import { parse, evaluateReal, diff, features, sample3d } from '../../shared/cas';
 
 type CasHistoryEntry = {
@@ -206,11 +207,11 @@ export class CasPanel {
     this.root.innerHTML = `
       <div class="cas-shell">
         <div class="cas-tabs" role="tablist">
-          <button type="button" class="cas-tab ${t === 'notebook' ? 'active' : ''}" data-cas-tab="notebook"><i class="fa-solid fa-superscript"></i> 计算纸</button>
-          <button type="button" class="cas-tab ${t === '2d' ? 'active' : ''}" data-cas-tab="2d"><i class="fa-solid fa-chart-line"></i> 2D 绘图与几何</button>
-          <button type="button" class="cas-tab ${t === '3d' ? 'active' : ''}" data-cas-tab="3d"><i class="fa-solid fa-cube"></i> 3D 曲面</button>
+          <button type="button" class="cas-tab ${t === 'notebook' ? 'active' : ''}" data-cas-tab="notebook"><i class="fa-solid fa-superscript"></i> ${i18nT('core.caspanel.8c2ad509')}</button>
+          <button type="button" class="cas-tab ${t === '2d' ? 'active' : ''}" data-cas-tab="2d"><i class="fa-solid fa-chart-line"></i> 2D ${i18nT('core.caspanel.7ee2aef0')}</button>
+          <button type="button" class="cas-tab ${t === '3d' ? 'active' : ''}" data-cas-tab="3d"><i class="fa-solid fa-cube"></i> 3D ${i18nT('core.caspanel.dd5e7bd9')}</button>
           <div class="cas-tabs-spacer"></div>
-          <button type="button" class="btn-icon cas-tool-btn" data-cas-clear title="清空"><i class="fa-solid fa-trash-can"></i></button>
+          <button type="button" class="btn-icon cas-tool-btn" data-cas-clear title="${i18nT('cad.btn.clearConsole')}"><i class="fa-solid fa-trash-can"></i></button>
         </div>
         <div class="cas-stage" data-cas-stage></div>
       </div>
@@ -233,20 +234,20 @@ export class CasPanel {
 
   private renderNotebook(stage: HTMLElement): void {
     const quick = [
-      ['求导', 'diff(sin(x^2), x)'],
-      ['积分', 'integrate(x*exp(x), x)'],
-      ['解方程', 'solve(x^3 - 6x^2 + 11x - 6 = 0, x)'],
-      ['因式分解', 'factor(x^4 - 1)'],
-      ['极限', 'limit(sin(x)/x, x, 0)'],
-      ['级数', 'series(cos(x), x, 0, 6)'],
-      ['特征值', 'eigenvalues([[4, 1], [2, 3]])'],
+      [i18nT('core.caspanel.559b3cec'), 'diff(sin(x^2), x)'],
+      [i18nT('core.caspanel.b3e2659e'), 'integrate(x*exp(x), x)'],
+      [i18nT('core.caspanel.c9fc06f2'), 'solve(x^3 - 6x^2 + 11x - 6 = 0, x)'],
+      [i18nT('core.caspanel.eb6a71d7'), 'factor(x^4 - 1)'],
+      [i18nT('core.caspanel.0c010c02'), 'limit(sin(x)/x, x, 0)'],
+      [i18nT('core.caspanel.c719b98a'), 'series(cos(x), x, 0, 6)'],
+      [i18nT('core.caspanel.f1a2f6df'), 'eigenvalues([[4, 1], [2, 3]])'],
     ];
     const items = [...this.snapshot.history].reverse();
     stage.innerHTML = `
       <div class="cas-notebook">
         <form class="cas-input-bar" data-cas-eval-form>
-          <input type="text" name="expr" placeholder="输入数学表达式或 CAS 命令，如 diff(x^3, x) / solve(x^2-5x+6=0, x)" autocomplete="off" spellcheck="false">
-          <button type="submit" class="btn-primary">计算</button>
+          <input type="text" name="expr" placeholder="${i18nT('core.caspanel.18086ca7')} CAS ${i18nT('core.caspanel.35fdbcb9')} diff(x^3, x) / solve(x^2-5x+6=0, x)" autocomplete="off" spellcheck="false">
+          <button type="submit" class="btn-primary">${i18nT('core.caspanel.compute')}</button>
         </form>
         <div class="cas-quick-bar">
           ${quick.map(([label, cmd]) => `<button type="button" class="cas-chip" data-cas-quick="${esc(cmd)}">${esc(label)}</button>`).join('')}
@@ -260,21 +261,21 @@ export class CasPanel {
                       <div class="cas-entry-in">
                         <code>${esc(h.input)}</code>
                         <div class="cas-entry-actions">
-                          <button type="button" class="cas-mini-btn" data-cas-plot2d="${esc(h.exact || h.input)}" title="绘入 2D">2D</button>
-                          <button type="button" class="cas-mini-btn" data-cas-plot3d="${esc(h.exact || h.input)}" title="绘入 3D">3D</button>
+                          <button type="button" class="cas-mini-btn" data-cas-plot2d="${esc(h.exact || h.input)}" title="${i18nT('core.caspanel.88c92847')} 2D">2D</button>
+                          <button type="button" class="cas-mini-btn" data-cas-plot3d="${esc(h.exact || h.input)}" title="${i18nT('core.caspanel.88c92847')} 3D">3D</button>
                         </div>
                       </div>
                       ${
                         h.ok
                           ? `<div class="cas-entry-out">${renderKatexHtml(h.latex || '', h.exact || '')}</div>
                              ${h.numeric != null && typeof h.numeric !== 'object' ? `<div class="cas-entry-num">≈ ${esc(h.numeric)}</div>` : ''}
-                             ${h.steps?.length ? `<details class="cas-steps"><summary>推导过程 (${h.steps.length})</summary><ul>${h.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></details>` : ''}`
+                             ${h.steps?.length ? `<details class="cas-steps"><summary>${i18nT('core.caspanel.13826d30')} (${h.steps.length})</summary><ul>${h.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></details>` : ''}`
                           : `<div class="cas-entry-err">${esc(h.error || 'Error')}</div>`
                       }
                     </article>`,
                   )
                   .join('')
-              : '<p class="cas-empty">CIBYP-CAS 就绪。支持符号微积分、方程组、矩阵代数、数论统计与 2D/3D 绘图。</p>'
+              : i18nT('core.caspanel.c52af723')
           }
         </div>
       </div>
@@ -320,7 +321,7 @@ export class CasPanel {
       view === '2d'
         ? 'f(x) = x² − 4; A = (2, 1); Circle(A, 2)'
         : 'z = sin(x y); Sphere((0,0,0), 2)';
-    input.title = '支持多条 GeoGebra 绘图语句，用分号分隔';
+    input.title = i18nT('core.caspanel.d23cd342');
     input.oninput = () => input.setCustomValidity('');
     form.onsubmit = async (e) => {
       e.preventDefault();
@@ -328,7 +329,7 @@ export class CasPanel {
       if (!expr) return;
       try {
         const result = await this.api.casPlot?.({ expr, view, openPanel: true });
-        if (!result?.ok) throw Error(result?.error || '绘图失败');
+        if (!result?.ok) throw Error(result?.error || i18nT('v3.bridge.75b86280'));
         input.value = '';
       } catch (error) {
         input.setCustomValidity(String(error));
@@ -341,13 +342,13 @@ export class CasPanel {
     stage.innerHTML = `
       <div class="cas-graph-view">
         <form class="cas-input-bar" data-cas-plot2d-form>
-          <input type="text" name="expr" placeholder="添加 2D 函数或方程，如 sin(x) / x^2 - 2 / x^2 + y^2 = 9" autocomplete="off" spellcheck="false">
-          <button type="submit" class="btn-primary">绘制</button>
-          <button type="button" class="btn-secondary" data-cas-reset2d title="重置视图"><i class="fa-solid fa-crosshairs"></i></button>
+          <input type="text" name="expr" placeholder="${i18nT('v3.bridge.94191ce2')} 2D ${i18nT('core.caspanel.dda69d49')} sin(x) / x^2 - 2 / x^2 + y^2 = 9" autocomplete="off" spellcheck="false">
+          <button type="submit" class="btn-primary">${i18nT('v3.ui.f1930bc3')}</button>
+          <button type="button" class="btn-secondary" data-cas-reset2d title="${i18nT('core.caspanel.89c9eeaf')}"><i class="fa-solid fa-crosshairs"></i></button>
         </form>
         <div class="cas-canvas-wrap">
           <canvas class="cas-canvas" data-cas-canvas2d></canvas>
-          <span class="cas-coord-pill" data-cas-coord>${esc(this.hoverCoord || '拖拽平移 · 滚轮缩放')}</span>
+          <span class="cas-coord-pill" data-cas-coord>${esc(this.hoverCoord || i18nT('core.caspanel.28fe750b'))}</span>
         </div>
         ${
           this.snapshot.sliders.length
@@ -478,12 +479,12 @@ export class CasPanel {
     stage.innerHTML = `
       <div class="cas-graph-view">
         <form class="cas-input-bar" data-cas-plot3d-form>
-          <input type="text" name="expr" placeholder="输入 z = f(x, y)，如 sin(sqrt(x^2 + y^2))" autocomplete="off" spellcheck="false">
-          <button type="submit" class="btn-primary">绘制曲面</button>
+          <input type="text" name="expr" placeholder="${i18nT('v3.bridge.e8850440')} z = f(x, y)${i18nT('core.caspanel.62e74b3d')} sin(sqrt(x^2 + y^2))" autocomplete="off" spellcheck="false">
+          <button type="submit" class="btn-primary">${i18nT('core.caspanel.a53f0bb5')}</button>
         </form>
         <div class="cas-canvas-wrap">
           <canvas class="cas-canvas" data-cas-canvas3d></canvas>
-          <span class="cas-coord-pill">拖拽旋转 3D 视角 · 滚轮缩放</span>
+          <span class="cas-coord-pill">${i18nT('core.caspanel.ad9e9412')} 3D ${i18nT('core.caspanel.0ae89932')}</span>
         </div>
         <div class="cas-object-list">
           ${objs
@@ -972,8 +973,8 @@ export class CasPanel {
       ctx.font = '13px sans-serif';
       ctx.fillText(
         missing.length
-          ? '当前范围无有效采样：' + missing.join('、')
-          : '输入 z = f(x, y)、曲线或曲面方程',
+          ? i18nT('core.caspanel.3e24f860') + missing.join('、')
+          : i18nT('core.caspanel.652e9356'),
         16,
         h - 22,
         w - 32,

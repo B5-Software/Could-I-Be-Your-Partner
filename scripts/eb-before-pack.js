@@ -41,11 +41,15 @@ exports.beforePack = async (context) => {
   const platforms = ['win32', 'darwin', 'linux'];
   const arches = ['x64', 'arm64', 'ia32', 'arm'];
   const managedPrefixes = [
+    '!assets/ui-fonts/',
     '!node_modules/onnxruntime-node/bin/napi-v6/',
     '!node_modules/node-pty/prebuilds/',
     '!node_modules/@serialport/bindings-cpp/prebuilds/',
   ];
   const exclusions = [
+    ...(platform === 'win32'
+      ? []
+      : ['!assets/ui-fonts/LXGWWenKai-Regular.ttf', '!assets/ui-fonts/NotoSerifSC*.ttf', '!assets/ui-fonts/NotoSansSC*.ttf']),
     // onnxruntime-node: exclude other OSes AND other CPU architectures on the target OS
     ...platforms
       .filter((item) => item !== platform)

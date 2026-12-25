@@ -1,4 +1,4 @@
-  btnClearChat.title = t('ui.messageEdit.clearConversation', '清空聊天记录');
+  btnClearChat.title = t('ui.messageEdit.clearConversation');
   btnClearChat.setAttribute('aria-label', btnClearChat.title);
   btnClearChat.setAttribute('data-i18n-title', 'ui.messageEdit.clearConversation'); btnClearChat.setAttribute('data-i18n-aria-label', 'ui.messageEdit.clearConversation');
   btnClearChat.addEventListener('click', () => {

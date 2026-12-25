@@ -10,7 +10,7 @@
     if (!codeCurrentHistoryId) {
       codeCurrentHistoryId = Date.now().toString(36);
     }
-    const title = codeMessages.find(m => m.role === 'user')?.content?.slice(0, 30) || '未命名';
+    const title = codeMessages.find(m => m.role === 'user')?.content?.slice(0, 30) || t('eda.untitled');
     await window.api.codeSaveHistory(codeWorkspacePath, codeCurrentHistoryId, {
       title,
       ts: Date.now(),

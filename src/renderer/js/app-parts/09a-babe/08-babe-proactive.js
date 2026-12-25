@@ -31,12 +31,12 @@
     try {
       // 随机选一个话题提示，交给 LLM 以 Babe 口吻生成主动消息
       const topicHints = [
-        '关心用户今天过得怎么样',
-        '分享自己刚想到的一件小事',
-        '询问用户最近在忙什么',
-        '表达想用户的心情',
-        '聊聊最近看到的有趣事物',
-        '问问用户有没有好好吃饭'
+        t('v3.bridge.8f55b3c0'),
+        t('js.08babeproactive.a0f34c79'),
+        t('js.08babeproactive.377dd80d'),
+        t('js.08babeproactive.9f26fc7e'),
+        t('js.08babeproactive.3796dbc8'),
+        t('js.08babeproactive.94a44b4f')
       ];
       const hint = topicHints[Math.floor(Math.random() * topicHints.length)];
       // 调用 proactiveSend：让 Babe 主动发起，不走 user 消息路径
@@ -59,8 +59,8 @@
             const n = s.notifications || {};
             if (n.enabled !== false && n.babeProactive !== false) {
               await window.api.sendNotification({
-                title: `${babeName} 主动发来一条消息`,
-                body: '快去看看 TA 说了什么吧',
+                title: t('js.08babeproactive.bb240c05', { p0: babeName }),
+                body: t('js.08babeproactive.575ce733'),
                 category: 'babeProactive'
               });
             }

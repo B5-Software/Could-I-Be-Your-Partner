@@ -3,17 +3,17 @@
     const list = document.getElementById('knowledge-list');
     const items = await window.api.knowledgeSearch(query);
     if (items.length === 0) {
-      list.innerHTML = '<div class="empty-state"><i class="fa-solid fa-database"></i><p>知识库为空</p></div>';
+      list.innerHTML = t('js.04knowledgepage.81f89589');
       return;
     }
     list.innerHTML = items.map(k => `
       <div class="knowledge-item" data-id="${k.id}">
-        <div class="item-title">${escapeHtml(k.title || '未命名')}</div>
+        <div class="item-title">${escapeHtml(k.title || t('eda.untitled'))}</div>
         <div class="item-content">${escapeHtml(k.content || '')}</div>
         <div class="item-meta">
           <span>${new Date(k.createdAt).toLocaleDateString('zh-CN')}</span>
           <div class="item-actions">
-            <button class="btn-icon knowledge-delete" data-id="${k.id}" title="删除"><i class="fa-solid fa-trash-can"></i></button>
+            <button class="btn-icon knowledge-delete" data-id="${k.id}" title="${t('ui.mcp.remove')}"><i class="fa-solid fa-trash-can"></i></button>
           </div>
         </div>
       </div>`).join('');
@@ -21,7 +21,7 @@
     list.querySelectorAll('.knowledge-delete').forEach(btn => {
       btn.addEventListener('click', async (e) => {
         e.stopPropagation();
-        const confirmed = await window.api.confirmSensitive('确定要删除这条知识吗？');
+        const confirmed = await window.api.confirmSensitive(t('js.04knowledgepage.850913e9'));
         if (!confirmed) return;
         await window.api.knowledgeDelete(btn.dataset.id);
         loadKnowledgePage(query);
@@ -46,20 +46,20 @@
         for (const filePath of selectResult.paths) {
           const result = await window.api.knowledgeImportFile(filePath, agent.workspacePath);
           if (result.ok) {
-            const title = result.fileName || '导入文件';
+            const title = result.fileName || t('ui.knowledge.importFile');
             await window.api.knowledgeAdd({ title, content: result.content });
 
             // 如果有提取的图片，也添加到消息中作为引用
             if (result.images && result.images.length > 0) {
               await window.api.knowledgeAdd({
-                title: `${title} - 图片`,
-                content: `图片文件：${result.images.join(', ')}`
+                title: t('v3.bridgeFmt.993dae1c', { p0: title }),
+                content: t('v3.bridgeFmt.6f0b0d9f', { p0: result.images.join(', ') })
               });
             }
           } else {
-            const errMsg = result.error || '导入失败';
+            const errMsg = result.error || t('v3.bridge.a01a8d53');
             if (typeof window.showToast === 'function') {
-              window.showToast(`${result.fileName || '文件'}: ${errMsg}`, 'error', 6000);
+              window.showToast(`${result.fileName || t('ui.attachments.file')}: ${errMsg}`, 'error', 6000);
             } else {
               console.error('Knowledge import failed:', errMsg);
             }

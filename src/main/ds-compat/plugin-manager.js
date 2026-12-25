@@ -15,8 +15,6 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const yaml = require('js-yaml');
-const { PluginHost } = require('./plugin-host');
 
 let cachedShims = null;
 function getShims() {
@@ -187,13 +185,6 @@ function evalJsPatchExpr(src) {
   return out;
 }
 
-const JS_EXPR_TYPE = new yaml.Type('tag:yaml.org,2002:js', {
-  kind: 'scalar',
-  resolve: () => true,
-  construct: (data) => ({ __jsExpr: data }),
-});
-const BUNDLE_YAML_SCHEMA = yaml.DEFAULT_SCHEMA.extend([JS_EXPR_TYPE]);
-
 function evaluatePatchValue(value) {
   if (
     value &&
@@ -217,6 +208,13 @@ function readBundlePatch(installDir, pkg) {
   if (typeof patchRel !== 'string') return { rows: [] };
   const patchFile = path.resolve(installDir, patchRel);
   if (!fs.existsSync(patchFile)) return { file: patchRel, rows: [] };
+  const yaml = require('js-yaml');
+  const JS_EXPR_TYPE = new yaml.Type('tag:yaml.org,2002:js', {
+    kind: 'scalar',
+    resolve: () => true,
+    construct: (data) => ({ __jsExpr: data }),
+  });
+  const BUNDLE_YAML_SCHEMA = yaml.DEFAULT_SCHEMA.extend([JS_EXPR_TYPE]);
   const doc = yaml.load(fs.readFileSync(patchFile, 'utf8'), { schema: BUNDLE_YAML_SCHEMA });
   const rows = [];
   for (const item of Array.isArray(doc) ? doc : []) {
@@ -454,7 +452,7 @@ class PluginManager {
     this.dataDir = dataDir;
     this.pluginsDir = path.join(dataDir, 'plugins');
     this.manifestPath = path.join(dataDir, 'plugins.json');
-    this.host = new PluginHost({
+    this._hostOptions = {
       ...options,
       dataDir,
       manifestPath: this.manifestPath,
@@ -467,7 +465,7 @@ class PluginManager {
         // rather than disposing the caller while it is waiting for this write.
         const reload = async () => {
           if (this.disposed) return;
-          const active = [...this.host._activeTools.values()].some((jobs) =>
+          const active = [...(this._host?._activeTools?.values() || [])].some((jobs) =>
             [...jobs].some((job) => job.pluginId === id),
           );
           const guestActive = await require('../vm/plugin-runtime-client')
@@ -490,29 +488,92 @@ class PluginManager {
       transport: options.transport || null,
       getSettings: options.getSettings || null,
       applyTimeoutMs: options.applyTimeoutMs || null,
-    });
+    };
+    this._host = null;
+    this._pendingAgentEntries = null;
     this.plugins = [];
-    this.vmOptions = { ...this.host.options, agentsService: this.host.agentsService };
+    this.vmOptions = { ...this._hostOptions, agentsService: null };
     this.configReloads = new Map();
+  }
+
+  get host() {
+    if (!this._host) {
+      const { PluginHost } = require('./plugin-host');
+      const host = new PluginHost(this._hostOptions);
+      const flushPendingAgents = async () => {
+        if (!this._pendingAgentEntries) return;
+        const pending = this._pendingAgentEntries;
+        this._pendingAgentEntries = null;
+        this.vmOptions.agentsService = host.agentsService;
+        if (host.agentsService) await host.agentsService.sync(pending);
+      };
+      const origInit = host.init.bind(host);
+      host.init = async (...args) => {
+        const res = await origInit(...args);
+        await flushPendingAgents();
+        return res;
+      };
+      const origInitSessions = host.initSessions.bind(host);
+      host.initSessions = async (...args) => {
+        const res = await origInitSessions(...args);
+        await flushPendingAgents();
+        return res;
+      };
+      this._host = host;
+    }
+    return this._host;
+  }
+
+  set host(value) {
+    this._host = value;
+  }
+
+  hasActiveHost() {
+    return Boolean(this._host?.initialized);
+  }
+
+  get agentsService() {
+    return this._host?.agentsService || null;
   }
 
   /** 渲染进程会话元数据同步到宿主 agents/sessions seam。 */
   async syncAgents(entries) {
-    await this.host.init();
+    const list = Array.isArray(entries) ? entries : [];
+    const hasEnabled = this.plugins.some((plugin) => plugin.enabled);
+    if (!this._host && !hasEnabled) {
+      this._pendingAgentEntries = list;
+      const service = this.getVmService?.();
+      if (service?.runtime?.location === 'vm' && !service.emergencyHost) {
+        const vmClient = require('../vm/plugin-runtime-client');
+        await vmClient.notify(
+          service,
+          'agents',
+          vmClient.agents(
+            { agentsService: { metadata: new Map(list.map((e) => [e.key, e])) } },
+            service,
+          ),
+        );
+      }
+      return;
+    }
+    this._pendingAgentEntries = null;
+    if (hasEnabled || this.host._initializing) await this.host.init();
+    else await this.host.initSessions();
     this.vmOptions.agentsService = this.host.agentsService;
     const service = this.getVmService?.();
-    await require('../vm/plugin-runtime-client').notify(
-      service,
-      'agents',
-      require('../vm/plugin-runtime-client').agents(
-        {
-          agentsService: { metadata: new Map((entries || []).map((entry) => [entry.key, entry])) },
-        },
+    if (service?.runtime?.location === 'vm' && !service.emergencyHost) {
+      const vmClient = require('../vm/plugin-runtime-client');
+      await vmClient.notify(
         service,
-      ),
-    );
+        'agents',
+        vmClient.agents(
+          { agentsService: { metadata: new Map(list.map((e) => [e.key, e])) } },
+          service,
+        ),
+      );
+    }
     if (this.host.agentsService) {
-      await this.host.agentsService.sync(Array.isArray(entries) ? entries : []);
+      await this.host.agentsService.sync(list);
     }
   }
 
@@ -1184,12 +1245,14 @@ class PluginManager {
     }
   }
 
-  async augmentRequest(messages, options) {
-    if (require('../vm/tool-location').isVmOperation(this.getVmService)) {
+  async augmentRequest(messages, options, working) {
+    const isVm =
+      this.getVmService && require('../vm/tool-location').isVmOperation(this.getVmService);
+    if (isVm) {
       const admitted =
-        this.host.agentsService?.get(options.sessionKey) && options.cibypAgentStep
-          ? await this.host.agentsService.beforeRequest(
-              this.host.agentsService.get(options.sessionKey),
+        this._host?.agentsService?.get(options.sessionKey) && options.cibypAgentStep
+          ? await this._host.agentsService.beforeRequest(
+              this._host.agentsService.get(options.sessionKey),
               messages,
               options,
             )
@@ -1200,11 +1263,14 @@ class PluginManager {
         admitted.options,
       );
     }
-    return require('./service-setup').augmentRequest(this.host, messages, options);
+    if (!this._host?.initialized && !this.plugins.some((plugin) => plugin.enabled))
+      return { messages, options };
+    return require('./service-setup').augmentRequest(this.host, messages, options, working);
   }
   async turnStopping(id) {
-    const host = (await this.host.agentsService?.turnStopping(id)) || { contexts: [] };
-    if (!require('../vm/tool-location').isVmOperation(this.getVmService)) return host;
+    const host = (await this._host?.agentsService?.turnStopping(id)) || { contexts: [] };
+    if (!this.getVmService || !require('../vm/tool-location').isVmOperation(this.getVmService))
+      return host;
     const guest = await require('../vm/plugin-runtime-client').turnStopping(
       this.getVmService(),
       id,
@@ -1212,10 +1278,13 @@ class PluginManager {
     return { contexts: [...new Set([...(host.contexts || []), ...(guest.contexts || [])])] };
   }
   consumeRuntimeEvent(event) {
-    this.host.agentsService?.consumeRuntimeEvent(event);
-    require('../vm/plugin-runtime-client')
-      .notify(this.getVmService?.(), 'runtime', event)
-      .catch((error) => console.warn('[DS VM events]', error.message));
+    this._host?.agentsService?.consumeRuntimeEvent(event);
+    const service = this.getVmService?.();
+    if (service?.runtime?.location === 'vm' && !service.emergencyHost) {
+      require('../vm/plugin-runtime-client')
+        .notify(service, 'runtime', event)
+        .catch((error) => console.warn('[DS VM events]', error.message));
+    }
   }
   async setConfig(id, patch) {
     const rec = this.plugins.find((p) => p.id === id);
@@ -1283,6 +1352,7 @@ class PluginManager {
    * 不导入或执行插件代码。实际运行时检查留到用户启用时进行。
    */
   async refreshAll() {
+    if (!this.plugins.length) return [];
     const service = this.getVmService?.();
     if (service?.runtime.location === 'vm' && !service.emergencyHost) return this.loadEnabled();
     for (const rec of this.plugins) {
@@ -1350,11 +1420,16 @@ class PluginManager {
   async dispose() {
     this.disposed = true;
     for (const timer of this.configReloads.values()) clearTimeout(timer);
-    await require('../vm/plugin-runtime-client').dispose(this.getVmService?.());
-    try {
-      await this.host.dispose();
-    } catch {
-      /* ignore */
+    const service = this.getVmService?.();
+    if (service?.runtime?.location === 'vm') {
+      await require('../vm/plugin-runtime-client').dispose(service);
+    }
+    if (this._host) {
+      try {
+        await this._host.dispose();
+      } catch {
+        /* ignore */
+      }
     }
   }
 }

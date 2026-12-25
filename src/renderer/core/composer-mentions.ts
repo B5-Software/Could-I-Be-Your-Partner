@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later; Copyright (c) 2026 B5-Software */
 
+import { t as i18nT } from './i18n';
 import {
   buildTopicIndex,
   extractTopicsFromText,
@@ -80,12 +81,12 @@ const MAX_TOTAL_MENTION_CHARS = 28_000;
 const MAX_DIR_ENTRIES = 60;
 
 const CATEGORY_TABS: Array<{ id: MentionCategory; label: string; icon: string }> = [
-  { id: 'all', label: '全部', icon: 'fa-layer-group' },
-  { id: 'file', label: '文件', icon: 'fa-file-code' },
-  { id: 'skill', label: '技能', icon: 'fa-bolt' },
-  { id: 'knowledge', label: '知识库', icon: 'fa-book' },
-  { id: 'tool', label: '工具', icon: 'fa-wrench' },
-  { id: 'context', label: '上下文', icon: 'fa-compass' },
+  { id: 'all', label: i18nT('panel.superAgent.all'), icon: 'fa-layer-group' },
+  { id: 'file', label: i18nT('ui.attachments.file'), icon: 'fa-file-code' },
+  { id: 'skill', label: i18nT('game.sanguosha.skill'), icon: 'fa-bolt' },
+  { id: 'knowledge', label: i18nT('ui.sidebar.knowledge'), icon: 'fa-book' },
+  { id: 'tool', label: i18nT('ui.sidebar.tools'), icon: 'fa-wrench' },
+  { id: 'context', label: i18nT('ui.frontend.inspectorOverview'), icon: 'fa-compass' },
 ];
 
 /**
@@ -170,7 +171,7 @@ export function filterMentionCandidates(
 export function formatExplicitMentionsContext(blocks: ResolvedMentionBlock[]): string {
   if (!Array.isArray(blocks) || blocks.length === 0) return '';
   const intro =
-    '用户在本条消息中通过 @ 显式指定了以下参考对象，请优先围绕这些显式提及的内容作答或操作：';
+    i18nT('core.composermentions.e7420ac4');
   const parts: string[] = [intro];
   let total = intro.length;
 
@@ -178,12 +179,12 @@ export function formatExplicitMentionsContext(blocks: ResolvedMentionBlock[]): s
     const header = `\n\n[@${block.item.label}] (${block.item.kind}${block.item.detail ? ` · ${block.item.detail}` : ''})`;
     const remaining = MAX_TOTAL_MENTION_CHARS - total - header.length - 32;
     if (remaining <= 0) {
-      parts.push(`\n\n[@${block.item.label}]（因上下文长度上限已省略正文，请按需读取）`);
+      parts.push(i18nT('core.composermentions.2f9ea513', { p0: String(block.item.label) }));
       continue;
     }
     const body =
       block.content.length > remaining
-        ? `${block.content.slice(0, remaining)}\n...[已截断]`
+        ? i18nT('core.composermentions.5ffcb9e9', { p0: String(block.content.slice(0, remaining)) })
         : block.content;
     const chunk = `${header}\n${body}`;
     parts.push(chunk);
@@ -243,7 +244,7 @@ function formatPlainTokens(
       if (!normalized || excludedTopics.some((t) => t.toLowerCase() === normalized.toLowerCase()))
         return full;
       const safeAttr = escapeHtmlBasic(normalized);
-      return `${prefix}<button type="button" class="inline-topic-token" data-topic="${safeAttr}" title="在历史话题集中查看 #${safeAttr}">#${escapeHtmlBasic(rawTopic)}</button>`;
+      return `${prefix}<button type="button" class="inline-topic-token" data-topic="${safeAttr}" title="${i18nT('core.composermentions.c9136008')} #${safeAttr}">#${escapeHtmlBasic(rawTopic)}</button>`;
     },
   );
   // Highlight @mention tokens (skip email addresses by requiring start or delimiter before @)
@@ -301,7 +302,7 @@ export class ComposerMentionsController {
 
     const barEl = document.createElement('div');
     barEl.className = 'composer-mention-bar hidden';
-    barEl.setAttribute('aria-label', '已显式提及的上下文');
+    barEl.setAttribute('aria-label', i18nT('core.composermentions.1a1dfe7d'));
     const wrapper =
       input.closest('.input-wrapper') ||
       input.closest('.code-agent-composer') ||
@@ -429,29 +430,29 @@ export class ComposerMentionsController {
         if (item.kind === 'file') {
           const relPath = String(item.payload?.path || item.detail || item.label);
           const fullPath = wsPath ? joinPath(wsPath, relPath) : relPath;
-          let content = `路径：${fullPath}`;
+          let content = i18nT('core.composermentions.9721a5a8', { p0: String(fullPath) });
           if (typeof api.readFile === 'function') {
             const res = await api.readFile(fullPath, 'utf-8').catch(() => null);
             if (res?.ok && typeof res.content === 'string') {
               const snippet =
                 res.content.length > MAX_FILE_CHARS
-                  ? `${res.content.slice(0, MAX_FILE_CHARS)}\n...[文件较长，已截断]`
+                  ? i18nT('core.composermentions.46c890ea', { p0: String(res.content.slice(0, MAX_FILE_CHARS)) })
                   : res.content;
-              content = `路径：${fullPath}\n\`\`\`\n${snippet}\n\`\`\``;
+              content = i18nT('core.composermentions.dd42c3ff', { p0: String(fullPath), p1: String(snippet) });
             }
           }
           blocks.push({ item, content });
         } else if (item.kind === 'dir') {
           const relPath = String(item.payload?.path || item.detail || item.label);
           const fullPath = wsPath ? joinPath(wsPath, relPath) : relPath;
-          let content = `目录路径：${fullPath}`;
+          let content = i18nT('core.composermentions.46450250', { p0: String(fullPath) });
           if (typeof api.listDirectory === 'function') {
             const res = await api.listDirectory(fullPath).catch(() => null);
             if (res?.ok && Array.isArray(res.items)) {
               const names = res.items
                 .slice(0, MAX_DIR_ENTRIES)
                 .map((it) => `${it.name}${it.isDirectory || it.type === 'directory' ? '/' : ''}`);
-              content = `目录路径：${fullPath}\n包含条目（${res.items.length}）：\n${names.join('\n')}`;
+              content = i18nT('core.composermentions.43944d73', { p0: String(fullPath), p1: String(res.items.length), p2: String(names.join('\n')) });
             }
           }
           blocks.push({ item, content });
@@ -460,33 +461,42 @@ export class ComposerMentionsController {
           const body = String(item.payload?.content || '').slice(0, 6000);
           blocks.push({
             item,
-            content: `用户显式指定使用技能「${item.label}」。${desc ? `\n说明：${desc}` : ''}${body ? `\n技能内容：\n${body}` : '\n如未激活，请优先激活或遵循该技能完成任务。'}`,
+            content: i18nT('core.composermentions.23689437', {
+              p0: String(item.label),
+              p1: desc ? i18nT('core.composermentions.skillDescLine', { desc }) : '',
+              p2: body
+                ? i18nT('core.composermentions.skillBodySection', { body })
+                : i18nT('core.composermentions.skillActivateHint'),
+            }),
           });
         } else if (item.kind === 'knowledge') {
           const body = String(item.payload?.content || item.detail || '').slice(0, MAX_FILE_CHARS);
           blocks.push({
             item,
-            content: body || `知识库条目：${item.label}`,
+            content: body || i18nT('core.composermentions.c51bf122', { p0: String(item.label) }),
           });
         } else if (item.kind === 'tool') {
           const desc = String(item.payload?.description || item.detail || '');
           blocks.push({
             item,
-            content: `用户显式指定优先使用工具 \`${item.label}\`${desc ? `：${desc}` : ''}。`,
+            content: i18nT('core.composermentions.cdfb71b3', { p0: String(item.label), p1: String(desc ? `：${desc}` : '') }),
           });
         } else if (item.kind === 'context') {
           const ctxKey = String(item.payload?.contextKey || '');
           if (ctxKey === 'workspace') {
-            const tree = ag?.cachedWorkspaceTree || '(暂无文件树缓存)';
+            const tree = ag?.cachedWorkspaceTree || i18nT('core.composermentions.309e4101');
             blocks.push({
               item,
-              content: `当前工作区路径：${wsPath || '(未指定)'}\n${String(tree).slice(0, 6000)}`,
+              content: i18nT('core.composermentions.4a1e10f3', {
+                p0: String(wsPath || i18nT('core.composermentions.unspecified')),
+                p1: String(String(tree).slice(0, 6000)),
+              }),
             });
           } else if (ctxKey === 'todos') {
             const todos = Array.isArray(ag?.todoItems) ? ag.todoItems : [];
             const lines = todos.length
               ? todos.map((td) => `- [${td.done ? 'x' : ' '}] ${td.text}`).join('\n')
-              : '当前待办列表为空';
+              : i18nT('core.composermentions.cb6a3534');
             blocks.push({ item, content: lines });
           } else if (ctxKey === 'clipboard') {
             let clip = '';
@@ -497,14 +507,14 @@ export class ComposerMentionsController {
             }
             blocks.push({
               item,
-              content: clip ? clip.slice(0, 8000) : '（剪贴板为空或不可读取）',
+              content: clip ? clip.slice(0, 8000) : i18nT('core.composermentions.181d525c'),
             });
           }
         }
       } catch {
         blocks.push({
           item,
-          content: `显式引用：${item.label}${item.detail ? ` (${item.detail})` : ''}`,
+          content: i18nT('core.composermentions.504006e7', { p0: String(item.label), p1: String(item.detail ? ` (${item.detail})` : '') }),
         });
       }
     }
@@ -655,10 +665,10 @@ export class ComposerMentionsController {
         id: 'ctx:workspace',
         kind: 'context',
         category: 'context',
-        label: '当前工作区',
-        insertText: '当前工作区',
-        detail: wsPath || '工作目录文件结构',
-        badge: '上下文',
+        label: i18nT('v3.bridge.8ea79fb9'),
+        insertText: i18nT('v3.bridge.8ea79fb9'),
+        detail: wsPath || i18nT('core.composermentions.59be568d'),
+        badge: i18nT('ui.frontend.inspectorOverview'),
         icon: 'fa-folder-tree',
         payload: { contextKey: 'workspace' },
       },
@@ -666,10 +676,10 @@ export class ComposerMentionsController {
         id: 'ctx:clipboard',
         kind: 'context',
         category: 'context',
-        label: '剪贴板',
-        insertText: '剪贴板',
-        detail: '引用系统剪贴板中的文本',
-        badge: '上下文',
+        label: i18nT('core.composermentions.c4eb94d0'),
+        insertText: i18nT('core.composermentions.c4eb94d0'),
+        detail: i18nT('core.composermentions.858883de'),
+        badge: i18nT('ui.frontend.inspectorOverview'),
         icon: 'fa-clipboard',
         payload: { contextKey: 'clipboard' },
       },
@@ -677,10 +687,10 @@ export class ComposerMentionsController {
         id: 'ctx:todos',
         kind: 'context',
         category: 'context',
-        label: '待办列表',
-        insertText: '待办列表',
-        detail: `当前 ${(ag?.todoItems || []).length} 项待办`,
-        badge: '上下文',
+        label: i18nT('core.composermentions.22097081'),
+        insertText: i18nT('core.composermentions.22097081'),
+        detail: i18nT('core.composermentions.3ee68b59', { p0: String((ag?.todoItems || []).length) }),
+        badge: i18nT('ui.frontend.inspectorOverview'),
         icon: 'fa-list-check',
         payload: { contextKey: 'todos' },
       },
@@ -705,7 +715,7 @@ export class ComposerMentionsController {
           label: entry.name,
           insertText: entry.path,
           detail: entry.path,
-          badge: entry.isDir ? '目录' : '文件',
+          badge: entry.isDir ? i18nT('core.composermentions.41e5243e') : i18nT('ui.attachments.file'),
           icon: entry.isDir ? 'fa-folder' : 'fa-file-code',
           payload: { path: entry.path, isDir: entry.isDir },
         }));
@@ -734,8 +744,8 @@ export class ComposerMentionsController {
             category: 'skill' as const,
             label: s.name,
             insertText: s.name,
-            detail: s.description || '已安装技能',
-            badge: '技能',
+            detail: s.description || i18nT('core.composermentions.023b5ed3'),
+            badge: i18nT('game.sanguosha.skill'),
             icon: 'fa-bolt',
             payload: { description: s.description || '', content: s.content || '' },
           })),
@@ -752,7 +762,7 @@ export class ComposerMentionsController {
           .filter((d) => d && (d.title || d.content))
           .slice(0, 120)
           .map((d, idx) => {
-            const title = String(d.title || `知识文档 ${idx + 1}`).trim();
+            const title = String(d.title || i18nT('core.composermentions.86434235', { p0: String(idx + 1) })).trim();
             return {
               id: `knowledge:${d.id || idx}`,
               kind: 'knowledge' as const,
@@ -762,7 +772,7 @@ export class ComposerMentionsController {
               detail: String(d.content || '')
                 .replace(/\s+/g, ' ')
                 .slice(0, 80),
-              badge: '知识库',
+              badge: i18nT('ui.sidebar.knowledge'),
               icon: 'fa-book',
               payload: { content: String(d.content || '') },
             };
@@ -782,7 +792,7 @@ export class ComposerMentionsController {
         label: tool.name,
         insertText: tool.name,
         detail: String(tool.description || '').slice(0, 80),
-        badge: tool.category || '工具',
+        badge: tool.category || i18nT('ui.sidebar.tools'),
         icon: 'fa-wrench',
         payload: { description: String(tool.description || '') },
       });
@@ -809,7 +819,7 @@ export class ComposerMentionsController {
           category: 'topic',
           label: bucket.topic,
           insertText: bucket.topic,
-          detail: `${bucket.count} 条历史对话`,
+          detail: i18nT('core.composermentions.a5919bd6', { p0: String(bucket.count) }),
           badge: `${bucket.count}`,
           icon: 'fa-hashtag',
         });
@@ -830,8 +840,8 @@ export class ComposerMentionsController {
         category: 'topic',
         label: norm,
         insertText: norm,
-        detail: '当前对话话题',
-        badge: '当前',
+        detail: i18nT('core.composermentions.7666a00a'),
+        badge: i18nT('ui.tui.currentSession'),
         icon: 'fa-hashtag',
       });
     }
@@ -850,8 +860,8 @@ export class ComposerMentionsController {
         category: 'topic',
         label: normalizedNew,
         insertText: normalizedNew,
-        detail: '在普通对话中发送后收录到话题集',
-        badge: '新建',
+        detail: i18nT('core.composermentions.c76e956e'),
+        badge: i18nT('v3.ui.0cda8d1c'),
         icon: 'fa-plus',
       });
     }
@@ -872,9 +882,9 @@ export class ComposerMentionsController {
             (tab) =>
               `<button type="button" class="composer-mention-tab${this.activeCategory === tab.id ? ' active' : ''}" data-cat="${tab.id}"><i class="fa-solid ${tab.icon}"></i>${tab.label}</button>`,
           ).join('')}</div>`
-        : `<div class="composer-mention-header"><i class="fa-solid fa-hashtag"></i><span>选择或创建话题</span>${
+        : `<div class="composer-mention-header"><i class="fa-solid fa-hashtag"></i><span>${i18nT('core.composermentions.c08b0258')}</span>${
             this.plainTopic(input, trigger)
-              ? '<button type="button" class="topic-as-text" title="本条消息不按此标签归类（Alt+Enter）">仅作普通文本 <kbd>Alt+Enter</kbd></button>'
+              ? i18nT('core.composermentions.4789e46d')
               : ''
           }</div>`;
 
@@ -894,11 +904,11 @@ export class ComposerMentionsController {
           .join('')
       : `<div class="composer-mention-empty">${
           trigger.trigger === '@'
-            ? '没有找到可提及的对象，换个关键词或分类试试'
-            : '输入话题名称（如 #架构设计），回车创建并标记本对话'
+            ? i18nT('core.composermentions.ef94820f')
+            : i18nT('core.composermentions.426acc64')
         }</div>`;
 
-    pop.innerHTML = `${headerHtml}<div class="composer-mention-list">${listHtml}</div><div class="composer-mention-footer"><span>↑↓ 选择</span><span>Enter / Tab 插入</span><span>Esc 关闭</span></div>`;
+    pop.innerHTML = `${headerHtml}<div class="composer-mention-list">${listHtml}</div><div class="composer-mention-footer"><span>${i18nT('core.composermentions.528869a0')}</span><span>Enter / Tab ${i18nT('core.composermentions.022bf328')}</span><span>Esc ${i18nT('ui.common.close')}</span></div>`;
     pop.classList.remove('hidden');
     const plain = pop.querySelector<HTMLButtonElement>('.topic-as-text');
     plain?.addEventListener('mousedown', (event) => event.preventDefault());
@@ -985,15 +995,15 @@ export class ComposerMentionsController {
       <span class="composer-mention-chip" title="${escapeHtmlBasic(m.detail || m.label)}">
         <i class="fa-solid ${m.icon}"></i>
         <span class="composer-mention-chip-label">@${escapeHtmlBasic(m.label)}</span>
-        <button type="button" class="composer-mention-chip-remove" data-idx="${idx}" aria-label="移除提及"><i class="fa-solid fa-xmark"></i></button>
+        <button type="button" class="composer-mention-chip-remove" data-idx="${idx}" aria-label="${i18nT('core.composermentions.7213cf90')}"><i class="fa-solid fa-xmark"></i></button>
       </span>`,
       )
       .join('');
     excludedTopics.forEach((topic, index) => {
       const chip = document.createElement('span');
       chip.className = 'composer-mention-chip plain-topic-chip';
-      chip.innerHTML = `<i class="fa-solid fa-font"></i><span class="composer-mention-chip-label">普通文本 · #${escapeHtmlBasic(topic)}</span>
-        <button type="button" title="恢复为话题" aria-label="恢复为话题" class="composer-mention-chip-remove"><i class="fa-solid fa-xmark"></i></button>`;
+      chip.innerHTML = `<i class="fa-solid fa-font"></i><span class="composer-mention-chip-label">${i18nT('core.composermentions.1f5e634a')} #${escapeHtmlBasic(topic)}</span>
+        <button type="button" title="${i18nT('core.composermentions.218c32fd')}" aria-label="${i18nT('core.composermentions.218c32fd')}" class="composer-mention-chip-remove"><i class="fa-solid fa-xmark"></i></button>`;
       chip.querySelector('button')?.addEventListener('click', () => {
         state.excludedTopics.splice(index, 1);
         this.renderMentionBar(state);

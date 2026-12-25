@@ -94,7 +94,7 @@
 
     async init() {
       this._api = detectAPI();
-      if (!this._api) { console.warn('[SubAppTheme] 未检测到子应用 API'); return; }
+      if (!this._api) { console.warn(t('js.subapptheme.fde59571')); return; }
       // 初始读取设置并应用主题
       try {
         const settings = await this._api.getSettings();

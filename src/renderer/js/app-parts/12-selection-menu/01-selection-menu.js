@@ -141,29 +141,29 @@
 
     const add = (icon, label, fn) => menu.appendChild(makeEntry(icon, label, fn));
 
-    add('fa-clipboard', tr('ui.chat.copyFormatted', '复制（带格式）'), async () => {
+    add('fa-clipboard', tr('ui.chat.copyFormatted', t('ui.chat.copyFormatted')), async () => {
       menu.remove();
       const ok = await copyRich(scope);
-      toast(ok ? tr('ui.chat.copied', '已复制') : tr('ui.chat.copyFailed', '复制失败'), ok ? 'success' : 'error');
+      toast(ok ? tr('ui.chat.copied', t('ui.chat.copied')) : tr('ui.chat.copyFailed', t('ui.chat.copyFailed')), ok ? 'success' : 'error');
     });
-    add('fa-file-lines', tr('ui.chat.copyPlain', '复制为纯文本'), async () => {
+    add('fa-file-lines', tr('ui.chat.copyPlain', t('ui.chat.copyPlain')), async () => {
       menu.remove();
       const ok = await copyText(selectionPlainText(scope));
-      toast(ok ? tr('ui.chat.copied', '已复制') : tr('ui.chat.copyFailed', '复制失败'), ok ? 'success' : 'error');
+      toast(ok ? tr('ui.chat.copied', t('ui.chat.copied')) : tr('ui.chat.copyFailed', t('ui.chat.copyFailed')), ok ? 'success' : 'error');
     });
-    add('fa-quote-right', tr('ui.chat.quoteAction', '引用'), () => {
+    add('fa-quote-right', tr('ui.chat.quoteAction', t('ui.chat.quoteAction')), () => {
       menu.remove();
       quoteToInput(scope);
     });
     const code = selectedCodeBlock(scope);
     if (code) {
-      add('fa-code', tr('ui.chat.copyCode', '复制代码块'), async () => {
+      add('fa-code', tr('ui.chat.copyCode', t('ui.chat.copyCode')), async () => {
         menu.remove();
         const ok = await copyText(code);
-        toast(ok ? tr('ui.chat.copied', '已复制') : tr('ui.chat.copyFailed', '复制失败'), ok ? 'success' : 'error');
+        toast(ok ? tr('ui.chat.copied', t('ui.chat.copied')) : tr('ui.chat.copyFailed', t('ui.chat.copyFailed')), ok ? 'success' : 'error');
       });
     }
-    add('fa-object-group', tr('ui.chat.selectMessage', '全选本消息'), () => {
+    add('fa-object-group', tr('ui.chat.selectMessage', t('ui.chat.selectMessage')), () => {
       menu.remove();
       selectWholeMessage(scope);
     });

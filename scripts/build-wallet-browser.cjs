@@ -11,6 +11,8 @@ async function build(output = path.join(root, 'dist/wallet-browser')) {
   const assets = ['manifest.json', 'popup.html', 'popup.css'];
   const entries = ['background', 'content', 'provider', 'popup'];
   for (const file of assets) fs.copyFileSync(path.join(source, file), path.join(output, file));
+  const { getPrefixSlice } = require('../src/shared/i18n.cjs');
+  const walletBrowserLabels = getPrefixSlice('panel.walletBrowser');
   for (const name of entries)
     await require('esbuild').build({
       entryPoints: [path.join(source, name + '.js')],
@@ -20,6 +22,9 @@ async function build(output = path.join(root, 'dist/wallet-browser')) {
       target: ['chrome121', 'firefox128'],
       format: 'iife',
       legalComments: 'eof',
+      define: {
+        CIBYP_WALLET_BROWSER_LABELS: JSON.stringify(walletBrowserLabels),
+      },
     });
   fs.copyFileSync(path.join(root, 'LICENSE'), path.join(output, 'LICENSE'));
   const files = [...assets, ...entries.map((n) => n + '.js'), 'LICENSE'];

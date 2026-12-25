@@ -83,6 +83,14 @@ Use /help, /sessions and /workspace inside TUI.`);
     startTui(args, root);
     return;
   }
+  if (!process.env.APPIMAGE) {
+    await require('../main/core/app-launcher').startApp(args, {
+      resources,
+      executable,
+      spawnProcess,
+    });
+    return;
+  }
   const target = executable || require('electron');
   await new Promise((resolve, reject) => {
     const keepMounted = !!process.env.APPIMAGE;

@@ -443,56 +443,56 @@ test('evasion category defaults wired in main.js and settings UI', () => {
 
 test('i18n settings tab translations are complete for budget/notifications/terminal/language', () => {
   const path = require('path');
-  const i18nJs = fs.readFileSync(path.join(__dirname, '../src/renderer/js/i18n.js'), 'utf-8');
-  const enJs = fs.readFileSync(path.join(__dirname, '../src/renderer/js/i18n/en.js'), 'utf-8');
-  const deJs = fs.readFileSync(path.join(__dirname, '../src/renderer/js/i18n/de.js'), 'utf-8');
+  const html = fs.readFileSync(path.join(__dirname, '../src/renderer/pages/index.html'), 'utf-8');
+  const zh = JSON.parse(fs.readFileSync(path.join(__dirname, '../src/shared/locales/zh-CN.json'), 'utf-8'));
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, '../src/shared/locales/en.json'), 'utf-8'));
+  const de = JSON.parse(fs.readFileSync(path.join(__dirname, '../src/shared/locales/de.json'), 'utf-8'));
   for (const tab of ['budget', 'notifications', 'terminal', 'language']) {
-    assert.ok(i18nJs.includes(`data-tab="${tab}"]`), `i18n.js should map .settings-tab[data-tab="${tab}"]`);
+    const m = html.match(new RegExp(`data-tab="${tab}"[^>]*>[\\s\\S]{0,180}?data-i18n="([\\w.-]+)"`));
+    assert.ok(m, `index.html should bind data-i18n for settings tab "${tab}"`);
+    assert.ok(zh[m[1]], `zh-CN.json should have ${m[1]}`);
+    assert.ok(en[m[1]], `en.json should have ${m[1]}`);
+    assert.ok(de[m[1]], `de.json should have ${m[1]}`);
+    assert.ok(zh['ui.settings.tabs.' + tab], `zh-CN.json should have ui.settings.tabs.${tab}`);
+    assert.ok(en['ui.settings.tabs.' + tab], `en.json should have ui.settings.tabs.${tab}`);
+    assert.ok(de['ui.settings.tabs.' + tab], `de.json should have ui.settings.tabs.${tab}`);
   }
-  for (const key of ['budget', 'notifications', 'terminal', 'language']) {
-    assert.ok(enJs.includes(key + ": '"), `en.js tabs should have ${key}`);
-    assert.ok(deJs.includes(key + ": '"), `de.js tabs should have ${key}`);
-  }
-  for (const zh of ['预算控制', '通知', '终端', '系统通知', '终端策略', '模型价格表']) {
-    assert.ok(enJs.includes(`'${zh}'`), `en.js _textMap should have ${zh}`);
-    assert.ok(deJs.includes(`'${zh}'`), `de.js _textMap should have ${zh}`);
+  const zhValues = new Set(Object.values(zh));
+  for (const label of ['预算控制', '通知', '终端', '系统通知', '终端策略', '模型价格表']) {
+    assert.ok(zhValues.has(label), `zh-CN.json should have "${label}"`);
   }
 });
 
 test('i18n 完整性：en/de 覆盖全部工具描述、分类、设置标签与语言键', () => {
-  const vm = require('vm');
   const pathMod = require('path');
-  const loadDict = (file) => {
-    let dict = null;
-    const ctx = { window: {}, i18nRegister: (lang, d) => { dict = d; }, console };
-    vm.createContext(ctx);
-    vm.runInContext(fs.readFileSync(pathMod.join(__dirname, '../src/renderer/js/i18n', file), 'utf-8'), ctx, { filename: file });
-    return dict;
-  };
-  const en = loadDict('en.js');
-  const de = loadDict('de.js');
+  const loadLocale = (file) => JSON.parse(fs.readFileSync(pathMod.join(__dirname, '../src/shared/locales', file), 'utf-8'));
+  const zh = loadLocale('zh-CN.json');
+  const en = loadLocale('en.json');
+  const de = loadLocale('de.json');
   const i18nJs = fs.readFileSync(pathMod.join(__dirname, '../src/renderer/js/i18n.js'), 'utf-8');
-  // i18n.js 选择器里的设置标签键必须能在双语字典里解析
-  const tabKeys = [...i18nJs.matchAll(/key: 'ui\.settings\.tabs\.([A-Za-z]+)'/g)].map(m => m[1]);
+  const html = fs.readFileSync(pathMod.join(__dirname, '../src/renderer/pages/index.html'), 'utf-8');
+  // index.html 里的设置标签键必须能在三语词典里解析
+  const tabKeys = [...new Set([...html.matchAll(/data-i18n="(ui\.settings\.tabs\.[A-Za-z]+)"/g)].map(m => m[1]))];
   for (const key of tabKeys) {
-    assert.ok(en.ui.settings.tabs[key], `en.js 缺少设置标签 key: ${key}`);
-    assert.ok(de.ui.settings.tabs[key], `de.js 缺少设置标签 key: ${key}`);
+    assert.ok(zh[key], `zh-CN.json 缺少设置标签 key: ${key}`);
+    assert.ok(en[key], `en.json 缺少设置标签 key: ${key}`);
+    assert.ok(de[key], `de.json 缺少设置标签 key: ${key}`);
   }
   // 工具描述与分类必须全覆盖（tools-def 为准）
   const toolsDef = fs.readFileSync(pathMod.join(__dirname, '../src/renderer/js/tools-def.js'), 'utf-8');
   const toolNames = [...new Set([...toolsDef.matchAll(/name:\s*'([A-Za-z][\w]*)'/g)].map(m => m[1]))];
   const cats = [...new Set([...toolsDef.matchAll(/category:\s*'([^']+)'/g)].map(m => m[1]))];
-  for (const [lang, dict] of [['en', en], ['de', de]]) {
-    const missTools = toolNames.filter(n => !(dict._tools || {})[n]);
-    assert.strictEqual(missTools.length, 0, `${lang}._tools 缺 ${missTools.length} 个：${missTools.slice(0, 5).join(', ')}`);
-    const missCats = cats.filter(c => !(dict._categories || {})[c]);
-    assert.strictEqual(missCats.length, 0, `${lang}._categories 缺：${missCats.join(', ')}`);
-    assert.ok(dict.ui.language && dict.ui.language.notice && dict.ui.language.saved && dict.ui.language.save, `${lang} 应有 ui.language 键`);
-    assert.ok(dict.oskey && dict.oskey.title && !dict.ui.oskey, `${lang} oskey 翻译应在顶层`);
-    assert.ok(dict._toolReturns.todo_text_required && dict._toolReturns.todo_operations_required, `${lang} 应有 todo 错误翻译`);
-    assert.ok(dict._textMap['当前优化'], `${lang} _textMap 应有「当前优化」`);
+  for (const [lang, dict] of [['zh-CN', zh], ['en', en], ['de', de]]) {
+    const missTools = toolNames.filter(n => !dict['tool.desc.' + n]);
+    assert.strictEqual(missTools.length, 0, `${lang} tool.desc.* 缺 ${missTools.length} 个：${missTools.slice(0, 5).join(', ')}`);
+    const missCats = cats.filter(c => !dict['tool.category.' + c]);
+    assert.strictEqual(missCats.length, 0, `${lang} tool.category.* 缺：${missCats.join(', ')}`);
+    assert.ok(dict['ui.language.notice'] && dict['ui.language.saved'] && dict['ui.language.save'], `${lang} 应有 ui.language.* 键`);
+    assert.ok(dict['oskey.title'] && !dict['ui.oskey.title'], `${lang} oskey 翻译应在顶层`);
+    assert.ok(dict['agent.toolReturn.todo_text_required'] && dict['agent.toolReturn.todo_operations_required'], `${lang} 应有 todo 错误翻译`);
+    assert.strictEqual(dict['js.01toolspage.85d2db7d'] !== undefined, true, `${lang} 应有「当前优化」键`);
   }
-  assert.ok(i18nJs.includes('const tools = _i18nDict._tools;'), 'schema 描述缺失时应回退到 _tools');
+  assert.ok(i18nJs.includes("_i18nLookup('tool.desc.' + toolName)"), 'schema 描述缺失时应回退到 tool.desc.');
 });
 
 test('filterSensitiveArgs masks sensitive keys and keeps others', () => {
@@ -601,13 +601,14 @@ test('session manager should track background sessions and queue overflow', () =
 
 test('多会话标签栏常驻并支持右键批量关闭', () => {
   const sessionsContent = readAppParts('02-modes');
+  const zh = JSON.parse(fs.readFileSync(require('path').join(__dirname, '../src/shared/locales/zh-CN.json'), 'utf-8'));
   assert.ok(sessionsContent.includes('标签栏常驻'), '标签栏应常驻，不随会话数量隐藏');
-  assert.ok(sessionsContent.includes('打开工作目录'), '右键菜单应含打开工作目录');
-  assert.ok(sessionsContent.includes('关闭左侧所有标签页'), '右键菜单应含关闭左侧');
-  assert.ok(sessionsContent.includes('关闭右侧所有标签页'), '右键菜单应含关闭右侧');
-  assert.ok(sessionsContent.includes('关闭其他标签页'), '右键菜单应含关闭其他');
-  assert.ok(sessionsContent.includes('关闭所有标签页'), '右键菜单应含关闭所有');
-  assert.ok(sessionsContent.includes('关闭此标签页'), '右键菜单应含关闭此标签页');
+  assert.ok(sessionsContent.includes("t('ui.chat.openWorkspace')") || sessionsContent.includes('打开工作目录'), '右键菜单应含打开工作目录');
+  assert.ok(sessionsContent.includes("t('js.09sessionclose.3382c8bd')") && zh['js.09sessionclose.3382c8bd'] === '关闭左侧所有标签页', '右键菜单应含关闭左侧');
+  assert.ok(sessionsContent.includes("t('js.09sessionclose.f02b247b')") && zh['js.09sessionclose.f02b247b'] === '关闭右侧所有标签页', '右键菜单应含关闭右侧');
+  assert.ok(sessionsContent.includes("t('js.09sessionclose.4971b553')") && zh['js.09sessionclose.4971b553'] === '关闭其他标签页', '右键菜单应含关闭其他');
+  assert.ok(sessionsContent.includes("t('js.09sessionclose.88a493ff')") && zh['js.09sessionclose.88a493ff'] === '关闭所有标签页', '右键菜单应含关闭所有');
+  assert.ok(sessionsContent.includes("t('js.09sessionclose.012fcb77')") && zh['js.09sessionclose.012fcb77'] === '关闭此标签页', '右键菜单应含关闭此标签页');
   assert.ok(sessionsContent.includes('createNewSession(mode)'), '关闭最后一个标签页应新建会话');
 });
 
@@ -826,10 +827,11 @@ test('实时上下文占用：API 实测优先，估算加 ~ 前缀（圆环 / t
   const ring = readAppParts('03c-session-status');
   assert.ok(ring.includes('getUsageBreakdown()'), '圆环应使用真实基线明细');
   assert.ok(ring.includes("const pfx = exact ? '' : '~'"), '估算时数字应加 ~ 前缀');
-  assert.ok(ring.includes('API 实测基线') && ring.includes('估算（下一条回复后校准）'), 'tooltip 应标注数据来源');
+  const zh = JSON.parse(fsLocal.readFileSync(pathLocal.join(__dirname, '../src/shared/locales/zh-CN.json'), 'utf-8'));
+  assert.ok(ring.includes("t('v3.ui.1077b854')") && zh['v3.ui.1077b854'].includes('API 实测基线') && ring.includes("t('v3.ui.38bea598')") && zh['v3.ui.38bea598'].includes('估算（下一条回复后校准）'), 'tooltip 应标注数据来源');
   const popover = readAppParts('02-modes');
   assert.ok(popover.includes('getUsageBreakdown()'), '悬停弹窗应共用同一明细');
-  assert.ok(popover.includes('数据来源'), '悬停弹窗应标注数据来源');
+  assert.ok(popover.includes("t('panel.quantWorkbench.source')") && zh['panel.quantWorkbench.source'] === '数据来源', '悬停弹窗应标注数据来源');
   const wc = fsLocal.readFileSync(pathLocal.join(__dirname, '../src/main/web-control-service.js'), 'utf-8');
   assert.ok(wc.includes("d.exact===false?'~':''"), 'Remote 客户端估算时应加 ~ 前缀');
 });
@@ -2755,7 +2757,8 @@ test('模态框动效开关（设置页「动效」）: 默认值 / 开关 / 禁
 test('消息右键菜单：朗读（清空当前朗读队列并朗读）', () => {
   assert.ok(chatUiContent.includes("function getMessagePlainText(messageElement)"), '缺消息正文提取 helper');
   assert.ok(chatUiContent.includes("function makeMenuEntry(icon, label, color)"), '缺右键菜单条目 helper');
-  assert.ok(chatUiContent.includes("makeMenuEntry('fa-volume-high', '朗读')"), '右键菜单缺「朗读」项');
+  const zh = JSON.parse(fs.readFileSync(require('path').join(__dirname, '../src/shared/locales/zh-CN.json'), 'utf-8'));
+  assert.ok(chatUiContent.includes("makeMenuEntry('fa-volume-high', t('js.08messagecontextmenu.8f84b8a0'))") && zh['js.08messagecontextmenu.8f84b8a0'] === '朗读', '右键菜单缺「朗读」项');
   assert.ok(/menu\.append\(speakItem\s*,/.test(chatUiContent), '朗读项未加入菜单');
   assert.ok(/window\.VoiceUI\.speakText\(text\)/.test(chatUiContent), '朗读未调用 VoiceUI.speakText');
   assert.ok(/ttsEnabled === false[\s\S]*?showToast/.test(chatUiContent), 'TTS 关闭时缺提示');
@@ -4714,16 +4717,21 @@ test('app.js 环境检测交互（渲染 / 一键安装 / 新会话发送）', (
   assert.ok(appContent.includes('env-install-btn'), '应有逐项安装按钮');
   assert.ok(appContent.includes('detectEnvironment'), '应调用检测 API');
   assert.ok(appContent.includes('RUNTIME_CHOICES'), '运行时应有 node/bun 两个可选安装方案');
-  assert.ok(appContent.includes('二选一即可'), '安装提示应明确 Node 与 Bun 任选其一');
+  const zh = JSON.parse(fs.readFileSync(require('path').join(__dirname, '../src/shared/locales/zh-CN.json'), 'utf-8'));
+  assert.ok(zh['panel.environment.installPrompt'].includes('二选一即可') && zh['panel.environment.jsRuntimeDetail'].includes('二选一即可'), '安装提示应明确 Node 与 Bun 任选其一');
 });
 
 test('i18n 环境检测标签翻译（zh/en/de）', () => {
-  const i18nJs = fs.readFileSync(require('path').join(__dirname, '../src/renderer/js/i18n.js'), 'utf-8');
-  const enJs = fs.readFileSync(require('path').join(__dirname, '../src/renderer/js/i18n/en.js'), 'utf-8');
-  const deJs = fs.readFileSync(require('path').join(__dirname, '../src/renderer/js/i18n/de.js'), 'utf-8');
-  assert.ok(i18nJs.includes('data-tab="environment"]'), 'i18n.js 应映射 environment tab');
-  assert.ok(enJs.includes('environment:'), 'en.js 应有 environment 翻译');
-  assert.ok(deJs.includes('environment:'), 'de.js 应有 environment 翻译');
+  const pathMod = require('path');
+  const html = fs.readFileSync(pathMod.join(__dirname, '../src/renderer/pages/index.html'), 'utf-8');
+  const zh = JSON.parse(fs.readFileSync(pathMod.join(__dirname, '../src/shared/locales/zh-CN.json'), 'utf-8'));
+  const en = JSON.parse(fs.readFileSync(pathMod.join(__dirname, '../src/shared/locales/en.json'), 'utf-8'));
+  const de = JSON.parse(fs.readFileSync(pathMod.join(__dirname, '../src/shared/locales/de.json'), 'utf-8'));
+  const envM = html.match(/data-tab="environment"[^>]*>[\s\S]{0,180}?data-i18n="([\w.-]+)"/);
+  assert.ok(envM && zh[envM[1]] && en[envM[1]] && de[envM[1]], 'index.html 应绑定 environment tab 且三语完整');
+  assert.ok(zh['ui.settings.tabs.environment'], 'zh-CN.json 应有 environment 翻译');
+  assert.ok(en['ui.settings.tabs.environment'], 'en.json 应有 environment 翻译');
+  assert.ok(de['ui.settings.tabs.environment'], 'de.json 应有 environment 翻译');
 });
 
 // ---- Global Fonts ----
@@ -4774,13 +4782,17 @@ test('资源下载脚本同步内置字体（OFL 自由字体）', () => {
 });
 
 test('字体设置 i18n（zh/en/de）与 app.js 集成', () => {
-  const i18nJs = fs.readFileSync(require('path').join(__dirname, '../src/renderer/js/i18n.js'), 'utf-8');
-  const enJs = fs.readFileSync(require('path').join(__dirname, '../src/renderer/js/i18n/en.js'), 'utf-8');
-  const deJs = fs.readFileSync(require('path').join(__dirname, '../src/renderer/js/i18n/de.js'), 'utf-8');
+  const pathMod = require('path');
+  const html = fs.readFileSync(pathMod.join(__dirname, '../src/renderer/pages/index.html'), 'utf-8');
+  const zh = JSON.parse(fs.readFileSync(pathMod.join(__dirname, '../src/shared/locales/zh-CN.json'), 'utf-8'));
+  const en = JSON.parse(fs.readFileSync(pathMod.join(__dirname, '../src/shared/locales/en.json'), 'utf-8'));
+  const de = JSON.parse(fs.readFileSync(pathMod.join(__dirname, '../src/shared/locales/de.json'), 'utf-8'));
   const appContent = readRendererSource();
-  assert.ok(i18nJs.includes('data-tab="fonts"]'), 'i18n.js 应映射 fonts tab');
-  assert.ok(enJs.includes('fonts:') && enJs.includes('zhLabel'), 'en.js 应有字体翻译');
-  assert.ok(deJs.includes('fonts:') && deJs.includes('zhLabel'), 'de.js 应有字体翻译');
+  const fontM = html.match(/data-tab="fonts"[^>]*>[\s\S]{0,180}?data-i18n="([\w.-]+)"/);
+  assert.ok(fontM && zh[fontM[1]] && en[fontM[1]] && de[fontM[1]], 'index.html 应绑定 fonts tab 且三语完整');
+  assert.ok(zh['ui.settings.tabs.fonts'] && zh['ui.settings.fonts.zhLabel'], 'zh-CN.json 应有字体翻译');
+  assert.ok(en['ui.settings.tabs.fonts'] && en['ui.settings.fonts.zhLabel'], 'en.json 应有字体翻译');
+  assert.ok(de['ui.settings.tabs.fonts'] && de['ui.settings.fonts.zhLabel'], 'de.json 应有字体翻译');
   assert.ok(appContent.includes('applyFontSettings'), 'app.js 应含字体应用逻辑');
   assert.ok(appContent.includes('populateFontSelects'), 'app.js 应含字体下拉填充');
 });
@@ -5706,7 +5718,8 @@ test('界面动效：主标签页切换动画可选 + 打包版本注入 git 哈
   // 设置页「动效」tab
   assert.ok(htmlContent.includes('data-tab="animations"'), '设置侧栏应有独立的「动效」tab');
   assert.ok(htmlContent.includes('id="setting-ui-animations"'), '设置页应有主标签页动画开关');
-  assert.ok(htmlContent.includes('主标签页切换动画'), '动效开关应有标签文案');
+  const zh = JSON.parse(fsL.readFileSync(pathL.join(__dirname, '../src/shared/locales/zh-CN.json'), 'utf-8'));
+  assert.ok(htmlContent.includes('data-i18n="html.index.848ad52c"') && zh['html.index.848ad52c'].includes('主标签页切换动画'), '动效开关应有标签文案');
   assert.ok(mainContent.includes('animations: true'), '默认设置应开启界面动效');
   assert.ok(themeJs.includes('data-animations'), 'theme.js 应按设置应用 data-animations');
   assert.ok((settingsJs.match(/setting-ui-animations/g) || []).length >= 2, '设置页脚本应恢复并监听动效开关');

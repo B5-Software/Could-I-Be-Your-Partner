@@ -33,13 +33,9 @@
     </section>
   </main>
   <script>
-    const preferences=window.cibypLoginPreferences||{}, lang=String(preferences.language||navigator.language).split('-')[0];
-    const translations={
-      zh:{headline:'你的伙伴，\n随时相伴。',description:'在浏览器继续你的任务。对话、工作区和设置与桌面端实时共享，无需重复配置。',sessions:'同一套会话',workspace:'同一个工作区',preferences:'同步设置',ready:'后台已就绪',title:'连接你的 CIBYP',intro:'输入在桌面或终端设置的 WebUI 访问密码。',passwordLabel:'访问密码',codeLabel:'二次验证码',buttonText:'连接并继续',privacy:'登录状态仅保留在此浏览器。请通过可信网络访问你的设备。',reveal:'显示或隐藏密码',loading:'正在连接…',invalid:'密码或验证码不正确，请重试。',limited:'尝试次数过多，请稍等一分钟。',offline:'连接失败，请检查网络与后台状态。'},
-      en:{headline:'Your partner.\nWherever you are.',description:'Continue your work in the browser. Conversations, workspaces and preferences stay in sync with your desktop.',sessions:'Shared conversations',workspace:'One workspace',preferences:'Synced preferences',ready:'Backend ready',title:'Connect to your CIBYP',intro:'Enter the WebUI password set on your desktop or terminal.',passwordLabel:'Access password',codeLabel:'Verification code',buttonText:'Connect and continue',privacy:'Your login stays in this browser. Access your device over a trusted network.',reveal:'Show or hide password',loading:'Connecting…',invalid:'Incorrect password or verification code. Try again.',limited:'Too many attempts. Please wait one minute.',offline:'Unable to connect. Check the network and backend.'},
-      de:{headline:'Dein Partner.\nImmer dabei.',description:'Arbeite im Browser weiter. Gespräche, Arbeitsbereiche und Einstellungen bleiben mit deinem Desktop synchron.',sessions:'Gemeinsame Gespräche',workspace:'Ein Arbeitsbereich',preferences:'Synchrone Einstellungen',ready:'Backend bereit',title:'Mit deinem CIBYP verbinden',intro:'Gib das WebUI-Passwort von deinem Desktop oder Terminal ein.',passwordLabel:'Zugangspasswort',codeLabel:'Bestätigungscode',buttonText:'Verbinden und fortfahren',privacy:'Die Anmeldung bleibt in diesem Browser. Greife über ein vertrauenswürdiges Netzwerk auf dein Gerät zu.',reveal:'Passwort anzeigen oder verbergen',loading:'Verbindung wird hergestellt…',invalid:'Passwort oder Code falsch. Bitte erneut versuchen.',limited:'Zu viele Versuche. Bitte eine Minute warten.',offline:'Verbindung fehlgeschlagen. Netzwerk und Backend prüfen.'}
-    }, labels=translations[lang]||translations.en, root=document.documentElement;
-    root.lang=translations[lang]?lang:'en';for(const[id,text]of Object.entries(labels)){if(id==='reveal')continue;const el=document.getElementById(id);if(el)el.textContent=text;}
+    const preferences=window.cibypLoginPreferences||{}, lang=String(preferences.language||navigator.language||'zh-CN');
+    const labels=preferences.translations||{}, root=document.documentElement;
+    root.lang=lang;for(const[id,text]of Object.entries(labels)){if(id==='reveal')continue;const el=document.getElementById(id);if(el)el.textContent=text;}
     const theme=preferences.theme||{},dark=theme.mode==='dark'||(theme.mode!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);
     root.dataset.theme=dark?'dark':'light';root.dataset.motion=preferences.animations===false?'off':'on';
     root.style.setProperty('--bg',dark?'#151a22':'#f5f7fa');

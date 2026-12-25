@@ -6,6 +6,7 @@ const { spawnSync } = require('node:child_process');
 
 function prepareGuiV3(platform, arch, projectRoot = path.resolve(__dirname, '../..')) {
   if (platform !== 'win32') return null;
+  require('./ime-index.cjs').prepareImeIndex(projectRoot);
   const manifest = path.join(projectRoot, 'native/gui-v3/Cargo.toml');
   const destDir = path.join(projectRoot, 'assets/gui-v3', `${platform}-${arch}`);
   const dest = path.join(destDir, 'cibyp-gui.exe');

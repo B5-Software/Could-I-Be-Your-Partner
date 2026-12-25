@@ -60,7 +60,7 @@ async function probeBackend(address) {
   };
   const probeClient = clientFor(address, { fetchImpl: probeFetch });
   try {
-    const snapshot = await probeClient.request('snapshot');
+    const snapshot = await probeClient.request('snapshot', { metadataOnly: true });
     probeClient.close();
     return snapshot.pid === address.pid ? clientFor(address) : null;
   } catch {
@@ -96,27 +96,32 @@ async function ensureBackend(
   const root = path.resolve(__dirname, '../..');
   fs.mkdirSync(path.join(userData, 'logs'), { recursive: true });
   const log = fs.openSync(path.join(userData, 'logs/backend.log'), 'a');
-  const graphical = await require('../main/core/graphical-environment').hasGraphicalEnvironment();
-  const electron = graphical ? process.env.CIBYP_ELECTRON_EXECUTABLE || require('electron') : null;
-  const flags = [
-    electron ? '--cibyp-headless' : '--headless',
-    '--backend-owner',
-    ...args.filter((a) => a === '--web'),
+  const packagedResources = process.env.CIBYP_PACKAGED_RESOURCES || process.resourcesPath || '';
+  const packagedNode = packagedResources
+    ? path.join(packagedResources, 'node', process.platform === 'win32' ? 'node.exe' : 'node')
+    : process.platform === 'win32'
+      ? path.join(root, 'assets/node', 'win-' + process.arch, 'node.exe')
+      : '';
+  const executable =
+    packagedNode && fs.existsSync(packagedNode)
+      ? packagedNode
+      : !process.versions.electron
+        ? process.execPath
+        : 'node';
+  const flags = ['--headless', '--backend-owner', ...args.filter((a) => a === '--web')];
+  const command = [
+    '--optimize-for-size',
+    '--no-sparkplug',
+    path.join(root, 'src/tui/node-entry.js'),
+    ...flags,
   ];
-  const executable = electron || process.execPath;
-  const command = electron
-    ? process.env.CIBYP_PACKAGED_RESOURCES
-      ? flags
-      : [root, ...flags]
-    : [path.join(root, 'src/tui/node-entry.js'), ...flags];
+  const childEnv = { ...process.env, CIBYP_USER_DATA: userData };
+  delete childEnv.ELECTRON_RUN_AS_NODE;
   const child = spawnProcess(executable, command, {
     detached: true,
+    windowsHide: true,
     stdio: ['ignore', log, log],
-    env: {
-      ...process.env,
-      CIBYP_USER_DATA: userData,
-      ELECTRON_RUN_AS_NODE: electron ? undefined : process.env.ELECTRON_RUN_AS_NODE,
-    },
+    env: childEnv,
   });
   let failure;
   let cleanExitAt = 0;

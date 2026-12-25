@@ -17,15 +17,15 @@
     } catch (e) {
       card.classList.remove('fedikitten-connected');
       card.classList.add('fedikitten-disconnected');
-      titleEl.textContent = '状态未知';
-      subEl.textContent = '无法读取登录状态';
+      titleEl.textContent = t('js.06fedikittensettings.95abdc4e');
+      subEl.textContent = t('js.06fedikittensettings.bff48680');
       if (statusEl) statusEl.textContent = '';
       return;
     }
     if (result && result.ok && result.loggedIn) {
       card.classList.add('fedikitten-connected');
       card.classList.remove('fedikitten-disconnected');
-      titleEl.textContent = `已连接 · ${cibypImEscapeHtml(result.displayName || result.username || '')}`;
+      titleEl.textContent = t('js.06fedikittensettings.ed4d9a2c', { p0: cibypImEscapeHtml(result.displayName || result.username || '') });
       subEl.textContent = cibypImEscapeHtml(result.url);
       if (loginBtn) loginBtn.style.display = 'none';
       if (logoutBtn) logoutBtn.style.display = '';
@@ -37,8 +37,8 @@
     } else {
       card.classList.remove('fedikitten-connected');
       card.classList.add('fedikitten-disconnected');
-      titleEl.textContent = '未连接';
-      subEl.textContent = '登录后即可让 AI 伙伴使用 CIBYP-IM 能力';
+      titleEl.textContent = t('ui.mcp.disconnected');
+      subEl.textContent = t('html.index.e72cdedd');
       if (loginBtn) loginBtn.style.display = '';
       if (logoutBtn) logoutBtn.style.display = 'none';
       if (statusEl) statusEl.textContent = '';
@@ -70,10 +70,10 @@
         const takeoverRow = document.getElementById('cibypim-takeover-row');
         const takeoverEl = document.getElementById('cibypim-takeover');
         if (!url || !username || !password) {
-          if (statusEl) { statusEl.innerHTML = '<span style="color:var(--error-color,#f44336)">请填写服务器地址、用户名和密码</span>'; }
+          if (statusEl) { statusEl.innerHTML = t('js.07cibypimsettings.d3ced8a1'); }
           return;
         }
-        if (statusEl) { statusEl.textContent = '正在登录...'; statusEl.style.color = 'var(--text-secondary)'; }
+        if (statusEl) { statusEl.textContent = t('js.06fedikittensettings.b64804ba'); statusEl.style.color = 'var(--text-secondary)'; }
         const result = await window.api.cibypImLogin(url, username, password, !!(takeoverEl && takeoverEl.checked));
         if (result && result.ok) {
           const passEl = document.getElementById('setting-cibypim-password');
@@ -88,7 +88,7 @@
             || (result.error || '').includes('其他设备') || (result.error || '').includes('接管'));
           if (takeoverRow) takeoverRow.style.display = needTakeover ? '' : 'none';
           if (statusEl) {
-            statusEl.innerHTML = `<span style="color:var(--error-color,#f44336)"><i class="fa-solid fa-circle-xmark"></i> ${cibypImEscapeHtml((result && result.error) || '登录失败')}</span>`;
+            statusEl.innerHTML = `<span style="color:var(--error-color,#f44336)"><i class="fa-solid fa-circle-xmark"></i> ${cibypImEscapeHtml((result && result.error) || t('ui.remote.loginFailed'))}</span>`;
           }
         }
       });
@@ -116,10 +116,10 @@
         const res = await window.api.cibypImSaveConfig(patch);
         if (ownerStatus) {
           if (res && res.ok) {
-            const modeText = { none: '无反应', create: '创建新 Chat 会话并发送', continue: '继续当前 Chat 会话' }[patch.ownerMode] || patch.ownerMode;
-            ownerStatus.innerHTML = `<span style="color:var(--success-color,#4caf50)">已保存：主人 ${cibypImEscapeHtml(patch.ownerUsername ? '@' + patch.ownerUsername : '未配置')} · ${cibypImEscapeHtml(modeText)} · 每 ${patch.pollIntervalSec} 秒轮询</span>`;
+            const modeText = { none: t('html.index.6dfc212e'), create: t('html.index.d35993fc'), continue: t('js.07cibypimsettings.70cf515a') }[patch.ownerMode] || patch.ownerMode;
+            ownerStatus.innerHTML = `<span style="color:var(--success-color,#4caf50)">${t('js.07cibypimsettings.b1ced484')} ${cibypImEscapeHtml(patch.ownerUsername ? '@' + patch.ownerUsername : t('v3.bridge.unconfigured'))} · ${cibypImEscapeHtml(modeText)} ${t('js.07cibypimsettings.88917df2')} ${patch.pollIntervalSec} ${t('js.07cibypimsettings.5e816855')}</span>`;
           } else {
-            ownerStatus.innerHTML = `<span style="color:var(--error-color,#f44336)">保存失败：${cibypImEscapeHtml((res && res.error) || '未知错误')}</span>`;
+            ownerStatus.innerHTML = `<span style="color:var(--error-color,#f44336)">${t('js.02onboardingwizard.b1216300')}${cibypImEscapeHtml((res && res.error) || t('ui.tui.unknownError'))}</span>`;
           }
         }
       });

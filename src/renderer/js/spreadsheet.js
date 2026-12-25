@@ -6,12 +6,13 @@
  * In-memory spreadsheet with formula support, formatting, and XLSX export
  */
 
+const _spreadsheetT = (k, p) => (typeof window !== "undefined" && typeof window.t === "function" ? window.t(k, p) : typeof globalThis !== "undefined" && typeof globalThis.t === "function" ? globalThis.t(k, p) : typeof require === "function" ? require("../../shared/i18n.cjs").t(k, p) : k);
 class SpreadsheetEngine {
   constructor() {
     this.data = {};       // { 'A1': { raw: '=SUM(A2:A5)', value: 10, format: {} } }
     this.colCount = 26;   // A-Z
     this.rowCount = 100;
-    this.title = '数据表格';
+    this.title = _spreadsheetT('v3.cat.spreadsheet');
     this.onChange = null;  // callback when data changes
   }
 
@@ -198,7 +199,7 @@ class SpreadsheetEngine {
     const [start, end] = range.toUpperCase().split(':');
     const s = SpreadsheetEngine.parseAddr(start);
     const e = SpreadsheetEngine.parseAddr(end);
-    if (!s || !e) return { ok: false, error: '无效范围' };
+    if (!s || !e) return { ok: false, error: _spreadsheetT('js.spreadsheet.828aeb1d') };
 
     const sortCol = colLetter.toUpperCase();
     const rows = [];
@@ -300,7 +301,7 @@ class SpreadsheetEngine {
   // ---- Import from CSV ----
   importCSV(csv, startAddr = 'A1') {
     const s = SpreadsheetEngine.parseAddr(startAddr);
-    if (!s) return { ok: false, error: '无效起始地址' };
+    if (!s) return { ok: false, error: _spreadsheetT('js.spreadsheet.5ba4c650') };
     const lines = csv.split(/\r?\n/);
     let rowOffset = 0;
     for (const line of lines) {

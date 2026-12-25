@@ -37,7 +37,7 @@
   // Update mode switcher button labels based on language
   function updateModeLabels(lang) {
     document.querySelectorAll('.mode-label').forEach(el => {
-      const val = el.getAttribute('data-' + (lang || 'zh-CN')) || el.getAttribute('data-zh') || 'Chat';
+      const val = el.getAttribute('data-' + (lang || 'zh-CN')) || el.getAttribute('data-zh') || el.textContent;
       el.textContent = val;
     });
   }

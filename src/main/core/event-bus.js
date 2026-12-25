@@ -13,8 +13,9 @@
  * 事件负载约定：payload 为对象且可带 `sessionKey`（没有则视为全局事件）。
  */
 function createEventBus({ onError } = {}) {
-  const subscribers = new Map(); // channel -> Set<{ fn, sessionKey }>
+  const subscribers = new Map(); // channel -> { set: Set<{ fn, sessionKey }>, snapshot: Array|null }
   const sinks = new Set();
+  let sinksSnapshot = null;
 
   function reportError(error, channel) {
     if (typeof onError === 'function') {
@@ -40,9 +41,11 @@ function createEventBus({ onError } = {}) {
      * 发布事件。所有匹配的订阅者与全部汇聚器都会收到。
      */
     publish(channel, payload) {
-      const deliver = (set) => {
-        if (!set) return;
-        for (const entry of [...set]) {
+      const deliver = (bucket) => {
+        if (!bucket) return;
+        const list = bucket.snapshot || (bucket.snapshot = Array.from(bucket.set));
+        for (let i = 0; i < list.length; i++) {
+          const entry = list[i];
           if (!matches(entry, payload)) continue;
           try {
             entry.fn(payload);
@@ -53,11 +56,14 @@ function createEventBus({ onError } = {}) {
       };
       deliver(subscribers.get(channel));
       if (channel !== '*') deliver(subscribers.get('*'));
-      for (const sink of [...sinks]) {
-        try {
-          sink(channel, payload);
-        } catch (error) {
-          reportError(error, channel);
+      if (sinks.size > 0) {
+        const list = sinksSnapshot || (sinksSnapshot = Array.from(sinks));
+        for (let i = 0; i < list.length; i++) {
+          try {
+            list[i](channel, payload);
+          } catch (error) {
+            reportError(error, channel);
+          }
         }
       }
     },
@@ -69,15 +75,17 @@ function createEventBus({ onError } = {}) {
     subscribe(channel, fn, options = {}) {
       if (typeof fn !== 'function') throw new TypeError('subscriber must be a function');
       const entry = { fn, sessionKey: options.sessionKey || null };
-      let set = subscribers.get(channel);
-      if (!set) {
-        set = new Set();
-        subscribers.set(channel, set);
+      let bucket = subscribers.get(channel);
+      if (!bucket) {
+        bucket = { set: new Set(), snapshot: null };
+        subscribers.set(channel, bucket);
       }
-      set.add(entry);
+      bucket.set.add(entry);
+      bucket.snapshot = null;
       return () => {
-        set.delete(entry);
-        if (set.size === 0) subscribers.delete(channel);
+        bucket.set.delete(entry);
+        bucket.snapshot = null;
+        if (bucket.set.size === 0) subscribers.delete(channel);
       };
     },
 
@@ -90,7 +98,11 @@ function createEventBus({ onError } = {}) {
     addSink(fn) {
       if (typeof fn !== 'function') throw new TypeError('sink must be a function');
       sinks.add(fn);
-      return () => sinks.delete(fn);
+      sinksSnapshot = null;
+      return () => {
+        sinks.delete(fn);
+        sinksSnapshot = null;
+      };
     },
 
     /**
@@ -105,7 +117,7 @@ function createEventBus({ onError } = {}) {
 
     get subscriberCount() {
       let total = 0;
-      for (const set of subscribers.values()) total += set.size;
+      for (const bucket of subscribers.values()) total += bucket.set.size;
       return total;
     },
   };
