@@ -555,6 +555,10 @@ impl TerminalManager {
                 .and_then(|s| s.to_str())
                 .unwrap_or("sh")
                 .to_owned();
+            logging::info(
+                "terminal",
+                format!("spawning shell #{id} ({shell_name}) cwd={cwd}"),
+            );
             let mut cmd = tokio::process::Command::new(&sh);
             cmd.arg("-i")
                 .current_dir(&cwd)
