@@ -18,9 +18,10 @@ const EVENT_CHANNELS = ['theme:apply', 'vm:graphics-log', 'vm:graphics-progress'
 
 function resolveElectronExecutable(): string {
   if (process.env.CIBYP_ELECTRON_EXECUTABLE) return process.env.CIBYP_ELECTRON_EXECUTABLE;
+  if (process.versions.electron) return process.execPath;
   // Requiring "electron" here would return the Node runtime's Electron shim.
   // Resolve its installed executable without executing the auto-downloader.
-  const directory = path.dirname(require.resolve('electron'));
+  const directory = path.dirname(require.resolve('electron/package.json'));
   const executable = fs.readFileSync(path.join(directory, 'path.txt'), 'utf8').trim();
   const target = path.join(
     process.env.ELECTRON_OVERRIDE_DIST_PATH || path.join(directory, 'dist'),

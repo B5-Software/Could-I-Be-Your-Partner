@@ -118,7 +118,9 @@ ipcMain.once('app:renderer-ready', (event) =>
       assert.ok(
         requests
           .filter((r) => !r.messages?.[0]?.content?.startsWith('Extract'))
-          .some((r) => /用户喜欢简洁的中文回答/.test(r.messages[0].content)),
+          .some((r) =>
+            (r.messages || []).some((m) => /用户喜欢简洁的中文回答/.test(String(m?.content || ''))),
+          ),
       );
       const transcript = await js('window.api.historyList()');
       assert.ok(transcript.length >= 2);

@@ -4,8 +4,10 @@
   const api = window.crashReportAPI;
   const el = (id) => document.getElementById(id);
   const status = (text, error = false) => {
-    el('cr-status').textContent = text;
-    el('cr-status').dataset.error = String(error);
+    const node = el('cr-status');
+    node.removeAttribute('data-i18n');
+    node.textContent = text;
+    node.dataset.error = String(error);
   };
   const time = (value) => {
     const date = new Date(value);
@@ -24,7 +26,9 @@
     const dumps = Array.isArray(info.dumps) ? info.dumps : [];
     const latest = records[0];
     const meta = info.meta || {};
+    el('cr-description').removeAttribute('data-i18n');
     el('cr-description').textContent = t('js.crashreport.4c9d04e5');
+    el('cr-cause').removeAttribute('data-i18n');
     el('cr-cause').textContent = latest?.message || t('js.crashreport.54804c65');
     el('cr-source').textContent = latest ? sourceName(latest.source) : t('js.crashreport.b4eb5caa');
     el('cr-when').textContent = latest?.ts ? time(latest.ts) : t('js.crashreport.a6d3331a') + time(info.detectedAt);
@@ -85,7 +89,9 @@
   action('cr-heap', () => api.heapSnapshot(), t('js.crashreport.9bee163a'), (result) => t('js.crashreport.f4025e40') + size(result.size) + '）：' + result.path);
   action('cr-dismiss', () => api.dismiss(), t('js.crashreport.0f4d0558'), t('js.crashreport.46eac8de'));
   api.getInfo().then(render).catch((error) => {
+    el('cr-heading').removeAttribute('data-i18n');
     el('cr-heading').textContent = t('js.crashreport.06157f6a');
+    el('cr-description').removeAttribute('data-i18n');
     el('cr-description').textContent = t('js.crashreport.4df4d14f');
     document.querySelector('main').setAttribute('aria-busy', 'false');
     status(t('js.crashreport.97b11651') + error.message, true);
