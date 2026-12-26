@@ -39,6 +39,13 @@ app
       );
       for (const file of ['src/renderer/css/quant.css', 'src/renderer/css/wallet.css'])
         await win.webContents.insertCSS(fs.readFileSync(file, 'utf8'));
+      await win.webContents.executeJavaScript(
+        `window.I18N_TRANSLATIONS = ${JSON.stringify({
+          'zh-CN': JSON.parse(fs.readFileSync('src/shared/locales/zh-CN.json', 'utf8')),
+          en: JSON.parse(fs.readFileSync('src/shared/locales/en.json', 'utf8')),
+          de: JSON.parse(fs.readFileSync('src/shared/locales/de.json', 'utf8')),
+        })};`,
+      );
       await win.webContents.executeJavaScript(result.outputFiles[0].text);
       await win.webContents
         .executeJavaScript(`window.calls=[];window.errors=[];window.lang='zh-CN';window.refreshes=0;

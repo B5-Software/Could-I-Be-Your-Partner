@@ -81,7 +81,10 @@
         codeWorkspacePath = item.codeWorkspacePath;
         try { await window.api.codeSetLastWorkspace?.(item.codeWorkspacePath); } catch { /* ignore */ }
         const wsPathEl = document.getElementById('code-workspace-path');
-        if (wsPathEl) wsPathEl.textContent = item.codeWorkspacePath;
+        if (wsPathEl) {
+          wsPathEl.removeAttribute('data-i18n');
+          wsPathEl.textContent = item.codeWorkspacePath;
+        }
         await loadCodeFileTree(item.codeWorkspacePath);
         await loadCodeHistoryPage();
         await new Promise(resolve => setTimeout(resolve, 250));

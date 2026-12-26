@@ -230,7 +230,7 @@ class ContextManager {
       this.invalidateRealBasis();
       return true;
     }
-    const changed = [...current].filter(([name, value]) => this._admittedSources.get(name) !== value);
+    const changed = [...current].filter(([name, value]) => (this._admittedSources.get(name) || '') !== (value || ''));
     if (!changed.length) return false;
     this.addRuntimeUpdate(
       '【运行时状态变化，仅供参考，无需回应】同名状态以此为准。\n\n'

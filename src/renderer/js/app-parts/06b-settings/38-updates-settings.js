@@ -51,7 +51,7 @@
     const bodyEl = document.getElementById('updates-result-body');
     const last = upd?.lastResult;
     if (manual?.error) {
-      if (statusEl) { statusEl.textContent = t('js.38updatessettings.a7fd9c5d') + manual.error; statusEl.style.color = 'var(--danger, #e05252)'; }
+      if (statusEl) { statusEl.removeAttribute('data-i18n'); statusEl.textContent = t('js.38updatessettings.a7fd9c5d') + manual.error; statusEl.style.color = 'var(--danger, #e05252)'; }
       return;
     }
     if (!last && !manual) return;
@@ -60,11 +60,15 @@
     const isNewer = manual ? !!manual.updateAvailable : (last?.updateAvailable === true);
     const curVersion = (manual?.current || updatePanelState.currentVersion || '').replace(/^v/i, '');
     if (statusEl) {
+      statusEl.removeAttribute('data-i18n');
       statusEl.textContent = isNewer ? t('ui.update.available') : t('ui.update.current');
       statusEl.style.color = 'var(--success, #4caf50)';
     }
     if (wrap) wrap.hidden = false;
-    if (currentEl) currentEl.textContent = 'v' + curVersion + ' → v' + (latest?.version || '').replace(/^v/i, '');
+    if (currentEl) {
+      currentEl.removeAttribute('data-i18n');
+      currentEl.textContent = 'v' + curVersion + ' → v' + (latest?.version || '').replace(/^v/i, '');
+    }
     if (bodyEl && latest) {
       const tag = (latest.tagName || '').replace(/^v/i, '');
       const body = latest.body || t('js.38updatessettings.ee16cc2e');
@@ -90,7 +94,10 @@
       : source === 'development' ? t('ui.update.devHint')
       : t('ui.update.directHint');
     const version = document.getElementById('updates-current-version');
-    if (state.currentVersion) version.textContent = 'v' + state.currentVersion + (knownUpdate?.version ? ' → ' + knownUpdate.version : '');
+    if (state.currentVersion) {
+      version.removeAttribute('data-i18n');
+      version.textContent = 'v' + state.currentVersion + (knownUpdate?.version ? ' → ' + knownUpdate.version : '');
+    }
     const active = ['checking', 'downloading', 'installing'].includes(state.phase);
     btnUpdatesCheck.disabled = active;
     const download = document.getElementById('btn-updates-download');
@@ -106,10 +113,10 @@
       : state.phase === 'downloading' && state.total ? `${((state.downloaded || 0) / 1048576).toFixed(1)} / ${(state.total / 1048576).toFixed(1)} MiB` : '';
     const phases = { checking: t('ui.update.checking'), downloading: t('ui.update.downloading'), ready: t('ui.update.newReady'), installing: t('ui.update.installing'), current: t('ui.update.current') };
     const status = document.getElementById('updates-check-status');
-    if (state.restartIssue) status.textContent = updateRestartMessage(state);
-    else if (state.phase === 'error') status.textContent = t('ui.update.error') + state.error;
-    else if (state.phase === 'current' && knownUpdate?.updateAvailable) status.textContent = t('ui.update.available');
-    else if (phases[state.phase]) status.textContent = phases[state.phase];
+    if (state.restartIssue) { status.removeAttribute('data-i18n'); status.textContent = updateRestartMessage(state); }
+    else if (state.phase === 'error') { status.removeAttribute('data-i18n'); status.textContent = t('ui.update.error') + state.error; }
+    else if (state.phase === 'current' && knownUpdate?.updateAvailable) { status.removeAttribute('data-i18n'); status.textContent = t('ui.update.available'); }
+    else if (phases[state.phase]) { status.removeAttribute('data-i18n'); status.textContent = phases[state.phase]; }
     status.style.color = state.phase === 'error' || state.restartIssue ? 'var(--danger)' : 'var(--text-primary)';
   }
   async function confirmUpdateInstall(button, skipConfirm = false) {

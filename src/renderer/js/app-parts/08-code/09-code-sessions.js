@@ -77,7 +77,10 @@
       try { codeWorkspacePath = await window.api.codeGetLastWorkspace(); } catch { /* ignore */ }
       if (codeWorkspacePath) {
         const wsPathEl = document.getElementById('code-workspace-path');
-        if (wsPathEl) wsPathEl.textContent = codeWorkspacePath;
+        if (wsPathEl) {
+          wsPathEl.removeAttribute('data-i18n');
+          wsPathEl.textContent = codeWorkspacePath;
+        }
       }
     }
     return createCodeSession(null, false);

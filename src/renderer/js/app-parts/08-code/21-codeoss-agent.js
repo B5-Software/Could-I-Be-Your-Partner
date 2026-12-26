@@ -52,7 +52,15 @@
   }
   window.api.onCodeOSSWorkspace(workspace => {
     const label = document.getElementById('code-workspace-path');
-    if (label) label.textContent = workspace?.path || t('ui.code.noWorkspaceSelected');
+    if (label) {
+      if (workspace?.path) {
+        label.removeAttribute('data-i18n');
+        label.textContent = workspace.path;
+      } else {
+        label.setAttribute('data-i18n', 'ui.code.noWorkspaceSelected');
+        label.textContent = t('ui.code.noWorkspaceSelected');
+      }
+    }
     adoptCodeOSSWorkspace(workspace).catch(error => showToast(error.message, 'error'));
   });
   document.getElementById('btn-codeoss-retry')?.addEventListener('click', () => loadCodePage());

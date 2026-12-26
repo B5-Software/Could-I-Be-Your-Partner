@@ -40,7 +40,7 @@ process.env.CIBYP_WEB_PASSWORD = 'shared-backend-test';
 process.argv.push('--web');
 let calls = 0;
 const realFetch = global.fetch;
-require('undici').fetch = async (url, options) => {
+const stubFetch = async (url, options) => {
   if (String(url).includes('stub.local')) {
     calls++;
     const compacting = String(options?.body || '').includes('压缩引擎');
@@ -71,6 +71,8 @@ require('undici').fetch = async (url, options) => {
   if (/^http:\/\/127\.0\.0\.1:/.test(String(url))) return realFetch(url, options);
   throw new Error('External network disabled');
 };
+global.fetch = stubFetch;
+require('undici').fetch = stubFetch;
 // Use the real updater and RPC/event flow with a harmless verified download.
 const { AppUpdates } = require('../../src/main/services/app-updates');
 // The integration fixture runs unpackaged Electron; exercise the installer UI

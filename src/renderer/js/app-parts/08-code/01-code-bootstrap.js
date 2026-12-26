@@ -21,12 +21,18 @@
     if (wsPath) {
       codeWorkspacePath = wsPath;
       const wsPathEl = document.getElementById('code-workspace-path');
-      if (wsPathEl) wsPathEl.textContent = wsPath;
+      if (wsPathEl) {
+        wsPathEl.removeAttribute('data-i18n');
+        wsPathEl.textContent = wsPath;
+      }
       const opened = await codeWorkbench.open(wsPath);
       if (opened.ok && opened.path) codeWorkspacePath = opened.path;
     } else {
       const wsPathEl = document.getElementById('code-workspace-path');
-      if (wsPathEl) wsPathEl.textContent = t('ui.code.noWorkspaceSelected');
+      if (wsPathEl) {
+        wsPathEl.setAttribute('data-i18n', 'ui.code.noWorkspaceSelected');
+        wsPathEl.textContent = t('ui.code.noWorkspaceSelected');
+      }
       const opened = await codeWorkbench.open(null);
       if (opened.ok && opened.path) codeWorkspacePath = opened.path;
     }

@@ -407,7 +407,13 @@
     const searchMode = document.getElementById('history-topics-search-mode')?.value || 'title';
 
     if (titleEl) {
-      titleEl.textContent = selectedHistoryTopic ? selectedHistoryTopic : t('v3.ui.454672c5');
+      if (selectedHistoryTopic) {
+        titleEl.removeAttribute('data-i18n');
+        titleEl.textContent = selectedHistoryTopic;
+      } else {
+        titleEl.setAttribute('data-i18n', 'v3.ui.454672c5');
+        titleEl.textContent = t('v3.ui.454672c5');
+      }
     }
 
     if (searchQuery && searchMode === 'content' && typeof window.api.historySearch === 'function') {

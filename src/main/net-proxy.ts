@@ -708,7 +708,7 @@ async function setConfig(
 
 const resolveStreamProxy = (url: string): Promise<string | undefined> => proxyForRequest(url);
 
-export {
+export = {
   install,
   isInstalled,
   setConfig,

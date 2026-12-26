@@ -595,4 +595,4 @@ class ClaudeAccounts {
     return this.disposing;
   }
 }
-export { ClaudeAccounts, subscriptionEnvironment, executable };
+export = { ClaudeAccounts, subscriptionEnvironment, executable };

@@ -31,6 +31,13 @@ app
       );
       await win.webContents.insertCSS(fs.readFileSync('src/renderer/css/quant.css', 'utf8'));
       await win.webContents.insertCSS(fs.readFileSync('src/renderer/css/wallet.css', 'utf8'));
+      await win.webContents.executeJavaScript(
+        `window.I18N_TRANSLATIONS = ${JSON.stringify({
+          'zh-CN': JSON.parse(fs.readFileSync('src/shared/locales/zh-CN.json', 'utf8')),
+          en: JSON.parse(fs.readFileSync('src/shared/locales/en.json', 'utf8')),
+          de: JSON.parse(fs.readFileSync('src/shared/locales/de.json', 'utf8')),
+        })};`,
+      );
       await win.webContents.executeJavaScript(bundle.outputFiles[0].text);
       await win.webContents
         .executeJavaScript(`window.calls=[];window.fixture={id:'preview-only',digest:'fixture-digest',status:'approval-required',network:'Base · 本地测试预览',chainId:8453,replacementOf:'0x'+'a'.repeat(64),transaction:{type:2,chainId:8453,nonce:7,to:'0x'+'2'.repeat(40),value:'1000000000000000',data:'0x',gasLimit:'25200',maxFeePerGas:'10000000',maxPriorityFeePerGas:'1000000'},valueEth:'0.001',description:{kind:'native-transfer'},expiresAt:Date.now()+60000,executionFeeMaxWei:'252000000000',l1FeeEstimateWei:'1000000000'};
